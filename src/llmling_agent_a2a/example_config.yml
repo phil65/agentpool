@@ -1,0 +1,77 @@
+# Example llmling-agent configuration for A2A server
+# Usage: server = await A2AServer.from_config("example_config.yml")
+# A2A settings (streaming, session_management, etc.) are passed via CLI
+
+agents:
+  chat_agent:
+    name: "ChatAssistant"
+    model: "openrouter:openai/gpt-4o-mini"
+    system_prompt: "You are a helpful AI assistant. Be conversational and friendly."
+    description: "A friendly AI assistant for general conversation"
+
+  translator:
+    name: "TranslationExpert"
+    model: "openrouter:openai/gpt-4o-mini"
+    system_prompt: "You are a professional translator. Provide accurate translations."
+    description: "Expert translator supporting multiple languages"
+    tools: ["translate"]
+
+  code_reviewer:
+    name: "CodeReviewer"
+    model: "openrouter:anthropic/claude-3-5-sonnet"
+    system_prompt: |
+      You are an expert code reviewer. Analyze code for:
+      - Best practices and patterns
+      - Security vulnerabilities
+      - Performance issues
+      - Readability improvements
+    description: "AI-powered code review and analysis"
+    tools: ["github_tools"]
+
+  file_processor:
+    name: "FileProcessor"
+    model: "openrouter:openai/gpt-4o-mini"
+    system_prompt: |
+      You are a file processing expert. Analyze and extract insights from uploaded files:
+      - PDF documents: extract text and summarize content
+      - CSV files: identify patterns and generate insights
+      - JSON data: parse structure and analyze content
+      - Text files: analyze content and extract key information
+    description: "Multi-format file processor and analyzer"
+    tools: ["file_tools"]
+
+  research_assistant:
+    name: "ResearchAssistant"
+    model: "openrouter:anthropic/claude-3-5-sonnet"
+    system_prompt: |
+      You are a research assistant that provides structured analysis with proper citations.
+      Always include confidence metrics and reference sources when possible.
+      Format responses in a clear, structured manner.
+    description: "Research assistant with citation management"
+    tools: ["research_tools", "web_search"]
+
+teams:
+  analysis_pipeline:
+    mode: "sequential"
+    members: ["code_reviewer", "translator"]
+    description: "Sequential code analysis and documentation translation"
+
+  parallel_helpers:
+    mode: "parallel"
+    members: ["chat_agent", "translator"]
+    description: "Parallel execution of chat and translation tasks"
+
+  content_processing:
+    mode: "sequential"
+    members: ["file_processor", "research_assistant"]
+    description: "File processing followed by research analysis"
+# A2A server settings are passed via CLI:
+# llmling-agent a2a example_config.yml --host 0.0.0.0 --port 8080 --no-streaming
+
+# The A2A server will automatically add:
+# - Default input modes: ["text", "text/plain", "application/pdf", "text/csv", "application/json"]
+# - Default output modes: ["text", "text/plain"]
+# - Agent skills based on descriptions and capabilities
+# - Extension support for trajectory, citations, and LLM services
+# - Multi-turn conversation support
+# - File upload and processing capabilities
