@@ -34,6 +34,7 @@ dependencies = [
   "bigtree>=0.23.1",
   "datamodel-code-generator>=0.35.0",
   "docstring-parser>=0.17.0",
+  "dspy>=3.0.4",
   "evented>=1.0.5",
   "fastmcp>=2.12.4",
   "griffe>=1.5.4",
@@ -366,4 +367,5 @@ module-name = [
   "llmling_agent_server",
   "llmling_agent_toolsets",
   "acp",
+  "pydspy",
 ]
