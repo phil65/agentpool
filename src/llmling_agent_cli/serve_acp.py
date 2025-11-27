@@ -67,9 +67,13 @@ def acp_command(
     the Agent Client Protocol.
 
     Configuration:
-    Config file is optional. Without a config file, creates a general-purpose
-    agent with default settings. This is useful for clients/installers that
-    start agents directly without configuration support.
+    Config file is optional. Without a config file, the server runs in "discovery mode"
+    and will automatically detect and load a manifest file from the client's working
+    directory on first connection. Searches for: llmling-agent.yml, .llmling-agent.yml,
+    agents.yml (and .yaml variants).
+
+    If no manifest is found in the client's directory, a minimal general-purpose
+    agent is created as a fallback.
 
     Agent Selection:
     Use --agent to specify which agent to use by name. Without this option,
@@ -90,7 +94,7 @@ def acp_command(
         logger.info("Configured file logging", log_file=actual_log_file)
 
     if config:
-        # Use config file
+        # Use explicit config file
         try:
             config_path = resolve_agent_config(config)
         except ValueError as e:
@@ -109,45 +113,29 @@ def acp_command(
             agent=agent,
         )
     else:
-        # Create minimal pool without config
-        from llmling_agent import Agent
-        from llmling_agent.delegation import AgentPool
-
-        logger.info("Starting ACP server with minimal configuration")
-
-        # Create a simple general-purpose agent
-        agent_name = agent or "llmling-agent"
-        default_agent = Agent(
-            name=agent_name,
-            description="A general-purpose AI assistant",
-            system_prompt=[
-                "You are a helpful AI assistant that can help with various tasks.",
-                "You have access to file operations and can assist with coding, writing,",
-                " analysis, and more.",
-                "Be concise but thorough in your responses.",
-            ],
-        )
-
-        # Create pool with the agent
-        pool = AgentPool()
-        pool.register(agent_name, default_agent)
-
+        # Discovery mode - pool will be created lazily on first session
+        logger.info("Starting ACP server in discovery mode (manifest will be detected from client)")
         acp_server = ACPServer(
-            pool,
+            pool=None,  # Deferred pool creation
             file_access=file_access,
             terminal_access=terminal_access,
             providers=providers,  # type: ignore[arg-type] # pyright: ignore[reportArgumentType]
             debug_messages=debug_messages,
             debug_file=debug_file or "acp-debug.jsonl" if debug_messages else None,
             debug_commands=debug_commands,
-            agent=agent_name,
+            agent=agent,
         )
-    # Configure agent capabilities
-    agent_count = len(acp_server.pool.agents)
-    if agent_count == 0:
-        logger.error("No agents found in configuration")
-        raise t.Exit(1)
-    logger.info("Configured agents for ACP protocol", count=agent_count)
+
+    # Log configuration
+    if acp_server.pool is not None:
+        agent_count = len(acp_server.pool.agents)
+        if agent_count == 0:
+            logger.error("No agents found in configuration")
+            raise t.Exit(1)
+        logger.info("Configured agents for ACP protocol", count=agent_count)
+    else:
+        logger.info("Pool will be created on first client connection")
+
     if show_messages:
         logger.info("Message activity logging enabled")
     if debug_messages:

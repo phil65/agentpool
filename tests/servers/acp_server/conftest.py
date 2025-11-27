@@ -19,6 +19,7 @@ from acp import (
     PromptResponse,
 )
 from llmling_agent_server.acp_server.acp_agent import LLMlingACPAgent
+from llmling_agent_server.acp_server.server import ACPServer
 
 
 if TYPE_CHECKING:
@@ -119,9 +120,15 @@ def client_capabilities():
 
 
 @pytest.fixture
-def mock_acp_agent(mock_connection, mock_agent_pool, client_capabilities):
+def mock_acp_server(mock_agent_pool):
+    """Create a mock ACP server for testing."""
+    return ACPServer(pool=mock_agent_pool)
+
+
+@pytest.fixture
+def mock_acp_agent(mock_connection, mock_acp_server):
     """Create a mock ACP agent for testing."""
-    return LLMlingACPAgent(connection=mock_connection, agent_pool=mock_agent_pool)
+    return LLMlingACPAgent(connection=mock_connection, server=mock_acp_server)
 
 
 @pytest.fixture

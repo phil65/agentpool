@@ -51,6 +51,8 @@ def mock_agent_pool() -> AgentPool:
 @pytest.fixture
 async def acp_agent(mock_connection, mock_agent_pool: AgentPool):
     """Create ACP agent."""
+    from llmling_agent_server.acp_server.server import ACPServer
+
     # Create mock agent
     mock_agent = Mock()
     mock_tools = {}
@@ -62,10 +64,13 @@ async def acp_agent(mock_connection, mock_agent_pool: AgentPool):
     mock_agent.tools.register_tool = register_tool
     mock_agent_pool.agents = {"test_agent": mock_agent}
 
+    # Create server with pool
+    server = ACPServer(pool=mock_agent_pool)
+
     # Create ACP agent (terminal access enabled for process tools)
     return LLMlingACPAgent(
         connection=mock_connection,
-        agent_pool=mock_agent_pool,
+        server=server,
         terminal_access=True,
     )
 

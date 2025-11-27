@@ -49,6 +49,8 @@ def mock_agent_pool() -> AgentPool:
 @pytest.fixture
 async def acp_agent(mock_connection: AgentSideConnection, mock_agent_pool: AgentPool):
     """Create ACP agent with filesystem support."""
+    from llmling_agent_server.acp_server.server import ACPServer
+
     mock_agent = Mock()
     mock_tools = {}
 
@@ -59,10 +61,13 @@ async def acp_agent(mock_connection: AgentSideConnection, mock_agent_pool: Agent
     mock_agent.tools.register_tool = register_tool
     mock_agent_pool.agents = {"test_agent": mock_agent}  # pyright: ignore[reportAttributeAccessIssue]
 
+    # Create server with pool
+    server = ACPServer(pool=mock_agent_pool)
+
     # Create ACP agent (filesystem tools are always registered)
     agent = LLMlingACPAgent(
         connection=mock_connection,
-        agent_pool=mock_agent_pool,
+        server=server,
         terminal_access=False,  # Disable terminal tools for cleaner testing
     )
 

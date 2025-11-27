@@ -31,27 +31,30 @@ class BaseServer:
     Features:
     - Centralized task management via TaskManager
     - Configurable exception handling via raise_exceptions parameter
-    - Automatic pool lifecycle management
+    - Automatic pool lifecycle management (when pool is provided)
     - Background task lifecycle management
+    - Support for deferred pool creation (pool can be None at init)
     """
 
     def __init__(
         self,
-        pool: AgentPool[Any],
+        pool: AgentPool[Any] | None = None,
         *,
         name: str | None = None,
         raise_exceptions: bool = False,
         **kwargs: Any,
     ) -> None:
-        """Initialize base server with agent pool.
+        """Initialize base server with optional agent pool.
 
         Args:
-            pool: AgentPool containing available agents
+            pool: Optional AgentPool containing available agents. Can be None for
+                deferred pool creation (pool created lazily on first session).
             name: Optional Server name (auto-generated from class name if None)
             raise_exceptions: Whether to raise exceptions during server start
             **kwargs: Additional arguments (for subclass compatibility)
         """
-        self.pool = pool
+        self._pool = pool
+        self._pool_owned = pool is None  # Track if we created the pool (for cleanup)
         self.name = name or f"{self.__class__.__name__}-{id(self):x}"
         self.raise_exceptions = raise_exceptions
         self.task_manager = TaskManager()
@@ -59,9 +62,24 @@ class BaseServer:
         self._shutdown_event = asyncio.Event()
         self.log = logger.bind(server_name=self.name)
 
+    @property
+    def pool(self) -> AgentPool[Any] | None:
+        """Get the current agent pool (may be None if not yet created)."""
+        return self._pool
+
+    def set_pool(self, pool: AgentPool[Any]) -> None:
+        """Set the agent pool (for deferred pool creation).
+
+        Args:
+            pool: The agent pool to use
+        """
+        self._pool = pool
+        self._pool_owned = True
+
     async def __aenter__(self) -> Self:
         """Enter async context and initialize server resources (pool, etc.)."""
-        await self.pool.__aenter__()
+        if self._pool is not None:
+            await self._pool.__aenter__()
         return self
 
     async def __aexit__(
@@ -73,8 +91,9 @@ class BaseServer:
         """Exit async context and cleanup server resources."""
         # Cleanup any pending tasks
         await self.task_manager.cleanup_tasks()
-        # Cleanup pool
-        await self.pool.__aexit__(exc_type, exc_val, exc_tb)
+        # Cleanup pool if we have one
+        if self._pool is not None:
+            await self._pool.__aexit__(exc_type, exc_val, exc_tb)
 
     async def _start_async(self) -> None:
         """Start the server (blocking async - runs until stopped).

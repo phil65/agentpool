@@ -42,7 +42,7 @@ if TYPE_CHECKING:
         SetSessionModelRequest,
         SetSessionModeRequest,
     )
-    from llmling_agent import AgentPool
+    from llmling_agent_server.acp_server.server import ACPServer
 
 logger = get_logger(__name__)
 
@@ -81,6 +81,9 @@ class LLMlingACPAgent(ACPAgent):
 
     This class implements the external library's Agent protocol interface,
     bridging llmling agents with the standard ACP JSON-RPC protocol.
+
+    Supports deferred pool creation - the pool may not exist until the first
+    session is created, at which point it's detected from the client's filesystem.
     """
 
     PROTOCOL_VERSION = 1
@@ -88,7 +91,7 @@ class LLMlingACPAgent(ACPAgent):
     def __init__(
         self,
         connection: AgentSideConnection,
-        agent_pool: AgentPool[Any],
+        server: ACPServer,
         *,
         available_models: list[TokoModelInfo] | None = None,
         file_access: bool = True,
@@ -100,7 +103,7 @@ class LLMlingACPAgent(ACPAgent):
 
         Args:
             connection: ACP connection for client communication
-            agent_pool: AgentPool containing available agents
+            server: ACPServer instance (provides pool access and manifest detection)
             available_models: List of available tokonomics TokoModelInfo objects
             file_access: Whether agent can access filesystem
             terminal_access: Whether agent can use terminal
@@ -108,7 +111,7 @@ class LLMlingACPAgent(ACPAgent):
             default_agent: Optional specific agent name to use as default
         """
         self.connection = connection
-        self.agent_pool = agent_pool
+        self.server = server
         self.available_models: Sequence[TokoModelInfo] = available_models or []
         self.file_access = file_access
         self.terminal_access = terminal_access
@@ -121,12 +124,24 @@ class LLMlingACPAgent(ACPAgent):
         self.tasks = TaskManager()
 
         self._initialized = False
-        agent_count = len(self.agent_pool.agents)
-        logger.info("Created ACP agent implementation", agent_count=agent_count)
+
+        # Log based on whether pool exists yet
+        if self.server.pool is not None:
+            agent_count = len(self.server.pool.agents)
+            logger.info("Created ACP agent implementation", agent_count=agent_count)
+        else:
+            logger.info("Created ACP agent implementation (discovery mode - pool deferred)")
+
         if debug_commands:
             logger.info("Debug slash commands enabled for ACP testing")
 
-        # Note: Tool registration happens after initialize() when we know client caps
+    @property
+    def agent_pool(self):
+        """Get the agent pool from the server.
+
+        Note: May be None in discovery mode before first session.
+        """
+        return self.server.pool
 
     async def initialize(self, params: InitializeRequest) -> InitializeResponse:
         """Initialize the agent and negotiate capabilities."""
@@ -157,7 +172,10 @@ class LLMlingACPAgent(ACPAgent):
             raise RuntimeError(msg)
 
         try:
-            names = list(self.agent_pool.agents.keys())
+            # Lazy pool creation - this is the key integration point
+            pool = await self.server.get_or_create_pool(params.cwd, self.client)
+
+            names = list(pool.agents.keys())
             if not names:
                 logger.error("No agents available for session creation")
                 msg = "No agents available"
@@ -171,7 +189,7 @@ class LLMlingACPAgent(ACPAgent):
 
             logger.info("Creating new session", agents=names, default_agent=default_name)
             session_id = await self.session_manager.create_session(
-                agent_pool=self.agent_pool,
+                agent_pool=pool,
                 default_agent_name=default_name,
                 cwd=params.cwd,
                 client=self.client,
@@ -180,7 +198,7 @@ class LLMlingACPAgent(ACPAgent):
                 client_capabilities=self.client_capabilities,
             )
 
-            modes = [agent_to_mode(agent) for agent in self.agent_pool.agents.values()]
+            modes = [agent_to_mode(agent) for agent in pool.agents.values()]
             state = SessionModeState(current_mode_id=default_name, available_modes=modes)
             # Get model information from the default agent
             if session := self.session_manager.get_session(session_id):
@@ -295,7 +313,8 @@ class LLMlingACPAgent(ACPAgent):
                 return None
 
             # Validate agent exists in pool
-            if not self.agent_pool or params.mode_id not in self.agent_pool.agents:
+            pool = self.server.pool
+            if not pool or params.mode_id not in pool.agents:
                 logger.error("Agent not found in pool", mode_id=params.mode_id)
                 return None
             await session.switch_active_agent(params.mode_id)
