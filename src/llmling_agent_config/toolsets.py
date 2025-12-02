@@ -393,6 +393,49 @@ class SemanticMemoryToolsetConfig(BaseToolsetConfig):
         return SemanticMemoryTools(model=model, dbname=self.dbname)
 
 
+class MgrepToolsetConfig(BaseToolsetConfig):
+    """Configuration for mgrep semantic search toolset."""
+
+    type: Literal["mgrep"] = Field("mgrep", init=False)
+    """Mgrep semantic search toolset."""
+
+    cwd: str | None = Field(
+        default=None,
+        examples=["/path/to/project", "."],
+        title="Working directory",
+    )
+    """Working directory for mgrep (defaults to current directory)."""
+
+    api_key: SecretStr | None = Field(default=None, title="Mixedbread API key")
+    """Mixedbread API key (alternative to browser login via MXBAI_API_KEY)."""
+
+    store: str | None = Field(
+        default=None,
+        examples=["my-project", "team-codebase"],
+        title="Store name",
+    )
+    """Store name for indexing (defaults to mgrep's default)."""
+
+    environment: ExecutionEnvironmentConfig | None = Field(
+        default=None,
+        title="Execution environment",
+    )
+    """Optional execution environment (defaults to local)."""
+
+    def get_provider(self) -> ResourceProvider:
+        """Create mgrep tools provider."""
+        from llmling_agent_toolsets.mgrep_toolset import MgrepTools
+
+        env = self.environment.get_provider() if self.environment else None
+        api_key = self.api_key.get_secret_value() if self.api_key else os.getenv("MXBAI_API_KEY")
+        return MgrepTools(
+            env=env,
+            cwd=self.cwd,
+            api_key=api_key,
+            store=self.store,
+        )
+
+
 class CustomToolsetConfig(BaseToolsetConfig):
     """Configuration for custom toolsets."""
 
@@ -475,6 +518,7 @@ ToolsetConfig = Annotated[
     | SearchToolsetConfig
     | NotificationsToolsetConfig
     | SemanticMemoryToolsetConfig
+    | MgrepToolsetConfig
     | CustomToolsetConfig,
     Field(discriminator="type"),
 ]
