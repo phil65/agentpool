@@ -20,6 +20,10 @@ junit.xml
 .venv
 # mkdocs documentation
 /site
+site_backup_*/
+site_determinism_*/
+benchmark_results.json
+determinism_results.json
 # mypy
 .mypy_cache/
 # .vscode
