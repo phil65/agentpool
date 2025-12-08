@@ -12,13 +12,13 @@ the pool and avoiding IPC serialization overhead.
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 import inspect
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 from uuid import uuid4
 
-from fastmcp import Context, FastMCP
+from fastmcp import FastMCP
 from fastmcp.tools import Tool as FastMCPTool
 
 from llmling_agent.log import get_logger
@@ -27,6 +27,7 @@ from llmling_agent.log import get_logger
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
+    from fastmcp import Context
     from uvicorn import Server
 
     from acp.schema.mcp import HttpMcpServer, SseMcpServer
@@ -112,7 +113,7 @@ class ToolManagerBridge:
     _actual_port: int | None = field(default=None, init=False, repr=False)
     """Actual port the server is bound to."""
 
-    async def __aenter__(self) -> ToolManagerBridge:
+    async def __aenter__(self) -> Self:
         """Start the MCP server."""
         await self.start()
         return self
@@ -136,10 +137,8 @@ class ToolManagerBridge:
                     await asyncio.wait_for(self._server_task, timeout=5.0)
                 except TimeoutError:
                     self._server_task.cancel()
-                    try:
+                    with suppress(asyncio.CancelledError):
                         await self._server_task
-                    except asyncio.CancelledError:
-                        pass
             self._server = None
             self._server_task = None
         self._mcp = None

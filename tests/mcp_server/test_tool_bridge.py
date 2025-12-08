@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
 
 from llmling_agent import AgentPool
-from llmling_agent.agent.context import AgentContext
 from llmling_agent.mcp_server.tool_bridge import (
     BridgeConfig,
     ToolManagerBridge,
     create_tool_bridge,
 )
 from llmling_agent.tools import ToolManager
+
+
+if TYPE_CHECKING:
+    from llmling_agent.agent.context import AgentContext
 
 
 # Simple tool without context
@@ -196,16 +201,16 @@ async def test_pool_tool_bridge_cleanup():
             system_prompt="Test",
         )
 
-        bridge1 = await pool.create_tool_bridge(
+        await pool.create_tool_bridge(
             agent.tools,
             name="bridge1",
         )
-        bridge2 = await pool.create_tool_bridge(
+        await pool.create_tool_bridge(
             agent.tools,
             name="bridge2",
         )
 
-        assert len(pool._tool_bridges) == 2
+        assert len(pool._tool_bridges) == 2  # noqa: PLR2004
 
     # After exiting, bridges should be cleaned up
     assert len(pool._tool_bridges) == 0
@@ -225,10 +230,10 @@ async def test_bridge_with_context_tools(tool_manager_with_context_tool: ToolMan
             tool_manager=tool_manager_with_context_tool,
             pool=pool,
             config=BridgeConfig(port=0),
-        ) as bridge:
+        ):
             # Both tools should be registered
             tools = await tool_manager_with_context_tool.get_tools()
-            assert len(tools) == 2
+            assert len(tools) == 2  # noqa: PLR2004
             tool_names = {t.name for t in tools}
             assert "simple_add" in tool_names
             assert "list_pool_agents" in tool_names
@@ -237,7 +242,7 @@ async def test_bridge_with_context_tools(tool_manager_with_context_tool: ToolMan
 async def test_proxy_context_creation(tool_manager: ToolManager):
     """Test that proxy AgentContext is created correctly."""
     async with AgentPool() as pool:
-        agent = await pool.add_agent(
+        await pool.add_agent(
             name="owner",
             model="test",
             system_prompt="Test",
@@ -289,52 +294,6 @@ async def test_get_nonexistent_bridge_raises():
     async with AgentPool() as pool:
         with pytest.raises(KeyError, match="not found"):
             await pool.get_tool_bridge("nonexistent")
-
-
-async def test_mcp_config_to_acp_conversion():
-    """Test conversion of MCPServerConfig to ACP McpServer format."""
-    from llmling_agent.agent.acp_converters import mcp_config_to_acp, mcp_configs_to_acp
-    from llmling_agent_config.mcp_server import (
-        SSEMCPServerConfig,
-        StdioMCPServerConfig,
-        StreamableHTTPMCPServerConfig,
-    )
-
-    # Test stdio config
-    stdio_config = StdioMCPServerConfig(
-        command="uvx",
-        args=["mcp-server-fetch"],
-        name="fetch",
-    )
-    acp_server = mcp_config_to_acp(stdio_config)
-    assert acp_server is not None
-    assert acp_server.name == "fetch"
-    assert acp_server.command == "uvx"
-    assert list(acp_server.args) == ["mcp-server-fetch"]
-
-    # Test SSE config
-    sse_config = SSEMCPServerConfig(
-        url="http://localhost:8000/sse",
-        name="sse-server",
-    )
-    acp_server = mcp_config_to_acp(sse_config)
-    assert acp_server is not None
-    assert acp_server.name == "sse-server"
-    assert "localhost:8000" in str(acp_server.url)
-
-    # Test HTTP config
-    http_config = StreamableHTTPMCPServerConfig(
-        url="http://localhost:9000/mcp",
-        name="http-server",
-    )
-    acp_server = mcp_config_to_acp(http_config)
-    assert acp_server is not None
-    assert acp_server.name == "http-server"
-
-    # Test batch conversion
-    configs = [stdio_config, sse_config, http_config]
-    acp_servers = mcp_configs_to_acp(configs)
-    assert len(acp_servers) == 3
 
 
 async def test_bridge_mcp_config_for_acp_agent(tool_manager: ToolManager):

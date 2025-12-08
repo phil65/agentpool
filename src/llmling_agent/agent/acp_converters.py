@@ -4,14 +4,11 @@ This module provides conversion from ACP session updates to native llmling-agent
 streaming events, enabling ACPAgent to yield the same event types as native agents.
 
 This is the reverse of the conversion done in acp_server/session.py handle_event().
-
-Also provides conversion from our MCPServerConfig to ACP's McpServer format,
-enabling ACP agents to connect to MCP servers configured in llmling-agent.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, overload
 
 from pydantic_ai import PartDeltaEvent
 from pydantic_ai.messages import TextPartDelta, ThinkingPartDelta
@@ -46,11 +43,16 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from acp.schema import ContentBlock, SessionUpdate
-    from acp.schema.mcp import McpServer
+    from acp.schema.mcp import HttpMcpServer, McpServer, SseMcpServer, StdioMcpServer
     from acp.schema.tool_call import ToolCallContent, ToolCallLocation
     from llmling_agent.agent.events import RichAgentStreamEvent, ToolCallContentItem
     from llmling_agent.models.content import BaseContent
-    from llmling_agent_config.mcp_server import MCPServerConfig
+    from llmling_agent_config.mcp_server import (
+        MCPServerConfig,
+        SSEMCPServerConfig,
+        StdioMCPServerConfig,
+        StreamableHTTPMCPServerConfig,
+    )
 
 
 def convert_acp_locations(
@@ -280,6 +282,22 @@ def is_text_update(update: SessionUpdate) -> bool:
     return extract_text_from_update(update) is not None
 
 
+@overload
+def mcp_config_to_acp(config: StdioMCPServerConfig) -> StdioMcpServer | None: ...
+
+
+@overload
+def mcp_config_to_acp(config: SSEMCPServerConfig) -> SseMcpServer | None: ...
+
+
+@overload
+def mcp_config_to_acp(config: StreamableHTTPMCPServerConfig) -> HttpMcpServer | None: ...
+
+
+@overload
+def mcp_config_to_acp(config: MCPServerConfig) -> McpServer | None: ...
+
+
 def mcp_config_to_acp(config: MCPServerConfig) -> McpServer | None:
     """Convert llmling MCPServerConfig to ACP McpServer format.
 
@@ -333,8 +351,4 @@ def mcp_configs_to_acp(configs: Sequence[MCPServerConfig]) -> list[McpServer]:
     Returns:
         List of ACP-compatible McpServer instances (skips unconvertible configs)
     """
-    result: list[McpServer] = []
-    for config in configs:
-        if converted := mcp_config_to_acp(config):
-            result.append(converted)
-    return result
+    return [converted for config in configs if (converted := mcp_config_to_acp(config)) is not None]
