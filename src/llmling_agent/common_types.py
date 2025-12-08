@@ -96,7 +96,7 @@ type ToolType = str | AnyCallable
 # Event handler types for composable event processing
 # Individual event handler for composability - takes single events
 IndividualEventHandler = Callable[[RunContext, AgentStreamEvent], Awaitable[None]]
-BuiltinEventHandlerType = Literal["simple", "detailed"]
+BuiltinEventHandlerType = Literal["simple", "detailed", "tts"]
 PromptCompatible = AnyPromptType | JoinablePathLike
 # P = ParamSpec("P")
 # SyncAsync = Callable[P, OptionalAwaitable[T]]
