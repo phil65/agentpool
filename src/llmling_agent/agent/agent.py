@@ -719,6 +719,11 @@ class Agent[TDeps = None, OutputDataT = str](MessageNode[TDeps, OutputDataT]):
                 response_time=response_time,
             )
 
+            # Emit StreamCompleteEvent for event handlers (e.g., TTS)
+            complete_event = StreamCompleteEvent(message=message)
+            for handler in self.event_handler._wrapped_handlers:
+                await handler(None, complete_event)
+
         except Exception as e:
             self.log.exception("Agent run failed")
             self.run_failed.emit("Agent run failed", e)
@@ -848,7 +853,11 @@ class Agent[TDeps = None, OutputDataT = str](MessageNode[TDeps, OutputDataT]):
 
             # Send additional enriched completion event
             assert response_msg
-            yield StreamCompleteEvent(message=response_msg)  # pyright: ignore[reportReturnType]
+            complete_event = StreamCompleteEvent(message=response_msg)
+            # Call event handlers for StreamCompleteEvent (e.g., TTS)
+            for handler in self.event_handler._wrapped_handlers:
+                await handler(None, complete_event)
+            yield complete_event  # pyright: ignore[reportReturnType]
             self.message_sent.emit(response_msg)
             await self.log_message(response_msg)
             if store_history:
