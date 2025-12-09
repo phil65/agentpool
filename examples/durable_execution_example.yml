@@ -1,0 +1,157 @@
+# Durable Execution Configuration Examples
+#
+# This file demonstrates how to configure agents with durable execution
+# providers (Temporal, Prefect, or DBOS) for fault-tolerant agent runs.
+
+# Example 1: Temporal Durable Execution
+# Temporal provides workflow-based execution with automatic retries and state persistence
+temporal_agent:
+  name: temporal_agent
+  model: openai:gpt-4
+  description: Agent with Temporal durable execution
+
+  durable_execution:
+    type: temporal
+
+    # Base activity configuration for all activities
+    activity_config:
+      start_to_close_timeout: 5m # Max time per activity attempt
+      schedule_to_close_timeout: 30m # Total time including retries
+      schedule_to_start_timeout: 1m # Max time in queue
+      heartbeat_timeout: 30s # Max time between heartbeats
+
+    # Activity config specifically for model requests (merged with base)
+    model_activity_config:
+      start_to_close_timeout: 10m # Models may need more time
+      heartbeat_timeout: 1m
+
+    # Retry policy for activities
+    retry_policy:
+      initial_interval: 1s # First retry after 1 second
+      backoff_coefficient: 2.0 # Double interval each retry
+      maximum_interval: 5m # Cap at 5 minutes
+      maximum_attempts: 5 # Max 5 attempts (0 = unlimited)
+      non_retryable_error_types: # Don't retry these errors
+        - ValueError
+        - KeyError
+
+    # Per-toolset activity configs (by toolset ID)
+    toolset_activity_config:
+      mcp_server_1:
+        start_to_close_timeout: 2m
+
+    # Per-tool activity configs (by toolset ID and tool name)
+    tool_activity_config:
+      filesystem:
+        read_file:
+          start_to_close_timeout: 30s
+        write_file: false # Disable activity for this tool
+
+# Example 2: Prefect Durable Execution
+# Prefect provides flow-based execution with task tracking and observability
+prefect_agent:
+  name: prefect_agent
+  model: anthropic:claude-sonnet-4
+  description: Agent with Prefect durable execution
+
+  durable_execution:
+    type: prefect
+
+    # Task config for model requests
+    model_task_config:
+      retries: 3 # Retry up to 3 times
+      retry_delay_seconds: 2.0 # Wait 2s between retries
+      timeout_seconds: 300 # 5 minute timeout
+      persist_result: true # Store results
+      log_prints: true # Capture print statements
+
+    # Task config for MCP server operations
+    mcp_task_config:
+      retries: 2
+      timeout_seconds: 60
+      persist_result: true
+
+    # Default task config for tool calls
+    tool_task_config:
+      retries: 1
+      retry_delay_seconds: 1.0
+      persist_result: true
+      log_prints: false
+
+    # Per-tool task configuration (tool name -> config or None)
+    tool_task_config_by_name:
+      expensive_api_call:
+        retries: 5
+        retry_delay_seconds:
+          - 1.0
+          - 2.0
+          - 5.0
+          - 10.0
+          - 30.0 # Custom backoff schedule
+      simple_tool: null # Disable task wrapping
+
+    # Event stream handler task config
+    event_stream_handler_task_config:
+      persist_result: false
+      log_prints: true
+
+# Example 3: DBOS Durable Execution
+# DBOS provides step-based execution with automatic checkpointing and recovery
+dbos_agent:
+  name: dbos_agent
+  model: openai:gpt-4-turbo
+  description: Agent with DBOS durable execution
+
+  durable_execution:
+    type: dbos
+
+    # Step config for model requests
+    model_step_config:
+      retries_allowed: true # Enable retries
+      interval_seconds: 1.0 # Base retry interval
+      max_attempts: 5 # Max 5 attempts
+      backoff_rate: 2.0 # Exponential backoff
+
+    # Step config for MCP server operations
+    mcp_step_config:
+      retries_allowed: true
+      interval_seconds: 2.0
+      max_attempts: 3
+      backoff_rate: 1.5
+
+# Example 4: Minimal Configuration
+# Each provider has sensible defaults
+minimal_temporal:
+  name: minimal_temporal
+  model: openai:gpt-4
+  durable_execution:
+    type: temporal # Uses 60s timeout and default retry policy
+
+minimal_prefect:
+  name: minimal_prefect
+  model: openai:gpt-4
+  durable_execution:
+    type: prefect # Uses Prefect defaults
+
+minimal_dbos:
+  name: minimal_dbos
+  model: openai:gpt-4
+  durable_execution:
+    type: dbos # Uses DBOS defaults
+
+# Example 5: Time Format Support
+# All duration fields support flexible time formats
+flexible_timeouts:
+  name: flexible_timeouts
+  model: openai:gpt-4
+  durable_execution:
+    type: temporal
+    activity_config:
+      start_to_close_timeout: 2m # 2 minutes
+      # start_to_close_timeout: 120s  # 120 seconds (same)
+      # start_to_close_timeout: 2 minutes  # Full words work too
+      # start_to_close_timeout: 1h 30m     # Combined units
+      # start_to_close_timeout: 1.5h       # Decimal values
+    retry_policy:
+      initial_interval: 0.5s # Half second
+      maximum_interval: 10 mins

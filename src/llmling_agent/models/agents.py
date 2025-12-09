@@ -21,6 +21,7 @@ from llmling_agent.common_types import EndStrategy  # noqa: TC001
 from llmling_agent.prompts.prompts import PromptMessage, StaticPrompt
 from llmling_agent.resource_providers import StaticResourceProvider
 from llmling_agent.utils.importing import import_class
+from llmling_agent_config.durable import DurableExecutionConfig  # noqa: TC001
 from llmling_agent_config.knowledge import Knowledge  # noqa: TC001
 from llmling_agent_config.nodes import NodeConfig
 from llmling_agent_config.output_types import StructuredResponseConfig  # noqa: TC001
@@ -456,6 +457,19 @@ class AgentConfig(NodeConfig):
     - "off": No automatic caching
     - "5m": Add cache point with 5 minute TTL
     - "1h": Add cache point with 1 hour TTL
+    """
+
+    durable_execution: DurableExecutionConfig | None = Field(
+        default=None,
+        title="Durable execution configuration",
+        json_schema_extra={
+            "documentation_url": "https://phil65.github.io/llmling-agent/YAML%20Configuration/durable_execution/"
+        },
+    )
+    """Durable execution provider configuration.
+
+    Enables fault-tolerant agent execution via Temporal, Prefect, or DBOS.
+    When configured, agent runs are automatically wrapped with durability features.
     """
 
     @model_validator(mode="before")

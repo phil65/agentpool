@@ -80,6 +80,7 @@ if TYPE_CHECKING:
     from llmling_agent.prompts.prompts import PromptType
     from llmling_agent.resource_providers import ResourceProvider
     from llmling_agent.ui.base import InputProvider
+    from llmling_agent_config.durable import DurableExecutionConfig
     from llmling_agent_config.knowledge import Knowledge
     from llmling_agent_config.mcp_server import MCPServerConfig
     from llmling_agent_config.session import MemoryConfig, SessionQuery
@@ -111,6 +112,7 @@ class AgentKwargs(TypedDict, total=False):
     event_handlers: Sequence[IndividualEventHandler | BuiltinEventHandlerType] | None
     env: ExecutionEnvironment | None
     auto_cache: AutoCache
+    durable_execution: DurableExecutionConfig | None
 
 
 class Agent[TDeps = None, OutputDataT = str](MessageNode[TDeps, OutputDataT]):
@@ -162,6 +164,7 @@ class Agent[TDeps = None, OutputDataT = str](MessageNode[TDeps, OutputDataT]):
         agent_config: AgentConfig | None = None,
         env: ExecutionEnvironment | None = None,
         auto_cache: AutoCache = "off",
+        durable_execution: DurableExecutionConfig | None = None,
     ) -> None:
         """Initialize agent.
 
@@ -202,6 +205,7 @@ class Agent[TDeps = None, OutputDataT = str](MessageNode[TDeps, OutputDataT]):
             agent_config: Agent configuration
             env: Execution environment for code/command execution and filesystem access
             auto_cache: Automatic caching configuration ("off", "5m", or "1h")
+            durable_execution: Durable execution provider config (Temporal/Prefect/DBOS)
         """
         from llmling_agent.agent import AgentContext
         from llmling_agent.agent.interactions import Interactions
@@ -308,6 +312,11 @@ class Agent[TDeps = None, OutputDataT = str](MessageNode[TDeps, OutputDataT]):
 
         # Store auto_cache setting
         self._auto_cache = auto_cache or (ctx.config.auto_cache if ctx and ctx.config else "off")
+
+        # Store durable execution config
+        self._durable_execution = durable_execution or (
+            ctx.config.durable_execution if ctx and ctx.config else None
+        )
 
     def __repr__(self) -> str:
         desc = f", {self.description!r}" if self.description else ""
@@ -561,15 +570,13 @@ class Agent[TDeps = None, OutputDataT = str](MessageNode[TDeps, OutputDataT]):
         input_provider: InputProvider | None = None,
     ) -> PydanticAgent[TDeps, AgentOutputType]:
         """Create pydantic-ai agent from current state."""
-        # Monkey patch pydantic-ai to recognize AgentContext
-
         from llmling_agent.agent.tool_wrapping import wrap_tool
 
         tools = await self.tools.get_tools(state="enabled", names=tool_choice)
         final_type = to_type(output_type) if output_type not in [None, str] else self._output_type
         actual_model = model or self._model
         model_ = infer_model(actual_model) if isinstance(actual_model, str) else actual_model
-        agent = PydanticAgent(
+        agent: PydanticAgent[TDeps, AgentOutputType] = PydanticAgent(
             name=self.name,
             model=model_,
             instructions=await self.sys_prompts.format_system_prompt(self),
@@ -595,7 +602,143 @@ class Agent[TDeps = None, OutputDataT = str](MessageNode[TDeps, OutputDataT]):
                 logger.info("Registering tool: no context", tool_name=tool.name)
                 agent.tool_plain(wrapped)
 
-        return agent  # type: ignore[return-value]
+        # Wrap with durable execution if configured
+        if self._durable_execution is not None:
+            return self._wrap_with_durable_execution(agent)  # type: ignore[return-value]
+
+        return agent
+
+    def _wrap_with_durable_execution[AgentOutputType](
+        self,
+        agent: PydanticAgent[TDeps, AgentOutputType],
+    ) -> PydanticAgent[TDeps, AgentOutputType]:
+        """Wrap agent with durable execution provider based on config."""
+        from llmling_agent_config.durable import (
+            DBOSDurableConfig,
+            PrefectDurableConfig,
+            TemporalDurableConfig,
+        )
+
+        config = self._durable_execution
+        match config:
+            case TemporalDurableConfig():
+                from pydantic_ai.durable_exec.temporal import TemporalAgent
+
+                activity_config = {}
+                if config.activity_config:
+                    if config.activity_config.start_to_close_timeout:
+                        activity_config["start_to_close_timeout"] = (
+                            config.activity_config.start_to_close_timeout
+                        )
+                    if config.activity_config.schedule_to_close_timeout:
+                        activity_config["schedule_to_close_timeout"] = (
+                            config.activity_config.schedule_to_close_timeout
+                        )
+                    if config.activity_config.schedule_to_start_timeout:
+                        activity_config["schedule_to_start_timeout"] = (
+                            config.activity_config.schedule_to_start_timeout
+                        )
+                    if config.activity_config.heartbeat_timeout:
+                        activity_config["heartbeat_timeout"] = (
+                            config.activity_config.heartbeat_timeout
+                        )
+
+                if config.retry_policy:
+                    from temporalio.common import RetryPolicy
+
+                    policy = RetryPolicy(
+                        initial_interval=config.retry_policy.initial_interval,
+                        backoff_coefficient=config.retry_policy.backoff_coefficient,
+                        maximum_interval=config.retry_policy.maximum_interval,
+                        maximum_attempts=config.retry_policy.maximum_attempts,
+                        non_retryable_error_types=config.retry_policy.non_retryable_error_types,
+                    )
+                    activity_config["retry_policy"] = policy
+
+                model_activity_config = None
+                if config.model_activity_config:
+                    model_activity_config = {
+                        k: getattr(config.model_activity_config, k)
+                        for k in [
+                            "start_to_close_timeout",
+                            "schedule_to_close_timeout",
+                            "schedule_to_start_timeout",
+                            "heartbeat_timeout",
+                        ]
+                        if getattr(config.model_activity_config, k) is not None
+                    }
+
+                return TemporalAgent(
+                    agent,
+                    name=self.name,
+                    activity_config=activity_config or None,
+                    model_activity_config=model_activity_config,
+                )  # type: ignore[return-value]
+
+            case PrefectDurableConfig():
+                from pydantic_ai.durable_exec.prefect import PrefectAgent
+
+                def to_task_config(cfg):
+                    if cfg is None:
+                        return None
+                    return {
+                        k: getattr(cfg, k)
+                        for k in [
+                            "retries",
+                            "retry_delay_seconds",
+                            "timeout_seconds",
+                            "persist_result",
+                            "log_prints",
+                        ]
+                        if getattr(cfg, k, None) is not None
+                    }
+
+                tool_config_by_name = None
+                if config.tool_task_config_by_name:
+                    tool_config_by_name = {
+                        name: to_task_config(cfg)
+                        for name, cfg in config.tool_task_config_by_name.items()
+                    }
+
+                return PrefectAgent(
+                    agent,
+                    name=self.name,
+                    model_task_config=to_task_config(config.model_task_config),
+                    mcp_task_config=to_task_config(config.mcp_task_config),
+                    tool_task_config=to_task_config(config.tool_task_config),
+                    tool_task_config_by_name=tool_config_by_name,
+                    event_stream_handler_task_config=to_task_config(
+                        config.event_stream_handler_task_config
+                    ),
+                )  # type: ignore[return-value]
+
+            case DBOSDurableConfig():
+                from pydantic_ai.durable_exec.dbos import DBOSAgent
+
+                def to_step_config(cfg):
+                    if cfg is None:
+                        return None
+                    return {
+                        k: getattr(cfg, k)
+                        for k in [
+                            "retries_allowed",
+                            "interval_seconds",
+                            "max_attempts",
+                            "backoff_rate",
+                        ]
+                        if getattr(cfg, k, None) is not None
+                    }
+
+                return DBOSAgent(
+                    agent,
+                    name=self.name,
+                    model_step_config=to_step_config(config.model_step_config),
+                    mcp_step_config=to_step_config(config.mcp_step_config),
+                )
+
+            case _:
+                msg = f"Unknown durable execution config type: {type(config)}"
+                raise ValueError(msg)
 
     @overload
     async def run(
