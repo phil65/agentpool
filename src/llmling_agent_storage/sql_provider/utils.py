@@ -173,12 +173,14 @@ def format_conversation(
         conv_dict = {
             "id": conv.id,
             "agent": conv.agent_name,
+            "title": conv.title,
             "start_time": conv.start_time.isoformat(),
         }
     else:
         conv_dict = {
             "id": conv["id"],
             "agent": conv["agent"],
+            "title": conv.get("title"),
             "start_time": conv["start_time"],
         }
 
@@ -188,6 +190,7 @@ def format_conversation(
     return ConversationData(
         id=conv_dict["id"],
         agent=conv_dict["agent"],
+        title=conv_dict["title"],
         start_time=conv_dict["start_time"],
         messages=[
             {
