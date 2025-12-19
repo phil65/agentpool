@@ -20,9 +20,6 @@ if TYPE_CHECKING:
     from datetime import timedelta
     from types import TracebackType
 
-    from evented.configs import EventConfig
-    from evented.event_data import EventData
-
     from llmling_agent.common_types import (
         AnyTransformFn,
         AsyncFilterFn,
@@ -59,18 +56,12 @@ class MessageNode[TDeps, TResult](ABC):
         mcp_servers: Sequence[str | MCPServerConfig] | None = None,
         agent_pool: AgentPool[Any] | None = None,
         enable_logging: bool = True,
-        event_configs: Sequence[EventConfig] | None = None,
     ) -> None:
         """Initialize message node."""
         super().__init__()
 
         from llmling_agent.mcp_server.manager import MCPManager
-        from llmling_agent.messaging import EventManager
         from llmling_agent.messaging.connection_manager import ConnectionManager
-
-        async def _event_handler(event: EventData) -> None:
-            if prompt := event.to_prompt():
-                await self.run(prompt)
 
         self.task_manager = TaskManager()
         self._name = name or self.__class__.__name__
@@ -79,15 +70,10 @@ class MessageNode[TDeps, TResult](ABC):
         self.agent_pool = agent_pool
         self.description = description
         self.connections = ConnectionManager(self)
-        cfgs = list(event_configs) if event_configs else None
-        self._events = EventManager(configs=cfgs, event_callbacks=[_event_handler])
         name_ = f"node_{self._name}"
         self.mcp = MCPManager(name_, servers=mcp_servers, owner=self.name)
         self.enable_db_logging = enable_logging
         self.conversation_id = str(uuid4())
-        # Connect to the combined signal to capture all messages
-        # TODO: need to check this
-        # node.message_received.connect(self.log_message)
 
     async def __aenter__(self) -> Self:
         """Initialize base message node."""
@@ -97,7 +83,6 @@ class MessageNode[TDeps, TResult](ABC):
                 node_name=self.name,
             )
         try:
-            await self._events.__aenter__()
             await self.mcp.__aenter__()
         except Exception as e:
             await self.__aexit__(type(e), e, e.__traceback__)
@@ -113,7 +98,6 @@ class MessageNode[TDeps, TResult](ABC):
         exc_tb: TracebackType | None,
     ) -> None:
         """Clean up base resources."""
-        await self._events.__aexit__(exc_type, exc_val, exc_tb)
         await self.mcp.__aexit__(exc_type, exc_val, exc_tb)
         await self.task_manager.cleanup_tasks()
 

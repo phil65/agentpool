@@ -21,7 +21,6 @@ from llmling_agent_config.teams import TeamConfig
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterator, Sequence
 
-    from evented.configs import EventConfig
     from psygnal.containers._evented_list import ListEvents
     from toprompt import AnyPromptType
 
@@ -68,7 +67,6 @@ class BaseTeam[TDeps, TResult](MessageNode[TDeps, TResult]):
         picker: SupportsStructuredOutput | None = None,
         num_picks: int | None = None,
         pick_prompt: str | None = None,
-        event_configs: Sequence[EventConfig] | None = None,
         agent_pool: AgentPool | None = None,
     ) -> None:
         """Common variables only for typing."""
@@ -87,7 +85,6 @@ class BaseTeam[TDeps, TResult](MessageNode[TDeps, TResult]):
             display_name=display_name,
             mcp_servers=mcp_servers,
             description=description,
-            event_configs=event_configs,
             agent_pool=agent_pool,
         )
         self.nodes.extend(list(agents))

@@ -2,7 +2,6 @@
 
 from llmling_agent.messaging.messages import ChatMessage, TokenCost, AgentResponse, TeamResponse
 from llmling_agent.messaging.message_container import ChatMessageList
-from llmling_agent.messaging.event_manager import EventManager
 from llmling_agent.messaging.messagenode import MessageNode
 from llmling_agent.messaging.message_history import MessageHistory
 from llmling_agent.messaging.compaction import (
@@ -34,7 +33,6 @@ __all__ = [
     "CompactionPipeline",
     "CompactionPipelineConfig",
     "CompactionStep",
-    "EventManager",
     "FilterBinaryContent",
     "FilterEmptyMessages",
     "FilterRetryPrompts",

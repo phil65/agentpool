@@ -37,7 +37,6 @@ if TYPE_CHECKING:
     from types import TracebackType
 
     from ag_ui.core import Message, ToolMessage
-    from evented.configs import EventConfig
     from pydantic_ai.messages import TextPart, ThinkingPart, ToolCallPart
 
     from llmling_agent.agents.base_agent import ToolConfirmationMode
@@ -117,7 +116,6 @@ class AGUIAgent[TDeps = None](BaseAgent[TDeps, str]):
         mcp_servers: Sequence[str | MCPServerConfig] | None = None,
         agent_pool: AgentPool[Any] | None = None,
         enable_logging: bool = True,
-        event_configs: Sequence[EventConfig] | None = None,
         event_handlers: Sequence[IndividualEventHandler | BuiltinEventHandlerType] | None = None,
         debug: bool = False,
     ) -> None:
@@ -138,7 +136,6 @@ class AGUIAgent[TDeps = None](BaseAgent[TDeps, str]):
             mcp_servers: MCP servers to connect
             agent_pool: Agent pool for multi-agent coordination
             enable_logging: Whether to enable database logging
-            event_configs: Event trigger configurations
             event_handlers: Sequence of event handlers to register
             debug: Enable debug logging for chunk transformer
         """
@@ -149,7 +146,6 @@ class AGUIAgent[TDeps = None](BaseAgent[TDeps, str]):
             mcp_servers=mcp_servers,
             agent_pool=agent_pool,
             enable_logging=enable_logging,
-            event_configs=event_configs,
         )
         self.endpoint = endpoint
         self.timeout = timeout

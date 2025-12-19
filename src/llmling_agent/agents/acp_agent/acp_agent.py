@@ -65,7 +65,6 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
     from types import TracebackType
 
-    from evented.configs import EventConfig
     from exxec import ExecutionEnvironment
     from tokonomics.model_discovery import ProviderType
 
@@ -125,7 +124,6 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         input_provider: InputProvider | None = None,
         agent_pool: AgentPool[Any] | None = None,
         enable_logging: bool = True,
-        event_configs: Sequence[EventConfig] | None = None,
         event_handlers: Sequence[IndividualEventHandler | BuiltinEventHandlerType] | None = None,
     ) -> None: ...
 
@@ -148,7 +146,6 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         input_provider: InputProvider | None = None,
         agent_pool: AgentPool[Any] | None = None,
         enable_logging: bool = True,
-        event_configs: Sequence[EventConfig] | None = None,
         event_handlers: Sequence[IndividualEventHandler | BuiltinEventHandlerType] | None = None,
     ) -> None: ...
 
@@ -171,7 +168,6 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         input_provider: InputProvider | None = None,
         agent_pool: AgentPool[Any] | None = None,
         enable_logging: bool = True,
-        event_configs: Sequence[EventConfig] | None = None,
         event_handlers: Sequence[IndividualEventHandler | BuiltinEventHandlerType] | None = None,
     ) -> None:
         from llmling_agent.agents.events import resolve_event_handlers
@@ -202,7 +198,6 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             mcp_servers=config.mcp_servers,
             agent_pool=agent_pool,
             enable_logging=enable_logging,
-            event_configs=event_configs or list(config.triggers),
         )
         self.acp_permission_callback: (
             Callable[[RequestPermissionRequest], Awaitable[RequestPermissionResponse]] | None

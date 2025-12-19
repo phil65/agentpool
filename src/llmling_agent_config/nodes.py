@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from evented.configs import EventConfig
 from pydantic import ConfigDict, Field, ImportString
 from schemez import Schema
 
@@ -56,30 +55,6 @@ class NodeConfig(Schema):
         title="Node description",
     )
     """Optional description of the agent / team."""
-
-    triggers: list[EventConfig] = Field(
-        default_factory=list,
-        examples=[
-            [
-                {
-                    "type": "time",
-                    "name": "daily_check",
-                    "schedule": "0 9 * * *",
-                    "prompt": "Daily status update",
-                }
-            ],
-            [
-                {
-                    "type": "file",
-                    "name": "code_watcher",
-                    "paths": ["./src"],
-                    "extensions": [".py"],
-                }
-            ],
-        ],
-        title="Event triggers",
-    )
-    """Event sources that activate this agent / team"""
 
     connections: list[ForwardingTarget] = Field(
         default_factory=list,

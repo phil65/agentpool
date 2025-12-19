@@ -245,7 +245,6 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
             enable_logging=memory_cfg.enable,
             mcp_servers=mcp_servers,
             agent_pool=agent_pool,
-            event_configs=agent_config.triggers if agent_config else [],
         )
 
         # Initialize tool manager

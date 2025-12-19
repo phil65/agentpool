@@ -14,7 +14,6 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Sequence
 
     from anyenv import MultiEventHandler
-    from evented.configs import EventConfig
     from exxec import ExecutionEnvironment
 
     from llmling_agent.agents.events import RichAgentStreamEvent
@@ -76,7 +75,6 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         mcp_servers: Sequence[str | MCPServerConfig] | None = None,
         agent_pool: AgentPool[Any] | None = None,
         enable_logging: bool = True,
-        event_configs: Sequence[EventConfig] | None = None,
     ) -> None:
         """Initialize base agent.
 
@@ -87,7 +85,6 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
             mcp_servers: MCP servers to connect to
             agent_pool: Agent pool this agent belongs to
             enable_logging: Whether to enable database logging
-            event_configs: Event trigger configurations
         """
         super().__init__(
             name=name,
@@ -96,7 +93,6 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
             mcp_servers=mcp_servers,
             agent_pool=agent_pool,
             enable_logging=enable_logging,
-            event_configs=event_configs,
         )
 
     @property

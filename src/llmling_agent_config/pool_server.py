@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Annotated, Literal, assert_never
 
+from evented.configs import EventConfig
 from pydantic import ConfigDict, Field, SecretStr
 from schemez import Schema
 
@@ -257,11 +259,81 @@ class OpenAIAPIPoolServerConfig(BasePoolServerConfig):
     """Allowed CORS origins."""
 
 
+class EventRoute(Schema):
+    """Maps event sources to a target node."""
+
+    node: str = Field(
+        title="Target node",
+        examples=["code-reviewer", "summary-team", "dispatcher"],
+    )
+    """Name of the node that receives events from these sources."""
+
+    sources: Sequence[EventConfig] = Field(
+        title="Event sources",
+        examples=[
+            [{"type": "file", "paths": ["./src"]}],
+            [{"type": "time", "schedule": "0 9 * * *", "prompt": "Daily report"}],
+        ],
+    )
+    """Event sources that trigger this node."""
+
+
+class EventPoolServerConfig(BasePoolServerConfig):
+    """Configuration for event-driven server.
+
+    Receives events from various sources (file watchers, webhooks, cron, email)
+    and dispatches them to nodes in the pool.
+
+    Example:
+        ```yaml
+        servers:
+          events:
+            type: events
+            enabled: true
+            routing:
+              - node: code-reviewer
+                sources:
+                  - type: file
+                    paths: ["./src/**/*.py"]
+              - node: summary-team
+                sources:
+                  - type: time
+                    schedule: "0 9 * * *"
+                    prompt: "Generate daily summary"
+        ```
+    """
+
+    type: Literal["events"] = Field("events", init=False)
+    """Event server type."""
+
+    routing: Sequence[EventRoute] = Field(
+        default_factory=list,
+        title="Event routing",
+        examples=[
+            [
+                {"node": "code-reviewer", "sources": [{"type": "file", "paths": ["./src"]}]},
+                {
+                    "node": "reporter",
+                    "sources": [{"type": "time", "schedule": "0 9 * * *", "prompt": "Report"}],
+                },
+            ],
+        ],
+    )
+    """Routes mapping event sources to target nodes."""
+
+    raise_exceptions: bool = Field(
+        default=False,
+        title="Raise exceptions",
+    )
+    """Whether to raise exceptions during server start."""
+
+
 PoolServerConfig = Annotated[
     MCPPoolServerConfig
     | A2APoolServerConfig
     | ACPPoolServerConfig
     | AGUIPoolServerConfig
-    | OpenAIAPIPoolServerConfig,
+    | OpenAIAPIPoolServerConfig
+    | EventPoolServerConfig,
     Field(discriminator="type"),
 ]
