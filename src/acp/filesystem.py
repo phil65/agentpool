@@ -68,10 +68,10 @@ class ACPFile(AbstractBufferedFile):  # type: ignore[misc]
         """Upload buffered data to file (sync wrapper)."""
         if final and self.buffer:
             content = self.buffer.getvalue()
-            if isinstance(content, bytes):
-                content = content.decode("utf-8")
+            if not isinstance(content, bytes):
+                content = content.encode("utf-8")
             # Run the async operation in the event loop
-            asyncio.run(self.fs._put_file(self.path, content))
+            asyncio.run(self.fs._pipe_file(self.path, content))
         return True
 
 
@@ -186,37 +186,55 @@ class ACPFileSystem(BaseAsyncFileSystem[ACPPath, AcpInfo]):
 
     cat_file = sync_wrapper(_cat_file)  # pyright: ignore[reportAssignmentType]
 
-    async def _put_file(self, path: str, content: str | bytes, **kwargs: Any) -> None:
-        """Write file content via ACP session.
+    async def _put_file(
+        self,
+        lpath: str,
+        rpath: str,
+        mode: str = "overwrite",
+        **kwargs: Any,
+    ) -> None:
+        """Upload a local file to the remote ACP filesystem.
 
         Args:
-            path: File path to write
-            content: Content to write (string or bytes)
+            lpath: Local file path to read from
+            rpath: Remote file path to write to
+            mode: Write mode (unused, for fsspec compatibility)
             **kwargs: Additional options
         """
-        if isinstance(content, bytes):
-            content = content.decode("utf-8")
+        del mode  # unused, for fsspec compatibility
+        from upath import UPath
 
         try:
-            await self.requests.write_text_file(path, content)
+            content = UPath(lpath).read_text(encoding="utf-8")
+            await self.requests.write_text_file(rpath, content)
         except Exception as e:
-            msg = f"Could not write file {path}: {e}"
+            msg = f"Could not upload {lpath} to {rpath}: {e}"
             raise OSError(msg) from e
 
     put_file = sync_wrapper(_put_file)
 
-    async def _pipe_file(self, path: str, data: bytes, **kwargs: Any) -> None:
-        """Write bytes directly to a file path.
-
-        This is the fsspec standard method for writing data to a file.
-        Wraps _put_file for compatibility.
+    async def _pipe_file(
+        self,
+        path: str,
+        value: bytes,
+        mode: str = "overwrite",
+        **kwargs: Any,
+    ) -> None:
+        """Write bytes directly to a remote file path.
 
         Args:
-            path: File path to write
-            data: Bytes to write
+            path: Remote file path to write to
+            value: Bytes to write
+            mode: Write mode (unused, for fsspec compatibility)
             **kwargs: Additional options
         """
-        await self._put_file(path, data, **kwargs)
+        del mode  # unused, for fsspec compatibility
+        try:
+            content = value.decode("utf-8") if isinstance(value, bytes) else value
+            await self.requests.write_text_file(path, content)
+        except Exception as e:
+            msg = f"Could not write to {path}: {e}"
+            raise OSError(msg) from e
 
     pipe_file = sync_wrapper(_pipe_file)
 
@@ -449,14 +467,22 @@ class ACPFileSystem(BaseAsyncFileSystem[ACPPath, AcpInfo]):
 
     cp_file = sync_wrapper(_cp_file)
 
-    async def _rm(self, path: str, recursive: bool = False, **kwargs: Any) -> None:
+    async def _rm(
+        self,
+        path: str,
+        recursive: bool = False,
+        batch_size: int | None = None,
+        **kwargs: Any,
+    ) -> None:
         """Remove file or directory via rm command.
 
         Args:
             path: Path to remove
             recursive: Remove directories recursively
+            batch_size: Batch size for removal (unused, for fsspec compatibility)
             **kwargs: Additional options
         """
+        del batch_size  # unused, for fsspec compatibility
         remove_cmd = self.command_provider.get_command("remove_path")
         rm_cmd = remove_cmd.create_command(path, recursive=recursive)
 
@@ -541,7 +567,7 @@ class ACPFileSystem(BaseAsyncFileSystem[ACPPath, AcpInfo]):
 
     find = sync_wrapper(_find)  # pyright: ignore[reportAssignmentType]
 
-    def open(self, path: str, mode: str = "rb", **kwargs: Any) -> ACPFile:
+    def open(self, path: str, mode: str = "rb", **kwargs: Any) -> ACPFile:  # ty: ignore[invalid-method-override]
         """Open file for reading or writing.
 
         Args:
