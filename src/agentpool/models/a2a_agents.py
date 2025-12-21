@@ -43,5 +43,15 @@ class A2AAgentConfig(BaseAgentConfig):
     )
     """URL of the A2A agent (AgentCard will be fetched from .well-known/)."""
 
+    agent_card_path: str | None = Field(
+        default=None,
+        examples=["/agent-card.json", "/.well-known/agent.json"],
+    )
+    """Custom path for agent card (default: /.well-known/agent-card.json).
+
+    Some A2A servers use non-standard paths for their agent card.
+    Set this to override the default discovery path.
+    """
+
     timeout: float = Field(default=300.0, ge=0.1, examples=[60.0, 300.0, 600.0])
     """Request timeout in seconds."""

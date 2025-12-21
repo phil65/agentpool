@@ -101,6 +101,7 @@ class A2AAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         *,
         config: A2AAgentConfig | None = None,
         agent_card: AgentCard | None = None,
+        agent_card_path: str | None = None,
         name: str | None = None,
         description: str | None = None,
         display_name: str | None = None,
@@ -122,6 +123,7 @@ class A2AAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
             url: URL of the A2A agent (fetches AgentCard from .well-known/)
             config: Configuration object (alternative to url)
             agent_card: Pre-fetched AgentCard (skips discovery)
+            agent_card_path: Custom path for agent card discovery
             name: Agent name (defaults to AgentCard.name)
             description: Agent description (defaults to AgentCard.description)
             display_name: Human-readable display name
@@ -143,14 +145,25 @@ class A2AAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
             resolved_timeout = config.timeout
             resolved_name = config.name
             resolved_description = config.description
+            resolved_card_path = config.agent_card_path
         elif url is not None:
             resolved_url = url
             resolved_timeout = timeout
             resolved_name = name
             resolved_description = description
+            resolved_card_path = agent_card_path
         else:
             msg = "Either 'url' or 'config' must be provided"
             raise ValueError(msg)
+
+        # A2A specific configuration - must be set BEFORE super().__init__()
+        # because the name property getter is called during parent init
+        self._url = resolved_url
+        self._timeout = resolved_timeout
+        self._agent_card = agent_card
+        self._agent_card_path = resolved_card_path
+        self._name_override = resolved_name
+        self._description_override = resolved_description
 
         # Use provided name/description or defer to AgentCard
         super().__init__(
@@ -166,13 +179,6 @@ class A2AAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
             tool_confirmation_mode=tool_confirmation_mode,
             event_handlers=event_handlers,
         )
-
-        # A2A specific configuration
-        self._url = resolved_url
-        self._timeout = resolved_timeout
-        self._agent_card = agent_card
-        self._name_override = resolved_name
-        self._description_override = resolved_description
 
         # Client state
         self._client: Client | None = None
@@ -198,12 +204,28 @@ class A2AAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
 
     @property
     def description(self) -> str | None:
-        """Get agent description from override or AgentCard."""
-        if self._description_override:
-            return self._description_override
+        """Get agent description.
+
+        Returns the configured description (from YAML or constructor).
+        For the description from the AgentCard, use `agent_card_description`.
+        """
+        return self._description
+
+    @description.setter
+    def description(self, value: str | None) -> None:
+        """Set agent description."""
+        self._description = value
+
+    @property
+    def agent_card_description(self) -> str | None:
+        """Get description from the fetched AgentCard.
+
+        This is the description advertised by the remote A2A agent.
+        Returns None if AgentCard hasn't been fetched yet.
+        """
         if self._agent_card:
             return self._agent_card.description
-        return self._description
+        return None
 
     @property
     def context_id(self) -> str:
@@ -243,12 +265,83 @@ class A2AAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         self.log.debug("Context reset", new_context_id=self._context_id)
 
     async def _fetch_agent_card(self) -> AgentCard:
-        """Fetch AgentCard from the A2A agent's well-known endpoint."""
+        """Fetch AgentCard from the A2A agent.
+
+        Tries multiple common paths for agent card discovery:
+        1. Custom path if specified via agent_card_path
+        2. /.well-known/agent-card.json (A2A spec standard)
+        3. /agent-card.json (common alternative)
+        4. /.well-known/agent.json (older convention)
+        """
         from a2a.client.card_resolver import A2ACardResolver
 
-        resolver = A2ACardResolver(httpx_client=self._httpx_client)
-        card = await resolver.get_agent_card(self._url)
-        self.log.debug("Fetched AgentCard", name=card.name, url=self._url)
+        assert self._httpx_client is not None  # Set in __aenter__ before this is called
+
+        # Build list of paths to try
+        paths_to_try: list[str] = []
+        if self._agent_card_path:
+            paths_to_try.append(self._agent_card_path)
+        paths_to_try.extend([
+            "/.well-known/agent-card.json",  # A2A spec standard
+            "/agent-card.json",  # Common alternative
+            "/.well-known/agent.json",  # Older convention
+        ])
+
+        last_error: Exception | None = None
+        for path in paths_to_try:
+            try:
+                resolver = A2ACardResolver(
+                    httpx_client=self._httpx_client,
+                    base_url=self._url,
+                    agent_card_path=path,
+                )
+                card = await resolver.get_agent_card()
+                self.log.debug("Fetched AgentCard", name=card.name, url=self._url, path=path)
+                return card
+            except Exception as e:
+                last_error = e
+                self.log.debug("Agent card not found at path", path=path, error=str(e))
+                continue
+
+        # All paths failed
+        msg = f"Failed to fetch agent card from {self._url}. Tried paths: {paths_to_try}"
+        raise RuntimeError(msg) from last_error
+
+    def _normalize_agent_card(self, card: AgentCard) -> AgentCard:
+        """Normalize agent card for SDK compatibility.
+
+        Handles common mismatches between real-world agent cards and the SDK:
+        - Transport names: "REST" -> "HTTP+JSON", "JSONRPC" normalization
+        - Missing transport defaults to JSONRPC
+        """
+        from a2a.types import TransportProtocol
+
+        # Map common transport aliases to SDK TransportProtocol enum values
+        transport_aliases: dict[str, TransportProtocol] = {
+            "REST": TransportProtocol.http_json,
+            "rest": TransportProtocol.http_json,
+            "HTTP": TransportProtocol.http_json,
+            "http": TransportProtocol.http_json,
+            "http+json": TransportProtocol.http_json,
+            "JSON-RPC": TransportProtocol.jsonrpc,
+            "json-rpc": TransportProtocol.jsonrpc,
+            "jsonrpc": TransportProtocol.jsonrpc,
+            "JSONRPC": TransportProtocol.jsonrpc,
+        }
+
+        # Normalize preferred_transport if it's a non-standard value
+        transport_str = str(card.preferred_transport) if card.preferred_transport else None
+
+        if transport_str and transport_str in transport_aliases:
+            normalized = transport_aliases[transport_str]
+            self.log.debug(
+                "Normalized transport",
+                original=transport_str,
+                normalized=normalized.value,
+            )
+            # Create a new card with normalized transport
+            return card.model_copy(update={"preferred_transport": normalized})
+
         return card
 
     async def __aenter__(self) -> Self:
@@ -266,18 +359,29 @@ class A2AAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         if self._agent_card is None:
             self._agent_card = await self._fetch_agent_card()
 
-        # Update name/description from card if not overridden
+        # Normalize agent card for SDK compatibility
+        self._agent_card = self._normalize_agent_card(self._agent_card)
+
+        # Update name from card if not overridden
         if not self._name_override:
             self._name = self._agent_card.name
-        if not self._description_override:
-            self._description = self._agent_card.description
 
-        # Create A2A client
+        # Create A2A client using the normalized card directly
         from a2a.client import ClientConfig, ClientFactory
+        from a2a.types import TransportProtocol
+
+        # Support all common transports
+        supported_transports = [
+            TransportProtocol.jsonrpc,
+            TransportProtocol.http_json,
+        ]
 
         self._client = await ClientFactory.connect(
-            self._url,
-            client_config=ClientConfig(streaming=True),
+            self._agent_card,  # Pass card directly to skip re-fetching
+            client_config=ClientConfig(
+                streaming=True,
+                supported_transports=supported_transports,
+            ),
         )
 
         self.log.debug(
