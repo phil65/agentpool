@@ -37,7 +37,7 @@ dependencies = [
   "epregistry",
   "evented>=1.0.5",
   "exxec>=0.1.0",
-  "fastmcp>=2.12.4",
+  "fastmcp>=2.13.1",
   "fsspec",
   "httpx",
   "jinja2",
