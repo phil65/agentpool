@@ -16,6 +16,7 @@ import pydantic_core
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    from agentpool.agents.context import AgentContext
     from agentpool.tools.base import Tool
 
 
@@ -31,7 +32,10 @@ class PartialToolCallHandler:
     Example with tool lookup:
         ```python
         tools = {"edit_file": edit_file_tool}  # Tool has on_args_stream set
-        handler = PartialToolCallHandler(tool_lookup=lambda name: tools.get(name))
+        handler = PartialToolCallHandler(
+            tool_lookup=lambda name: tools.get(name),
+            get_agent_context=lambda: agent.get_context(),
+        )
 
         # In agent.run_stream, add handler to event handlers
         # Tool's on_args_stream will be called as args stream in
@@ -52,6 +56,12 @@ class PartialToolCallHandler:
     """Optional function to look up a Tool by name.
 
     If provided and the tool has `on_args_stream` set, that callback will be invoked.
+    """
+
+    get_agent_context: Callable[[], AgentContext[Any]] | None = None
+    """Optional function to get the current AgentContext.
+
+    Required for tool callbacks that need AgentContext for file access, event emission, etc.
     """
 
     on_args_update: Callable[[str, str, dict[str, Any]], Awaitable[None]] | None = None
@@ -107,10 +117,11 @@ class PartialToolCallHandler:
                 self.received_updates.append((tool_call_id, tool_name, parsed.copy()))
 
                 # Call tool's on_args_stream if available
-                if self.tool_lookup:
+                if self.tool_lookup and self.get_agent_context:
                     tool = self.tool_lookup(tool_name)
                     if tool and tool.on_args_stream:
-                        await tool.on_args_stream(tool_call_id, parsed.copy())
+                        agent_ctx = self.get_agent_context()
+                        await tool.on_args_stream(agent_ctx, tool_call_id, parsed.copy())
 
                 # Call general callback if provided
                 if self.on_args_update:

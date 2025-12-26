@@ -782,7 +782,10 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
             from agentpool.agents.events.partial_tool_handler import PartialToolCallHandler
 
             tools_by_name = {t.name: t for t in tools}
-            partial_tool_handler = PartialToolCallHandler(tool_lookup=tools_by_name.get)
+            partial_tool_handler = PartialToolCallHandler(
+                tool_lookup=tools_by_name.get,
+                get_agent_context=self.get_context,
+            )
 
             content = await convert_prompts(prompts)
             response_msg: ChatMessage[Any] | None = None

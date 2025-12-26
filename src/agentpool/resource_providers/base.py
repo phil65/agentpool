@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from pydantic_ai import ModelRequestPart
     from schemez import OpenAIFunctionDefinition
 
+    from agentpool.agents.context import AgentContext
     from agentpool.prompts.prompts import BasePrompt
     from agentpool.skills.skill import Skill
     from agentpool.tools.base import ToolKind
@@ -135,7 +136,9 @@ class ResourceProvider:
         name_override: str | None = None,
         description_override: str | None = None,
         schema_override: OpenAIFunctionDefinition | None = None,
-        on_args_stream: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
+        on_args_stream: (
+            Callable[[AgentContext[Any], str, dict[str, Any]], Awaitable[None]] | None
+        ) = None,
     ) -> Tool:
         """Create a tool from a function.
 
@@ -152,7 +155,7 @@ class ResourceProvider:
             description_override: Override the description of the tool
             schema_override: Override the schema of the tool
             on_args_stream: Callback invoked as tool arguments stream in.
-                Signature: async def callback(tool_call_id: str, partial_args: dict) -> None
+                Signature: async def callback(agent_ctx, tool_call_id, partial_args) -> None
 
         Returns:
             Tool created from the function

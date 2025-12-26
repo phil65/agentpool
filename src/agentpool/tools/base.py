@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from mcp.types import Tool as MCPTool
     from schemez import FunctionSchema, Property
 
+    from agentpool.agents.context import AgentContext
     from agentpool.common_types import ToolSource
     from agentpool.tools.manager import ToolState
 
@@ -85,10 +86,16 @@ class Tool[TOutputType = Any]:
     category: ToolKind | None = None
     """The category of the tool."""
 
-    on_args_stream: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None
+    on_args_stream: Callable[[AgentContext[Any], str, dict[str, Any]], Awaitable[None]] | None = (
+        None
+    )
     """Optional callback invoked as tool arguments stream in.
 
-    Signature: async def callback(tool_call_id: str, partial_args: dict[str, Any]) -> None
+    Signature: async def callback(
+        agent_ctx: AgentContext,
+        tool_call_id: str,
+        partial_args: dict[str, Any]
+    ) -> None
 
     This enables real-time UI updates as tool arguments are being generated,
     such as showing a live diff preview for an edit_file tool.

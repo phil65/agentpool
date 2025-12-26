@@ -162,12 +162,15 @@ async def test_tool_with_on_args_stream_callback() -> None:
     """Integration test for a Tool with on_args_stream callback."""
     from typing import Any
 
+    from agentpool.agents.context import AgentContext
     from agentpool.tools.base import Tool
 
     # Track streaming updates received by the tool
     streaming_updates: list[tuple[str, dict[str, Any]]] = []
 
-    async def on_args_stream(tool_call_id: str, partial_args: dict[str, Any]) -> None:
+    async def on_args_stream(
+        agent_ctx: AgentContext, tool_call_id: str, partial_args: dict[str, Any]
+    ) -> None:
         """Callback that receives streaming args."""
         streaming_updates.append((tool_call_id, partial_args.copy()))
         print(f"Tool received streaming args: {partial_args}")
@@ -204,6 +207,116 @@ async def test_tool_with_on_args_stream_callback() -> None:
     # The final update should have the arguments
     final_args = streaming_updates[-1][1]
     assert "path" in final_args or "content" in final_args
+
+
+class TestFSSpecToolsEditFileStreaming:
+    """Tests for FSSpecTools edit_file streaming handler."""
+
+    @pytest.fixture
+    def tmp_file(self, tmp_path):
+        """Create a temporary file with content."""
+        file_path = tmp_path / "test.py"
+        file_path.write_text("def hello():\n    print('hello')\n")
+        return file_path
+
+    async def test_edit_file_stream_handler_is_called(self, tmp_file) -> None:
+        """Test that the edit_file streaming handler is invoked during streaming."""
+        from agentpool_toolsets.fsspec_toolset import FSSpecTools
+
+        toolset = FSSpecTools(cwd=str(tmp_file.parent))
+
+        # Mock the handler to track calls
+        original_handler = toolset._handle_edit_file_stream
+        handler_calls: list[tuple[str, dict]] = []
+
+        async def mock_handler(agent_ctx, tool_call_id, partial_args):
+            handler_calls.append((tool_call_id, partial_args.copy()))
+            # Don't call original - we just want to track calls
+
+        toolset._handle_edit_file_stream = mock_handler
+
+        # Get the edit_file tool
+        tools = await toolset.get_tools()
+        edit_file_tool = next(t for t in tools if t.name == "edit_file")
+
+        # Verify on_args_stream is set
+        assert edit_file_tool.on_args_stream is not None
+
+        # Simulate what PartialToolCallHandler does
+
+        # Create a minimal agent context
+        agent = Agent(model="anthropic:claude-haiku-4-5")
+        agent_ctx = agent.get_context()
+
+        # Simulate streaming args
+        await edit_file_tool.on_args_stream(
+            agent_ctx,
+            "test_call_id",
+            {"path": str(tmp_file)},
+        )
+        await edit_file_tool.on_args_stream(
+            agent_ctx,
+            "test_call_id",
+            {"path": str(tmp_file), "old_string": "def hello():"},
+        )
+        await edit_file_tool.on_args_stream(
+            agent_ctx,
+            "test_call_id",
+            {
+                "path": str(tmp_file),
+                "old_string": "def hello():",
+                "new_string": "def greet():",
+            },
+        )
+
+        # Verify handler was called
+        assert len(handler_calls) == 3
+        assert handler_calls[0][0] == "test_call_id"
+        assert handler_calls[2][1]["new_string"] == "def greet():"
+
+    async def test_edit_file_stream_emits_progress_event(self, tmp_file) -> None:
+        """Test that streaming handler emits file_edit_progress events."""
+        from agentpool_toolsets.fsspec_toolset import FSSpecTools
+
+        toolset = FSSpecTools(cwd=str(tmp_file.parent))
+
+        # Get the tool
+        tools = await toolset.get_tools()
+        edit_file_tool = next(t for t in tools if t.name == "edit_file")
+
+        # Create agent and context
+        agent = Agent(model="anthropic:claude-haiku-4-5")
+        agent_ctx = agent.get_context()
+
+        # Capture emitted events by replacing the agent's event queue
+        # Note: agent_ctx.events is a property that creates a new StreamEventEmitter
+        # each time, so we need to mock at the queue level
+
+        emitted_events: list = []
+
+        async def capture_put(event):
+            emitted_events.append(event)
+
+        agent._event_queue.put = capture_put
+
+        # Call the handler directly
+        await toolset._handle_edit_file_stream(
+            agent_ctx,
+            "test_call_id",
+            {
+                "path": str(tmp_file),
+                "old_string": "def hello():",
+                "new_string": "def greet():",
+            },
+        )
+
+        # Verify file_edit_progress event was emitted
+        assert len(emitted_events) == 1
+        event = emitted_events[0]
+        assert event.status == "in_progress"
+        # Check the diff content item
+        diff_item = next(item for item in event.items if item.type == "diff")
+        assert "def greet():" in diff_item.new_text
 
 
 if __name__ == "__main__":

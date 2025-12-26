@@ -123,6 +123,77 @@ class FSSpecTools(ResourceProvider):
         self._large_file_tokens = large_file_tokens
         self._map_max_tokens = map_max_tokens
         self._repomap: RepoMap | None = None
+        # Cache for streaming edit preview: tool_call_id -> original file content
+        self._edit_stream_cache: dict[str, str] = {}
+
+    async def _handle_edit_file_stream(
+        self,
+        agent_ctx: AgentContext,
+        tool_call_id: str,
+        partial_args: dict[str, Any],
+    ) -> None:
+        """Handle streaming edit_file arguments for live diff preview.
+
+        This caches the original file content on first call and emits
+        file_edit_progress events as new_string streams in.
+        """
+        logger.info(
+            "edit_file stream handler called",
+            tool_call_id=tool_call_id,
+            has_path="path" in partial_args,
+            has_old_string="old_string" in partial_args,
+            has_new_string="new_string" in partial_args,
+        )
+        path = partial_args.get("path")
+        if not path:
+            return
+
+        # Resolve path
+        resolved_path = self._resolve_path(path, agent_ctx)
+
+        # Cache original content on first call for this tool_call_id
+        if tool_call_id not in self._edit_stream_cache:
+            try:
+                content = await self._read(agent_ctx, resolved_path)
+                if isinstance(content, bytes):
+                    content = content.decode("utf-8")
+                self._edit_stream_cache[tool_call_id] = content
+            except Exception:  # noqa: BLE001
+                # File doesn't exist or can't be read - skip streaming preview
+                return
+
+        original_content = self._edit_stream_cache[tool_call_id]
+        new_string = partial_args.get("new_string", "")
+        old_string = partial_args.get("old_string", "")
+
+        # Only emit if we have enough context to show a meaningful preview
+        if old_string and new_string:
+            # Try to compute what the result would look like
+            try:
+                preview_content = original_content.replace(old_string, new_string, 1)
+                # Set tool_call_id on context so events are associated correctly
+                agent_ctx.tool_call_id = tool_call_id
+                agent_ctx.tool_name = "edit_file"
+                logger.info(
+                    "Emitting streaming edit preview",
+                    tool_call_id=tool_call_id,
+                    path=resolved_path,
+                    old_len=len(old_string),
+                    new_len=len(new_string),
+                )
+                await agent_ctx.events.file_edit_progress(
+                    path=resolved_path,
+                    old_text=original_content,
+                    new_text=preview_content,
+                    status="in_progress",
+                )
+            except Exception as e:  # noqa: BLE001
+                # Preview failed, skip
+                logger.warning("Streaming preview failed", error=str(e))
+
+    def _cleanup_edit_stream_cache(self, tool_call_id: str) -> None:
+        """Clean up cached content after tool call completes."""
+        self._edit_stream_cache.pop(tool_call_id, None)
 
     def get_fs(self, agent_ctx: AgentContext) -> AsyncFileSystem:
         """Get filesystem, falling back to agent's env if not set.
@@ -212,7 +283,11 @@ class FSSpecTools(ResourceProvider):
             self.create_tool(self.grep, category="search", read_only=True, idempotent=True),
             self.create_tool(self.write_file, category="edit"),
             self.create_tool(self.delete_path, category="delete", destructive=True),
-            self.create_tool(self.edit_file, category="edit"),
+            self.create_tool(
+                self.edit_file,
+                category="edit",
+                on_args_stream=self._handle_edit_file_stream,
+            ),
             self.create_tool(self.agentic_edit, category="edit"),
             self.create_tool(self.download_file, category="read", open_world=True),
         ]
