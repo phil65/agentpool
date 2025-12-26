@@ -10,7 +10,7 @@ from agentpool_config.tools import ToolHints
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable
     from types import TracebackType
 
     from pydantic_ai import ModelRequestPart
@@ -135,6 +135,7 @@ class ResourceProvider:
         name_override: str | None = None,
         description_override: str | None = None,
         schema_override: OpenAIFunctionDefinition | None = None,
+        on_args_stream: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None,
     ) -> Tool:
         """Create a tool from a function.
 
@@ -150,6 +151,8 @@ class ResourceProvider:
             name_override: Override the name of the tool
             description_override: Override the description of the tool
             schema_override: Override the schema of the tool
+            on_args_stream: Callback invoked as tool arguments stream in.
+                Signature: async def callback(tool_call_id: str, partial_args: dict) -> None
 
         Returns:
             Tool created from the function
@@ -163,6 +166,7 @@ class ResourceProvider:
             name_override=name_override,
             description_override=description_override,
             schema_override=schema_override,
+            on_args_stream=on_args_stream,
             hints=ToolHints(
                 read_only=read_only,
                 destructive=destructive,

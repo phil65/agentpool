@@ -88,7 +88,8 @@ class AGUIServer(HTTPServer):
                 if pool_agent is None:
                     msg = f"Agent {agent_name!r} not found"
                     return JSONResponse({"error": msg}, status_code=404)
-                agentlet = await pool_agent.get_agentlet(None, pool_agent.model_name, str)
+                tools = await pool_agent.tools.get_tools(state="enabled")
+                agentlet = await pool_agent.get_agentlet(tools, pool_agent.model_name, str)
                 try:
                     # Use AGUIAdapter.dispatch_request() which handles the full
                     # AG-UI protocol: parsing request, running agent, streaming response

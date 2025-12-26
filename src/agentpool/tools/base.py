@@ -85,6 +85,15 @@ class Tool[TOutputType = Any]:
     category: ToolKind | None = None
     """The category of the tool."""
 
+    on_args_stream: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None
+    """Optional callback invoked as tool arguments stream in.
+
+    Signature: async def callback(tool_call_id: str, partial_args: dict[str, Any]) -> None
+
+    This enables real-time UI updates as tool arguments are being generated,
+    such as showing a live diff preview for an edit_file tool.
+    """
+
     __repr__ = dataclasses_no_defaults_repr
 
     def to_pydantic_ai(self) -> PydanticAiTool:

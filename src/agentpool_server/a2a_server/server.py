@@ -93,7 +93,8 @@ class A2AServer(HTTPServer):
                         )
 
                     # Get the underlying pydantic-ai agentlet and convert to A2A app
-                    agentlet = await pool_agent.get_agentlet(None, pool_agent.model_name, str)
+                    tools = await pool_agent.tools.get_tools(state="enabled")
+                    agentlet = await pool_agent.get_agentlet(tools, pool_agent.model_name, str)
                     a2a_app = agentlet.to_a2a()
 
                     # ASGI apps don't return a value, they write to send()

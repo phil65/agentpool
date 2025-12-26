@@ -549,17 +549,21 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
 
     async def get_agentlet[AgentOutputType](
         self,
-        tool_choice: str | list[str] | None,
+        tools: list[Tool],
         model: ModelType,
         output_type: type[AgentOutputType] | None,
         input_provider: InputProvider | None = None,
     ) -> PydanticAgent[TDeps, AgentOutputType]:
-        """Create pydantic-ai agent from current state."""
-        # Monkey patch pydantic-ai to recognize AgentContext
+        """Create pydantic-ai agent from current state.
 
+        Args:
+            tools: List of tools to register with the agent (pre-fetched).
+            model: Model to use for the agent.
+            output_type: Optional output type for structured responses.
+            input_provider: Optional input provider for tool confirmations.
+        """
         from agentpool.agents.tool_wrapping import wrap_tool
 
-        tools = await self.tools.get_tools(state="enabled", names=tool_choice)
         final_type = to_type(output_type) if output_type not in [None, str] else self._output_type
         actual_model = model or self._model
         model_ = infer_model(actual_model) if isinstance(actual_model, str) else actual_model
@@ -770,7 +774,16 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
 
         yield RunStartedEvent(thread_id=self.conversation_id, run_id=run_id, agent_name=self.name)
         try:
-            agentlet = await self.get_agentlet(tool_choice, model, output_type, input_provider)
+            # Fetch tools once, use for both agentlet and streaming handler
+            tools = await self.tools.get_tools(state="enabled", names=tool_choice)
+            agentlet = await self.get_agentlet(tools, model, output_type, input_provider)
+
+            # Create handler for streaming tool arguments
+            from agentpool.agents.events.partial_tool_handler import PartialToolCallHandler
+
+            tools_by_name = {t.name: t for t in tools}
+            partial_tool_handler = PartialToolCallHandler(tool_lookup=tools_by_name.get)
+
             content = await convert_prompts(prompts)
             response_msg: ChatMessage[Any] | None = None
             # Prepend pending context parts (content is already pydantic-ai format)
@@ -801,9 +814,12 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
                             self.log.info("Stream cancelled by user")
                             break
 
-                        # Call event handlers for all events
-                        for handler in self.event_handler._wrapped_handlers:
-                            await handler(None, event)
+                        # Call event handlers for all events (including partial tool args handler)
+                        for handler in [
+                            *self.event_handler._wrapped_handlers,
+                            partial_tool_handler,
+                        ]:
+                            await handler(None, event)  # type: ignore[operator]
 
                         yield event  # type: ignore[misc]
 
