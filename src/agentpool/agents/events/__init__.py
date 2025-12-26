@@ -26,6 +26,7 @@ from .builtin_handlers import (
     simple_print_handler,
     resolve_event_handlers,
 )
+from .partial_tool_handler import PartialToolCallHandler
 from .tts_handlers import (
     BaseTTSEventHandler,
     EdgeTTSEventHandler,
@@ -42,6 +43,7 @@ __all__ = [
     "FileContentItem",
     "LocationContentItem",
     "OpenAITTSEventHandler",
+    "PartialToolCallHandler",
     "PlanUpdateEvent",
     "RichAgentStreamEvent",
     "RunErrorEvent",
