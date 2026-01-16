@@ -533,12 +533,14 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
         self,
         data: TDeps | None = None,
         input_provider: InputProvider | None = None,
+        prompt: str | Sequence[UserContent] | None = None,
     ) -> AgentContext[TDeps]:
         """Create a new context for this agent.
 
         Args:
             data: Optional custom data to attach to the context
             input_provider: Optional input provider override
+            prompt: Optional current user prompt
 
         Returns:
             A new AgentContext instance
@@ -553,6 +555,7 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
             pool=self.agent_pool,
             data=data,
             model_name=self.model_name,
+            prompt=prompt,
         )
 
     def _resolve_model_string(self, model: str) -> tuple[Model, ModelSettings | None]:

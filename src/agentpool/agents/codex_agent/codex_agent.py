@@ -206,12 +206,14 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         self,
         data: Any = None,
         input_provider: InputProvider | None = None,
+        prompt: str | Sequence[UserContent] | None = None,
     ) -> AgentContext:
         """Get agent context.
 
         Args:
             data: Optional context data
             input_provider: Optional input provider override
+            prompt: Optional current user prompt
 
         Returns:
             Agent context with configuration
@@ -227,6 +229,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             definition=defn,
             input_provider=input_provider or self._input_provider,
             model_name=self.model_name,
+            prompt=prompt,
         )
 
     async def _setup_toolsets(self) -> None:

@@ -239,12 +239,14 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         self,
         data: Any = None,
         input_provider: InputProvider | None = None,
+        prompt: str | Sequence[UserContent] | None = None,
     ) -> AgentContext:
         """Create a new context for this agent.
 
         Args:
             data: Optional custom data to attach to the context
             input_provider: Optional input provider override
+            prompt: Optional current user prompt
         """
         from agentpool.agents.context import AgentContext
         from agentpool.models.manifest import AgentsManifest
@@ -258,6 +260,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             input_provider=input_provider or self._input_provider,
             data=data,
             model_name=self.model_name,
+            prompt=prompt,
         )
 
     async def _setup_toolsets(self) -> None:

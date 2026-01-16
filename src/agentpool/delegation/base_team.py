@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
     from evented_config import EventConfig
     from psygnal.containers._evented_list import ListEvents
+    from pydantic_ai import UserContent
     from toprompt import AnyPromptType
 
     from agentpool import Agent, AgentPool, Team
@@ -332,12 +333,14 @@ class BaseTeam[TDeps, TResult](MessageNode[TDeps, TResult]):
         self,
         data: Any = None,
         input_provider: InputProvider | None = None,
+        prompt: str | Sequence[UserContent] | None = None,
     ) -> TeamContext:
         """Create a new context for this team.
 
         Args:
             data: Optional custom data to attach to the context
             input_provider: Optional input provider override
+            prompt: Optional current user prompt (not used by teams)
 
         Returns:
             A new TeamContext instance

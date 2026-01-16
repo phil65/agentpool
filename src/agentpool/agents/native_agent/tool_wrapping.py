@@ -119,13 +119,24 @@ def wrap_tool[TReturn](  # noqa: PLR0915
                 if agent_ctx_key:  # inject AgentContext
                     # Build model_name from RunContext's model (provider:model_name format)
                     model_name = f"{ctx.model.system}:{ctx.model.model_name}" if ctx.model else None
-                    # Create per-call copy with tool execution fields (avoids race condition)
+                    # Create per-call copy with tool execution fields and RunContext data
                     call_ctx = replace(
                         agent_ctx,
+                        # Tool-specific fields
                         tool_name=ctx.tool_name,
                         tool_call_id=ctx.tool_call_id,
                         tool_input=kwargs.copy(),
                         model_name=model_name,
+                        # RunContext-compatible fields
+                        prompt=ctx.prompt,
+                        messages=list(ctx.messages),
+                        retry=ctx.retry,
+                        max_retries=ctx.max_retries,
+                        run_step=ctx.run_step,
+                        run_id=ctx.run_id,
+                        usage=ctx.usage,
+                        tool_call_approved=ctx.tool_call_approved,
+                        partial_output=ctx.partial_output,
                     )
                     kwargs[agent_ctx_key] = call_ctx
 

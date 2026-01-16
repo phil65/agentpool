@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
     from evented.event_data import EventData
     from evented_config import EventConfig
+    from pydantic_ai import UserContent
 
     from agentpool.common_types import (
         AnyTransformFn,
@@ -144,12 +145,14 @@ class MessageNode[TDeps, TResult](ABC):
         self,
         data: Any = None,
         input_provider: InputProvider | None = None,
+        prompt: str | Sequence[UserContent] | None = None,
     ) -> NodeContext:
         """Create a new context for this node.
 
         Args:
             data: Optional custom data to attach to the context
             input_provider: Optional input provider override
+            prompt: Optional current user prompt
 
         Returns:
             A new NodeContext instance

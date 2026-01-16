@@ -50,7 +50,12 @@ def reset_current_deps(token: Token[Any]) -> None:
 
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from mcp import types
+    from pydantic_ai import UserContent
+    from pydantic_ai.messages import ModelMessage
+    from pydantic_ai.usage import RunUsage
 
     from agentpool import Agent
     from agentpool.agents.events import StreamEventEmitter
@@ -94,6 +99,34 @@ class AgentContext[TDeps = Any](NodeContext[TDeps]):
 
     model_name: str | None = None
     """Model name in provider:model format (e.g., 'anthropic:claude-haiku-4-5')."""
+
+    # RunContext-compatible fields (populated when running under pydantic-ai)
+    prompt: str | Sequence[UserContent] | None = None
+    """Current user prompt being processed."""
+
+    messages: list[ModelMessage] = field(default_factory=list)
+    """Conversation history as pydantic-ai ModelMessages."""
+
+    retry: int = 0
+    """Current retry attempt (0 = first attempt)."""
+
+    max_retries: int = 0
+    """Maximum retry attempts configured."""
+
+    run_step: int = 0
+    """Current step within the run."""
+
+    run_id: str | None = None
+    """Unique identifier for this run."""
+
+    usage: RunUsage | None = None
+    """Token usage statistics for this run."""
+
+    tool_call_approved: bool = False
+    """Whether the current tool call was pre-approved."""
+
+    partial_output: bool = False
+    """Whether this is a partial/streaming output."""
 
     @property
     def native_agent(self) -> Agent[TDeps, Any]:

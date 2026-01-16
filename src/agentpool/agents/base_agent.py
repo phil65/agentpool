@@ -278,12 +278,14 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         self,
         data: Any = None,
         input_provider: InputProvider | None = None,
+        prompt: str | Sequence[UserContent] | None = None,
     ) -> AgentContext[Any]:
         """Create a new context for this agent.
 
         Args:
             data: Optional custom data to attach to the context
             input_provider: Optional input provider override
+            prompt: Optional current user prompt
 
         Returns:
             A new AgentContext instance
