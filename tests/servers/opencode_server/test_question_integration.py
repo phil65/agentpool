@@ -3,30 +3,39 @@
 from __future__ import annotations
 
 import asyncio
+from unittest.mock import Mock
 
 from mcp import types
 import pytest
 
 from agentpool_server.opencode_server.input_provider import OpenCodeInputProvider
+from agentpool_server.opencode_server.state import ServerState
+
+
+def create_test_state(working_dir: str = "/tmp") -> ServerState:
+    """Create a ServerState for testing with mocked pool/agent."""
+    mock_manifest = Mock()
+    mock_manifest.config_file_path = "/tmp/test-config"
+
+    mock_agent = Mock()
+    mock_agent.name = "test-agent"
+    mock_agent.agent_pool = None
+
+    mock_pool = Mock()
+    mock_pool.main_agent = mock_agent
+
+    state = ServerState(
+        working_dir=working_dir,
+        manifest=mock_manifest,
+    )
+    state._pool = mock_pool
+    return state
 
 
 @pytest.mark.asyncio
 async def test_question_elicitation_single_select():
     """Test single-select question via elicitation."""
-    # This is a basic unit test without full server
-    from unittest.mock import Mock
-
-    from agentpool_server.opencode_server.state import ServerState
-
-    # Create minimal mock agent (pool not needed for this test)
-    mock_agent = Mock()
-    mock_agent.agent_pool = None
-
-    # Create minimal state
-    state = ServerState(
-        working_dir="/tmp",
-        agent=mock_agent,
-    )
+    state = create_test_state()
 
     # Create provider
     provider = OpenCodeInputProvider(state=state, session_id="test_session")
@@ -81,16 +90,7 @@ async def test_question_elicitation_single_select():
 @pytest.mark.asyncio
 async def test_question_elicitation_multi_select():
     """Test multi-select question via elicitation."""
-    from unittest.mock import Mock
-
-    from agentpool_server.opencode_server.state import ServerState
-
-    mock_agent = Mock()
-    mock_agent.agent_pool = None
-    state = ServerState(
-        working_dir="/tmp",
-        agent=mock_agent,
-    )
+    state = create_test_state()
 
     provider = OpenCodeInputProvider(state=state, session_id="test_session")
 
@@ -131,16 +131,7 @@ async def test_question_elicitation_multi_select():
 @pytest.mark.asyncio
 async def test_question_cancellation():
     """Test question cancellation."""
-    from unittest.mock import Mock
-
-    from agentpool_server.opencode_server.state import ServerState
-
-    mock_agent = Mock()
-    mock_agent.agent_pool = None
-    state = ServerState(
-        working_dir="/tmp",
-        agent=mock_agent,
-    )
+    state = create_test_state()
 
     provider = OpenCodeInputProvider(state=state, session_id="test_session")
 
@@ -170,16 +161,7 @@ async def test_question_cancellation():
 @pytest.mark.asyncio
 async def test_question_with_descriptions():
     """Test question with option descriptions."""
-    from unittest.mock import Mock
-
-    from agentpool_server.opencode_server.state import ServerState
-
-    mock_agent = Mock()
-    mock_agent.agent_pool = None
-    state = ServerState(
-        working_dir="/tmp",
-        agent=mock_agent,
-    )
+    state = create_test_state()
 
     provider = OpenCodeInputProvider(state=state, session_id="test_session")
 

@@ -69,7 +69,7 @@ def opencode_command(
     the pool's default agent is used (set via 'default_agent' in config,
     or falls back to the first agent).
     """
-    from agentpool import AgentPool, log as ap_log
+    from agentpool import log as ap_log
     from agentpool.config_resources import CLAUDE_CODE_ASSISTANT
     from agentpool.models.manifest import AgentsManifest
     from agentpool_config.resolution import resolve_config
@@ -107,25 +107,18 @@ def opencode_command(
     except Exception as e:
         raise t.BadParameter(f"Invalid merged configuration: {e}") from e
 
-    # Load agent from merged manifest
-    pool = AgentPool(manifest, main_agent_name=agent)
-
-    async def run_server() -> None:
-        async with pool:
-            # Load agent rules from global and project locations
-            await pool.main_agent.load_rules(working_dir)
-
-            server = OpenCodeServer(
-                pool.main_agent,
-                host=host,
-                port=port,
-                working_dir=working_dir,
-            )
-            logger.info("Server starting", url=f"http://{host}:{port}")
-            await server.run_async()
+    # Create server with manifest - pool is created inside server lifespan
+    server = OpenCodeServer(
+        manifest,
+        host=host,
+        port=port,
+        working_dir=working_dir,
+        main_agent_name=agent,
+    )
+    logger.info("Server starting", url=f"http://{host}:{port}")
 
     try:
-        asyncio.run(run_server())
+        asyncio.run(server.run_async())
     except KeyboardInterrupt:
         logger.info("OpenCode server shutdown requested")
     except Exception as e:

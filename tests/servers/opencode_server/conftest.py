@@ -200,12 +200,19 @@ def mock_agent(mock_env: Mock, mock_pool: Mock) -> Mock:
 def server_state(
     tmp_project_dir: Path,
     mock_agent: Mock,
+    mock_manifest: Mock,
+    mock_pool: Mock,
 ) -> ServerState:
     """Create a server state for testing."""
-    return ServerState(
+    # Set up mock_pool to return mock_agent as main_agent
+    mock_pool.main_agent = mock_agent
+    state = ServerState(
         working_dir=str(tmp_project_dir),
-        agent=mock_agent,
+        manifest=mock_manifest,
     )
+    # Manually set the pool (normally done in lifespan)
+    state._pool = mock_pool
+    return state
 
 
 # =============================================================================

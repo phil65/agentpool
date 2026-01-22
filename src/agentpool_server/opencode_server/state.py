@@ -14,6 +14,7 @@ from agentpool.diagnostics.lsp_manager import LSPManager
 if TYPE_CHECKING:
     from agentpool.agents.base_agent import BaseAgent
     from agentpool.delegation import AgentPool
+    from agentpool.models.manifest import AgentsManifest
     from agentpool_server.opencode_server.input_provider import OpenCodeInputProvider
     from agentpool_server.opencode_server.models import (
         Config,
@@ -50,13 +51,16 @@ class PendingQuestion:
 class ServerState:
     """Shared state for the OpenCode server.
 
-    Uses agent.agent_pool for session persistence and storage.
+    Pool is created and managed by the server lifespan.
     In-memory state tracks active sessions and runtime data.
     """
 
     working_dir: str
-    agent: BaseAgent[Any, Any]
+    manifest: AgentsManifest
+    main_agent_name: str | None = None
     start_time: float = field(default_factory=time.time)
+    # Pool is set during lifespan startup
+    _pool: AgentPool[Any] | None = field(default=None, repr=False)
     # Configuration (mutable runtime config)
     # Initialized after state creation
     config: Config | None = None
@@ -89,11 +93,16 @@ class ServerState:
 
     @property
     def pool(self) -> AgentPool[Any]:
-        """Get the agent pool from the agent."""
-        if self.agent.agent_pool is None:
-            msg = "Agent has no agent_pool set"
+        """Get the agent pool."""
+        if self._pool is None:
+            msg = "Pool not initialized - server lifespan not started"
             raise RuntimeError(msg)
-        return self.agent.agent_pool
+        return self._pool
+
+    @property
+    def agent(self) -> BaseAgent[Any, Any]:
+        """Get the main agent from the pool."""
+        return self.pool.main_agent
 
     def create_background_task(self, coro: Any, *, name: str | None = None) -> asyncio.Task[Any]:
         """Create and track a background task."""
