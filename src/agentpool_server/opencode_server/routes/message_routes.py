@@ -288,10 +288,16 @@ async def _process_message(  # noqa: PLR0915
     text_part_id: str | None = None
 
     try:
-        # Get the specified agent from the pool, or fall back to default
-        agent = state.agent
-        if request.agent and state.agent.agent_pool is not None:
-            agent = state.agent.agent_pool.all_agents.get(request.agent, state.agent)
+        # Get the agent from the session's pool
+        try:
+            agent = state.get_session_agent(session_id)
+        except KeyError:
+            # Fallback to default pool if session doesn't have its own pool
+            agent = state.agent
+
+        # If a specific agent name is requested, get it from the session's pool
+        if request.agent and agent.agent_pool is not None:
+            agent = agent.agent_pool.all_agents.get(request.agent, agent)
 
         # Apply reasoning variant if specified
         if request.variant:

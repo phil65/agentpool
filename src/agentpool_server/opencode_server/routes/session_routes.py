@@ -71,8 +71,16 @@ async def get_or_load_session(state: ServerState, session_id: str) -> Session | 
     if session_id in state.sessions and session_id in state.messages:
         return state.sessions[session_id]
 
+    # Get or create a pool for this session
+    session_pool = state.get_session_pool(session_id)
+    if session_pool is None:
+        # Create pool for this session (loading existing session)
+        session_pool = await state.create_session_pool(session_id)
+
+    agent = session_pool.main_agent
+
     # Load via agent - this populates agent.conversation.chat_messages
-    data = await state.agent.load_session(session_id)
+    data = await agent.load_session(session_id)
     if data is None:
         return None
 
@@ -85,10 +93,10 @@ async def get_or_load_session(state: ServerState, session_id: str) -> Session | 
         state.session_status[session_id] = SessionStatus(type="idle")
     # Convert agent's conversation history to OpenCode format
     state.messages[session_id] = agent_messages_to_opencode(
-        list(state.agent.conversation.chat_messages),
+        list(agent.conversation.chat_messages),
         session_id=session_id,
         working_dir=state.working_dir,
-        agent_name=state.agent.name,
+        agent_name=agent.name,
     )
 
     return session
@@ -121,7 +129,7 @@ async def list_sessions(state: StateDep) -> list[Session]:
 
 @router.post("")
 async def create_session(state: StateDep, request: SessionCreateRequest | None = None) -> Session:
-    """Create a new session and persist to storage."""
+    """Create a new session with its own isolated agent pool."""
     now = now_ms()
     session_id = identifier.ascending("session")
     session = Session(
@@ -134,20 +142,27 @@ async def create_session(state: StateDep, request: SessionCreateRequest | None =
         parent_id=request.parent_id if request else None,
     )
 
+    # Create isolated pool for this session
+    session_pool = await state.create_session_pool(session_id)
+    agent = session_pool.main_agent
+
     # Persist to storage
     id_ = state.pool.manifest.config_file_path
-    session_data = opencode_to_session_data(session, agent_name=state.agent.name, pool_id=id_)
+    session_data = opencode_to_session_data(session, agent_name=agent.name, pool_id=id_)
     await state.pool.sessions.store.save(session_data)
+
     # Cache in memory
     state.sessions[session_id] = session
     state.messages[session_id] = []
     state.session_status[session_id] = SessionStatus(type="idle")
     state.todos[session_id] = []
+
     # Create input provider for this session
     input_provider = OpenCodeInputProvider(state, session_id)
     state.input_providers[session_id] = input_provider
-    # Set input provider on agent
-    state.agent._input_provider = input_provider
+    # Set input provider on the session's agent
+    agent._input_provider = input_provider
+
     await state.broadcast_event(SessionCreatedEvent.create(session))
     return session
 
@@ -197,7 +212,7 @@ async def update_session(
 
 @router.delete("/{session_id}")
 async def delete_session(session_id: str, state: StateDep) -> bool:
-    """Delete a session from both cache and storage."""
+    """Delete a session and close its pool."""
     # Check if session exists (in cache or storage)
     session = await get_or_load_session(state, session_id)
     if session is None:
@@ -207,6 +222,9 @@ async def delete_session(session_id: str, state: StateDep) -> bool:
     input_provider = state.input_providers.pop(session_id, None)
     if input_provider is not None:
         input_provider.cancel_all_pending()
+
+    # Close the session's pool
+    await state.close_session_pool(session_id)
 
     # Remove from cache
     state.sessions.pop(session_id, None)
@@ -227,12 +245,13 @@ async def abort_session(session_id: str, state: StateDep) -> bool:
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
 
-    # Interrupt the agent to cancel any ongoing stream
+    # Interrupt the session's agent to cancel any ongoing stream
     try:
-        await state.agent.interrupt()
+        agent = state.get_session_agent(session_id)
+        await agent.interrupt()
         # Give a moment for the cancellation to propagate
         await asyncio.sleep(0.1)
-    except Exception:  # noqa: BLE001
+    except (KeyError, Exception):  # noqa: BLE001
         pass
 
     # Update and broadcast session status to notify clients

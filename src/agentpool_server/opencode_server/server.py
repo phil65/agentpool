@@ -140,13 +140,11 @@ def create_app(  # noqa: PLR0915
 
         log = logging.getLogger(__name__)
 
-        # --- Create and enter the agent pool ---
-        pool = AgentPool(manifest, main_agent_name=main_agent_name)
-        await pool.__aenter__()
-        state._pool = pool
-
-        # Load agent rules from global and project locations
-        await pool.main_agent.load_rules(state.working_dir)
+        # --- Create and enter the default pool (for server-level operations) ---
+        # Note: Each session will create its own pool for isolation
+        default_pool = AgentPool(manifest, main_agent_name=main_agent_name)
+        await default_pool.__aenter__()
+        state._default_pool = default_pool
 
         # --- Set up todo change callback ---
         async def on_todo_change(tracker: Any) -> None:
@@ -159,7 +157,7 @@ def create_app(  # noqa: PLR0915
                 event = TodoUpdatedEvent.create(session_id=session_id, todos=todos)
                 await state.broadcast_event(event)
 
-        pool.todos.on_change = on_todo_change
+        default_pool.todos.on_change = on_todo_change
 
         # --- Set up title generation callback ---
         async def on_title_generated(event: TitleGeneratedEvent) -> None:
@@ -173,18 +171,21 @@ def create_app(  # noqa: PLR0915
                 session = state.sessions[session_id]
                 updated_session = session.model_copy(update={"title": event.title})
                 state.sessions[session_id] = updated_session
+                # Get agent from session's pool if available, else default
+                session_pool = state.get_session_pool(session_id)
+                agent_name = session_pool.main_agent.name if session_pool else state.agent.name
                 session_data = opencode_to_session_data(
                     updated_session,
-                    agent_name=state.agent.name,
-                    pool_id=pool.manifest.config_file_path,
+                    agent_name=agent_name,
+                    pool_id=default_pool.manifest.config_file_path,
                 )
-                await pool.sessions.store.save(session_data)
+                await default_pool.sessions.store.save(session_data)
                 await state.broadcast_event(SessionUpdatedEvent.create(updated_session))
             else:
                 log.warning("Session %s not found in state.sessions", session_id)
 
-        if pool.storage:
-            pool.storage.title_generated.connect(on_title_generated)
+        if default_pool.storage:
+            default_pool.storage.title_generated.connect(on_title_generated)
 
         log = logging.getLogger(__name__)
 
@@ -271,7 +272,7 @@ def create_app(  # noqa: PLR0915
         yield
 
         # Shutdown - clean up
-        pool.todos.on_change = None
+        default_pool.todos.on_change = None
         if git_branch_watcher:
             await git_branch_watcher.stop()
         if project_file_watcher:
@@ -280,9 +281,12 @@ def create_app(  # noqa: PLR0915
         if state.lsp_manager is not None:
             await state.lsp_manager.stop_all()
 
-        # Exit the pool
-        await pool.__aexit__(None, None, None)
-        state._pool = None
+        # Close all session pools
+        await state.close_all_session_pools()
+
+        # Exit the default pool
+        await default_pool.__aexit__(None, None, None)
+        state._default_pool = None
 
     app = FastAPI(
         title="OpenCode-Compatible API",
