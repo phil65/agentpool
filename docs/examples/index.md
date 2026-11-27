@@ -2,7 +2,7 @@
 title: Examples
 description: Example configurations and usage patterns for AgentPool
 icon: material/code-braces-box
-order: 5
+weight: -5
 ---
 
 # Examples

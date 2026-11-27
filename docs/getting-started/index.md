@@ -1,7 +1,7 @@
 ---
 title: Installation
 description: Installation instructions for AgentPool
-order: 1
+weight: -9
 ---
 
 # Installation

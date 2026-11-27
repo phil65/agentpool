@@ -2,7 +2,7 @@
 title: Node Types
 description: Agent and team node configuration
 icon: material/family-tree
-order: 0
+weight: -2
 ---
 
 # Node Types

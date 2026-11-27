@@ -173,7 +173,6 @@ dev = [
 ]
 benchmark = ["pyinstrument"]
 docs = [
-  "beautifulsoup4>=4.14.3",
   "json-schema-for-humans>=1.0.0",
   "mkdocs-material",
   "mkdocstrings[python]",

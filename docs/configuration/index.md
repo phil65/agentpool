@@ -2,7 +2,7 @@
 title: Agent Manifest
 description: Complete manifest structure and organization
 icon: material/file-code
-order: 2
+weight: -8
 ---
 
 The agent manifest is a YAML file that defines your complete agent setup.

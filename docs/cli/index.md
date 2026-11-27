@@ -2,7 +2,7 @@
 title: CLI
 description: Command-line interface overview
 icon: lucide/terminal
-order: 4
+weight: -6
 ---
 
 The AgentPool CLI provides a comprehensive set of commands to manage and interact with AI agents.

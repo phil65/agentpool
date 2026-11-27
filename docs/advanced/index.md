@@ -2,7 +2,7 @@
 title: Advanced
 description: Advanced usage patterns
 icon: material/file-code
-order: 6
+weight: -4
 hide:
   - toc
 ---

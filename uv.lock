@@ -219,7 +219,6 @@ dev = [
     { name = "ty" },
 ]
 docs = [
-    { name = "beautifulsoup4" },
     { name = "json-schema-for-humans" },
     { name = "mkdocs-material" },
     { name = "mkdocstrings", extra = ["python"] },
@@ -346,7 +345,6 @@ dev = [
     { name = "ty", specifier = "==0.0.110" },
 ]
 docs = [
-    { name = "beautifulsoup4", specifier = ">=4.14.3" },
     { name = "json-schema-for-humans", specifier = ">=1.0.0" },
     { name = "mkdocs-material" },
     { name = "mkdocstrings", extras = ["python"] },

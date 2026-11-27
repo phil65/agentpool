@@ -107,6 +107,7 @@ markdown_extensions:
           format: !!python/name:mknodes.mdext.execute_ext.formatter
 
 plugins:
+  - mkdocs-nav-weight
   - mkdocstrings:
       handlers:
         python:

@@ -2,7 +2,7 @@
 title: Home
 description: A brand new AI framework. Fully async. Excellently typed. MCP & ACP Integration. Human in the loop. Unique messaging features.
 icon: material/robot-outline
-order: 0
+weight: -10
 hide:
   - navigation
 ---

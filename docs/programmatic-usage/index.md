@@ -2,7 +2,7 @@
 title: Programmatic usage
 description: Using AgentPool as a library
 icon: lucide/braces
-order: 7
+weight: -3
 ---
 
 !!! warning
