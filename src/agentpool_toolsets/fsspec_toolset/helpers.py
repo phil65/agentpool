@@ -218,6 +218,9 @@ def apply_structured_edits(original_content: str, edits_response: str) -> str:
     if len(old_texts) != len(new_texts):
         logger.warning("Mismatch between old_text and new_text blocks")
         return original_content
+    if not old_texts:
+        logger.warning("Empty edits block in response")
+        return original_content
 
     # Apply edits sequentially
     content = original_content
@@ -239,7 +242,7 @@ def apply_structured_edits(original_content: str, edits_response: str) -> str:
             failed_matches.append(old_cleaned[:50])
 
     # Raise ModelRetry for specific failure cases
-    if applied_edits == 0 and len(old_cleaned) > 0:
+    if applied_edits == 0 and any(text.strip() for text in old_texts):
         msg = (
             "Some edits were produced but none of them could be applied. "
             "Read the relevant sections of the file again so that "
