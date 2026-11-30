@@ -179,6 +179,8 @@ docs = [
   "mkdocs-material",
   "mkdocstrings[python]",
   "mknodes>=4.1.0",
+  # the schema_to_markdown / union_to_markdown filters render with minijinja
+  "schemez[markdown]>=2.6.0",
   # Only add below (Copier)
 ]
 lint = [
