@@ -3,11 +3,18 @@
 from datetime import timedelta
 from typing import Annotated, Literal, assert_never
 
+from evented_config import EmailConfig, FileWatchConfig, TimeEventConfig, WebhookConfig
 from pydantic import ConfigDict, Field, SecretStr, model_validator
 from schemez import Schema
 
 
 TransportType = Literal["stdio", "sse", "streamable-http"]
+
+PublishedSourceConfig = Annotated[
+    FileWatchConfig | WebhookConfig | EmailConfig | TimeEventConfig,
+    Field(discriminator="type"),
+]
+"""An event source whose events ``serve-mcp`` publishes as ``pool.event``."""
 
 
 class BasePoolServerConfig(Schema):
@@ -145,10 +152,24 @@ class MCPPoolServerConfig(BasePoolServerConfig):
 
     ``session.state_update`` (a session's turn runs, waits for the user, or stopped),
     ``session.info_update`` (a session was created or got its title),
-    ``session.usage_update`` (context fill and cost), ``session.notice`` and
-    ``session.compaction_update``, as ACP v2 reports them. Clients subscribe with the
-    optional arguments ``agent`` and ``session_id``.
+    ``session.usage_update`` (context fill and cost), ``session.notice``,
+    ``session.compaction_update`` (as ACP v2 reports them) and ``session.turn_completed``
+    (a turn ended: IDs, outcome, preview; the answer is the resource
+    ``agentpool://sessions/{session_id}/messages/{message_id}``). Clients subscribe with
+    the optional arguments ``agent`` and ``session_id``.
+    ``pool.event``: custom events, from agents (``events`` toolset) and ``publish_sources``,
+    with ``topic`` (a name or glob) as a further argument.
     Experimental, as the extension is.
+    """
+
+    publish_sources: list[PublishedSourceConfig] = Field(
+        default_factory=list,
+        title="Published event sources",
+    )
+    """Event sources (file watch, webhook, email, schedule) whose events are published as
+    ``pool.event`` while the server runs, under the topic of the source's ``name``.
+
+    Needs ``serve_events``. Payloads stay minimal: an email's body is left out.
     """
 
     background_tasks: bool = Field(default=False, title="Background tasks")
@@ -226,6 +247,13 @@ class MCPPoolServerConfig(BasePoolServerConfig):
     def _check_auth(self) -> MCPPoolServerConfig:
         if self.auth is not None and self.transport == "stdio":
             msg = "auth applies to HTTP transports (sse, streamable-http), not stdio"
+            raise ValueError(msg)
+        if self.publish_sources and not self.serve_events:
+            msg = "publish_sources needs serve_events: true"
+            raise ValueError(msg)
+        names = [source.name for source in self.publish_sources]
+        if len(names) != len(set(names)):
+            msg = "publish_sources need distinct names (each name is its events' topic)"
             raise ValueError(msg)
         return self
 

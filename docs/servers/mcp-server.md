@@ -177,6 +177,7 @@ experimental), modelled on ACP v2's session updates:
 | `session.usage_update` | `session_id`, `agent`, `used`, `size`, `cost`, `currency` | after each response: tokens in the context (`used`) of the model's window (`size`, `null` while unknown), the session's cost so far |
 | `session.notice` | `session_id`, `agent`, `severity`, `title`, `description` | information for the user outside the conversation (rate limits, a changed agent definition, ...) |
 | `session.compaction_update` | `session_id`, `agent`, `compaction_id`, `status` (`in_progress`, `completed`, `failed`), `trigger`, `pre_tokens`, `error` | a context compaction starts or ends |
+| `pool.event` | `topic`, `data`, `agent`, `session_id` (both empty for event sources) | an agent publishes an event, or a `publish_sources` source fires (see Custom Events) |
 | `session.turn_completed` | `session_id`, `agent`, `turn_id`, `outcome` (`completed`, `cancelled`, `limit_reached`, `failed`, `refused`), `stop_reason`, `message_id`, `preview`, `error`, `usage`, `cost`, `duration`, `parent_session_id`, `parent_turn_id` | a turn ends, with any outcome (several per busy period when prompts are queued) |
 
 Every payload has a `timestamp`. All take the optional arguments `agent` and `session_id` to
@@ -187,6 +188,39 @@ Payloads stay small, as SEP-3415 asks: `session.turn_completed` carries the answ
 `message_id` and a `preview` (its first 200 characters), not the answer. A subscriber reads the
 whole answer from the resource `agentpool://sessions/{session_id}/messages/{message_id}`
 (text, or JSON for structured output), which the server offers along with the events.
+
+### Custom Events
+
+`pool.event` carries events with a `topic` and free-form `data`, from two kinds of publishers:
+
+- **Agents**, with the `events` toolset: `publish_event(topic, data)` (data as a JSON object of
+  at most 16 KiB). The event has the agent's name and session.
+- **Event sources** in `publish_sources` (file watch, webhook, email, schedule): each source's
+  `name` is its events' topic; `agent` and `session_id` are empty. Only the source's own fields
+  are published, without an email's body.
+
+```yaml
+pool_server:
+  type: mcp
+  transport: streamable-http
+  serve_events: true
+  publish_sources:
+    - type: file
+      name: inbox.changed
+      paths: ["./inbox"]
+    - type: time
+      name: nightly
+      schedule: "0 3 * * *"
+      prompt: "Nightly tick"
+agents:
+  reviewer:
+    model: openai:gpt-6-luna
+    tools:
+      - type: events  # e.g. publish_event("review.done", {"pr": 42, "verdict": "approve"})
+```
+
+Subscribers pick topics with the argument `topic`, a name or a glob (`review.*`), and can
+narrow by `agent` and `session_id` as for the session events.
 
 ### Chaining Pools
 
@@ -256,6 +290,10 @@ See [MCP Server Integration](../advanced/mcp-servers.md) for consuming MCP serve
 
 /// mknodes
 {{ "agentpool_config.pool_server.MCPAuthConfig" | union_to_markdown(display_mode="yaml", header_style="pymdownx", as_listitem=False, wrapped_in="auth", header_level=3) }}
+///
+
+/// mknodes
+{{ "agentpool_config.pool_server.PublishedSourceConfig" | union_to_markdown(display_mode="yaml", header_style="pymdownx", wrapped_in="publish_sources", header_level=3) }}
 ///
 
 ## See Also

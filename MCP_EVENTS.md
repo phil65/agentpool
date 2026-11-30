@@ -16,10 +16,13 @@
 > minimal payload (IDs, outcome, usage, 200-character preview); the answer is read from the
 > resource `agentpool://sessions/{session_id}/messages/{message_id}` (SEP-3415 payload
 > minimality). Trigger prompts mark event data as untrusted. `tests/servers/test_mcp_event_chaining.py`
-> runs two pools: B's reviewer triggers on A's coder finishing. Next ideas (owner, 2026-11-30): one
-> custom event type (`topic` + free-form `data`, a `publish_event` tool backed by `emit()`), and
-> pool-level published sources (file watch, webhook, cron, email re-published as MCP events; sources
-> are node-bound and single-consumer today, so they need their own list in `pool_server`).
+> runs two pools: B's reviewer triggers on A's coder finishing.
+>
+> **2026-11-30: custom events.** One event type `pool.event` (`topic` + free-form `data`; subscription
+> argument `topic`, a name or glob), owner's choice over predefined types. Published by agents (the
+> `events` toolset's `publish_event`, data <= 16 KiB) and by `pool_server.publish_sources` (file watch,
+> webhook, email, schedule; topic = source name, run in serve-mcp's lifespan, email body left out).
+> Both go through the activity feed (kind `event`), so they share its cursor, replay and filtering.
 
 Status: client side done 2026-11-23 (fastmcp 4.2.5 ships `fastmcp.experimental.events`): `mcp_event`
 triggers (`agentpool/talk/mcp_events.py`, run by the router's `Triggers`), with `events: true` on the

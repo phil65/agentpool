@@ -1,5 +1,6 @@
 """MCP protocol server implementation using FastMCP decorators."""
 
+import asyncio
 from typing import TYPE_CHECKING, Any, assert_never
 
 import mcp
@@ -13,9 +14,10 @@ from agentpool_server.mcp_server.asking import ServedRuns
 
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import AsyncGenerator, Awaitable, Callable
     from contextlib import AbstractAsyncContextManager
 
+    from evented.event_data import EventData
     from fastmcp import FastMCP
     from fastmcp.server.auth import AuthProvider
     from fastmcp_events import EventBatch, EventPoll
@@ -24,7 +26,11 @@ if TYPE_CHECKING:
 
     from agentpool import AgentPool, MessageNode
     from agentpool.sessions.activity import ActivityKind
-    from agentpool_config.pool_server import MCPAuthConfig, MCPPoolServerConfig
+    from agentpool_config.pool_server import (
+        MCPAuthConfig,
+        MCPPoolServerConfig,
+        PublishedSourceConfig,
+    )
 
     LifespanHandler = Callable[
         [FastMCP[LifespanResultT]],
@@ -35,6 +41,14 @@ logger = get_logger(__name__)
 
 ACTIVITY_POLL_MS = 500
 MESSAGE_RESOURCE = "agentpool://sessions/{session_id}/messages/{message_id}"
+UNPUBLISHED_FIELDS = frozenset({"source", "timestamp", "metadata", "body"})
+"""Event source fields a published event leaves out: the event has its own topic and
+timestamp, and an email's body is content, not triage (SEP-3415 payload minimality)."""
+
+
+def published_payload(event: EventData) -> dict[str, Any]:
+    """The ``data`` of a published source event: its own fields, without the content."""
+    return event.model_dump(mode="json", exclude=set(UNPUBLISHED_FIELDS))
 
 
 class MCPServer(BaseServer):
@@ -86,6 +100,8 @@ class MCPServer(BaseServer):
         if config.auth is not None and config.transport == "stdio":
             msg = "auth applies to HTTP transports (sse, streamable-http), not stdio"
             raise ValueError(msg)
+        if config.publish_sources:
+            lifespan = self._with_published_sources(lifespan)
         self.fastmcp = FastMCP(
             instructions=instructions,
             lifespan=lifespan,
@@ -118,17 +134,54 @@ class MCPServer(BaseServer):
         self._register_logging_handlers()
 
     def _register_activity_events(self) -> None:
-        """Publish the pool's activity feed as the event types ``session.<kind>``."""
+        """Publish the pool's activity feed: ``session.<kind>`` types and ``pool.event``."""
         from fastmcp_events import EventsExtension
 
         from agentpool_server.mcp_server.activity_events import ACTIVITY_EVENT_MODELS
 
         extension = EventsExtension()
         self.fastmcp.add_extension(extension)
-        for kind, model in ACTIVITY_EVENT_MODELS.items():
-            extension.event(f"session.{kind}")(model)
+        for kind, (name, model) in ACTIVITY_EVENT_MODELS.items():
+            extension.event(name)(model)
             extension.reader(model)(self._activity_reader(kind))
         self._register_message_resource()
+
+    def _with_published_sources(self, lifespan: LifespanHandler | None) -> LifespanHandler:
+        """``lifespan``, with the ``publish_sources`` running while the server runs."""
+        from contextlib import asynccontextmanager
+
+        @asynccontextmanager
+        async def run(app: FastMCP[Any]) -> AsyncGenerator[Any]:
+            tasks = [
+                asyncio.create_task(self._publish(source), name=f"publish-{source.name}")
+                for source in self.config.publish_sources
+                if source.enabled
+            ]
+            try:
+                if lifespan is None:
+                    yield {}
+                else:
+                    async with lifespan(app) as result:
+                        yield result
+            finally:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+
+        return run
+
+    async def _publish(self, config: PublishedSourceConfig) -> None:
+        """Publish the events of one source as ``pool.event`` (topic: its name)."""
+        from evented.base import EventSource
+
+        try:
+            async with EventSource.from_config(config) as source:
+                async for event in source.events():
+                    self.pool.activity.event(config.name, published_payload(event))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Published event source failed", source=config.name)
 
     def _register_message_resource(self) -> None:
         """The resource a ``session.turn_completed`` subscriber reads the whole answer from.
@@ -163,6 +216,8 @@ class MCPServer(BaseServer):
         """
         from fastmcp_events import Event, EventBatch
 
+        from agentpool_server.mcp_server.activity_events import topic_matches
+
         def read(poll: EventPoll) -> EventBatch:
             feed = self.pool.activity
             if poll.cursor is None or not poll.cursor.isdigit():  # From now
@@ -173,12 +228,14 @@ class MCPServer(BaseServer):
                 )
             window = feed.since(int(poll.cursor))
             agent, session_id = poll.arguments.get("agent"), poll.arguments.get("session_id")
+            topic = poll.arguments.get("topic")  # pool.event only
             matching = [
                 entry
                 for entry in window.entries
                 if entry.kind == kind
                 and agent in (None, entry.agent)
                 and session_id in (None, entry.session_id)
+                and (kind != "event" or topic_matches(entry.data["topic"], topic))
             ]
             # max_events has no lower bound in fastmcp_events: below 1 nothing fits
             limit = None if poll.max_events is None else max(poll.max_events, 0)

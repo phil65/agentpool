@@ -1,6 +1,6 @@
 ---
 title: More Toolsets
-description: Plan, debug, MCP discovery, cron and aggregating toolsets
+description: Plan, debug, events, MCP discovery, cron and aggregating toolsets
 icon: material/toolbox-outline
 ---
 
@@ -15,6 +15,7 @@ agents:
     tools:
       - type: plan  # keep a plan / todo list
       - type: debug  # inspect the agent, the pool and the logs at runtime
+      - type: events  # publish_event(topic, data): served by serve-mcp as pool.event
       - type: mcp_discovery  # find and use MCP servers from the registry on demand
         blocked_servers: ["some-server"]
       - type: cron  # schedule jobs at runtime (extra: bot)
@@ -33,6 +34,10 @@ agents:
 
 /// mknodes
 {{ "agentpool_config.toolsets.DebugToolsetConfig" | schema_to_markdown(display_mode="yaml", header_style="pymdownx", wrapped_in="tools", header_level=3) }}
+///
+
+/// mknodes
+{{ "agentpool_config.toolsets.EventsToolsetConfig" | schema_to_markdown(display_mode="yaml", header_style="pymdownx", wrapped_in="tools", header_level=3) }}
 ///
 
 /// mknodes

@@ -186,6 +186,7 @@ async def test_serve_mcp_lists_every_activity_event() -> None:
     )
     assert state.description.startswith("A session's foreground state changed")
     assert names == [
+        "pool.event",
         "session.compaction_update",
         "session.info_update",
         "session.notice",

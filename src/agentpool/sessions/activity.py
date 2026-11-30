@@ -8,6 +8,9 @@
 ``compaction_update``: a context compaction started, completed or failed.
 ``turn_completed``: a turn ended (any outcome): its IDs, outcome, usage and a short preview
 of the answer. The answer itself stays in storage (``message_id``), so the entry stays small.
+``event``: a custom event with a ``topic`` and free-form ``data``, published by an agent
+(``publish_event`` tool, with its agent and session) or by a configured event source
+(no agent or session).
 
 Each entry has a sequence number, so a reader (``serve-mcp``'s published events) can ask for
 what came after the last one it saw. The feed keeps the latest ``max_entries``: a reader that
@@ -28,7 +31,13 @@ if TYPE_CHECKING:
     from agentpool.turns import Turn
 
 ActivityKind = Literal[
-    "state_update", "info_update", "usage_update", "notice", "compaction_update", "turn_completed"
+    "state_update",
+    "info_update",
+    "usage_update",
+    "notice",
+    "compaction_update",
+    "turn_completed",
+    "event",
 ]
 SessionState = Literal["running", "idle", "requires_action"]
 StopReason = Literal["end_turn", "cancelled", "error"]
@@ -47,8 +56,10 @@ class Activity:
     """Position in the feed (increasing, starting at 1)."""
 
     kind: ActivityKind
-    session_id: str
-    agent: str
+    session_id: str | None
+    """None only for ``event`` entries of an event source."""
+    agent: str | None
+    """None only for ``event`` entries of an event source."""
     data: dict[str, Any]
     """The update: for ``state_update`` ``state`` (and for ``idle`` ``stop_reason``,
     ``usage``, ``error``); for ``info_update`` ``title``, ``parent_id``."""
@@ -96,7 +107,9 @@ class ActivityFeed:
         """Sequence number of the latest entry (0: none yet)."""
         return self._position
 
-    def _add(self, kind: ActivityKind, session_id: str, agent: str, data: dict[str, Any]) -> None:
+    def _add(
+        self, kind: ActivityKind, session_id: str | None, agent: str | None, data: dict[str, Any]
+    ) -> None:
         self._position += 1
         entry = Activity(
             seq=self._position, kind=kind, session_id=session_id, agent=agent, data=data
@@ -226,6 +239,17 @@ class ActivityFeed:
             "parent_turn_id": parent.turn_id if parent is not None else None,
         }
         self._add("turn_completed", turn.session_id, turn.node, data)
+
+    def event(
+        self,
+        topic: str,
+        data: dict[str, Any] | None = None,
+        *,
+        agent: str | None = None,
+        session_id: str | None = None,
+    ) -> None:
+        """Record a custom event: an agent's (with its session) or an event source's."""
+        self._add("event", session_id, agent, {"topic": topic, "data": data or {}})
 
     def observe(self, session_id: str, agent: str, event: RichAgentStreamEvent[Any]) -> None:
         """Record what an agent's stream event says about its session (notices, compactions)."""

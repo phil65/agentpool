@@ -871,6 +871,30 @@ class PlanToolsetConfig(BaseToolsetConfig):
         return provider
 
 
+class EventsToolsetConfig(BaseToolsetConfig):
+    """Configuration for the events toolset.
+
+    Provides ``publish_event(topic, data)``: the agent publishes a custom event, which
+    ``serve-mcp`` (with ``serve_events``) serves as the MCP event ``pool.event``.
+    """
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "x-icon": "octicon:broadcast-16",
+            "x-doc-title": "Events Toolset",
+        }
+    )
+
+    type: Literal["events"] = Field("events", init=False)
+    """Events toolset."""
+
+    def get_provider(self) -> ResourceProvider:
+        """Create events tools provider."""
+        from agentpool_toolsets.builtin.events import EventsTools
+
+        return EventsTools(name=self.namespace or "events")
+
+
 class DebugToolsetConfig(BaseToolsetConfig):
     """Configuration for debug/introspection toolset.
 
@@ -1005,6 +1029,7 @@ ToolsetConfig = Annotated[
     | ImportToolsToolsetConfig
     | PlanToolsetConfig
     | DebugToolsetConfig
+    | EventsToolsetConfig
     | MCPDiscoveryToolsetConfig
     | CronToolsetConfig
     | CustomToolsetConfig,

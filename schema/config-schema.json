@@ -528,6 +528,7 @@
                     "delete_path": "#/$defs/DeletePathToolConfig",
                     "download_file": "#/$defs/DownloadFileToolConfig",
                     "entry_points": "#/$defs/EntryPointToolsetConfig",
+                    "events": "#/$defs/EventsToolsetConfig",
                     "execute_code": "#/$defs/ExecuteCodeToolConfig",
                     "file_access": "#/$defs/FSSpecToolsetConfig",
                     "grep": "#/$defs/GrepToolConfig",
@@ -674,6 +675,9 @@
                   },
                   {
                     "$ref": "#/$defs/DebugToolsetConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/EventsToolsetConfig"
                   },
                   {
                     "$ref": "#/$defs/MCPDiscoveryToolsetConfig"
@@ -2098,6 +2102,7 @@
                 "custom": "#/$defs/CustomToolsetConfig",
                 "debug": "#/$defs/DebugToolsetConfig",
                 "entry_points": "#/$defs/EntryPointToolsetConfig",
+                "events": "#/$defs/EventsToolsetConfig",
                 "file_access": "#/$defs/FSSpecToolsetConfig",
                 "import_tools": "#/$defs/ImportToolsToolsetConfig",
                 "mcp_discovery": "#/$defs/MCPDiscoveryToolsetConfig",
@@ -2171,6 +2176,9 @@
               },
               {
                 "$ref": "#/$defs/DebugToolsetConfig"
+              },
+              {
+                "$ref": "#/$defs/EventsToolsetConfig"
               },
               {
                 "$ref": "#/$defs/MCPDiscoveryToolsetConfig"
@@ -3572,6 +3580,7 @@
                     "delete_path": "#/$defs/DeletePathToolConfig",
                     "download_file": "#/$defs/DownloadFileToolConfig",
                     "entry_points": "#/$defs/EntryPointToolsetConfig",
+                    "events": "#/$defs/EventsToolsetConfig",
                     "execute_code": "#/$defs/ExecuteCodeToolConfig",
                     "file_access": "#/$defs/FSSpecToolsetConfig",
                     "grep": "#/$defs/GrepToolConfig",
@@ -3718,6 +3727,9 @@
                   },
                   {
                     "$ref": "#/$defs/DebugToolsetConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/EventsToolsetConfig"
                   },
                   {
                     "$ref": "#/$defs/MCPDiscoveryToolsetConfig"
@@ -8491,6 +8503,7 @@
                     "delete_path": "#/$defs/DeletePathToolConfig",
                     "download_file": "#/$defs/DownloadFileToolConfig",
                     "entry_points": "#/$defs/EntryPointToolsetConfig",
+                    "events": "#/$defs/EventsToolsetConfig",
                     "execute_code": "#/$defs/ExecuteCodeToolConfig",
                     "file_access": "#/$defs/FSSpecToolsetConfig",
                     "grep": "#/$defs/GrepToolConfig",
@@ -8637,6 +8650,9 @@
                   },
                   {
                     "$ref": "#/$defs/DebugToolsetConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/EventsToolsetConfig"
                   },
                   {
                     "$ref": "#/$defs/MCPDiscoveryToolsetConfig"
@@ -9197,6 +9213,7 @@
                 "custom": "#/$defs/CustomToolsetConfig",
                 "debug": "#/$defs/DebugToolsetConfig",
                 "entry_points": "#/$defs/EntryPointToolsetConfig",
+                "events": "#/$defs/EventsToolsetConfig",
                 "file_access": "#/$defs/FSSpecToolsetConfig",
                 "import_tools": "#/$defs/ImportToolsToolsetConfig",
                 "mcp_discovery": "#/$defs/MCPDiscoveryToolsetConfig",
@@ -9270,6 +9287,9 @@
               },
               {
                 "$ref": "#/$defs/DebugToolsetConfig"
+              },
+              {
+                "$ref": "#/$defs/EventsToolsetConfig"
               },
               {
                 "$ref": "#/$defs/MCPDiscoveryToolsetConfig"
@@ -10031,6 +10051,7 @@
                     "delete_path": "#/$defs/DeletePathToolConfig",
                     "download_file": "#/$defs/DownloadFileToolConfig",
                     "entry_points": "#/$defs/EntryPointToolsetConfig",
+                    "events": "#/$defs/EventsToolsetConfig",
                     "execute_code": "#/$defs/ExecuteCodeToolConfig",
                     "file_access": "#/$defs/FSSpecToolsetConfig",
                     "grep": "#/$defs/GrepToolConfig",
@@ -10177,6 +10198,9 @@
                   },
                   {
                     "$ref": "#/$defs/DebugToolsetConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/EventsToolsetConfig"
                   },
                   {
                     "$ref": "#/$defs/MCPDiscoveryToolsetConfig"
@@ -16547,6 +16571,163 @@
       "title": "Edge TTS Event Handler",
       "type": "object"
     },
+    "EmailConfig": {
+      "additionalProperties": false,
+      "description": "Email event source configuration.\n\nMonitors an email inbox for new messages and converts them to events.",
+      "properties": {
+        "type": {
+          "const": "email",
+          "default": "email",
+          "description": "Email event.",
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "description": "Unique identifier for this event source.",
+          "examples": [
+            "file_watcher",
+            "api_webhook",
+            "scheduler"
+          ],
+          "title": "Event source name",
+          "type": "string"
+        },
+        "enabled": {
+          "default": true,
+          "description": "Whether this event source is active.",
+          "title": "Source enabled",
+          "type": "boolean"
+        },
+        "template": {
+          "default": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+          "description": "Jinja2 template for formatting events.",
+          "examples": [
+            "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+            "New event: {{ content }}",
+            "{{ timestamp }}: {{ source }}"
+          ],
+          "title": "Event template",
+          "type": "string"
+        },
+        "include_metadata": {
+          "default": true,
+          "description": "Control metadata visibility in template.",
+          "title": "Include metadata",
+          "type": "boolean"
+        },
+        "include_timestamp": {
+          "default": true,
+          "description": "Control timestamp visibility in template.",
+          "title": "Include timestamp",
+          "type": "boolean"
+        },
+        "host": {
+          "description": "IMAP server hostname",
+          "examples": [
+            "imap.gmail.com",
+            "outlook.office365.com",
+            "imap.example.com"
+          ],
+          "title": "IMAP server host",
+          "type": "string"
+        },
+        "port": {
+          "default": 993,
+          "description": "Server port (defaults to 993 for IMAP SSL)",
+          "examples": [
+            993,
+            143,
+            465
+          ],
+          "exclusiveMaximum": 65536,
+          "minimum": 1,
+          "title": "IMAP server port",
+          "type": "integer"
+        },
+        "username": {
+          "description": "Email account username/address",
+          "examples": [
+            "user@gmail.com",
+            "admin@company.com"
+          ],
+          "title": "Email username",
+          "type": "string"
+        },
+        "password": {
+          "description": "Account password or app-specific password",
+          "format": "password",
+          "title": "Email password",
+          "type": "string",
+          "writeOnly": true
+        },
+        "folder": {
+          "default": "INBOX",
+          "description": "Folder/mailbox to monitor",
+          "examples": [
+            "INBOX",
+            "Sent",
+            "Drafts"
+          ],
+          "title": "Email folder",
+          "type": "string"
+        },
+        "ssl": {
+          "default": true,
+          "description": "Whether to use SSL/TLS connection",
+          "title": "Use SSL/TLS",
+          "type": "boolean"
+        },
+        "check_interval": {
+          "default": 60,
+          "description": "Seconds between inbox checks",
+          "examples": [
+            30,
+            60,
+            300
+          ],
+          "exclusiveMinimum": 0,
+          "title": "Check interval",
+          "type": "integer"
+        },
+        "mark_seen": {
+          "default": true,
+          "description": "Whether to mark processed emails as seen",
+          "title": "Mark emails as seen",
+          "type": "boolean"
+        },
+        "filters": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Email filtering criteria",
+          "title": "Email filters",
+          "type": "object"
+        },
+        "max_size": {
+          "default": null,
+          "description": "Maximum email size in bytes",
+          "examples": [
+            1048576,
+            5242880,
+            10485760
+          ],
+          "title": "Maximum email size",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "host",
+        "username",
+        "password"
+      ],
+      "title": "EmailConfig",
+      "type": "object",
+      "x-doc-title": "Email"
+    },
     "EmailTriggerConfig": {
       "additionalProperties": false,
       "description": "Email trigger.",
@@ -16761,6 +16942,36 @@
       "type": "object",
       "x-doc-title": "Entry Point Toolset",
       "x-icon": "octicon:plug-16"
+    },
+    "EventsToolsetConfig": {
+      "additionalProperties": false,
+      "description": "Configuration for the events toolset.\n\nProvides ``publish_event(topic, data)``: the agent publishes a custom event, which\n``serve-mcp`` (with ``serve_events``) serves as the MCP event ``pool.event``.",
+      "properties": {
+        "namespace": {
+          "default": null,
+          "description": "Optional namespace prefix for tool names",
+          "examples": [
+            "web",
+            "files"
+          ],
+          "title": "Tool namespace",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "const": "events",
+          "default": "events",
+          "description": "Events toolset.",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "EventsToolsetConfig",
+      "type": "object",
+      "x-doc-title": "Events Toolset",
+      "x-icon": "octicon:broadcast-16"
     },
     "ExaConfig": {
       "additionalProperties": false,
@@ -21753,6 +21964,163 @@
       "title": "File Stream Event Handler",
       "type": "object"
     },
+    "FileWatchConfig": {
+      "additionalProperties": false,
+      "description": "File watching event source.",
+      "properties": {
+        "type": {
+          "const": "file",
+          "default": "file",
+          "description": "File / folder content change events.",
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "description": "Unique identifier for this event source.",
+          "examples": [
+            "file_watcher",
+            "api_webhook",
+            "scheduler"
+          ],
+          "title": "Event source name",
+          "type": "string"
+        },
+        "enabled": {
+          "default": true,
+          "description": "Whether this event source is active.",
+          "title": "Source enabled",
+          "type": "boolean"
+        },
+        "template": {
+          "default": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+          "description": "Jinja2 template for formatting events.",
+          "examples": [
+            "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+            "New event: {{ content }}",
+            "{{ timestamp }}: {{ source }}"
+          ],
+          "title": "Event template",
+          "type": "string"
+        },
+        "include_metadata": {
+          "default": true,
+          "description": "Control metadata visibility in template.",
+          "title": "Include metadata",
+          "type": "boolean"
+        },
+        "include_timestamp": {
+          "default": true,
+          "description": "Control timestamp visibility in template.",
+          "title": "Include timestamp",
+          "type": "boolean"
+        },
+        "paths": {
+          "description": "Paths or patterns to watch for changes.",
+          "examples": [
+            [
+              "./src",
+              "./docs"
+            ],
+            [
+              "/home/user/projects"
+            ],
+            [
+              "*.py",
+              "config/*.yaml"
+            ]
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Watch paths",
+          "type": "array"
+        },
+        "extensions": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "File extensions to monitor (e.g. ['.py', '.md']).",
+          "examples": [
+            [
+              ".py",
+              ".md"
+            ],
+            [
+              ".js",
+              ".ts",
+              ".json"
+            ],
+            [
+              ".yaml",
+              ".yml"
+            ]
+          ],
+          "title": "File extensions"
+        },
+        "ignore_paths": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Paths or patterns to ignore.",
+          "examples": [
+            [
+              "__pycache__",
+              ".git"
+            ],
+            [
+              "node_modules"
+            ],
+            [
+              "*.tmp"
+            ]
+          ],
+          "title": "Ignore patterns"
+        },
+        "recursive": {
+          "default": true,
+          "description": "Whether to watch subdirectories.",
+          "title": "Recursive watching",
+          "type": "boolean"
+        },
+        "debounce": {
+          "default": 1600,
+          "description": "Minimum time (ms) between trigger events.",
+          "examples": [
+            500,
+            1600,
+            3000
+          ],
+          "exclusiveMinimum": 0,
+          "title": "Debounce delay (ms)",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "paths"
+      ],
+      "title": "FileWatchConfig",
+      "type": "object",
+      "x-doc-title": "File watching"
+    },
     "FileWatchTriggerConfig": {
       "additionalProperties": false,
       "description": "File watch trigger.",
@@ -26619,9 +26987,39 @@
         },
         "serve_events": {
           "default": false,
-          "description": "Publish the pool's session activity as MCP events (Events extension, SEP-3415).\n\n``session.state_update`` (a session's turn runs, waits for the user, or stopped),\n``session.info_update`` (a session was created or got its title),\n``session.usage_update`` (context fill and cost), ``session.notice`` and\n``session.compaction_update``, as ACP v2 reports them. Clients subscribe with the\noptional arguments ``agent`` and ``session_id``.\nExperimental, as the extension is.",
+          "description": "Publish the pool's session activity as MCP events (Events extension, SEP-3415).\n\n``session.state_update`` (a session's turn runs, waits for the user, or stopped),\n``session.info_update`` (a session was created or got its title),\n``session.usage_update`` (context fill and cost), ``session.notice``,\n``session.compaction_update`` (as ACP v2 reports them) and ``session.turn_completed``\n(a turn ended: IDs, outcome, preview; the answer is the resource\n``agentpool://sessions/{session_id}/messages/{message_id}``). Clients subscribe with\nthe optional arguments ``agent`` and ``session_id``.\n``pool.event``: custom events, from agents (``events`` toolset) and ``publish_sources``,\nwith ``topic`` (a name or glob) as a further argument.\nExperimental, as the extension is.",
           "title": "Serve events",
           "type": "boolean"
+        },
+        "publish_sources": {
+          "description": "Event sources (file watch, webhook, email, schedule) whose events are published as\n``pool.event`` while the server runs, under the topic of the source's ``name``.\n\nNeeds ``serve_events``. Payloads stay minimal: an email's body is left out.",
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "email": "#/$defs/EmailConfig",
+                "file": "#/$defs/FileWatchConfig",
+                "time": "#/$defs/TimeEventConfig",
+                "webhook": "#/$defs/WebhookConfig"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/FileWatchConfig"
+              },
+              {
+                "$ref": "#/$defs/WebhookConfig"
+              },
+              {
+                "$ref": "#/$defs/EmailConfig"
+              },
+              {
+                "$ref": "#/$defs/TimeEventConfig"
+              }
+            ]
+          },
+          "title": "Published event sources",
+          "type": "array"
         },
         "background_tasks": {
           "default": false,
@@ -30791,6 +31189,7 @@
                     "delete_path": "#/$defs/DeletePathToolConfig",
                     "download_file": "#/$defs/DownloadFileToolConfig",
                     "entry_points": "#/$defs/EntryPointToolsetConfig",
+                    "events": "#/$defs/EventsToolsetConfig",
                     "execute_code": "#/$defs/ExecuteCodeToolConfig",
                     "file_access": "#/$defs/FSSpecToolsetConfig",
                     "grep": "#/$defs/GrepToolConfig",
@@ -30937,6 +31336,9 @@
                   },
                   {
                     "$ref": "#/$defs/DebugToolsetConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/EventsToolsetConfig"
                   },
                   {
                     "$ref": "#/$defs/MCPDiscoveryToolsetConfig"
@@ -33222,6 +33624,7 @@
                     "delete_path": "#/$defs/DeletePathToolConfig",
                     "download_file": "#/$defs/DownloadFileToolConfig",
                     "entry_points": "#/$defs/EntryPointToolsetConfig",
+                    "events": "#/$defs/EventsToolsetConfig",
                     "execute_code": "#/$defs/ExecuteCodeToolConfig",
                     "file_access": "#/$defs/FSSpecToolsetConfig",
                     "grep": "#/$defs/GrepToolConfig",
@@ -33368,6 +33771,9 @@
                   },
                   {
                     "$ref": "#/$defs/DebugToolsetConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/EventsToolsetConfig"
                   },
                   {
                     "$ref": "#/$defs/MCPDiscoveryToolsetConfig"
@@ -37338,6 +37744,7 @@
                     "delete_path": "#/$defs/DeletePathToolConfig",
                     "download_file": "#/$defs/DownloadFileToolConfig",
                     "entry_points": "#/$defs/EntryPointToolsetConfig",
+                    "events": "#/$defs/EventsToolsetConfig",
                     "execute_code": "#/$defs/ExecuteCodeToolConfig",
                     "file_access": "#/$defs/FSSpecToolsetConfig",
                     "grep": "#/$defs/GrepToolConfig",
@@ -37484,6 +37891,9 @@
                   },
                   {
                     "$ref": "#/$defs/DebugToolsetConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/EventsToolsetConfig"
                   },
                   {
                     "$ref": "#/$defs/MCPDiscoveryToolsetConfig"
@@ -38209,6 +38619,7 @@
                     "delete_path": "#/$defs/DeletePathToolConfig",
                     "download_file": "#/$defs/DownloadFileToolConfig",
                     "entry_points": "#/$defs/EntryPointToolsetConfig",
+                    "events": "#/$defs/EventsToolsetConfig",
                     "execute_code": "#/$defs/ExecuteCodeToolConfig",
                     "file_access": "#/$defs/FSSpecToolsetConfig",
                     "grep": "#/$defs/GrepToolConfig",
@@ -38355,6 +38766,9 @@
                   },
                   {
                     "$ref": "#/$defs/DebugToolsetConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/EventsToolsetConfig"
                   },
                   {
                     "$ref": "#/$defs/MCPDiscoveryToolsetConfig"
@@ -38656,6 +39070,7 @@
                 "custom": "#/$defs/CustomToolsetConfig",
                 "debug": "#/$defs/DebugToolsetConfig",
                 "entry_points": "#/$defs/EntryPointToolsetConfig",
+                "events": "#/$defs/EventsToolsetConfig",
                 "file_access": "#/$defs/FSSpecToolsetConfig",
                 "import_tools": "#/$defs/ImportToolsToolsetConfig",
                 "mcp_discovery": "#/$defs/MCPDiscoveryToolsetConfig",
@@ -38729,6 +39144,9 @@
               },
               {
                 "$ref": "#/$defs/DebugToolsetConfig"
+              },
+              {
+                "$ref": "#/$defs/EventsToolsetConfig"
               },
               {
                 "$ref": "#/$defs/MCPDiscoveryToolsetConfig"
@@ -47270,6 +47688,106 @@
       "title": "Time-based Condition",
       "type": "object"
     },
+    "TimeEventConfig": {
+      "additionalProperties": false,
+      "description": "Time-based event source configuration.",
+      "properties": {
+        "type": {
+          "const": "time",
+          "default": "time",
+          "description": "Time event.",
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "description": "Unique identifier for this event source.",
+          "examples": [
+            "file_watcher",
+            "api_webhook",
+            "scheduler"
+          ],
+          "title": "Event source name",
+          "type": "string"
+        },
+        "enabled": {
+          "default": true,
+          "description": "Whether this event source is active.",
+          "title": "Source enabled",
+          "type": "boolean"
+        },
+        "template": {
+          "default": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+          "description": "Jinja2 template for formatting events.",
+          "examples": [
+            "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+            "New event: {{ content }}",
+            "{{ timestamp }}: {{ source }}"
+          ],
+          "title": "Event template",
+          "type": "string"
+        },
+        "include_metadata": {
+          "default": true,
+          "description": "Control metadata visibility in template.",
+          "title": "Include metadata",
+          "type": "boolean"
+        },
+        "include_timestamp": {
+          "default": true,
+          "description": "Control timestamp visibility in template.",
+          "title": "Include timestamp",
+          "type": "boolean"
+        },
+        "schedule": {
+          "description": "Cron expression for scheduling (e.g. '0 9 * * 1-5' for weekdays at 9am)",
+          "examples": [
+            "0 9 * * 1-5",
+            "*/30 * * * *",
+            "0 0 * * 0"
+          ],
+          "title": "Cron schedule",
+          "type": "string"
+        },
+        "prompt": {
+          "description": "Prompt to send to the agent when the schedule triggers.",
+          "examples": [
+            "Daily status check",
+            "Generate weekly report",
+            "Check system health"
+          ],
+          "title": "Trigger prompt",
+          "type": "string"
+        },
+        "timezone": {
+          "default": null,
+          "description": "Timezone for schedule (defaults to system timezone)",
+          "examples": [
+            "UTC",
+            "America/New_York",
+            "Europe/London"
+          ],
+          "title": "Schedule timezone",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "skip_missed": {
+          "default": false,
+          "description": "Whether to skip executions missed while agent was inactive",
+          "title": "Skip missed executions",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "schedule",
+        "prompt"
+      ],
+      "title": "TimeEventConfig",
+      "type": "object",
+      "x-doc-title": "Time event"
+    },
     "TimeTriggerConfig": {
       "additionalProperties": false,
       "description": "Scheduled (cron) trigger.",
@@ -50657,6 +51175,107 @@
       ],
       "title": "WebDAV Configuration",
       "type": "object"
+    },
+    "WebhookConfig": {
+      "additionalProperties": false,
+      "description": "Webhook event source.",
+      "properties": {
+        "type": {
+          "const": "webhook",
+          "default": "webhook",
+          "description": "webhook-based event.",
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "description": "Unique identifier for this event source.",
+          "examples": [
+            "file_watcher",
+            "api_webhook",
+            "scheduler"
+          ],
+          "title": "Event source name",
+          "type": "string"
+        },
+        "enabled": {
+          "default": true,
+          "description": "Whether this event source is active.",
+          "title": "Source enabled",
+          "type": "boolean"
+        },
+        "template": {
+          "default": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+          "description": "Jinja2 template for formatting events.",
+          "examples": [
+            "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+            "New event: {{ content }}",
+            "{{ timestamp }}: {{ source }}"
+          ],
+          "title": "Event template",
+          "type": "string"
+        },
+        "include_metadata": {
+          "default": true,
+          "description": "Control metadata visibility in template.",
+          "title": "Include metadata",
+          "type": "boolean"
+        },
+        "include_timestamp": {
+          "default": true,
+          "description": "Control timestamp visibility in template.",
+          "title": "Include timestamp",
+          "type": "boolean"
+        },
+        "port": {
+          "description": "Port to listen on.",
+          "examples": [
+            8080,
+            9000,
+            3000
+          ],
+          "exclusiveMaximum": 65536,
+          "minimum": 1,
+          "title": "Listen port",
+          "type": "integer"
+        },
+        "path": {
+          "description": "URL path to handle requests.",
+          "examples": [
+            "/webhook",
+            "/api/events",
+            "/github-webhook"
+          ],
+          "title": "URL path",
+          "type": "string"
+        },
+        "secret": {
+          "anyOf": [
+            {
+              "format": "password",
+              "type": "string",
+              "writeOnly": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional secret for request validation.",
+          "examples": [
+            "webhook_secret_123",
+            "github_webhook_key"
+          ],
+          "title": "Validation secret"
+        }
+      },
+      "required": [
+        "name",
+        "port",
+        "path"
+      ],
+      "title": "WebhookConfig",
+      "type": "object",
+      "x-doc-title": "Webhook"
     },
     "WebhookTriggerConfig": {
       "additionalProperties": false,
