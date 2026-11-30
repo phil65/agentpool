@@ -4,7 +4,7 @@ import asyncio
 from typing import TYPE_CHECKING, Any
 
 from fastmcp import Client
-from fastmcp.experimental.events import EventsClientExtension, subscribe_events
+from fastmcp_events import EventsClientExtension, subscribe_events
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 import pytest
@@ -171,12 +171,20 @@ async def test_events_outside_a_turn_reach_the_feed() -> None:
 
 
 async def test_serve_mcp_lists_every_activity_event() -> None:
-    from fastmcp.experimental.events import list_events
+    from fastmcp_events import list_events
 
     async with AgentPool() as pool:
         server = MCPServer(pool, MCPPoolServerConfig(serve_events=True))
         async with Client(server.fastmcp, extensions=[EventsClientExtension()]) as client:
-            names = sorted(event.name for event in await list_events(client))
+            listed = {event.name: event for event in await list_events(client)}
+    names = sorted(listed)
+    state = listed["session.state_update"]
+    assert set(state.input_schema["properties"]) == {"agent", "session_id"}
+    assert not state.input_schema.get("required")
+    assert {"session_id", "agent", "timestamp", "state", "stop_reason"} <= set(
+        state.payload_schema["properties"]
+    )
+    assert state.description.startswith("A session's foreground state changed")
     assert names == [
         "session.compaction_update",
         "session.info_update",

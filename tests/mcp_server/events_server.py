@@ -5,9 +5,11 @@ gets the ticks it missed.
 """
 
 import time
+from typing import Self
 
 from fastmcp import FastMCP
-from fastmcp.experimental.events import Event, EventBatch, EventPoll, EventsExtension
+from fastmcp_events import Event, EventBatch, EventPoll, EventsExtension
+from pydantic import BaseModel
 
 
 TICK_SECONDS = 0.1
@@ -21,15 +23,18 @@ def _now() -> int:
     return int(time.time() / TICK_SECONDS)
 
 
-@events.event(
-    name="tick",
-    description="A tick every 100 ms",
-    input_schema={
-        "type": "object",
-        "properties": {"label": {"type": "string"}},
-        "required": ["label"],
-    },
-)
+@events.event("tick")
+class Tick(BaseModel):
+    """A tick every 100 ms."""
+
+    n: int
+    label: str
+
+    def for_subscription(self, label: str) -> Self:
+        return self
+
+
+@events.reader(Tick)
 def tick(poll: EventPoll) -> EventBatch:
     now = _now()
     if poll.cursor is None:  # Subscribing: nothing yet, current position

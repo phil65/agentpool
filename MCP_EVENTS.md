@@ -1,10 +1,16 @@
 # MCP Events (SEP-3415) for agentpool
 
-> **2026-11-25: blocked on fastmcp 4.2.6.** 4.2.6 moved the events extension into its own package
-> `fastmcp-events` (module `fastmcp_events`, extra `fastmcp[events]`) with a new API: event types
-> are Pydantic models (`@events.event(name)` on a model, `emit()` / `reader()`) instead of
-> `EventPoll` -> `EventBatch` functions with an `input_schema`. agentpool pins `fastmcp<4.2.6`
-> until the server (`serve_events`), the triggers (`talk/mcp_events.py`) and the tests are migrated.
+> **2026-11-30: migrated to fastmcp 4.2.6.** The extension moved into its own package
+> `fastmcp-events` (module `fastmcp_events`, extra `fastmcp[events]`, now a dependency). The client
+> API (`subscribe_events`, `list_events`, `EventsClientExtension`) only changed its import path.
+> On the server, an event type is now a Pydantic model (`@events.event(name)` on the model: fields
+> = payload schema, docstring = description, keyword parameters of `for_subscription` = arguments,
+> replacing `input_schema`), filled by `emit()` (kept in an event log) or by a `reader(model)` that
+> reads an upstream from a cursor. `serve_events` keeps its own cursor over the activity feed, so
+> each activity kind is a model in `agentpool_server/mcp_server/activity_events.py` with a reader.
+> The sections below describe the 4.2.5 API (`fastmcp.experimental.events`, check functions).
+> Pitfall: a `for_subscription` return annotation naming its own class fails under PEP 649 when
+> the decorator runs at class creation (the name is not bound yet): annotate `-> Self`.
 
 Status: client side done 2026-11-23 (fastmcp 4.2.5 ships `fastmcp.experimental.events`): `mcp_event`
 triggers (`agentpool/talk/mcp_events.py`, run by the router's `Triggers`), with `events: true` on the

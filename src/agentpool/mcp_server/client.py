@@ -421,7 +421,7 @@ class MCPClient:
 
             extensions.append(SkillsClientExtension())
         if config.events:
-            from fastmcp.experimental.events import EventsClientExtension
+            from fastmcp_events import EventsClientExtension
 
             extensions.append(EventsClientExtension())
 

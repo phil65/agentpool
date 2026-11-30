@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
     from types import TracebackType
 
-    from fastmcp.experimental.events import EventOccurrence, EventSubscription
+    from fastmcp_events import EventOccurrence, EventSubscription
     from upath import UPath
 
     from agentpool.mcp_server.client import MCPClient
@@ -107,7 +107,7 @@ class MCPEventData(EventData):
 def _rebuild_event_data() -> None:
     from datetime import datetime
 
-    from fastmcp.experimental.events import EventOccurrence
+    from fastmcp_events import EventOccurrence
 
     namespace = {"EventOccurrence": EventOccurrence, "datetime": datetime, "Any": Any}
     MCPEventData.model_rebuild(_types_namespace=namespace)
@@ -160,7 +160,7 @@ class MCPEventSource(EventSource):
         return f"{self.node.name}/{c.name}/{c.server}/{c.event}/{arguments}"
 
     async def __aenter__(self) -> Self:
-        from fastmcp.experimental.events import list_events
+        from fastmcp_events import list_events
         import jsonschema
 
         config = self.config
@@ -192,7 +192,7 @@ class MCPEventSource(EventSource):
 
     async def events(self) -> AsyncGenerator[EventData]:
         """The events, as they arrive (each is handled before the next is fetched)."""
-        from fastmcp.experimental.events import EventBacklogFullError, subscribe_events
+        from fastmcp_events import EventBacklogFullError, subscribe_events
 
         if self._client is None:
             raise RuntimeError("MCPEventSource used before it was entered")

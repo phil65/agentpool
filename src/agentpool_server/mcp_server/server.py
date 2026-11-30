@@ -17,8 +17,8 @@ if TYPE_CHECKING:
     from contextlib import AbstractAsyncContextManager
 
     from fastmcp import FastMCP
-    from fastmcp.experimental.events import EventBatch, EventPoll
     from fastmcp.server.auth import AuthProvider
+    from fastmcp_events import EventBatch, EventPoll
     from mcp.server.context import ServerRequestContext
     from mcp.server.lowlevel.server import LifespanResultT
 
@@ -33,31 +33,6 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-ACTIVITY_EVENTS: dict[ActivityKind, str] = {
-    "state_update": (
-        "A session's foreground state changed: running, requires_action (waiting for the "
-        "user), or idle (with stop_reason end_turn / cancelled / error, usage, error)"
-    ),
-    "info_update": "A session was created or got its title (title, parent_id)",
-    "usage_update": (
-        "Context fill after a response: used tokens of size (null when unknown), and the "
-        "session's cost so far (cost, currency)"
-    ),
-    "notice": (
-        "Information for the user, not part of the conversation (severity, title, description)"
-    ),
-    "compaction_update": (
-        "A context compaction started or ended (compaction_id, status in_progress / completed / "
-        "failed, trigger, pre_tokens, error)"
-    ),
-}
-ACTIVITY_ARGUMENTS: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "agent": {"type": "string", "description": "Only this agent's sessions"},
-        "session_id": {"type": "string", "description": "Only this session"},
-    },
-}
 ACTIVITY_POLL_MS = 500
 
 
@@ -143,22 +118,26 @@ class MCPServer(BaseServer):
 
     def _register_activity_events(self) -> None:
         """Publish the pool's activity feed as the event types ``session.<kind>``."""
-        from fastmcp.experimental.events import EventsExtension
+        from fastmcp_events import EventsExtension
+
+        from agentpool_server.mcp_server.activity_events import ACTIVITY_EVENT_MODELS
 
         extension = EventsExtension()
         self.fastmcp.add_extension(extension)
-        for kind, description in ACTIVITY_EVENTS.items():
-            extension.event(
-                name=f"session.{kind}",
-                description=description,
-                input_schema=ACTIVITY_ARGUMENTS,
-            )(self._activity_check(kind))
+        for kind, model in ACTIVITY_EVENT_MODELS.items():
+            extension.event(f"session.{kind}")(model)
+            extension.reader(model)(self._activity_reader(kind))
 
-    def _activity_check(self, kind: ActivityKind) -> Callable[[EventPoll], EventBatch]:
-        """The check function of the event type for ``kind`` entries of the activity feed."""
-        from fastmcp.experimental.events import Event, EventBatch
+    def _activity_reader(self, kind: ActivityKind) -> Callable[[EventPoll], EventBatch]:
+        """The reader of the event type for ``kind`` entries of the activity feed.
 
-        def check(poll: EventPoll) -> EventBatch:
+        fastmcp checks each event against the kind's model and applies its
+        ``for_subscription`` filter; the reader narrows by the same arguments
+        so that ``max_events`` counts matching entries only.
+        """
+        from fastmcp_events import Event, EventBatch
+
+        def read(poll: EventPoll) -> EventBatch:
             feed = self.pool.activity
             if poll.cursor is None or not poll.cursor.isdigit():  # From now
                 return EventBatch(
@@ -189,7 +168,7 @@ class MCPServer(BaseServer):
                 next_poll_ms=ACTIVITY_POLL_MS,
             )
 
-        return check
+        return read
 
     async def _register_pool_tools(self) -> None:
         """Register all pool tools using FastMCP's @tool decorator."""
