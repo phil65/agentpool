@@ -26,6 +26,8 @@ from .conftest import create_session, messages, prompt_and_wait, wait_for
 
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from httpx2 import AsyncClient
 
     from agentpool_server.opencode_v2_server.state import ServerState
@@ -516,3 +518,54 @@ async def test_delete_session_with_a_parent_cycle(client: AsyncClient, state: Se
     state.sessions[sid].info.parent_id = child
     assert (await client.delete(f"/api/session/{sid}")).status_code == 204
     assert (await client.get(f"/api/session/{child}")).status_code == 404
+
+
+async def test_feature_flags_are_all_off(client: AsyncClient) -> None:
+    response = await client.get("/api/experimental/flag")
+    assert response.status_code == 200
+    assert response.json()["data"] == {}
+
+
+async def test_push_lists_nothing_and_refuses_registration(client: AsyncClient) -> None:
+    response = await client.get("/api/experimental/push")
+    assert response.json() == {
+        "data": {"settings": {"paused": False}, "devices": [], "sessions": {}}
+    }
+    response = await client.put("/api/experimental/push/device/dev1", json={})
+    assert response.status_code == 503
+    assert response.json()["_tag"] == "ServiceUnavailableError"
+
+
+async def test_spaces_are_unavailable(client: AsyncClient) -> None:
+    response = await client.post("/api/experimental/space/sync", json={})
+    assert response.status_code == 503
+    assert response.json()["service"] == "spaces"
+
+
+async def test_event_stream_announces_its_stream_id(state: ServerState) -> None:
+    from agentpool_server.opencode_v2_server.routes.server import event_subscribe
+
+    response = await event_subscribe(state, types=None)
+    first = await anext(aiter(response.body_iterator))
+    text = first if isinstance(first, str) else bytes(first).decode()
+    assert '"type":"server.connected"' in text.replace(" ", "")
+    assert '"stream":"stream_' in text.replace(" ", "")
+
+
+async def test_skill_file(client: AsyncClient, state: ServerState, tmp_path: Path) -> None:
+    skill_dir = tmp_path / "skills" / "demo"
+    (skill_dir / "references").mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text("---\nname: demo\ndescription: Demo\n---\n\nDo it.\n")
+    (skill_dir / "references" / "guide.md").write_text("guide")
+    (tmp_path / "secret.txt").write_text("no")
+    await state.pool.skills.registry.register_skills_from_path(tmp_path / "skills")
+
+    base = "/api/experimental/skill/demo/file"
+    assert (await client.get(f"{base}/SKILL.md")).text == "Do it."
+    assert (await client.get(f"{base}/references/guide.md")).content == b"guide"
+    for bad in ["missing.md", "references", "..%2F..%2Fsecret.txt"]:
+        response = await client.get(f"{base}/{bad}")
+        assert response.status_code == 404, bad
+        assert response.json()["_tag"] == "FileNotFoundError"
+    response = await client.get("/api/experimental/skill/nope/file/SKILL.md")
+    assert response.json()["_tag"] == "SkillNotFoundError"

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Query
 from fastapi.responses import Response
 
 from agentpool.agents.base_agent import BaseAgent
+from agentpool.skills.skill import SKILL_FILE, SkillVerificationError
 from agentpool_commands.base import NodeCommand
 from agentpool_server.opencode_v2_server.deps import (
     DirectoryDep,
@@ -15,8 +16,10 @@ from agentpool_server.opencode_v2_server.deps import (
     ok,
 )
 from agentpool_server.opencode_v2_server.errors import (
+    ApiError,
     agent_not_found,
     command_not_found,
+    file_not_found,
     invalid_request,
     mcp_server_not_found,
     shell_not_found,
@@ -62,6 +65,7 @@ from opencode_v2_sdk.models import (
     ShellOutputResponse,
     SkillInfo,
     SkillListResponse,
+    SkillLoadErrorEncoded,
 )
 
 
@@ -148,6 +152,25 @@ async def skill_list(state: StateDep, directory: DirectoryDep) -> Response:
             )
         )
     return ok(SkillListResponse(location=public_ref(directory), data=data))
+
+
+@router.get("/api/experimental/skill/{skill_id}/file/{path:path}")
+async def skill_file(skill_id: str, path: str, state: StateDep) -> Response:
+    """One file of a skill; SKILL.md returns the body without frontmatter."""
+    skills = state.pool.skills
+    if skill_id not in skills.registry:
+        raise skill_not_found(skill_id)
+    skill = skills.get_skill(skill_id)
+    try:
+        if path == SKILL_FILE:
+            text = await skills.get_skill_instructions(skill_id)
+            return Response(text.encode(), media_type="application/octet-stream")
+        content = await skill.read_file(path)
+    except SkillVerificationError as e:
+        raise ApiError(502, SkillLoadErrorEncoded(skill=skill_id, message=str(e))) from None
+    except ValueError, FileNotFoundError, IsADirectoryError:
+        raise file_not_found(path) from None
+    return Response(content, media_type="application/octet-stream")
 
 
 @router.post("/api/experimental/session/{session_id}/skill", status_code=204)

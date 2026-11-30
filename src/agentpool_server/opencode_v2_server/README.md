@@ -19,7 +19,7 @@ takes either the password or a single-use ticket from `connect-token` (which nee
 
 | | |
 |---|---|
-| Pinned OpenCode tag | **v2.4.1** (`opencode_v2_sdk/_version.py`) |
+| Pinned OpenCode tag | **v2.4.3** (`opencode_v2_sdk/_version.py`) |
 | Spec | `schema/opencode-v2/openapi.json` (copy of `packages/protocol/openapi.json` at that tag) |
 | Models | `src/opencode_v2_sdk/models.py`, generated, **do not edit** |
 
@@ -136,7 +136,7 @@ where to adapt).
 ## Testing against a real client
 
 - Get the client binary for the pinned tag:
-  `gh release download v2.4.1 -R anomalyco/opencode -p opencode-linux-x64.tar.gz`.
+  `gh release download v2.4.3 -R anomalyco/opencode -p opencode-linux-x64.tar.gz`.
 - Non-interactive: `opencode run --server http://127.0.0.1:PORT "hello"`,
   `opencode session list --server …`, `opencode models --server …`.
 - TUI: `opencode --server http://127.0.0.1:PORT`. To see which endpoints the TUI calls, run uvicorn

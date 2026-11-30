@@ -4,8 +4,9 @@ Listing endpoints answer with empty collections so clients render normally; muta
 endpoints answer with a typed ``ServiceUnavailableError`` (503). Covered: plugins,
 integrations, credentials, generation (text/image/video/decisions), voice, client MCP,
 persistent PTYs, media/blobs, automations, artifacts, references, web search, usage
-limits, plugin RPC and debugging. Machines answer ``ForbiddenError`` (403), like an OpenCode
-server without the ``machines`` flag.
+limits, plugin RPC, push notifications, spaces, the browser tunnel and debugging. Machines
+answer ``ForbiddenError`` (403), like an OpenCode server without the ``machines`` flag.
+Feature flags: none are on.
 """
 
 from typing import TYPE_CHECKING, Any
@@ -23,11 +24,15 @@ from opencode_v2_sdk.models import (
     ExperimentalArtifactsListResponse,
     ExperimentalArtifactsProvidersResponse,
     ExperimentalAutomationListResponse,
+    ExperimentalFlagGetResponse,
     ExperimentalPersistentPtyListResponse,
+    ExperimentalPushGetResponse,
     ExperimentalUsageLimitsResponse,
     ForbiddenErrorEncoded,
     IntegrationListResponse,
     PluginListResponse,
+    PushInfo,
+    PushSettings,
     ReferenceListResponse,
     RpcErrorEncoded,
     WebsearchProvidersResponse,
@@ -112,6 +117,19 @@ async def persistent_pty_list(session_id: str) -> Response:
 async def migration_status() -> Response:
     """V1 data migration status (nothing to migrate)."""
     return JSONResponse({"status": "completed"})
+
+
+@router.get("/api/experimental/flag")
+async def flag_get(directory: DirectoryDep) -> Response:
+    """Feature flags: none are on (flags not listed are off)."""
+    return ok(ExperimentalFlagGetResponse(location=public_ref(directory), data={}))
+
+
+@router.get("/api/experimental/push")
+async def push_get() -> Response:
+    """Push notifications: no devices registered, nothing paused."""
+    info = PushInfo(settings=PushSettings(paused=False), devices=[], sessions={})
+    return ok(ExperimentalPushGetResponse(data=info))
 
 
 @router.get("/api/debug/location")
@@ -222,6 +240,24 @@ UNSUPPORTED: list[tuple[str, str, str]] = [
     ("GET", "/api/experimental/artifacts/{artifact_id}/view/{path:path}", "artifacts"),
     ("POST", "/api/websearch", "web search"),
     ("POST", "/api/debug/heap-dump", "heap dumps"),
+    ("PUT", "/api/experimental/push/device/{device_id}", "push notifications"),
+    ("PATCH", "/api/experimental/push/device/{device_id}", "push notifications"),
+    ("DELETE", "/api/experimental/push/device/{device_id}", "push notifications"),
+    ("PUT", "/api/experimental/push/device/{device_id}/session/{session_id}", "push notifications"),
+    (
+        "DELETE",
+        "/api/experimental/push/device/{device_id}/session/{session_id}",
+        "push notifications",
+    ),
+    ("PUT", "/api/experimental/push/session/{session_id}", "push notifications"),
+    ("DELETE", "/api/experimental/push/session/{session_id}", "push notifications"),
+    ("PUT", "/api/experimental/push/settings", "push notifications"),
+    ("POST", "/api/experimental/space/write", "spaces"),
+    ("POST", "/api/experimental/space/sync", "spaces"),
+    ("POST", "/api/experimental/space/subscribe", "spaces"),
+    ("POST", "/api/experimental/space/unsubscribe", "spaces"),
+    ("POST", "/api/experimental/space/reset", "spaces"),
+    ("GET", "/api/experimental/browser/tunnel", "browser tunnel"),
 ]
 
 

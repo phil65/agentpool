@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import os
 from pathlib import Path
+import secrets
 import shutil
 import socket
 import tempfile
@@ -26,6 +27,7 @@ from opencode_v2_sdk.models import (
     ServerInfoCapabilitiesVariant0,
     ServerInfoPaths,
     V2EventServerConnected,
+    V2EventServerConnectedData,
 )
 
 
@@ -89,7 +91,9 @@ async def event_subscribe(
     types: list[str] | None = Query(default=None),  # noqa: B008
 ) -> StreamingResponse:
     """Volatile live event stream (SSE)."""
-    connected = V2EventServerConnected(id=new_event_id(), data={})
+    # The stream's random ID (OpenCode addresses streams by it, e.g. in space.subscribe).
+    data = V2EventServerConnectedData(stream=f"stream_{secrets.token_hex(12)}")
+    connected = V2EventServerConnected(id=new_event_id(), data=data)
     stream = state.bus.subscribe(frozenset(types) if types else None, initial=sse_frame(connected))
     return StreamingResponse(
         _with_heartbeat(stream),

@@ -77,7 +77,7 @@ class _FakeV2Server:
     def _handle_static(self, path: str) -> httpx2.Response | None:
         static_payloads: dict[str, dict[str, Any]] = {
             "/api/info": {
-                "version": "2.4.1",
+                "version": "2.4.3",
                 "pid": 123,
                 "urls": ["http://v2.test"],
                 "paths": {"tmp": "/tmp"},
@@ -688,7 +688,7 @@ async def test_supplied_http_client_gets_auth_and_directory_headers() -> None:
         seen.append(request.headers)
         return httpx2.Response(
             200,
-            json={"version": "2.4.1", "pid": 1, "urls": [], "paths": {"tmp": "/tmp"}},
+            json={"version": "2.4.3", "pid": 1, "urls": [], "paths": {"tmp": "/tmp"}},
         )
 
     http = httpx2.AsyncClient(base_url="http://v2.test", transport=httpx2.MockTransport(handle))

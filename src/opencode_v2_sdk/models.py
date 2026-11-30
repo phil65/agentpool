@@ -1,7 +1,14 @@
-"""OpenCode V2 HTTP API models (generated from opencode v2.4.1, do not edit)."""
+"""OpenCode V2 HTTP API models (generated from opencode v2.4.3, do not edit)."""
 
+from __future__ import annotations
 from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, RootModel
+
+
+class AgentInfoInstructionsVariant1(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    selected: str
+    unselected: str
 
 
 class AgentNotFoundErrorEncoded(BaseModel):
@@ -68,7 +75,7 @@ class AutomationCodeActionInput(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     type: Literal["code"] = "code"
     code: Annotated[str, Field(min_length=1)]
-    '\n    Code Mode JavaScript run on each trigger with no model (32 KB output cap). Call tools statically as tools.<ns>.<tool>(...) or tools["ns-name"].tool(...); each is authorized once at creation to run unattended. Receives input = { state, now, runs, args } (also globals): state starts null, now is epoch ms, runs counts earlier runs. Event triggers also receive input.event = { id, timestamp, data }; data follows the event type\'s payloadSchema. Return nothing, or { state?, done?, send? }. JSON state is kept for the next run; done: true stops. lastOutput shows the delivery target and any logs. Return at most one send per run. { send: { prompt } } steers the creating session; { send: { prompt, to: { subagent } } } starts a permitted child that does not report back. No session IDs. Omit send to stay quiet. A rejected send commits neither state nor done. Example code string: if (runs < 2) return; return { done: true, send: { prompt: "Three checks elapsed. Review the build." } }\n    '
+    '\n    Code Mode JavaScript run on each trigger with no model (32 KB output cap). Call tools statically as tools.<ns>.<tool>(...) or tools["ns-name"].tool(...); each is authorized once at creation to run unattended. A shell command still running at its timeout is stopped and the call throws; it never moves to the background. Receives input = { state, now, runs, args } (also globals): state starts null, now is epoch ms, runs counts earlier runs. Event triggers also receive input.event = { id, timestamp, data }; data follows the event type\'s payloadSchema. Return nothing, or { state?, done?, send? }. JSON state is kept for the next run; done: true stops. lastOutput shows the delivery target and any logs. Return at most one send per run. { send: { prompt } } steers the creating session; { send: { prompt, to: { subagent } } } starts a permitted child that does not report back. No session IDs. Omit send to stay quiet. A rejected send commits neither state nor done. Example code string: if (runs < 2) return; return { done: true, send: { prompt: "Three checks elapsed. Review the build." } }\n    '
     args: Any | None = None
 
 
@@ -512,6 +519,65 @@ class ExperimentalSessionSkillBody(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     id: str
     resume: bool | None = None
+
+
+class ExperimentalSpaceDeletedData(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    space: Annotated[str, Field(pattern="^[A-Za-z0-9._-]{1,128}$")]
+    "\n    Client-chosen namespace: 1-128 letters, digits, '.', '_' or '-'.\n    "
+    key: Annotated[str, Field(max_length=1024, min_length=1)]
+    revision: Annotated[int, Field(ge=0, le=9007199254740991)]
+
+
+class ExperimentalSpaceResyncData(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    space: Annotated[str, Field(pattern="^[A-Za-z0-9._-]{1,128}$")]
+    "\n    Client-chosen namespace: 1-128 letters, digits, '.', '_' or '-'.\n    "
+
+
+class ExperimentalSpaceSubscribeBodySpacesItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    space: Annotated[str, Field(pattern="^[A-Za-z0-9._-]{1,128}$")]
+    "\n    Client-chosen namespace: 1-128 letters, digits, '.', '_' or '-'.\n    "
+    cursor: str
+
+
+class ExperimentalSpaceSyncBodySpacesItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    space: Annotated[str, Field(pattern="^[A-Za-z0-9._-]{1,128}$")]
+    "\n    Client-chosen namespace: 1-128 letters, digits, '.', '_' or '-'.\n    "
+    cursor: str | None = None
+
+
+class Space(RootModel[str]):
+    model_config = ConfigDict(populate_by_name=True)
+    root: Annotated[str, Field(pattern="^[A-Za-z0-9._-]{1,128}$")]
+    "\n    Client-chosen namespace: 1-128 letters, digits, '.', '_' or '-'.\n    "
+
+
+class ExperimentalSpaceUnsubscribeBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    stream: str
+    "\n    The stream ID from the stream's server.connected event.\n    "
+    spaces: Annotated[list[Space], Field(max_length=100, min_length=1)]
+
+
+class ExperimentalSpaceUpdatedData(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    space: Annotated[str, Field(pattern="^[A-Za-z0-9._-]{1,128}$")]
+    "\n    Client-chosen namespace: 1-128 letters, digits, '.', '_' or '-'.\n    "
+    key: Annotated[str, Field(max_length=1024, min_length=1)]
+    value: str
+    revision: Annotated[int, Field(ge=0, le=9007199254740991)]
+
+
+class ExperimentalSpaceWriteResponseSpacesItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    space: Annotated[str, Field(pattern="^[A-Za-z0-9._-]{1,128}$")]
+    "\n    Client-chosen namespace: 1-128 letters, digits, '.', '_' or '-'.\n    "
+    revision: Annotated[int, Field(ge=0, le=9007199254740991)]
+    cursor: str
+    "\n    Covers this write and every change of the space before it.\n    "
 
 
 class FileDiffInfo(BaseModel):
@@ -968,13 +1034,6 @@ class LocationShutdown(BaseModel):
     data: Any
 
 
-class MachineInfoConnection(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-    kind: Literal["websocket", "iroh"]
-    path: Literal["direct", "relayed"] | None = None
-    rtt: float | Literal["Infinity", "-Infinity", "NaN"] | None = None
-
-
 class MachineInviteReachItemIroh(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     type: Literal["iroh"] = "iroh"
@@ -993,6 +1052,39 @@ class MachineReach(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     type: Literal["url"] = "url"
     url: str
+
+
+class MachineRefusalProtocolError(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    type: Literal["protocol-error"] = "protocol-error"
+
+
+class MachineRefusalProtocolMismatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    type: Literal["protocol-mismatch"] = "protocol-mismatch"
+    worker: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
+    server: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
+
+
+class MachineStatusOffline(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    type: Literal["offline"] = "offline"
+
+
+class MachineStatusUnpaired(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    type: Literal["unpaired"] = "unpaired"
+
+
+class MachineTransportIrohRoute(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    path: Literal["direct", "relayed"]
+    rtt: float | Literal["Infinity", "-Infinity", "NaN"]
+
+
+class MachineTransportWebsocket(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    type: Literal["websocket"] = "websocket"
 
 
 class McpLocalConfigEncodedTimeout(BaseModel):
@@ -1624,6 +1716,58 @@ class PtyUpdatedData(BaseModel):
     info: Pty
 
 
+class PushBell(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    level: Literal["all", "attention", "none"]
+    until: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
+    "\n    Milliseconds since the Unix epoch\n    "
+
+
+class PushDeviceNotFoundErrorEncoded(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    field_tag: Annotated[Literal["PushDeviceNotFoundError"], Field(alias="_tag")] = (
+        "PushDeviceNotFoundError"
+    )
+    device_id: Annotated[str, Field(alias="deviceID")]
+    message: str
+
+
+class PushDeviceSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    default: Literal["all", "attention", "none"]
+
+
+class PushDeviceTime(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    created: Annotated[int, Field(ge=0, le=9007199254740991)]
+    "\n    Milliseconds since the Unix epoch\n    "
+    updated: Annotated[int, Field(ge=0, le=9007199254740991)]
+    "\n    Milliseconds since the Unix epoch\n    "
+
+
+class PushRegister(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    callback_url: Annotated[str, Field(alias="callbackURL")]
+    expires_at: Annotated[int, Field(alias="expiresAt", ge=0, le=9007199254740991)]
+    "\n    Milliseconds since the Unix epoch\n    "
+    public_key: Annotated[str, Field(alias="publicKey")]
+    platform: Literal["android", "ios"]
+    name: str
+    settings: PushDeviceSettings | None = None
+
+
+class PushRegistered(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    public_key: Annotated[str, Field(alias="publicKey")]
+
+
+class PushSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    paused: bool
+    until: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
+    "\n    Milliseconds since the Unix epoch\n    "
+
+
 class ReferenceGitSource(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     type: Literal["git"] = "git"
@@ -1918,6 +2062,7 @@ class SessionInboxDeliveryChangedData(BaseModel):
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     inbox_id: Annotated[str, Field(alias="inboxID", pattern="^msg_")]
     delivery: Literal["steer", "queue"]
+    "\n    steer delivers before the agent's next model call, even mid-work. queue waits until the agent finishes its current work, then delivers one queued item at a time. Sending defaults to steer.\n    "
 
 
 class SessionInboxDeliveryChangedDurable(BaseModel):
@@ -1939,6 +2084,7 @@ class SessionInboxItemCompaction(BaseModel):
     type: Literal["compaction"] = "compaction"
     payload: Any
     delivery: Literal["steer", "queue"]
+    "\n    steer delivers before the agent's next model call, even mid-work. queue waits until the agent finishes its current work, then delivers one queued item at a time. Sending defaults to steer.\n    "
 
 
 class SessionInboxMovePayload(BaseModel):
@@ -1975,6 +2121,7 @@ class SessionInboxSyntheticTime(BaseModel):
 class SessionInboxUpdateBody(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     delivery: Literal["steer", "queue"]
+    "\n    steer delivers before the agent's next model call, even mid-work. queue waits until the agent finishes its current work, then delivers one queued item at a time. Sending defaults to steer.\n    "
 
 
 class SessionInboxUserTime(BaseModel):
@@ -2526,11 +2673,15 @@ class SessionSwitchModelBody(BaseModel):
 class SessionSyntheticBody(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     id: str | None = None
+    "\n    Sending the same ID again returns the original item instead of adding a second one, so retries are safe. Reusing it in another session or for another kind of item fails with 409.\n    "
     text: str
     description: str | None = None
+    "\n    Short label shown in the transcript instead of the full text.\n    "
     metadata: dict[str, Any] | None = None
+    "\n    Stored on the message. The model doesn't see it.\n    "
     delivery: Literal["steer", "queue"] | None = None
     resume: bool | None = None
+    "\n    false adds the message to the inbox without starting the agent; it is delivered the next time the session runs.\n    "
 
 
 class SessionSyntheticData(BaseModel):
@@ -2765,12 +2916,20 @@ class SkillInfo(BaseModel):
     autoinvoke: bool | None = None
     path: str
     content: str
+    "\n    The SKILL.md body. Empty for a skill whose body loads on demand, such as an MCP skill.\n    "
 
 
 class SkillListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     location: LocationPublicRef
     data: list[SkillInfo]
+
+
+class SkillLoadErrorEncoded(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    field_tag: Annotated[Literal["SkillLoadError"], Field(alias="_tag")] = "SkillLoadError"
+    skill: str
+    message: str
 
 
 class SkillNotFoundErrorEncoded(BaseModel):
@@ -2788,6 +2947,38 @@ class SkillUpdated(BaseModel):
     type: Literal["skill.updated"] = "skill.updated"
     location: LocationRef | None = None
     data: Any
+
+
+class SpaceChange(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    space: Annotated[str, Field(pattern="^[A-Za-z0-9._-]{1,128}$")]
+    "\n    Client-chosen namespace: 1-128 letters, digits, '.', '_' or '-'.\n    "
+    key: Annotated[str, Field(max_length=1024, min_length=1)]
+    value: str | None = None
+
+
+class DeletedItem(RootModel[str]):
+    model_config = ConfigDict(populate_by_name=True)
+    root: Annotated[str, Field(max_length=1024, min_length=1)]
+
+
+class SpaceEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    key: Annotated[str, Field(max_length=1024, min_length=1)]
+    value: str
+
+
+class SpaceSnapshot(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    type: Literal["snapshot"] = "snapshot"
+    space: Annotated[str, Field(pattern="^[A-Za-z0-9._-]{1,128}$")]
+    "\n    Client-chosen namespace: 1-128 letters, digits, '.', '_' or '-'.\n    "
+    epoch: str
+    revision: Annotated[int, Field(ge=0, le=9007199254740991)]
+    entries: list[SpaceEntry]
+    cursor: str
+    "\n    Covers every change up to this page; save it to subscribe or sync from.\n    "
+    next: str | None = None
 
 
 class TokenUsageInfoCache(BaseModel):
@@ -2915,13 +3106,10 @@ class V2EventRpc(BaseModel):
     data: dict[str, Any]
 
 
-class V2EventServerConnected(BaseModel):
+class V2EventServerConnectedData(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
-    id: Annotated[str, Field(pattern="^evt_")]
-    metadata: dict[str, Any] | None = None
-    location: LocationPublicRef | None = None
-    type: Literal["server.connected"] = "server.connected"
-    data: Any
+    stream: str | None = None
+    "\n    This stream's random ID, which addresses it, e.g. in experimental.space.subscribe.\n    "
 
 
 class VcsBase(BaseModel):
@@ -3349,6 +3537,12 @@ class ExperimentalArtifactsUpdateResponse(BaseModel):
     data: ArtifactInfo
 
 
+class ExperimentalFlagGetResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    location: LocationPublicRef
+    data: dict[str, bool]
+
+
 class ExperimentalFsWriteResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     location: LocationPublicRef
@@ -3393,9 +3587,95 @@ class ExperimentalPersistentPtyHandoffResponse(BaseModel):
     handoff: PersistentPtyHandoff | None = None
 
 
+class ExperimentalPushDeviceRegisterResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    data: PushRegistered
+
+
+class ExperimentalPushDeviceSessionSetResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    data: PushBell
+
+
+class ExperimentalPushSessionSetResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    data: PushBell
+
+
+class ExperimentalPushSettingsSetResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    data: PushSettings
+
+
+class ExperimentalPushUpdated(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    id: Annotated[str, Field(pattern="^evt_")]
+    created: float
+    metadata: dict[str, Any] | None = None
+    type: Literal["experimental.push.updated"] = "experimental.push.updated"
+    location: LocationRef | None = None
+    data: Any
+
+
 class ExperimentalSessionInstructionsEntryListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     data: list[InstructionEntryInfo]
+
+
+class ExperimentalSpaceDeleted(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    id: Annotated[str, Field(pattern="^evt_")]
+    created: float
+    metadata: dict[str, Any] | None = None
+    type: Literal["experimental.space.deleted"] = "experimental.space.deleted"
+    location: LocationRef | None = None
+    data: ExperimentalSpaceDeletedData
+
+
+class ExperimentalSpaceResync(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    id: Annotated[str, Field(pattern="^evt_")]
+    created: float
+    metadata: dict[str, Any] | None = None
+    type: Literal["experimental.space.resync"] = "experimental.space.resync"
+    location: LocationRef | None = None
+    data: ExperimentalSpaceResyncData
+
+
+class ExperimentalSpaceSubscribeBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    stream: str
+    "\n    The stream ID from the stream's server.connected event.\n    "
+    spaces: Annotated[
+        list[ExperimentalSpaceSubscribeBodySpacesItem], Field(max_length=100, min_length=1)
+    ]
+
+
+class ExperimentalSpaceSyncBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    spaces: Annotated[
+        list[ExperimentalSpaceSyncBodySpacesItem], Field(max_length=100, min_length=1)
+    ]
+
+
+class ExperimentalSpaceUpdated(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    id: Annotated[str, Field(pattern="^evt_")]
+    created: float
+    metadata: dict[str, Any] | None = None
+    type: Literal["experimental.space.updated"] = "experimental.space.updated"
+    location: LocationRef | None = None
+    data: ExperimentalSpaceUpdatedData
+
+
+class ExperimentalSpaceWriteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    changes: Annotated[list[SpaceChange], Field(max_length=1024, min_length=1)]
+
+
+class ExperimentalSpaceWriteResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    spaces: list[ExperimentalSpaceWriteResponseSpacesItem]
 
 
 class FilesystemChanged(BaseModel):
@@ -3902,22 +4182,26 @@ class MachineAddPayload(BaseModel):
     replace: bool | None = None
 
 
-class MachineInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-    id: str
-    online: bool
-    paired: bool
-    os: str | None = None
-    arch: str | None = None
-    connection: MachineInfoConnection | None = None
-
-
 class MachineInvite(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     name: str
     join: str
     expires: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
     reach: list[Annotated[MachineReach | MachineInviteReachItemIroh, Field(discriminator="type")]]
+
+
+class MachineStatusIncompatible(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    type: Literal["incompatible"] = "incompatible"
+    reason: Annotated[
+        MachineRefusalProtocolMismatch | MachineRefusalProtocolError, Field(discriminator="type")
+    ]
+
+
+class MachineTransportIroh(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    type: Literal["iroh"] = "iroh"
+    route: MachineTransportIrohRoute | None = None
 
 
 class McpLocalConfigEncoded(BaseModel):
@@ -4017,6 +4301,7 @@ class ModelCompatibility(BaseModel):
         bool | None, Field(alias="supportsThinkingBlockBinding")
     ] = None
     supports_effort_updates: Annotated[bool | None, Field(alias="supportsEffortUpdates")] = None
+    supports_system_updates: Annotated[bool | None, Field(alias="supportsSystemUpdates")] = None
     media_input: Annotated[Literal["assets", "state", "root"] | None, Field(alias="mediaInput")] = (
         None
     )
@@ -4153,6 +4438,10 @@ class ProjectUpdated(BaseModel):
 
 
 class PromptAgentAttachment(BaseModel):
+    """
+    An agent @-mentioned in the prompt, such as @explore, to suggest the model use it. Only the @name in text reaches the model; this records which agent it names and doesn't change the session's own agent.
+    """
+
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     name: str
     mention: PromptMention | None = None
@@ -4161,6 +4450,7 @@ class PromptAgentAttachment(BaseModel):
 class PromptInputFileAttachment(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     uri: str
+    "\n    A file: URL on the server (a file, a directory, or ?start=N&end=M for lines of a text file), a data: URL, or a media: ref from a message. Up to 20 MB.\n    "
     source: Annotated[
         PromptFileSourceInline | PromptFileSourceUri | None, Field(discriminator="type")
     ] = None
@@ -4227,6 +4517,33 @@ class PtyUpdated(BaseModel):
     data: PtyUpdatedData
 
 
+class PushDevice(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    id: str
+    "\n    A lowercase canonical UUID chosen by the phone\n    "
+    name: str
+    platform: Literal["android", "ios"]
+    expires_at: Annotated[int, Field(alias="expiresAt", ge=0, le=9007199254740991)]
+    "\n    Milliseconds since the Unix epoch\n    "
+    settings: PushDeviceSettings
+    paused: bool
+    sessions: dict[str, PushBell]
+    time: PushDeviceTime
+
+
+class PushDevicePatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    paused: bool | None = None
+    settings: PushDeviceSettings | None = None
+
+
+class PushInfo(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    settings: PushSettings
+    devices: list[PushDevice]
+    sessions: dict[str, PushBell]
+
+
 class ReferenceInfo(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     name: str
@@ -4278,6 +4595,7 @@ class SessionCommandBody(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     name: str
     text: str
+    "\n    The command's arguments.\n    "
     files: list[PromptInputFileAttachment] | None = None
     agents: list[PromptAgentAttachment] | None = None
     skills: list[PromptInputSkillAttachment] | None = None
@@ -4308,14 +4626,18 @@ class SessionCompactionStarted(BaseModel):
 class SessionCreateBody(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     id: str | None = None
+    "\n    If a session with this ID already exists, it is returned unchanged, so retries are safe.\n    "
     parent_id: Annotated[str | None, Field(alias="parentID")] = None
-    "\n    Set parentID to create a subagent session at the parent's location; set agent to choose its agent (otherwise it uses the default) and start it with session.prompt. After each completed round, the child sends a `<background-result kind=\"subagent\">` report to the parent's inbox and wakes the parent unless it has a staged revert.\n    "
+    '\n    Creates a child session at the parent\'s location. Each time the child finishes running, it sends its last reply to the parent as a `<background-result kind="subagent">` message and wakes the parent, unless the parent has a staged revert.\n    '
     title: str | None = None
     agent: str | None = None
     model: ModelRef | None = None
     location: LocationPublicRef | None = None
+    "\n    Defaults to the server's working directory. Ignored when parentID is set.\n    "
     metadata: dict[str, Any] | None = None
+    "\n    Opaque to OpenCode. Child sessions inherit the parent's metadata unless you pass your own.\n    "
     permissions: list[PermissionRule] | None = None
+    "\n    Applied on top of the agent's rules. Child sessions inherit the parent's rules unless you pass your own.\n    "
 
 
 class SessionCreatedData(BaseModel):
@@ -4420,6 +4742,7 @@ class SessionInboxCompaction(BaseModel):
     type: Literal["compaction"] = "compaction"
     payload: Any
     delivery: Literal["steer", "queue"]
+    "\n    steer delivers before the agent's next model call, even mid-work. queue waits until the agent finishes its current work, then delivers one queued item at a time. Sending defaults to steer.\n    "
 
 
 class SessionInboxDelivered(BaseModel):
@@ -4449,6 +4772,7 @@ class SessionInboxItemMove(BaseModel):
     type: Literal["move"] = "move"
     payload: SessionInboxMovePayload1
     delivery: Literal["steer", "queue"]
+    "\n    steer delivers before the agent's next model call, even mid-work. queue waits until the agent finishes its current work, then delivers one queued item at a time. Sending defaults to steer.\n    "
 
 
 class SessionInboxItemSynthetic(BaseModel):
@@ -4456,6 +4780,7 @@ class SessionInboxItemSynthetic(BaseModel):
     type: Literal["synthetic"] = "synthetic"
     payload: SessionInboxSyntheticPayload
     delivery: Literal["steer", "queue"]
+    "\n    steer delivers before the agent's next model call, even mid-work. queue waits until the agent finishes its current work, then delivers one queued item at a time. Sending defaults to steer.\n    "
 
 
 class SessionInboxMove(BaseModel):
@@ -4465,6 +4790,7 @@ class SessionInboxMove(BaseModel):
     time: SessionInboxMoveTime
     type: Literal["move"] = "move"
     delivery: Literal["steer", "queue"]
+    "\n    steer delivers before the agent's next model call, even mid-work. queue waits until the agent finishes its current work, then delivers one queued item at a time. Sending defaults to steer.\n    "
     payload: SessionInboxMovePayload
 
 
@@ -4476,6 +4802,7 @@ class SessionInboxSynthetic(BaseModel):
     type: Literal["synthetic"] = "synthetic"
     payload: SessionInboxSyntheticPayload
     delivery: Literal["steer", "queue"]
+    "\n    steer delivers before the agent's next model call, even mid-work. queue waits until the agent finishes its current work, then delivers one queued item at a time. Sending defaults to steer.\n    "
 
 
 class SessionInfoFork(BaseModel):
@@ -4662,13 +4989,16 @@ class SessionPermissions(BaseModel):
 class SessionPromptBody(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     id: str | None = None
+    "\n    Sending the same ID again returns the original item instead of adding a second one, so retries are safe. Reusing it in another session or for another kind of item fails with 409.\n    "
     text: str
     files: list[PromptInputFileAttachment] | None = None
     agents: list[PromptAgentAttachment] | None = None
     skills: list[PromptInputSkillAttachment] | None = None
     metadata: dict[str, Any] | None = None
+    "\n    Stored on the message. The model doesn't see it.\n    "
     delivery: Literal["steer", "queue"] | None = None
     resume: bool | None = None
+    "\n    false adds the message to the inbox without starting the agent; it is delivered the next time the session runs.\n    "
 
 
 class SessionReasoningDelta(BaseModel):
@@ -4981,6 +5311,20 @@ class ShellOutputResponse(BaseModel):
     data: ShellOutputResponseData
 
 
+class SpaceDelta(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    type: Literal["delta"] = "delta"
+    space: Annotated[str, Field(pattern="^[A-Za-z0-9._-]{1,128}$")]
+    "\n    Client-chosen namespace: 1-128 letters, digits, '.', '_' or '-'.\n    "
+    epoch: str
+    revision: Annotated[int, Field(ge=0, le=9007199254740991)]
+    entries: list[SpaceEntry]
+    cursor: str
+    "\n    Covers every change up to this page; save it to subscribe or sync from.\n    "
+    next: str | None = None
+    deleted: list[DeletedItem]
+
+
 class TokenUsageInfo(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     input: float
@@ -5058,6 +5402,15 @@ class UsageLimitsInfo(BaseModel):
     workspace: UsageLimitsInfoWorkspace
     go: UsageLimitsGo | None = None
     budgets: list[UsageLimitsBudget]
+
+
+class V2EventServerConnected(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    id: Annotated[str, Field(pattern="^evt_")]
+    metadata: dict[str, Any] | None = None
+    location: LocationPublicRef | None = None
+    type: Literal["server.connected"] = "server.connected"
+    data: V2EventServerConnectedData
 
 
 class VcsBranchUpdated(BaseModel):
@@ -5150,11 +5503,15 @@ class ConfigInfoEncodedExperimental(BaseModel):
     recommended_api: bool | None = None
     model_speeds: bool | None = None
     full_codemode: bool | None = None
+    codemode_agents: bool | None = None
     machines: bool | None = None
     home_memory: bool | None = None
     project_overlay: bool | None = None
     opencode_api: bool | None = None
+    mcp_skills: bool | None = None
+    compaction_jobs: bool | None = None
     sqlite_fts: bool | None = None
+    browser_stream_tunnel: bool | None = None
     video_generate: bool | ConfigInfoEncodedExperimentalVideoGenerateVariant1 | None = None
     part_rows: bool | None = None
     image_generate: bool | ConfigInfoEncodedExperimentalImageGenerateVariant1 | None = None
@@ -5193,11 +5550,6 @@ class ExperimentalMachineAddResponse(BaseModel):
     data: MachineInvite
 
 
-class ExperimentalMachineListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-    data: list[MachineInfo]
-
-
 class ExperimentalMcpAddBody(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     config: Annotated[McpLocalConfigEncoded | McpRemoteConfigEncoded, Field(discriminator="type")]
@@ -5226,6 +5578,21 @@ class ExperimentalPersistentPtySnapshotResponse(BaseModel):
 class ExperimentalPersistentPtyUpdateResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     data: PersistentPtyInfo
+
+
+class ExperimentalPushDeviceUpdateResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    data: PushDevice
+
+
+class ExperimentalPushGetResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    data: PushInfo
+
+
+class ExperimentalSpaceSyncResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    pages: list[Annotated[SpaceSnapshot | SpaceDelta, Field(discriminator="type")]]
 
 
 class ExperimentalUsageLimitsResponse(BaseModel):
@@ -6127,6 +6494,16 @@ class FormDetail(BaseModel):
     state: FormStateVariant0 | FormStateVariant1 | FormStateVariant2
 
 
+class MachineStatusOnline(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    type: Literal["online"] = "online"
+    os: str
+    arch: str
+    connection: Annotated[
+        MachineTransportWebsocket | MachineTransportIroh | None, Field(discriminator="type")
+    ] = None
+
+
 class ModelSettings(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
     compaction: Annotated[
@@ -6260,6 +6637,7 @@ class SessionInboxItemUser(BaseModel):
     type: Literal["user"] = "user"
     payload: SessionInboxUserPayload
     delivery: Literal["steer", "queue"]
+    "\n    steer delivers before the agent's next model call, even mid-work. queue waits until the agent finishes its current work, then delivers one queued item at a time. Sending defaults to steer.\n    "
 
 
 class SessionInboxUser(BaseModel):
@@ -6270,6 +6648,7 @@ class SessionInboxUser(BaseModel):
     type: Literal["user"] = "user"
     payload: SessionInboxUserPayload
     delivery: Literal["steer", "queue"]
+    "\n    steer delivers before the agent's next model call, even mid-work. queue waits until the agent finishes its current work, then delivers one queued item at a time. Sending defaults to steer.\n    "
 
 
 class SessionMessageAssistantTool(BaseModel):
@@ -6439,6 +6818,7 @@ class AgentInfo(BaseModel):
     model: ModelRef | None = None
     request: ProviderRequest
     system: str | None = None
+    instructions: str | AgentInfoInstructionsVariant1 | None = None
     description: str | None = None
     mode: Literal["subagent", "primary", "all"]
     hidden: bool
@@ -6456,7 +6836,11 @@ class AgentListResponse(BaseModel):
 class ConfigModelEncoded(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     model_id: Annotated[str | None, Field(alias="modelID")] = None
-    type: Literal["chat", "decision", "image", "video"] | str | None = None
+    type: (
+        Literal["chat", "decision", "image", "video", "realtime", "embedding", "transcription"]
+        | str
+        | None
+    ) = None
     family: str | None = None
     name: str | None = None
     release_date: Annotated[
@@ -6545,7 +6929,11 @@ class ModelInfo(BaseModel):
     model_id: Annotated[str, Field(alias="modelID")]
     provider_id: Annotated[str, Field(alias="providerID")]
     canonical: str | None = None
-    type: Literal["chat", "decision", "image", "video"] | str | None = None
+    type: (
+        Literal["chat", "decision", "image", "video", "realtime", "embedding", "transcription"]
+        | str
+        | None
+    ) = None
     family: str | None = None
     name: str
     compatibility: ModelCompatibility | None = None
@@ -6723,6 +7111,18 @@ class IntegrationGetResponse(BaseModel):
     data: IntegrationInfo
 
 
+class MachineInfo(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    id: str
+    status: Annotated[
+        MachineStatusUnpaired
+        | MachineStatusOffline
+        | MachineStatusOnline
+        | MachineStatusIncompatible,
+        Field(discriminator="type"),
+    ]
+
+
 class ModelDefaultResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     location: LocationPublicRef
@@ -6801,6 +7201,11 @@ class ConfigDocumentEncoded(BaseModel):
 class ConfigEntry(RootModel[ConfigDocumentEncoded | ConfigDirectoryEncoded]):
     model_config = ConfigDict(populate_by_name=True)
     root: Annotated[ConfigDocumentEncoded | ConfigDirectoryEncoded, Field(discriminator="type")]
+
+
+class ExperimentalMachineListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    data: list[MachineInfo]
 
 
 class SessionInboxEnqueued(BaseModel):
@@ -7010,6 +7415,7 @@ class V2Event(
         | FormReplied
         | FormCancelled
         | WebsearchUpdated
+        | ExperimentalPushUpdated
         | ArtifactUpdated
         | SessionStatusUpdated
         | SessionIdle
@@ -7023,6 +7429,9 @@ class V2Event(
         | McpStatusChanged
         | McpResourcesChanged
         | ExperimentalMcpEvent
+        | ExperimentalSpaceResync
+        | ExperimentalSpaceUpdated
+        | ExperimentalSpaceDeleted
         | V2EventRpc
         | V2EventServerConnected
     ]
@@ -7115,6 +7524,7 @@ class V2Event(
         | FormReplied
         | FormCancelled
         | WebsearchUpdated
+        | ExperimentalPushUpdated
         | ArtifactUpdated
         | SessionStatusUpdated
         | SessionIdle
@@ -7128,6 +7538,9 @@ class V2Event(
         | McpStatusChanged
         | McpResourcesChanged
         | ExperimentalMcpEvent
+        | ExperimentalSpaceResync
+        | ExperimentalSpaceUpdated
+        | ExperimentalSpaceDeleted
         | V2EventRpc
         | V2EventServerConnected
     )
@@ -7320,8 +7733,20 @@ type IntegrationMethod = Annotated[
     Field(discriminator="type"),
 ]
 type JobInfo = JobShell | JobSubagent | JobImage | JobVideo | JobCodeMode
+type MachineRefusal = Annotated[
+    MachineRefusalProtocolMismatch | MachineRefusalProtocolError, Field(discriminator="type")
+]
+type MachineStatus = Annotated[
+    MachineStatusUnpaired | MachineStatusOffline | MachineStatusOnline | MachineStatusIncompatible,
+    Field(discriminator="type"),
+]
+type MachineTransport = Annotated[
+    MachineTransportWebsocket | MachineTransportIroh, Field(discriminator="type")
+]
 type ModelReasoningField = Literal["reasoning", "reasoning_content", "reasoning_text"] | str
-type ModelType = Literal["chat", "decision", "image", "video"] | str
+type ModelType = (
+    Literal["chat", "decision", "image", "video", "realtime", "embedding", "transcription"] | str
+)
 type PermissionSource = PermissionSourceTool
 type PluginSource = Annotated[
     PluginSourceBuiltin | PluginSourcePackage | PluginSourceLocal | PluginSourceSdk,
@@ -7380,6 +7805,7 @@ type SessionStatsTools = (
 type SessionStatus = Annotated[
     SessionStatusIdle | SessionStatusRetry | SessionStatusBusy, Field(discriminator="type")
 ]
+type SpacePage = Annotated[SpaceSnapshot | SpaceDelta, Field(discriminator="type")]
 type ToolContent = Annotated[ToolTextContent | ToolFileContent, Field(discriminator="type")]
 type VoiceTransport = Annotated[
     VoiceWebRTCTransport | VoiceWebSocketTransport, Field(discriminator="type")
@@ -7436,6 +7862,9 @@ type ProviderEncoding = Literal["zstd", "gzip", "none"]
 type ProviderID = str
 type ProviderTransport = Literal["http", "websocket"]
 type PtyID = str
+type PushDeviceID = str
+type PushLevel = Literal["all", "attention", "none"]
+type PushPlatform = Literal["android", "ios"]
 type RelativePath = str
 type SessionID = str
 type SessionInboxDelivery = Literal["steer", "queue"]
@@ -7446,6 +7875,14 @@ type ShellID = str
 type SkillID = str
 type SkillName = str
 type SnapshotID = str
+type SpaceCursor = str
+type SpaceCursor1 = str
+type SpaceCursor2 = str
+type SpaceEpoch = str
+type SpaceKey = str
+type SpaceName = str
+type SpaceRevision = int
+type SpaceValue = str
 type ToolFreeformFormat = Literal["text", "regex", "lark"]
 type V2EventEncoded = str
 type VcsMode = Literal["working", "branch", "committed"]
