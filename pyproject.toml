@@ -34,9 +34,9 @@ dependencies = [
   "alembic>=1.16.5",
   "anyenv[httpx2]>=3.0.0",
   "bashkit>=0.1.11",
-  "clawd-code-sdk>=1.6.3",  # 1.6.3: Claude Code CLI 2.1.332 / Agent SDK 0.3.332 types
+  "clawd-code-sdk>=1.6.4",  # 1.6.4: settings models from the current SchemaStore schema
   # "clawd-code-sdk@git+https://github.com/phil65/claude-agent-sdk-python.git@efbaa798",
-  "codexed>=1.4.2",  # 1.4.2: split scalar types & PEP 810 __lazy_modules__
+  "codexed>=1.4.3",  # 1.4.3: codex-cli 0.172.0 app-server protocol
   "docler>=2.2.0",
   "docstring-parser>=0.17.0",
   "evented>=1.0.5",
