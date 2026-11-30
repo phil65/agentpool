@@ -95,7 +95,6 @@ Source = "https://github.com/phil65/agentpool"
 "Spec: MCP Events" = "https://modelcontextprotocol.io/extensions/events/overview"
 "Spec: MCP Tasks" = "https://modelcontextprotocol.io/extensions/tasks/overview"
 "Spec: OpenCode server" = "https://opencode.ai/docs/server/"
-"Spec: Pi RPC" = "https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/rpc.md"
 
 [project.scripts]
 acp-bridge = "aclientp.bridge.__main__:main"
@@ -468,7 +467,6 @@ module-name = [
   "agentpool_server",
   "agentpool_toolsets",
   "opencode_v2_sdk",
-  "pi_sdk",
 ]
 wheel-exclude = [
   ".mypy_cache/**",

@@ -236,26 +236,3 @@ def test_toad_stdio_quotes_config_path(monkeypatch: pytest.MonkeyPatch):
     )
     ui._run_toad_stdio("my dir/agents.yml")
     assert shlex.split(calls[0][-1]) == ["agentpool", "serve-acp", "my dir/agents.yml"]
-
-
-async def test_pi_rpc_client_stop_awaits_stderr_task():
-    """``stop()`` cancels and awaits the stderr reader too (#63.6g)."""
-    import sys
-
-    from pi_sdk import RpcClient
-
-    client = RpcClient()
-    process = await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-c",
-        "import time; time.sleep(30)",
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    client._process = process
-    stderr_task = asyncio.create_task(client._read_stderr())
-    client._stderr_task = stderr_task
-    await client.stop()
-    assert stderr_task.done()
-    assert client._stderr_task is None
