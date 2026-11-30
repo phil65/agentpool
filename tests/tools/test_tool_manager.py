@@ -122,3 +122,21 @@ async def test_enabled_state_preservation():
 
 if __name__ == "__main__":
     pytest.main(["-v", __file__])
+
+
+async def test_get_tool_error_names_the_missing_tool():
+    manager = ToolManager([])
+    with pytest.raises(ToolError, match="Tool not found: nope"):
+        await manager.get_tool("nope")
+
+
+def test_remove_provider_by_name_removes_every_match():
+    from agentpool.resource_providers import StaticResourceProvider
+
+    manager = ToolManager([])
+    first, second = StaticResourceProvider(name="dup"), StaticResourceProvider(name="dup")
+    other = StaticResourceProvider(name="other")
+    for provider in (first, second, other):
+        manager.add_provider(provider)
+    manager.remove_provider("dup")
+    assert manager.external_providers == [other]

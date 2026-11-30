@@ -115,9 +115,10 @@ class ToolManager:
             case ResourceProvider():
                 self.external_providers.remove(provider)
             case str():
-                for p in self.external_providers:
-                    if p.name == provider:
-                        self.external_providers.remove(p)
+                # In place (others may hold this list), without mutating while iterating
+                self.external_providers[:] = [
+                    p for p in self.external_providers if p.name != provider
+                ]
             case _ as unreachable:
                 assert_never(unreachable)
 
@@ -169,7 +170,7 @@ class ToolManager:
         """
         tool = next((tool for tool in await self.get_tools() if tool.name == name), None)
         if not tool:
-            raise ToolError(f"Tool not found: {tool}")
+            raise ToolError(f"Tool not found: {name}")
         return tool
 
     async def list_prompts(self) -> list[MCPClientPrompt]:
