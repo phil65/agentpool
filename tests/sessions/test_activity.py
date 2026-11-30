@@ -192,3 +192,34 @@ async def test_serve_mcp_lists_every_activity_event() -> None:
         "session.state_update",
         "session.usage_update",
     ]
+
+
+@pytest.mark.parametrize("max_events", [0, -1])
+async def test_activity_reader_with_no_room_for_events_keeps_the_cursor(max_events: int) -> None:
+    from fastmcp_events import EventPoll
+
+    async with AgentPool() as pool:
+        server = MCPServer(pool, MCPPoolServerConfig(serve_events=True))
+        for n in range(3):
+            pool.activity.notice("s1", "a", severity="info", title=f"n{n}")
+        read = server._activity_reader("notice")
+        batch = read(EventPoll(cursor="0", max_events=max_events))
+    assert batch.events == []
+    assert batch.cursor == "0", "nothing was delivered, so the next poll starts here again"
+    assert batch.has_more
+
+
+async def test_activity_reader_pages_by_max_events() -> None:
+    from fastmcp_events import EventPoll
+
+    async with AgentPool() as pool:
+        server = MCPServer(pool, MCPPoolServerConfig(serve_events=True))
+        for n in range(3):
+            pool.activity.notice("s1", "a", severity="info", title=f"n{n}")
+        read = server._activity_reader("notice")
+        first = read(EventPoll(cursor="0", max_events=2))
+        rest = read(EventPoll(cursor=first.cursor, max_events=2))
+    assert [e.data["title"] for e in first.events] == ["n0", "n1"]
+    assert first.has_more
+    assert [e.data["title"] for e in rest.events] == ["n2"]
+    assert not rest.has_more

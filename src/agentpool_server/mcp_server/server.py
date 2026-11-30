@@ -154,15 +154,20 @@ class MCPServer(BaseServer):
                 and agent in (None, entry.agent)
                 and session_id in (None, entry.session_id)
             ]
-            limit = poll.max_events
+            # max_events has no lower bound in fastmcp_events: below 1 nothing fits
+            limit = None if poll.max_events is None else max(poll.max_events, 0)
             has_more = limit is not None and len(matching) > limit
             batch = matching[:limit] if has_more else matching
+            if has_more:  # Resume after the last delivered entry (none: where it was)
+                cursor = str(batch[-1].seq) if batch else poll.cursor
+            else:
+                cursor = str(window.position)
             return EventBatch(
                 events=[
                     Event(data=e.to_payload(), event_id=str(e.seq), timestamp=e.timestamp)
                     for e in batch
                 ],
-                cursor=str(batch[-1].seq) if has_more else str(window.position),
+                cursor=cursor,
                 truncated=window.truncated,
                 has_more=has_more,
                 next_poll_ms=ACTIVITY_POLL_MS,
