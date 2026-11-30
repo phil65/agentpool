@@ -6,10 +6,14 @@ from dataclasses import dataclass, field
 import time
 from typing import TYPE_CHECKING, Any, Literal
 
+from agentpool.log import get_logger
+
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+
+logger = get_logger(__name__)
 
 TodoPriority = Literal["high", "medium", "low"]
 TodoStatus = Literal["pending", "in_progress", "completed", "cancelled"]
@@ -87,7 +91,13 @@ class TodoTracker:
         if self.on_change is not None:
             task: asyncio.Task[None] = asyncio.create_task(self.on_change(self))
             self._pending_tasks.add(task)
-            task.add_done_callback(self._pending_tasks.discard)
+            task.add_done_callback(self._on_notified)
+
+    def _on_notified(self, task: asyncio.Task[None]) -> None:
+        """Forget a finished listener call; log (and so retrieve) its error."""
+        self._pending_tasks.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            logger.error("Todo change listener failed", error=error)
 
     def _next_id(self) -> str:
         """Generate next unique ID."""
