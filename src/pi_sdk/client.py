@@ -10,7 +10,7 @@ import contextlib
 from dataclasses import dataclass, field
 import json
 import logging
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, Literal, Self
 
 import anyenv
 
@@ -18,24 +18,38 @@ from pi_sdk.models import (
     AgentMessageAdapter,
     AgentSessionEvent,
     AgentSessionEventAdapter,
+    AvailableThinkingLevelsData,
     BashResult,
+    ClearQueueData,
+    CloneData,
     CompactionResult,
     CycleModelData,
     CycleThinkingLevelData,
+    EntriesData,
     ExportHtmlData,
     ForkData,
     ForkMessageEntry,
     LastAssistantTextData,
     Model,
+    PromptData,
+    QueuedInputData,
     RpcSessionState,
     RpcSlashCommand,
     SessionStats,
     SwitchSessionData,
+    TreeData,
 )
 
 
 if TYPE_CHECKING:
-    from pi_sdk.models import AgentMessage, ImageContent, SteeringMode, ThinkingLevel
+    from pi_sdk.models import (
+        AgentMessage,
+        ImageContent,
+        PromptDisposition,
+        QueuedInputDisposition,
+        SteeringMode,
+        ThinkingLevel,
+    )
 
 
 logger = logging.getLogger(__name__)
@@ -183,30 +197,54 @@ class RpcClient:
     # Command methods
     # =========================================================================
 
-    async def prompt(self, message: str, images: list[ImageContent] | None = None) -> None:
-        """Send a prompt. Use on_event() or wait_for_idle() for results."""
+    async def prompt(
+        self,
+        message: str,
+        images: list[ImageContent] | None = None,
+        streaming_behavior: Literal["steer", "followUp"] | None = None,
+    ) -> PromptDisposition:
+        """Send a prompt. Use on_event() or wait_for_idle() for results.
+
+        Returns the prompt's disposition. If it is "handled", no run started for this
+        prompt, so don't wait for `agent_settled`. `streaming_behavior` is required
+        while the agent is streaming.
+        """
         payload: dict[str, Any] = {"type": "prompt", "message": message}
         if images:
             payload["images"] = [img.model_dump(by_alias=True) for img in images]
-        await self._send(payload)
+        if streaming_behavior:
+            payload["streamingBehavior"] = streaming_behavior
+        resp = await self._send(payload)
+        return PromptData.model_validate(self._get_data(resp)).disposition
 
-    async def steer(self, message: str, images: list[ImageContent] | None = None) -> None:
+    async def steer(
+        self, message: str, images: list[ImageContent] | None = None
+    ) -> QueuedInputDisposition:
         """Queue a steering message to interrupt the agent mid-run."""
         payload: dict[str, Any] = {"type": "steer", "message": message}
         if images:
             payload["images"] = [img.model_dump(by_alias=True) for img in images]
-        await self._send(payload)
+        resp = await self._send(payload)
+        return QueuedInputData.model_validate(self._get_data(resp)).disposition
 
-    async def follow_up(self, message: str, images: list[ImageContent] | None = None) -> None:
+    async def follow_up(
+        self, message: str, images: list[ImageContent] | None = None
+    ) -> QueuedInputDisposition:
         """Queue a follow-up message processed after the agent finishes."""
         payload: dict[str, Any] = {"type": "follow_up", "message": message}
         if images:
             payload["images"] = [img.model_dump(by_alias=True) for img in images]
-        await self._send(payload)
+        resp = await self._send(payload)
+        return QueuedInputData.model_validate(self._get_data(resp)).disposition
 
     async def abort(self) -> None:
         """Abort current operation."""
         await self._send({"type": "abort"})
+
+    async def clear_queue(self) -> ClearQueueData:
+        """Clear queued steering and follow-up messages, returning their texts."""
+        resp = await self._send({"type": "clear_queue"})
+        return ClearQueueData.model_validate(self._get_data(resp))
 
     async def new_session(self, parent_session: str | None = None) -> bool:
         """Start a new session. Returns True if cancelled by extension."""
@@ -248,6 +286,11 @@ class RpcClient:
         data = self._get_data(resp)
         return CycleThinkingLevelData.model_validate(data) if data else None
 
+    async def get_available_thinking_levels(self) -> list[ThinkingLevel]:
+        """Get the thinking levels the current model supports."""
+        resp = await self._send({"type": "get_available_thinking_levels"})
+        return AvailableThinkingLevelsData.model_validate(self._get_data(resp)).levels
+
     async def set_steering_mode(self, mode: SteeringMode) -> None:
         """Set steering message mode."""
         await self._send({"type": "set_steering_mode", "mode": mode})
@@ -276,9 +319,17 @@ class RpcClient:
         """Abort in-progress retry."""
         await self._send({"type": "abort_retry"})
 
-    async def bash(self, command: str) -> BashResult:
-        """Execute a bash command."""
-        resp = await self._send({"type": "bash", "command": command})
+    async def bash(self, command: str, *, exclude_from_context: bool = False) -> BashResult:
+        """Execute a bash command.
+
+        Output chunks also stream as `bash_execution_update` events (the response
+        can hold truncated output). `exclude_from_context` keeps the run out of the
+        model context (like the `!!` prefix).
+        """
+        payload: dict[str, Any] = {"type": "bash", "command": command}
+        if exclude_from_context:
+            payload["excludeFromContext"] = True
+        resp = await self._send(payload)
         return BashResult.model_validate(self._get_data(resp))
 
     async def abort_bash(self) -> None:
@@ -307,6 +358,24 @@ class RpcClient:
         """Fork from a specific message."""
         resp = await self._send({"type": "fork", "entryId": entry_id})
         return ForkData.model_validate(self._get_data(resp))
+
+    async def clone(self) -> bool:
+        """Clone the current session. Returns True if cancelled by an extension."""
+        resp = await self._send({"type": "clone"})
+        return CloneData.model_validate(self._get_data(resp)).cancelled
+
+    async def get_entries(self, since: str | None = None) -> EntriesData:
+        """Get session entries, only those after entry `since` if given."""
+        payload: dict[str, Any] = {"type": "get_entries"}
+        if since:
+            payload["since"] = since
+        resp = await self._send(payload)
+        return EntriesData.model_validate(self._get_data(resp))
+
+    async def get_tree(self) -> TreeData:
+        """Get the session tree and the current leaf."""
+        resp = await self._send({"type": "get_tree"})
+        return TreeData.model_validate(self._get_data(resp))
 
     async def get_fork_messages(self) -> list[ForkMessageEntry]:
         """Get messages available for forking."""
@@ -340,11 +409,15 @@ class RpcClient:
     # =========================================================================
 
     async def wait_for_idle(self, timeout: float = 60.0) -> None:
-        """Wait for the agent to become idle (agent_end event)."""
+        """Wait for the agent to settle (`agent_settled` event).
+
+        `agent_end` only ends one low-level run: retries, compaction recovery and
+        queued messages can follow. Call this only while a run is active.
+        """
         fut: asyncio.Future[None] = asyncio.get_running_loop().create_future()
 
         def _listener(event: AgentSessionEvent) -> None:
-            if event.type == "agent_end" and not fut.done():
+            if event.type == "agent_settled" and not fut.done():
                 fut.set_result(None)
 
         unsub = self.on_event(_listener)
@@ -358,18 +431,23 @@ class RpcClient:
             unsub()
 
     async def collect_events(self, timeout: float = 60.0) -> list[AgentSessionEvent]:
-        """Collect validated events until agent becomes idle."""
+        """Collect validated events until the agent settles (`agent_settled`)."""
+        return await self._collect_until_settled(timeout, None)
+
+    async def _collect_until_settled(
+        self, timeout: float, done: asyncio.Future[None] | None
+    ) -> list[AgentSessionEvent]:
         events: list[AgentSessionEvent] = []
-        fut: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        fut = done or asyncio.get_running_loop().create_future()
 
         def _listener(event: AgentSessionEvent) -> None:
             events.append(event)
-            if event.type == "agent_end" and not fut.done():
+            if event.type == "agent_settled" and not fut.done():
                 fut.set_result(None)
 
         unsub = self.on_event(_listener)
         try:
-            await asyncio.wait_for(fut, timeout=timeout)
+            await asyncio.wait_for(asyncio.shield(fut), timeout=timeout)
         except TimeoutError:
             raise TimeoutError(f"Timeout collecting events. Stderr: {self._stderr}") from None
         finally:
@@ -382,9 +460,21 @@ class RpcClient:
         images: list[ImageContent] | None = None,
         timeout: float = 60.0,
     ) -> list[AgentSessionEvent]:
-        """Send a prompt and wait for completion, returning all validated events."""
-        collect_task = asyncio.create_task(self.collect_events(timeout))
-        await self.prompt(message, images)
+        """Send a prompt and wait for completion, returning all validated events.
+
+        Returns right away (with the events seen so far) when the prompt was
+        "handled" without starting a run.
+        """
+        done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        collect_task = asyncio.create_task(self._collect_until_settled(timeout, done))
+        await asyncio.sleep(0)  # subscribe before sending
+        try:
+            disposition = await self.prompt(message, images)
+        except BaseException:
+            collect_task.cancel()
+            raise
+        if disposition == "handled" and not done.done():
+            done.set_result(None)
         return await collect_task
 
     # =========================================================================
@@ -396,11 +486,18 @@ class RpcClient:
         assert self._process
         assert self._process.stdout
         reader = self._process.stdout
-        while True:
-            line = await reader.readline()
-            if not line:
-                break
-            self._handle_line(line.decode(errors="replace").strip())
+        # Strict JSONL framing: split only on LF (records can be far larger than
+        # StreamReader.readline's 64 KiB limit, e.g. get_available_models).
+        buffer = bytearray()
+        while chunk := await reader.read(1 << 16):
+            buffer += chunk
+            start = 0
+            while (end := buffer.find(b"\n", start)) != -1:
+                self._handle_line(buffer[start:end].decode(errors="replace").strip())
+                start = end + 1
+            del buffer[:start]
+        if buffer:
+            self._handle_line(buffer.decode(errors="replace").strip())
 
     async def _read_stderr(self) -> None:
         """Background task: accumulate stderr for debugging."""
@@ -436,7 +533,7 @@ class RpcClient:
             logger.debug("Could not validate event: %s", data.get("type"))
             return
 
-        for listener in self._event_listeners:
+        for listener in list(self._event_listeners):  # listeners may unsubscribe
             try:
                 listener(event)
             except Exception:
