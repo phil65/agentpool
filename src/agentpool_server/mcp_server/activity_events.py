@@ -73,11 +73,33 @@ class SessionCompactionUpdate(ActivityEvent):
     error: str | None = None
 
 
+class SessionTurnCompleted(ActivityEvent):
+    """A turn ended, with any outcome (turn_id, outcome, stop_reason, message_id, preview, usage, cost). Read the whole answer from the resource agentpool://sessions/{session_id}/messages/{message_id}."""  # noqa: E501
+
+    turn_id: str
+    """The prompt's message ID."""
+    outcome: Literal["completed", "cancelled", "limit_reached", "failed", "refused"]
+    stop_reason: StopReason
+    message_id: str | None = None
+    """The answer's message ID (None: the turn ended without an answer)."""
+    preview: str | None = None
+    """The start of the answer (up to 200 characters)."""
+    error: str | None = None
+    usage: dict[str, int] | None = None
+    cost: float | None = None
+    duration: float
+    """Seconds from the prompt to the end."""
+    parent_session_id: str | None = None
+    parent_turn_id: str | None = None
+    """The turn that caused this one (a subagent call, a routing source), if known."""
+
+
 ACTIVITY_EVENT_MODELS: dict[ActivityKind, type[ActivityEvent]] = {
     "state_update": SessionStateUpdate,
     "info_update": SessionInfoUpdate,
     "usage_update": SessionUsageUpdate,
     "notice": SessionNotice,
     "compaction_update": SessionCompactionUpdate,
+    "turn_completed": SessionTurnCompleted,
 }
 """Activity kind -> payload model (event type ``session.<kind>``)."""

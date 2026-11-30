@@ -6,6 +6,8 @@
 ``usage_update``: the session's context fill and cumulative cost after a response.
 ``notice``: information for the user that is not part of the conversation.
 ``compaction_update``: a context compaction started, completed or failed.
+``turn_completed``: a turn ended (any outcome): its IDs, outcome, usage and a short preview
+of the answer. The answer itself stays in storage (``message_id``), so the entry stays small.
 
 Each entry has a sequence number, so a reader (``serve-mcp``'s published events) can ask for
 what came after the last one it saw. The feed keeps the latest ``max_entries``: a reader that
@@ -23,13 +25,18 @@ from agentpool.utils.time_utils import get_now
 
 if TYPE_CHECKING:
     from agentpool.agents.events import RichAgentStreamEvent
+    from agentpool.turns import Turn
 
-ActivityKind = Literal["state_update", "info_update", "usage_update", "notice", "compaction_update"]
+ActivityKind = Literal[
+    "state_update", "info_update", "usage_update", "notice", "compaction_update", "turn_completed"
+]
 SessionState = Literal["running", "idle", "requires_action"]
 StopReason = Literal["end_turn", "cancelled", "error"]
 CompactionStatus = Literal["in_progress", "completed", "failed"]
 
 MAX_ENTRIES = 1000
+PREVIEW_CHARS = 200
+"""Length of a turn's answer preview in ``turn_completed``."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -190,6 +197,36 @@ class ActivityFeed:
         }
         self._add("compaction_update", session_id, agent, data)
 
+    def turn(self, turn: Turn[Any]) -> None:
+        """Record the end of a turn: IDs, outcome, usage and a preview of its answer."""
+        from agentpool.turns import TurnFailed, TurnLimitReached, outcome_name, stop_reason
+
+        result, parent = turn.result, turn.parent
+        match turn.outcome:
+            case TurnFailed(error=exc):
+                error: str | None = str(exc) or type(exc).__name__
+            case TurnLimitReached(message=message):
+                error = message
+            case _:
+                error = None
+        data = {
+            "turn_id": turn.turn_id,
+            "outcome": outcome_name(turn.outcome),
+            "stop_reason": stop_reason(turn.outcome),
+            "message_id": result.message_id if result is not None else None,
+            "preview": _preview(result.content) if result is not None else None,
+            "error": error,
+            "usage": {
+                "input_tokens": turn.usage.input_tokens,
+                "output_tokens": turn.usage.output_tokens,
+            },
+            "cost": float(turn.cost.total_cost) if turn.cost is not None else None,
+            "duration": round(turn.duration, 3),
+            "parent_session_id": parent.session_id if parent is not None else None,
+            "parent_turn_id": parent.turn_id if parent is not None else None,
+        }
+        self._add("turn_completed", turn.session_id, turn.node, data)
+
     def observe(self, session_id: str, agent: str, event: RichAgentStreamEvent[Any]) -> None:
         """Record what an agent's stream event says about its session (notices, compactions)."""
         from agentpool.agents.events import CompactionEvent, NoticeEvent
@@ -211,3 +248,15 @@ class ActivityFeed:
         first_kept = self._entries[0].seq if self._entries else self._position + 1
         truncated = position + 1 < first_kept and position < self._position
         return ActivitySlice(entries=entries, position=self._position, truncated=truncated)
+
+
+def _preview(content: Any) -> str:
+    """The start of an answer as text (structured answers as JSON)."""
+    if isinstance(content, str):
+        text = content
+    else:
+        from pydantic_core import to_json
+
+        text = to_json(content, fallback=str).decode()
+    text = " ".join(text.split())
+    return text if len(text) <= PREVIEW_CHARS else f"{text[: PREVIEW_CHARS - 1]}…"

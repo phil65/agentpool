@@ -12,6 +12,15 @@
 > Pitfall: a `for_subscription` return annotation naming its own class fails under PEP 649 when
 > the decorator runs at class creation (the name is not bound yet): annotate `-> Self`.
 
+> **2026-11-30: turn ends and chaining.** `session.turn_completed` (per turn, any outcome) with a
+> minimal payload (IDs, outcome, usage, 200-character preview); the answer is read from the
+> resource `agentpool://sessions/{session_id}/messages/{message_id}` (SEP-3415 payload
+> minimality). Trigger prompts mark event data as untrusted. `tests/servers/test_mcp_event_chaining.py`
+> runs two pools: B's reviewer triggers on A's coder finishing. Next ideas (owner, 2026-11-30): one
+> custom event type (`topic` + free-form `data`, a `publish_event` tool backed by `emit()`), and
+> pool-level published sources (file watch, webhook, cron, email re-published as MCP events; sources
+> are node-bound and single-consumer today, so they need their own list in `pool_server`).
+
 Status: client side done 2026-11-23 (fastmcp 4.2.5 ships `fastmcp.experimental.events`): `mcp_event`
 triggers (`agentpool/talk/mcp_events.py`, run by the router's `Triggers`), with `events: true` on the
 MCP server config, resume from a stored cursor, start-time checks of event and arguments, and the

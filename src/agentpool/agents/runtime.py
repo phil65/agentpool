@@ -345,6 +345,12 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
             return None
         return self.injections.pop_queued()
 
+    async def _announce_turn(self, turn: Turn[Any]) -> None:
+        """Announce the end of a turn: ``turn_completed`` and the pool's activity feed."""
+        if (pool := self.agent.agent_pool) is not None:
+            pool.activity.turn(turn)
+        await self.agent.turn_completed.emit(turn)
+
     def _report_event(self, event: RichAgentStreamEvent[Any]) -> None:
         """Report what a turn's event says about the session to the pool's activity feed."""
         from agentpool.messaging.message_utils import context_tokens
@@ -614,7 +620,7 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
                                 store_history=store_history,
                             )
                             announced = True
-                            await agent.turn_completed.emit(turn)
+                            await self._announce_turn(turn)
                         else:
                             await resolved_handler(context, event)
                         self._record_file_changes(event)
@@ -628,7 +634,7 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
                 if turn is None:  # Cancelled before it answered
                     turn = end_turn(outcome_of_error(e), None)
                 if not announced:
-                    await agent.turn_completed.emit(turn)
+                    await self._announce_turn(turn)
                 raise
             except Exception as e:
                 agent.log.exception("Agent stream failed")
@@ -637,7 +643,7 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
                 )
                 await agent.run_failed.emit(failed_event)
                 if not announced:
-                    await agent.turn_completed.emit(end_turn(outcome_of_error(e), None))
+                    await self._announce_turn(end_turn(outcome_of_error(e), None))
                 raise
             finally:
                 self.active_runs -= 1
@@ -654,7 +660,7 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
                     await agent.background_event.emit(late)
             if not announced:  # The stream ended without an answer
                 turn = end_turn(TurnCancelled() if self.cancelled else TurnCompleted(), None)
-                await agent.turn_completed.emit(turn)
+                await self._announce_turn(turn)
 
     def track_task(self, event: RichAgentStreamEvent[Any]) -> None:
         """Record a task event; drop this runtime once its last task ends between turns."""

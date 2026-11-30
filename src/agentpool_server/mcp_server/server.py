@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 ACTIVITY_POLL_MS = 500
+MESSAGE_RESOURCE = "agentpool://sessions/{session_id}/messages/{message_id}"
 
 
 class MCPServer(BaseServer):
@@ -127,6 +128,31 @@ class MCPServer(BaseServer):
         for kind, model in ACTIVITY_EVENT_MODELS.items():
             extension.event(f"session.{kind}")(model)
             extension.reader(model)(self._activity_reader(kind))
+        self._register_message_resource()
+
+    def _register_message_resource(self) -> None:
+        """The resource a ``session.turn_completed`` subscriber reads the whole answer from.
+
+        Event payloads stay minimal (SEP-3415): they carry the answer's ``message_id`` and a
+        preview, and the content is read here.
+        """
+        from fastmcp.exceptions import ResourceError
+        from pydantic_core import to_json
+
+        storage = self.pool.storage
+
+        async def session_message(session_id: str, message_id: str) -> str:
+            message = await storage.get_message(message_id, session_id=session_id)
+            if message is None or message.session_id not in (None, session_id):
+                raise ResourceError(f"No message {message_id!r} in session {session_id!r}")
+            content = message.content
+            return content if isinstance(content, str) else to_json(content, fallback=str).decode()
+
+        self.fastmcp.resource(
+            MESSAGE_RESOURCE,
+            name="session_message",
+            description="A stored message of a pool session (text, or JSON for structured output)",
+        )(session_message)
 
     def _activity_reader(self, kind: ActivityKind) -> Callable[[EventPoll], EventBatch]:
         """The reader of the event type for ``kind`` entries of the activity feed.

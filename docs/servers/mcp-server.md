@@ -177,10 +177,57 @@ experimental), modelled on ACP v2's session updates:
 | `session.usage_update` | `session_id`, `agent`, `used`, `size`, `cost`, `currency` | after each response: tokens in the context (`used`) of the model's window (`size`, `null` while unknown), the session's cost so far |
 | `session.notice` | `session_id`, `agent`, `severity`, `title`, `description` | information for the user outside the conversation (rate limits, a changed agent definition, ...) |
 | `session.compaction_update` | `session_id`, `agent`, `compaction_id`, `status` (`in_progress`, `completed`, `failed`), `trigger`, `pre_tokens`, `error` | a context compaction starts or ends |
+| `session.turn_completed` | `session_id`, `agent`, `turn_id`, `outcome` (`completed`, `cancelled`, `limit_reached`, `failed`, `refused`), `stop_reason`, `message_id`, `preview`, `error`, `usage`, `cost`, `duration`, `parent_session_id`, `parent_turn_id` | a turn ends, with any outcome (several per busy period when prompts are queued) |
 
-Every payload has a `timestamp`. Both take the optional arguments `agent` and `session_id` to
+Every payload has a `timestamp`. All take the optional arguments `agent` and `session_id` to
 follow one agent or session. A client that reconnects with its cursor gets what it missed, as
 long as the pool still keeps it (the last 1000 entries); beyond that the server reports the gap.
+
+Payloads stay small, as SEP-3415 asks: `session.turn_completed` carries the answer's
+`message_id` and a `preview` (its first 200 characters), not the answer. A subscriber reads the
+whole answer from the resource `agentpool://sessions/{session_id}/messages/{message_id}`
+(text, or JSON for structured output), which the server offers along with the events.
+
+### Chaining Pools
+
+Another pool can react to this one's finished turns with an
+[`mcp_event` trigger](../core-concepts/events.md#mcp-event-triggers). Pool A serves its
+events:
+
+```yaml
+# pool_a.yml: agentpool serve-mcp pool_a.yml --transport streamable-http --port 8000
+pool_server:
+  type: mcp
+  serve_events: true
+agents:
+  coder:
+    model: openai:gpt-6-luna
+```
+
+Pool B's reviewer runs whenever A's coder finishes a turn:
+
+```yaml
+# pool_b.yml
+agents:
+  reviewer:
+    model: openai:gpt-6-luna
+    mcp_servers:
+      - type: streamable-http
+        name: pool_a
+        url: http://127.0.0.1:8000/mcp
+        events: true
+    triggers:
+      - type: mcp_event
+        name: review_coder
+        server: pool_a
+        event: session.turn_completed
+        arguments: {agent: coder}
+        session: per_event
+        prompt: >-
+          The coder finished a turn ({{ event.data.outcome }}): {{ event.data.preview }}
+          Read the full answer from agentpool://sessions/{{ event.data.session_id }}/messages/{{ event.data.message_id }}
+          and review it.
+```
 
 ## Consuming MCP Servers
 

@@ -219,7 +219,9 @@ agents:
 - `resume: true` (default) keeps the position after each handled event (in the agentpool data
   directory), so a restart first delivers what arrived meanwhile. An event whose run a stop cut
   short is delivered again. With `resume: false` a subscription starts from now.
-- Without `prompt`, the prompt is the event's name and data.
+- Without `prompt`, the prompt is the event's name and data, in an `<event-data>` block.
+- Event data is untrusted, like a tool result (SEP-3415): every prompt starts with a line that
+  says so. Keep templates to the fields you need, and let the agent fetch more with tools.
 
 ### Callbacks for One Connection
 

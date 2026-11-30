@@ -190,6 +190,7 @@ async def test_serve_mcp_lists_every_activity_event() -> None:
         "session.info_update",
         "session.notice",
         "session.state_update",
+        "session.turn_completed",
         "session.usage_update",
     ]
 
@@ -223,3 +224,53 @@ async def test_activity_reader_pages_by_max_events() -> None:
     assert first.has_more
     assert [e.data["title"] for e in rest.events] == ["n2"]
     assert not rest.has_more
+
+
+def _turns(feed: ActivityFeed, agent: str) -> list[dict[str, Any]]:
+    return [
+        e.data for e in feed.since(0).entries if e.kind == "turn_completed" and e.agent == agent
+    ]
+
+
+async def test_a_turn_reports_its_end_with_ids_and_a_preview() -> None:
+    async def long_answer(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        yield "line one\n" + "x" * 300
+
+    async with AgentPool() as pool:
+        await pool.add_agent(Agent("a", model=FunctionModel(stream_function=long_answer)))
+        answer = await pool.get_agent("a").run("hi")
+        (turn,) = _turns(pool.activity, "a")
+    assert (turn["outcome"], turn["stop_reason"]) == ("completed", "end_turn")
+    assert turn["message_id"] == answer.message_id
+    assert turn["preview"].startswith("line one xxx")
+    assert len(turn["preview"]) == 200
+    assert turn["error"] is None
+    assert set(turn["usage"]) == {"input_tokens", "output_tokens"}
+
+
+async def test_a_failed_turn_reports_its_end_without_an_answer() -> None:
+    async def fail(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        raise RuntimeError("model down")
+        yield "unreachable"
+
+    async with AgentPool() as pool:
+        await pool.add_agent(Agent("a", model=FunctionModel(stream_function=fail)))
+        with pytest.raises(RuntimeError):
+            await pool.get_agent("a").run("hi")
+        (turn,) = _turns(pool.activity, "a")
+    assert (turn["outcome"], turn["message_id"], turn["preview"]) == ("failed", None, None)
+    assert "model down" in turn["error"]
+
+
+async def test_serve_mcp_serves_the_answer_of_a_turn() -> None:
+    async with AgentPool() as pool:
+        await pool.add_agent(Agent("a", model=FunctionModel(stream_function=_stream_text)))
+        server = MCPServer(pool, MCPPoolServerConfig(serve_events=True))
+        answer = await pool.get_agent("a").run("hi")
+        (turn,) = _turns(pool.activity, "a")
+        uri = f"agentpool://sessions/{answer.session_id}/messages/{turn['message_id']}"
+        async with Client(server.fastmcp) as client:
+            (content,) = await client.read_resource(uri)
+            with pytest.raises(Exception, match="No message"):
+                await client.read_resource(f"agentpool://sessions/{answer.session_id}/messages/x")
+    assert getattr(content, "text", None) == "done"
