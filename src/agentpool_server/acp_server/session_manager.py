@@ -270,6 +270,12 @@ class ACPSessionManager:
 
     async def __aexit__(self, *args: object) -> None:
         """Async context manager exit - close all active sessions."""
+        # The sessions are closed now: a pending command-list update has nothing to update
+        if (task := self._command_update_task) is not None:
+            self._command_update_task = None
+            task.cancel()
+            # Its outcome (cancelled, or an earlier error) must not keep the sessions open
+            await asyncio.gather(task, return_exceptions=True)
         sessions = list(self._active.values())
         self._active.clear()
         for session in sessions:
@@ -282,6 +288,9 @@ class ACPSessionManager:
 
     def _on_commands_updated(self) -> None:
         """Handle command updates by notifying all active sessions."""
+        # A newer command list supersedes an update still running
+        if (previous := self._command_update_task) is not None and not previous.done():
+            previous.cancel()
         task = asyncio.create_task(self._update_all_sessions_commands())
         self._command_update_task = task
 
