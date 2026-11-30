@@ -30,11 +30,11 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
-  "aclientp[bridge,http2,tracing,websocket]>=0.7.1",  # 0.7.1: lenient deserialization, MCP server fields kept
+  "aclientp[bridge,http2,tracing,websocket]>=0.8.0",  # 0.8.0: acp-tck conformance fixes, lazy modules
   "alembic>=1.16.5",
   "anyenv[httpx2]>=3.0.0",
   "bashkit>=0.1.11",
-  "clawd-code-sdk>=1.5.2",  # 1.5.2: permission mode honoured (--allow-dangerously-…)
+  "clawd-code-sdk>=1.6.3",  # 1.6.3: Claude Code CLI 2.1.332 / Agent SDK 0.3.332 types
   # "clawd-code-sdk@git+https://github.com/phil65/claude-agent-sdk-python.git@efbaa798",
   "codexed>=1.4.2",  # 1.4.2: split scalar types & PEP 810 __lazy_modules__
   "docler>=2.2.0",
@@ -60,7 +60,7 @@ dependencies = [
   # Only add below (Copier)
   "pydantic-monty>=0.0.11",
   "pydocket>=0.16.1",
-  "pyt3client[native]>=0.3.0",  # type: t3 agents (native: live updates, approvals)
+  "pyt3client[native]>=0.4.1",  # type: t3 agents (native: live updates, approvals)
   "python-dotenv>=1.0.1",
   "rich",
   "ripgrep-rs>=0.4.3",  # First release with Python 3.15 wheels
