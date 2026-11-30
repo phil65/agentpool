@@ -1,10 +1,11 @@
 """SQLModel-based storage provider."""
 
+from collections import Counter
 from typing import TYPE_CHECKING, Any, Self
 
 from pydantic_ai import RunUsage
 from sqlalchemy.engine import CursorResult
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlmodel import SQLModel, desc, select
 
 from agentpool.log import get_logger
@@ -38,6 +39,11 @@ if TYPE_CHECKING:
 
 
 logger = get_logger(__name__)
+
+# Providers currently entered per engine. Engines are shared per database URL
+# (`get_shared_engine`), so only the last provider leaving may dispose one: disposing it
+# earlier would drop an in-memory database under the providers still using it.
+_engine_users: Counter[AsyncEngine] = Counter()
 
 DEFINITION_VERSION_KEY = "definition_version"
 """Key of ``SessionData.definition_version`` in a conversation's metadata (no own column)."""
@@ -86,6 +92,7 @@ class SQLModelProvider(StorageProvider):
         """Initialize async database resources."""
         await self._init_database(auto_migrate=self.auto_migrate)
         await super().__aenter__()
+        _engine_users[self.engine] += 1
         return self
 
     async def __aexit__(
@@ -95,7 +102,10 @@ class SQLModelProvider(StorageProvider):
         exc_tb: TracebackType | None,
     ) -> None:
         """Clean up async database resources properly."""
-        await self.engine.dispose()
+        _engine_users[self.engine] -= 1
+        if _engine_users[self.engine] <= 0:
+            del _engine_users[self.engine]
+            await self.engine.dispose()
         return await super().__aexit__(exc_type, exc_val, exc_tb)
 
     def cleanup(self) -> None:
