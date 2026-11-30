@@ -34,7 +34,7 @@ dependencies = [
   "alembic>=1.16.5",
   "anyenv[httpx2]>=3.0.0",
   "bashkit>=0.1.11",
-  "clawd-code-sdk>=1.6.4",  # 1.6.4: settings models from the current SchemaStore schema
+  "clawd-code-sdk>=1.6.5",  # 1.6.5: current settings models (effort max kept for flag settings)
   # "clawd-code-sdk@git+https://github.com/phil65/claude-agent-sdk-python.git@efbaa798",
   "codexed>=1.4.3",  # 1.4.3: codex-cli 0.172.0 app-server protocol
   "docler>=2.2.0",
