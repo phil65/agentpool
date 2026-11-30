@@ -53,25 +53,30 @@ EXTENSION_TO_LANGUAGE: dict[str, str] = {
 }
 
 
+_METAVAR_RE = re.compile(r"\$\$\$([A-Z_][A-Z0-9_]*)|\$([A-Z_][A-Z0-9_]*)")
+
+
 def _substitute_metavars(match: Any, fix_pattern: str, source_code: str) -> str:
-    """Substitute $METAVARS and $$$METAVARS in fix pattern with captured values."""
-    result = fix_pattern
-    # Handle $$$ multi-match metavars first (greedy match)
-    for metavar in re.findall(r"\$\$\$([A-Z_][A-Z0-9_]*)", fix_pattern):
-        if captured_list := match.get_multiple_matches(metavar):
-            first = captured_list[0]
-            last = captured_list[-1]
-            start_idx = first.range().start.index
-            end_idx = last.range().end.index
-            original_span = source_code[start_idx:end_idx]
-            result = result.replace(f"$$${metavar}", original_span)
+    """Substitute $METAVARS and $$$METAVARS in fix pattern with captured values.
 
-    # Handle single $ metavars
-    for metavar in re.findall(r"(?<!\$)\$([A-Z_][A-Z0-9_]*)", fix_pattern):
-        if captured := match.get_match(metavar):
-            result = result.replace(f"${metavar}", captured.text())
+    One pass over the pattern, each metavariable matched with its whole name: replacing
+    them one after another with `str.replace` would turn the `$A` inside `$AB` into the
+    capture of `$A`. Unknown metavariables are left as they are. Offsets from ast-grep
+    are character offsets, so they index `source_code` directly.
+    """
 
-    return result
+    def replace(m: re.Match[str]) -> str:
+        if multi := m.group(1):
+            if captured_list := match.get_multiple_matches(multi):
+                start_idx = captured_list[0].range().start.index
+                end_idx = captured_list[-1].range().end.index
+                return source_code[start_idx:end_idx]
+            return m.group(0)
+        if captured := match.get_match(m.group(2)):
+            return captured.text()
+        return m.group(0)
+
+    return _METAVAR_RE.sub(replace, fix_pattern)
 
 
 def _detect_language(path: str) -> str | None:
