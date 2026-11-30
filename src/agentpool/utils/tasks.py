@@ -67,8 +67,18 @@ class TaskManager:
         """
         task_name = name or get_fn_name(coro)
         runner = _after(delay, coro) if delay is not None else coro
-        task = asyncio.create_task(runner, name=task_name)
+        try:
+            task = asyncio.create_task(runner, name=task_name)
+        except RuntimeError:
+            if runner is not coro:  # the delay wrapper never runs: don't leave it unawaited
+                runner.close()
+            raise
         logger.debug("Created task", name=task.get_name(), delay=delay)
+        self._track(task)
+        return task
+
+    def _track(self, task: asyncio.Task[Any]) -> None:
+        """Keep ``task`` pending until it ends; log (and so retrieve) its error."""
 
         def _done_callback(t: asyncio.Task[Any]) -> None:
             logger.debug("Task completed", name=t.get_name())
@@ -78,15 +88,11 @@ class TaskManager:
 
         task.add_done_callback(_done_callback)
         self._pending_tasks.add(task)
-        return task
 
     def fire_and_forget(self, coro: Coroutine[Any, Any, Any]) -> None:
         """Run coroutine without waiting for result."""
         try:
             loop = asyncio.get_running_loop()
-            task = loop.create_task(coro)
-            self._pending_tasks.add(task)
-            task.add_done_callback(self._pending_tasks.discard)
         except RuntimeError:
             # No running loop - use new loop
             loop = asyncio.new_event_loop()
@@ -94,6 +100,8 @@ class TaskManager:
                 loop.run_until_complete(coro)
             finally:
                 loop.close()
+        else:
+            self._track(loop.create_task(coro))
 
     def run_task_sync[T](self, coro: Coroutine[Any, Any, T]) -> T:
         """Run coroutine synchronously."""
@@ -130,8 +138,8 @@ class TaskManager:
             self.create_task(coro, name=name, delay=delay)
 
         except RuntimeError:
-            # No running loop - use fire_and_forget
-            self.fire_and_forget(coro)
+            # No running loop - use fire_and_forget (keeping the delay)
+            self.fire_and_forget(_after(delay, coro) if delay is not None else coro)
 
     def is_busy(self) -> bool:
         """Check if we have any tasks pending."""
@@ -139,9 +147,10 @@ class TaskManager:
 
     async def cleanup_tasks(self) -> None:
         """Wait for all pending tasks to complete."""
-        # A task cleaning up its own manager must not wait for itself (it never ends)
-        others = [t for t in self._pending_tasks if t is not asyncio.current_task()]
-        if others:
+        # A task cleaning up its own manager must not wait for itself (it never ends).
+        # Tasks started while waiting are waited for too.
+        current = asyncio.current_task()
+        while others := [t for t in self._pending_tasks if t is not current and not t.done()]:
             await asyncio.gather(*others, return_exceptions=True)
         self._pending_tasks.clear()
 
