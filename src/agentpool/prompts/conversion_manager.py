@@ -27,22 +27,14 @@ def _normalize_mime(mime_type: str) -> str:
     return mime_type.split(";", 1)[0].strip().lower()
 
 
-def _render(document: Document) -> str:
-    """The document's markdown, with page markers only where it has real boundaries.
-
-    PDF pages, slides, sheets and page breaks are marked
-    (`<!-- docler:page_break {"next_page":N} -->`, with the sheet / slide name); a document
-    without boundaries (HTML, text, CSV) is its plain markdown.
-    """
-    return document.markdown("none" if document.unit == "whole" else "docler")
-
-
 class ConversionManager:
     """Converts documents to markdown with the first converter that supports their MIME type.
 
     Converters come from `docler-rs` and run off the event loop (on Tokio), so conversions are
     awaited directly. Local files are read by docler itself; other paths (s3://, https://, ...)
-    are read here and passed as bytes.
+    are read here and passed as bytes. Documents with pages (PDF pages, slides, sheets, page
+    breaks) come back with page markers (`<!-- docler:page_break {"next_page":N} -->`, with the
+    sheet / slide name); documents without pages (HTML, text, CSV) as plain markdown.
     """
 
     def __init__(self, config: ConversionConfig | Sequence[Converter]) -> None:
@@ -109,7 +101,7 @@ class ConversionManager:
             document = await self._convert(
                 converter, data, mime_type, str(path), filename=upath.name
             )
-        return _render(document)
+        return document.markdown()
 
     async def convert_content(self, content: bytes | BytesIO | str, mime_type: str) -> str:
         """Convert content to markdown with the first converter that supports it.
@@ -134,7 +126,7 @@ class ConversionManager:
                 data = base64.b64decode(content)
         self._check_size(len(data), f"{mime_type} content")
         document = await self._convert(converter, data, mime_type, f"{mime_type} content")
-        return _render(document)
+        return document.markdown()
 
     def _check_size(self, size: int, label: str) -> None:
         if self.config.max_size is not None and size > self.config.max_size:

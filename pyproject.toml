@@ -37,7 +37,7 @@ dependencies = [
   "clawd-code-sdk>=1.6.5",  # 1.6.5: current settings models (effort max kept for flag settings)
   # "clawd-code-sdk@git+https://github.com/phil65/claude-agent-sdk-python.git@efbaa798",
   "codexed>=1.4.3",  # 1.4.3: codex-cli 0.172.0 app-server protocol
-  "docler-rs>=0.4.1",  # 0.4.1: convert/pdf_info are coroutines (asyncio.run works)
+  "docler-rs>=0.4.2",  # 0.4.2: no page markers for documents without pages (HTML, text, CSV)
   "docstring-parser>=0.17.0",
   "evented>=1.0.5",
   "exxec>=0.10.1",  # 0.10.1: killing a process ends its tree on Windows too

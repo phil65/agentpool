@@ -241,7 +241,7 @@ requires-dist = [
     { name = "composio", marker = "extra == 'composio'" },
     { name = "copykitten", marker = "extra == 'clipboard'" },
     { name = "croniter", marker = "extra == 'bot'", specifier = ">=2.0.0" },
-    { name = "docler-rs", specifier = ">=0.4.1" },
+    { name = "docler-rs", specifier = ">=0.4.2" },
     { name = "docstring-parser", specifier = ">=0.17.0" },
     { name = "evented", specifier = ">=1.0.5" },
     { name = "evented", extras = ["all"], marker = "extra == 'events'" },
@@ -1546,18 +1546,18 @@ wheels = [
 
 [[package]]
 name = "docler-rs"
-version = "0.4.1"
+version = "0.4.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a3/6e/3d32c632033add957f44de2598151b79412e0e54d5f0d81bef69fb00dc45/docler_rs-0.4.1.tar.gz", hash = "sha256:1ff82e4bcaa17a80dca632a5466373fd8aecb10589d1a6f2af81aa1756e613b9", size = 165413, upload-time = "2026-12-03T15:55:20.891Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/29/f1/19e3006203eebbb6914f3c7b132163b6b0a6b006e043a1685a22ad2cbf5b/docler_rs-0.4.2.tar.gz", hash = "sha256:df8353c743ff2cfc4737f0cef88e75700a6356749937155092dc7290c2ca71a1", size = 165761, upload-time = "2026-12-03T22:00:23.592Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/cd/f6/3c92e6285318b1c4c4906c3d2fffeb2a43553fd4a0e9877bc24fd26c2c44/docler_rs-0.4.1-cp314-abi3-macosx_10_12_x86_64.whl", hash = "sha256:b889fbb62409644a78d22f1f282d7d7f9508e857d832aa3f9910294ba9e26230", size = 19512187, upload-time = "2026-12-03T15:55:01.403Z" },
-    { url = "https://files.pythonhosted.org/packages/1b/cc/314cde605015cc4a7fdfd95e2f08bf517fddf67704b46e72f48e2f3c49d7/docler_rs-0.4.1-cp314-abi3-macosx_11_0_arm64.whl", hash = "sha256:8ed3cc676abb51f228bfca2aafa9bbca2e41c30558670f750ad6d94f269b28f3", size = 18737867, upload-time = "2026-12-03T15:55:04.233Z" },
-    { url = "https://files.pythonhosted.org/packages/d6/bf/12330ae7ec0a48d7c107f8a31a7f36cccf16d9d57a5579202dc129dd2500/docler_rs-0.4.1-cp314-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:d99598209d423fe2635b0d679dc7c537b064736e84d0998a348ed7f7f2a954d1", size = 20226761, upload-time = "2026-12-03T15:55:06.782Z" },
-    { url = "https://files.pythonhosted.org/packages/6a/9c/4b87dc64dabb7cc34c948a79b9b83008b4756f7b608c5944d967d20665c9/docler_rs-0.4.1-cp314-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:00e3fd10071039b5ee10a23e752a9464244d127bf4aa0991902c5de8a6592e88", size = 20274644, upload-time = "2026-12-03T15:55:15.873Z" },
-    { url = "https://files.pythonhosted.org/packages/6e/3c/f3f2efa0296219cf1c891dfef641310bbe80485e23d0b30346cbd7fcc062/docler_rs-0.4.1-cp314-abi3-win_amd64.whl", hash = "sha256:36743ee78d6fbfc3c394b4f84bca13ce21fec5df27db2bf394002c419982e8f2", size = 18433662, upload-time = "2026-12-03T15:55:18.514Z" },
+    { url = "https://files.pythonhosted.org/packages/2b/c3/d75c9ba73fc8f54dafce3d69c4d93872b6fea2f11dc4bdd81797d8582c30/docler_rs-0.4.2-cp314-abi3-macosx_10_12_x86_64.whl", hash = "sha256:24f4eb1f2d583acdf5ca9f12cd5b9ad608dd860b375055e82998beb940b8fcdb", size = 19503165, upload-time = "2026-12-03T22:00:09.756Z" },
+    { url = "https://files.pythonhosted.org/packages/b9/56/7abb367eb422b8044a3bc33cd51a34a1f57fd0c0a514feb12bcc01abb503/docler_rs-0.4.2-cp314-abi3-macosx_11_0_arm64.whl", hash = "sha256:c36b81b5654161eb2ab76fbd9243850b10607ca5ff7c592a92f8d296eb72787e", size = 18734670, upload-time = "2026-12-03T22:00:12.496Z" },
+    { url = "https://files.pythonhosted.org/packages/87/a2/82ab176ebb443542be72a3006a39546ffd103b489d56ab11ad8c433f71e1/docler_rs-0.4.2-cp314-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:bcc9c67b3c01794d6f180d4fc8ed6cb754a8e77516cc95db105fc65f888184b2", size = 20226073, upload-time = "2026-12-03T22:00:15.604Z" },
+    { url = "https://files.pythonhosted.org/packages/42/d7/a00a432ff72ef445a19ddb2084fb9e66ac63123bc6317c4df035df413289/docler_rs-0.4.2-cp314-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:fcb066058dda50122fb694fa3333ef8dbe36d2eb04905ec0d362b56b3b406c7e", size = 20273816, upload-time = "2026-12-03T22:00:18.441Z" },
+    { url = "https://files.pythonhosted.org/packages/18/34/05584617933f8646389107366b42a93ebd4b82cfddbf8aecb5b5e9e7c67c/docler_rs-0.4.2-cp314-abi3-win_amd64.whl", hash = "sha256:807fdd4db56f0ff1aed5496b19c443b66b74e252ec652b3ab97c44fd4943e480", size = 18433522, upload-time = "2026-12-03T22:00:21.356Z" },
 ]
 
 [[package]]
