@@ -68,6 +68,7 @@ class OpenAIAPIServer(BaseServer):
         cors_origins: Sequence[str] = (),
         api_key: str | None = None,
         raise_exceptions: bool = False,
+        log_level: str = "info",
     ) -> None:
         """Initialize OpenAI-compatible server.
 
@@ -82,6 +83,7 @@ class OpenAIAPIServer(BaseServer):
             api_key: API key clients must send as ``Authorization: Bearer <key>``.
                 None: no authentication (only allowed on a loopback host).
             raise_exceptions: Whether to raise exceptions during server start
+            log_level: uvicorn's log level
 
         Raises:
             ValueError: A non-loopback host or ``"*"`` origin without an API key
@@ -98,6 +100,7 @@ class OpenAIAPIServer(BaseServer):
         super().__init__(pool, name=name, raise_exceptions=raise_exceptions)
         self.host = host
         self.port = port
+        self.log_level = log_level
         self.api_key = api_key
         self.app = FastAPI()
         self._last_response_id: str | None = None
@@ -271,7 +274,7 @@ class OpenAIAPIServer(BaseServer):
             self.app,
             host=self.host,
             port=self.port,
-            log_level="info",
+            log_level=self.log_level,
             ws="websockets-sansio",
         )
         server = uvicorn.Server(config)

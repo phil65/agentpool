@@ -1,0 +1,25 @@
+# Only what building the package needs: pyproject.toml, uv.lock, README.md, LICENSE, src/
+.git
+.github
+.venv
+.delta
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.coverage*
+htmlcov
+build
+dist
+site
+docs
+tests
+scripts
+schema
+distribution
+*.spec
+.env
+.env.*
+compose.yml
+Dockerfile

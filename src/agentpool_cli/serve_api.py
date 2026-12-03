@@ -52,7 +52,7 @@ def api_command(
     Without --api-key the server only binds to loopback hosts and needs no
     authentication; CORS is off unless --cors-origin is given.
     """
-    import uvicorn
+    import anyio
 
     from agentpool import AgentPool, AgentsManifest
     from agentpool_server.openai_api_server.server import OpenAIAPIServer
@@ -73,16 +73,26 @@ def api_command(
     if show_messages:
         pool.main_agent.message_sent.connect(on_message)
 
+    # Get log level from the global context
+    log_level = ctx.obj.get("log_level", "info") if ctx.obj else "info"
     try:
         server = OpenAIAPIServer(
-            pool, host=host, port=port, cors_origins=cors_origin or (), api_key=api_key
+            pool,
+            host=host,
+            port=port,
+            cors_origins=cors_origin or (),
+            api_key=api_key,
+            raise_exceptions=True,
+            log_level=log_level.lower(),
         )
     except ValueError as e:
         raise t.BadParameter(str(e)) from e
 
-    # Get log level from the global context
-    log_level = ctx.obj.get("log_level", "info") if ctx.obj else "info"
-    uvicorn.run(server.app, host=server.host, port=server.port, log_level=log_level.lower())
+    async def run_server() -> None:
+        async with server:  # Enters the pool: storage, MCP servers, agents
+            await server.start()
+
+    anyio.run(run_server)
 
 
 if __name__ == "__main__":
