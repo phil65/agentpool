@@ -26,6 +26,8 @@ Antigravity supports three backend modes:
 - **Vertex AI**: Set `vertex: true` (or `GOOGLE_GENAI_USE_VERTEXAI=true`) with either `project` + `location` (Standard Mode via Application Default Credentials) or `api_key` (Express Mode).
 - **Local OpenAI-compatible servers** (Ollama, LM Studio, etc.): Set `openai_compatible: true`, `base_url`, and `model`.
 
+To use an existing Google account login and its quota via the installed `agy` CLI instead of an API key or Vertex AI, configure it as an ACP agent—see [Google Antigravity (`agy`) in ACP Agents](acp-agents.md#google-antigravity-agy).
+
 ## How it works
 
 - Each agent manages a `google.antigravity.Agent` session backed by the bundled `localharness` binary.

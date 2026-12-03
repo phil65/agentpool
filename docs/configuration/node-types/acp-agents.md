@@ -15,6 +15,7 @@ ACP (Agent Client Protocol) agents allow integration of external coding agents a
 AgentPool supports integration with many popular coding agents:
 
 - **Claude Code**: Anthropic's Claude-based coding agent
+- **Google Antigravity (`agy`)**: Google's Antigravity CLI coding agent
 - **Gemini CLI**: Google's Gemini-based coding agent
 - **Codex**: OpenAI Codex-based agent
 - **OpenCode**: Open-source coding agent
@@ -45,6 +46,47 @@ These agents can be configured to work alongside AgentPool agents, enabling hybr
 - MCP servers can be attached to capable agents for extended functionality
 - Environment variables can be used for API keys and secrets
 - Agents are started on-demand and terminated when the pool closes
+
+## Google Antigravity (agy)
+
+Google Antigravity's `agy` CLI provides a built-in ACP stdio server (`agy acp`) that authenticates with your existing Google login (run `agy acp --login` once if you are not yet signed in) and draws from that account's quota.
+
+### Interactive configuration
+
+```yaml
+agents:
+  gemini:
+    type: acp
+    provider: custom
+    command: agy
+    args: ["acp"]
+    cwd: /path/to/project
+```
+
+Use this default configuration for interactive or supervised workflows: file reads work within `cwd`, while shell commands raise ACP permission requests that AgentPool routes through its `InputProvider` (or forwards as MCP elicitations when exposed via `agentpool serve-mcp`).
+
+### Autonomous worker configuration
+
+```yaml
+agents:
+  gemini_worker:
+    type: acp
+    provider: custom
+    command: agy
+    args: ["acp", "--sandbox", "--dangerously-skip-permissions"]
+    cwd: /path/to/project
+```
+
+Use this variant for unattended or autonomous workers where no user is present to answer permission prompts: `--dangerously-skip-permissions` auto-approves tool requests while `--sandbox` enables terminal restrictions to constrain execution. Additional `agy acp` flags such as `--add-dir` (repeatable) and `--process-per-session` can also be added to `args`.
+
+### `type: acp` (`agy`) vs. `type: antigravity`
+
+- **`type: acp` with `command: agy`** (this page): runs the installed `agy` CLI over ACP using your Google account login and its quota, with no API key or extra Python dependency required.
+- **[`type: antigravity`](antigravity-agents.md)**: uses the `google-antigravity` Python SDK (`agentpool[antigravity]`) directly with a Gemini Developer API key, Vertex AI credentials, or a local OpenAI-compatible server, exposing native structured output, policy presets, and SDK-level config options.
+
+### ACP registry note
+
+The ACP registry lists a standalone `antigravity-acp` binary distribution (`agy_acp_server.par`), but `provider: registry` with `registry_id: antigravity-acp` does not currently work out of the box—it does not reuse `agy`'s existing Google login (failing `session/new` with `Authentication required`) and `aclientp`'s extractor only unpacks `agy_acp_server.par` without the archive's sibling `localharness_external` binary—so use `provider: custom` with `command: agy` instead.
 
 ## Remote Agents (experimental)
 
