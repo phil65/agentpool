@@ -16,7 +16,7 @@ agents:
       - type: plan  # keep a plan / todo list
       - type: debug  # inspect the agent, the pool and the logs at runtime
       - type: events  # publish_event(topic, data): served by serve-mcp as pool.event
-      - type: mcp_discovery  # find and use MCP servers from the registry on demand
+      - type: mcp_discovery  # find and use MCP servers from the registry (extra: mcp-discovery)
         blocked_servers: ["some-server"]
       - type: cron  # schedule jobs at runtime (extra: bot)
       - type: aggregating  # several toolsets as one, optionally in code mode

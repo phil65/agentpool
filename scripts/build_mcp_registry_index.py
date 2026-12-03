@@ -1,12 +1,12 @@
-"""Build a LanceDB index of MCP registry servers for semantic search.
+"""Build the semantic search index of MCP registry servers for the MCP discovery toolset.
 
-This script fetches all servers from the MCP registry (with pagination),
-creates embeddings for their metadata, and stores them in a LanceDB database.
+Fetches the latest version of every server from the official MCP registry and stores the
+metadata of those the toolset can connect to (servers with a remote endpoint) in one `.npz`
+file. No vectors: the index embeds the servers when it loads (see
+`agentpool_toolsets.mcp_discovery.index`), which takes a fraction of a second.
 
 Usage:
     uv run scripts/build_mcp_registry_index.py [--output PATH]
-
-The resulting database can be used for semantic search over MCP servers.
 """
 
 import argparse
@@ -14,20 +14,14 @@ import asyncio
 from pathlib import Path
 
 import httpx2
+import numpy as np
 from pydantic import BaseModel
 
+from agentpool_toolsets.mcp_discovery.index import INDEX_PATH, ServerIndex
 
-# Output path for the parquet file - ships with the package
-DEFAULT_OUTPUT = (
-    Path(__file__).parent.parent
-    / "src"
-    / "agentpool_toolsets"
-    / "mcp_discovery"
-    / "data"
-    / "mcp_servers.parquet"
-)
 
 REGISTRY_URL = "https://registry.modelcontextprotocol.io/v0/servers"
+PAGE_ATTEMPTS = 5
 
 
 class MCPServerRecord(BaseModel):
@@ -43,13 +37,22 @@ class MCPServerRecord(BaseModel):
     package_types: list[str] = []
     repository_url: str | None = None
 
-    @property
-    def search_text(self) -> str:
-        """Combined text for embedding."""
-        parts = [self.name, self.description]
-        if self.title:
-            parts.append(self.title)
-        return " ".join(parts)
+
+async def _get_page(client: httpx2.AsyncClient, params: dict[str, str]) -> dict:
+    """Fetch one page, retrying dropped connections and server errors with backoff."""
+    for attempt in range(PAGE_ATTEMPTS):
+        try:
+            response = await client.get(REGISTRY_URL, params=params)
+            response.raise_for_status()
+        except (httpx2.TransportError, httpx2.HTTPStatusError) as e:
+            retryable = not isinstance(e, httpx2.HTTPStatusError) or e.response.status_code >= 500  # noqa: PLR2004
+            if not retryable or attempt == PAGE_ATTEMPTS - 1:
+                raise
+            print(f"  Retrying page after {type(e).__name__} (attempt {attempt + 2})")
+            await asyncio.sleep(2**attempt)
+        else:
+            return response.json()
+    raise AssertionError  # unreachable: the last attempt returns or raises
 
 
 async def fetch_all_servers(client: httpx2.AsyncClient) -> list[dict]:
@@ -59,10 +62,9 @@ async def fetch_all_servers(client: httpx2.AsyncClient) -> list[dict]:
     page = 0
 
     while True:
-        params = {"cursor": cursor} if cursor else {}
-        response = await client.get(REGISTRY_URL, params=params)
-        response.raise_for_status()
-        data = response.json()
+        # Only the latest version of each server, in the largest pages the registry allows
+        params = {"limit": "100", "version": "latest"} | ({"cursor": cursor} if cursor else {})
+        data = await _get_page(client, params)
 
         servers = data.get("servers", [])
         all_servers.extend(servers)
@@ -107,7 +109,7 @@ def parse_server(wrapper: dict) -> MCPServerRecord:
 
 
 async def main(output_path: Path) -> None:
-    """Build the LanceDB index."""
+    """Build the index."""
     print("Fetching MCP registry servers...")
 
     async with httpx2.AsyncClient(timeout=30.0) as client:
@@ -126,81 +128,36 @@ async def main(output_path: Path) -> None:
         except Exception as e:  # noqa: BLE001
             print(f"  Warning: Failed to parse server: {e}")
 
-    print(f"Parsed {len(records)} unique servers")
+    remote = [r for r in records if r.has_remote]
+    print(f"Parsed {len(records)} unique servers, {len(remote)} with a remote endpoint")
+    print("  (only those are indexed: the toolset can't run stdio servers)")
 
-    # Stats
-    with_remotes = sum(1 for r in records if r.has_remote)
-    print(f"  - With remote endpoints: {with_remotes}")
-    print(f"  - Stdio only: {len(records) - with_remotes}")
-
-    # Create embeddings and save as parquet
-    print(f"\nCreating parquet index at {output_path}...")
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(
+        output_path,
+        names=np.array([r.name for r in remote]),
+        descriptions=np.array([r.description for r in remote]),
+        versions=np.array([r.version for r in remote]),
+        remote_types=np.array([",".join(r.remote_types) for r in remote]),
+        titles=np.array([r.title or "" for r in remote]),
+    )
+    size_mb = output_path.stat().st_size / 1024 / 1024
+    print(f"\nDone: {len(remote)} servers, {size_mb:.2f} MB")
+    print(f"Written to {output_path}")
 
-    # Load FastEmbed model
-    from fastembed import TextEmbedding
-
-    print("Loading embedding model...")
-    model = TextEmbedding("BAAI/bge-small-en-v1.5")
-
-    # Prepare data
-    data = []
-    texts = [r.search_text for r in records]
-
-    # Generate embeddings in batches
-    print("Generating embeddings...")
-    embeddings = list(model.embed(texts))
-
-    for r, embedding in zip(records, embeddings, strict=False):
-        data.append({
-            "name": r.name,
-            "description": r.description,
-            "version": r.version,
-            "title": r.title or "",
-            "website_url": r.website_url or "",
-            "has_remote": r.has_remote,
-            "remote_types": ",".join(r.remote_types),
-            "package_types": ",".join(r.package_types),
-            "repository_url": r.repository_url or "",
-            "text": r.search_text,
-            "vector": embedding.tolist(),
-        })
-
-    # Write to parquet
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-
-    table = pa.Table.from_pylist(data)
-    pq.write_table(table, output_path)
-
-    print(f"\nDone! Index created at {output_path}")
-    print(f"Total records: {len(data)}")
-    print(f"File size: {output_path.stat().st_size / 1024 / 1024:.2f} MB")
-
-    # Quick test - load into LanceDB and search
-    print("\nTest search for 'github':")
-    import tempfile
-
-    import lancedb
-
-    with tempfile.TemporaryDirectory() as tmpdir:
-        db = lancedb.connect(tmpdir)
-        test_table = db.create_table("servers", table)
-        query_vec = next(iter(model.embed(["github repository issues"]))).tolist()
-        results = test_table.search(query_vec).limit(3).to_arrow()
-        for row in results.to_pylist():
-            name = row["name"]
-            desc = row["description"][:60]
-            print(f"  - {name}: {desc}...")
+    print("\nTest search for 'github repository issues':")
+    index = ServerIndex.load(output_path)
+    for _, server in zip(range(3), index.search("github repository issues"), strict=False):
+        print(f"  - {server.name}: {server.description[:60]}")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Build MCP registry parquet index")
+    parser = argparse.ArgumentParser(description="Build the MCP registry search index")
     parser.add_argument(
         "--output",
         type=Path,
-        default=DEFAULT_OUTPUT,
-        help=f"Output path for parquet (default: {DEFAULT_OUTPUT})",
+        default=INDEX_PATH,
+        help=f"Output path of the index (default: {INDEX_PATH})",
     )
     args = parser.parse_args()
 

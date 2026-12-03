@@ -124,7 +124,8 @@ jobs:
       # One platform failing must not cancel the other binaries.
       fail-fast: false
       matrix:
-        # No darwin-x86_64 (Intel Mac): lancedb ships no wheels for it.
+        # No darwin-x86_64 (Intel Mac): cryptography (51+) and tree-sitter-language-pack
+        # ship no wheels for it.
         include:
           - runner: ubuntu-22.04
             os: linux

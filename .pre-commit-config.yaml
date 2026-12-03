@@ -9,6 +9,8 @@ repos:
     hooks:
       - id: check-added-large-files
         args: ["--maxkb=1000"]
+        # The MCP registry index the mcp_discovery toolset ships (~5 MB)
+        exclude: ^src/agentpool_toolsets/mcp_discovery/data/
       - id: check-case-conflict
       - id: check-merge-conflict
       - id: check-toml

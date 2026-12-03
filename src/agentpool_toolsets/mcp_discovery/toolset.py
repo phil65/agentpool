@@ -1,4 +1,3 @@
-# mypy: disable-error-code="import-not-found,unused-ignore"
 """MCP Discovery Toolset - dynamic MCP server exploration and tool execution.
 
 This toolset provides a stable interface for agents to discover and use MCP servers
@@ -6,12 +5,11 @@ on-demand without needing to preload all tools upfront. This preserves prompt ca
 stability while enabling access to the entire MCP ecosystem.
 
 The toolset exposes three main capabilities:
-1. search_mcp_servers - Semantic search over 1000+ servers (uses pre-built index)
+1. search_mcp_servers - Semantic search over the registry's servers (pre-built index)
 2. list_mcp_tools - Get tools from a specific server (connects on-demand)
 3. call_mcp_tool - Execute a tool on any server (reuses connections)
 """
 
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from pydantic import HttpUrl
@@ -25,6 +23,7 @@ from agentpool.mcp_server.registries.official_registry_client import (
     MCPRegistryError,
 )
 from agentpool.resource_providers import ResourceProvider
+from agentpool_toolsets.mcp_discovery.index import ServerIndex
 
 
 if TYPE_CHECKING:
@@ -37,9 +36,6 @@ if TYPE_CHECKING:
 
 
 logger = get_logger(__name__)
-
-# Path to the pre-built semantic search index (parquet file loaded into LanceDB at runtime)
-PARQUET_PATH = Path(__file__).parent / "data" / "mcp_servers.parquet"
 
 
 class MCPDiscoveryToolset(ResourceProvider):
@@ -78,11 +74,7 @@ class MCPDiscoveryToolset(ResourceProvider):
         self._allowed_servers = set(allowed_servers) if allowed_servers else None
         self._blocked_servers = set(blocked_servers) if blocked_servers else set()
         self._tools: list[Tool] | None = None
-        # Lazy-loaded semantic search components
-        self._db: Any = None
-        self._table: Any = None
-        self._embed_model: Any = None
-        self._tmpdir: str | None = None
+        self._index: ServerIndex | None = None  # Loaded on the first search
 
     def _get_registry(self) -> MCPRegistryClient:
         """Get or create the registry client."""
@@ -90,54 +82,11 @@ class MCPDiscoveryToolset(ResourceProvider):
             self._registry = MCPRegistryClient(base_url=self._registry_url)
         return self._registry
 
-    def _get_search_index(self) -> Any:
-        """Get or create the LanceDB search index from parquet file."""
-        if self._table is not None:
-            return self._table
-
-        import tempfile
-
-        import lancedb  # type: ignore[import-untyped]
-        import pyarrow as pa  # type: ignore[import-untyped]
-        import pyarrow.parquet as pq  # type: ignore[import-untyped]
-
-        if not PARQUET_PATH.exists():
-            msg = f"MCP registry index not found at {PARQUET_PATH}. Run build_mcp_registry_index.py"
-            raise FileNotFoundError(msg)
-
-        # Load parquet
-        arrow_table = pq.read_table(PARQUET_PATH)  # type: ignore[no-untyped-call]
-
-        # Convert vector column to fixed-size list for LanceDB vector search
-        # LanceDB requires fixed-size vectors, not variable-length lists
-        vectors = arrow_table.column("vector").to_pylist()
-        if vectors:
-            vec_dim = len(vectors[0])
-            fixed_vectors = pa.FixedSizeListArray.from_arrays(
-                pa.array([v for vec in vectors for v in vec], type=pa.float32()),
-                list_size=vec_dim,
-            )
-            # Replace the vector column
-            col_idx = arrow_table.schema.get_field_index("vector")
-            arrow_table = arrow_table.set_column(col_idx, "vector", fixed_vectors)
-
-        # Use a temp directory for LanceDB (it needs a path but we're loading from parquet)
-        if self._db is None:
-            self._tmpdir = tempfile.mkdtemp(prefix="mcp_discovery_")
-            self._db = lancedb.connect(self._tmpdir)
-
-        self._table = self._db.create_table("servers", arrow_table, mode="overwrite")
-        return self._table
-
-    def _get_embed_model(self) -> Any:
-        """Get or create the FastEmbed model for query embedding."""
-        if self._embed_model is not None:
-            return self._embed_model
-
-        from fastembed import TextEmbedding
-
-        self._embed_model = TextEmbedding("BAAI/bge-small-en-v1.5")
-        return self._embed_model
+    def _get_search_index(self) -> ServerIndex:
+        """Get the search index, loading it (and its embedding model) on first use."""
+        if self._index is None:
+            self._index = ServerIndex.load()
+        return self._index
 
     def _is_server_allowed(self, server_name: str) -> bool:
         """Check if a server is allowed to be used."""
@@ -247,8 +196,8 @@ class MCPDiscoveryToolset(ResourceProvider):
     ) -> str:
         """Search the MCP registry for servers matching a query.
 
-        Uses semantic search over 1000+ indexed MCP servers. The search understands
-        meaning, not just keywords - e.g., "web scraping" finds crawlers too.
+        Uses semantic search over the servers of the official MCP registry. The search
+        understands meaning, not just keywords - e.g., "web scraping" finds crawlers too.
 
         Args:
             query: Search term (e.g., "github issues", "database sql", "file system")
@@ -263,38 +212,15 @@ class MCPDiscoveryToolset(ResourceProvider):
         )
 
         try:
-            # Get embedding for query
-            model = self._get_embed_model()
-            query_embedding = next(iter(model.embed([query]))).tolist()
-
-            # Search the index
-            table = self._get_search_index()
-            results = table.search(query_embedding).limit(max_results * 2).to_arrow()
-
-            if len(results) == 0:
-                return f"No MCP servers found matching '{query}'"
-
-            # Format results, filtering by allowed/blocked
             lines = [f"Found MCP servers matching '{query}':\n"]
             count = 0
-            for row in results.to_pylist():
-                name = row["name"]
-
-                # Filter by allowed/blocked
-                if not self._is_server_allowed(name):
+            for server in self._get_search_index().search(query):
+                if not self._is_server_allowed(server.name):
                     continue
-
-                desc = row["description"]
-                version = row["version"]
-                has_remote = row["has_remote"]
-                remote_types = row["remote_types"]
-
-                lines.append(f"**{name}** (v{version})")
-                lines.append(f"  {desc}")
-                if has_remote and remote_types:
-                    lines.append(f"  Transports: {remote_types}")
+                lines.append(f"**{server.name}** (v{server.version})")
+                lines.append(f"  {server.description}")
+                lines.append(f"  Transports: {server.remote_types}")
                 lines.append("")
-
                 count += 1
                 if count >= max_results:
                     break
@@ -448,7 +374,7 @@ class MCPDiscoveryToolset(ResourceProvider):
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> None:
-        """Close connections, the registry client and the search index (its agent exits)."""
+        """Close connections and the registry client (its agent exits)."""
         await self.cleanup()
 
     async def cleanup(self) -> None:
@@ -457,14 +383,6 @@ class MCPDiscoveryToolset(ResourceProvider):
         if self._registry:
             await self._registry.close()
             self._registry = None
-        # Clean up temp directory used for LanceDB
-        if self._tmpdir:
-            import shutil
-
-            shutil.rmtree(self._tmpdir, ignore_errors=True)
-            self._tmpdir = None
-        self._db = None
-        self._table = None
 
 
 if __name__ == "__main__":
