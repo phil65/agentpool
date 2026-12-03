@@ -9,7 +9,7 @@ from pydantic_ai import RunContext, ToolApproved, ToolDenied
 from pydantic_ai.capabilities import HandleDeferredToolCalls
 from pydantic_ai.exceptions import ApprovalRequired
 from pydantic_ai.messages import ToolReturn
-from pydantic_ai.tools import DeferredToolResults
+from pydantic_ai.tools import DeferredToolRequests, DeferredToolResults
 
 from agentpool.agents.context import AgentContext
 from agentpool.tools.base import ToolResult
@@ -26,7 +26,7 @@ from agentpool.utils.signatures import (
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping
 
-    from pydantic_ai.tools import DeferredToolApprovalResult, DeferredToolRequests
+    from pydantic_ai.tools import DeferredToolApprovalResult
 
     from agentpool.agents.native_agent.hook_manager import NativeAgentHookManager
     from agentpool.hooks import HookResult

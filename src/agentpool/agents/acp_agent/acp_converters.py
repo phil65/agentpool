@@ -46,6 +46,7 @@ from pydantic_ai import (
     BinaryImage,
     CachePoint,
     CapabilityLoadDeltaPart,
+    CapabilityPart,
     CompactionPart,
     DocumentUrl,
     FilePart,
@@ -235,6 +236,7 @@ def model_messages_to_session_updates(
                     | ModelSettingsDeltaPart()
                     | InstructionDeltaPart()
                     | InstructionBaselinePart()
+                    | CapabilityPart()  # What a capability tells the model
                     # deprecated; only kept in the union for typing
                     | RetryPromptPart()  # ty: ignore[deprecated]
                 ):

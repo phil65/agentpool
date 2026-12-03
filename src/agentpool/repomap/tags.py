@@ -225,7 +225,9 @@ def _docstring(scope: Node | None) -> str:
     first = next((c for c in scope.named_children if c.type != "comment"), None)
     if first is not None and first.type == "expression_statement" and first.named_child_count:
         first = first.named_children[0]
-    if first is None or first.type != "string":
+    # tree-sitter-language-pack >= 1.28 parses docstrings as their own "docstring" node,
+    # older grammars as a "string" inside an expression_statement.
+    if first is None or first.type not in {"string", "docstring"}:
         return ""
     content = b"".join(c.text or b"" for c in first.children if c.type == "string_content")
     return content.decode("utf-8", "replace")

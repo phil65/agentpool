@@ -56,7 +56,7 @@ dependencies = [
   "promptantic>=1.1.3",
   "psygnal>=0.11.1",
   "pydantic>=2.10.0",
-  "pydantic-ai-slim[openai,google,anthropic,mistral,retries]>=1.0.0",
+  "pydantic-ai-slim[openai,google,anthropic,mistral,retries]>=2.77.0",
   # Only add below (Copier)
   "pydantic-monty>=0.0.11",
   "pydocket>=0.16.1",
