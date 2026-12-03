@@ -37,7 +37,7 @@ dependencies = [
   "clawd-code-sdk>=1.6.5",  # 1.6.5: current settings models (effort max kept for flag settings)
   # "clawd-code-sdk@git+https://github.com/phil65/claude-agent-sdk-python.git@efbaa798",
   "codexed>=1.4.3",  # 1.4.3: codex-cli 0.172.0 app-server protocol
-  "docler>=2.2.0",
+  "docler-rs>=0.4.1",  # 0.4.1: convert/pdf_info are coroutines (asyncio.run works)
   "docstring-parser>=0.17.0",
   "evented>=1.0.5",
   "exxec>=0.10.1",  # 0.10.1: killing a process ends its tree on Windows too
@@ -136,7 +136,6 @@ composio = ["composio"]  # Composio toolsets
 events = ["evented[all]"]  # Event triggers for agents
 # git = ["fsspec[git]"]  # Git support (disabled: cffi doesn't support free-threaded 3.13)
 langfuse = ["langfuse"]  # Langfuse Prompt Hub
-markitdown = ["markitdown; python_version < '3.15'"]  # MarkItDown Media Converter
 mcp-discovery = [
   "fastembed>=0.7.4; python_version < '3.15'",
   "lancedb>=0.30.0",
@@ -175,8 +174,9 @@ docs = [
   "mkdocs-material",
   "mkdocstrings[python]",
   "mknodes>=4.1.0",
-  # the schema_to_markdown / union_to_markdown filters render with minijinja
-  "schemez[markdown]>=2.6.0",
+  # the schema_to_markdown / union_to_markdown filters render with minijinja;
+  # 2.6.1: YAML examples for nested discriminated unions (the docler-rs converter configs)
+  "schemez[markdown]>=2.6.1",
   # Only add below (Copier)
 ]
 lint = [
@@ -413,7 +413,7 @@ python-platform = "all"
 
 [tool.ty.analysis]
 # Not installed on Python 3.15 (no wheels yet); type-checked wherever installed.
-allowed-unresolved-imports = ["fastembed.**", "markitdown.**"]
+allowed-unresolved-imports = ["fastembed.**"]
 
 [tool.ty.rules]
 # Pydantic discriminated unions narrow `type: str` to `Literal[...]` in subclasses
@@ -433,7 +433,7 @@ override-dependencies = ["centrifuge-python>=0.6"]
 # [tool.uv.exclude-newer-package]  # exclude self-maintained
 # codexed = "0 days"
 # clawd-code-sdk = "0 days"
-# docler = "0 days"
+# docler-rs = "0 days"
 # anyenv = "0 days"
 # exxec = "0 days"
 # mknodes = "0 days"

@@ -170,7 +170,9 @@ class ReadToolConfig(BaseToolConfig):
             max_image_size: 1500
             large_file_tokens: 10000
             conversion:
-              default_provider: markitdown
+              providers:
+                - type: unpdf
+                - type: undoc
             environment:
               type: local
         ```
@@ -239,16 +241,11 @@ class ReadToolConfig(BaseToolConfig):
 
         env = self.environment.get_provider() if self.environment else None
 
-        # Create converter if conversion config is provided
         converter = None
         if self.conversion is not None:
-            try:
-                from agentpool.prompts.conversion_manager import ConversionManager
+            from agentpool.prompts.conversion_manager import ConversionManager
 
-                converter = ConversionManager(self.conversion)
-            except Exception:  # noqa: BLE001
-                # ConversionManager not available, continue without it
-                pass
+            converter = ConversionManager(self.conversion)
 
         return create_read_tool(
             env=env,

@@ -25,7 +25,7 @@ GROUPS: dict[str, list[str]] = {
     ],
     "Tools & execution": [
         "exxec",
-        "docler",
+        "docler-rs",
         "searchly",
         "sublime-search",
         "ripgrep-rs",

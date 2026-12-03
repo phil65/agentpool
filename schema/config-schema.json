@@ -1974,96 +1974,6 @@
       "title": "AgentWorkerConfig",
       "type": "object"
     },
-    "AggregatedConverterConfig": {
-      "additionalProperties": false,
-      "description": "Configuration for the aggregated converter.",
-      "properties": {
-        "type": {
-          "const": "aggregated",
-          "default": "aggregated",
-          "description": "Type discriminator for aggregated converter.",
-          "title": "Type",
-          "type": "string"
-        },
-        "page_range": {
-          "default": null,
-          "description": "Page range(s) to extract, like \"1-5,7-10\" (1-based).",
-          "title": "Page Range",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "converters": {
-          "description": "List of converter configurations to use.",
-          "items": {
-            "discriminator": {
-              "mapping": {
-                "aggregated": "#/$defs/AggregatedConverterConfig",
-                "azure": "#/$defs/AzureConfig",
-                "datalab": "#/$defs/DataLabConfig",
-                "docling": "#/$defs/DoclingConverterConfig",
-                "docling_remote": "#/$defs/DoclingRemoteConfig",
-                "llamaparse": "#/$defs/LlamaParseConfig",
-                "llm": "#/$defs/LLMConverterConfig",
-                "marker": "#/$defs/MarkerConfig",
-                "markitdown": "#/$defs/MarkItDownConfig",
-                "mistral": "#/$defs/MistralConfig",
-                "upstage": "#/$defs/UpstageConfig"
-              },
-              "propertyName": "type"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/$defs/DataLabConfig"
-              },
-              {
-                "$ref": "#/$defs/DoclingConverterConfig"
-              },
-              {
-                "$ref": "#/$defs/DoclingRemoteConfig"
-              },
-              {
-                "$ref": "#/$defs/LLMConverterConfig"
-              },
-              {
-                "$ref": "#/$defs/MarkItDownConfig"
-              },
-              {
-                "$ref": "#/$defs/MistralConfig"
-              },
-              {
-                "$ref": "#/$defs/LlamaParseConfig"
-              },
-              {
-                "$ref": "#/$defs/AzureConfig"
-              },
-              {
-                "$ref": "#/$defs/UpstageConfig"
-              },
-              {
-                "$ref": "#/$defs/AggregatedConverterConfig"
-              },
-              {
-                "$ref": "#/$defs/MarkerConfig"
-              }
-            ]
-          },
-          "title": "Converters",
-          "type": "array"
-        },
-        "mime_preferences": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "description": "Mapping of MIME types or extensions to preferred converter names.",
-          "title": "Mime Preferences",
-          "type": "object"
-        }
-      },
-      "title": "AggregatedConverterConfig",
-      "type": "object"
-    },
     "AggregatingToolsetConfig": {
       "additionalProperties": false,
       "description": "Configuration for aggregating multiple toolsets.",
@@ -4912,48 +4822,13 @@
     },
     "AzureConfig": {
       "additionalProperties": false,
-      "description": "Configuration for Azure Document Intelligence converter.",
+      "description": "Remote Azure AI Document Intelligence converter.",
       "properties": {
         "type": {
           "const": "azure",
           "default": "azure",
-          "description": "Type discriminator for Azure converter.",
           "title": "Type",
           "type": "string"
-        },
-        "page_range": {
-          "default": null,
-          "description": "Page range(s) to extract, like \"1-5,7-10\" (1-based).",
-          "title": "Page Range",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "languages": {
-          "description": "List of supported languages for the converter.",
-          "items": {
-            "enum": [
-              "en",
-              "de",
-              "fr",
-              "es",
-              "zh"
-            ],
-            "type": "string"
-          },
-          "title": "Languages",
-          "type": "array",
-          "uniqueItems": true
-        },
-        "endpoint": {
-          "default": null,
-          "description": "Azure endpoint URL. Falls back to AZURE_DOC_INTELLIGENCE_ENDPOINT envvar.",
-          "title": "Endpoint",
-          "type": [
-            "string",
-            "null"
-          ]
         },
         "api_key": {
           "anyOf": [
@@ -4967,38 +4842,43 @@
             }
           ],
           "default": null,
-          "description": "Azure API key. Falls back to AZURE_DOC_INTELLIGENCE_KEY env var (read by the converter).",
+          "description": "Azure Document Intelligence subscription key. If omitted, falls back to\n`AZURE_DOC_INTELLIGENCE_KEY`.",
           "title": "Api Key"
         },
-        "model": {
-          "default": "prebuilt-layout",
-          "description": "Pre-trained model to use.",
-          "enum": [
-            "prebuilt-read",
-            "prebuilt-layout",
-            "prebuilt-idDocument",
-            "prebuilt-receipt"
-          ],
-          "title": "Model",
-          "type": "string"
+        "api_version": {
+          "default": null,
+          "description": "Override the REST API version (default: `\"2024-11-30\"`).",
+          "title": "Api Version",
+          "type": [
+            "string",
+            "null"
+          ]
         },
-        "additional_features": {
-          "description": "Optional add-on capabilities like BARCODES, FORMULAS, OCR_HIGH_RESOLUTION etc.",
+        "endpoint": {
+          "default": null,
+          "description": "Azure Document Intelligence endpoint URL. If omitted, falls back to\n`AZURE_DOC_INTELLIGENCE_ENDPOINT`.",
+          "title": "Endpoint",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "features": {
+          "description": "Optional add-on analysis features (e.g. `\"barcodes\"`, `\"formulas\"`, `\"ocrHighResolution\"`).",
           "items": {
-            "enum": [
-              "ocrHighResolution",
-              "languages",
-              "barcodes",
-              "formulas",
-              "keyValuePairs",
-              "styleFont",
-              "queryFields"
-            ],
             "type": "string"
           },
-          "title": "Additional Features",
-          "type": "array",
-          "uniqueItems": true
+          "title": "Features",
+          "type": "array"
+        },
+        "model": {
+          "default": null,
+          "description": "Override the model ID (default: `\"prebuilt-layout\"`).",
+          "title": "Model",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "title": "AzureConfig",
@@ -5753,6 +5633,20 @@
         }
       },
       "title": "CacheConfig",
+      "type": "object"
+    },
+    "CalamineConfig": {
+      "additionalProperties": false,
+      "description": "Local pure-Rust spreadsheet converter (ods, xlsx, xlsm, xlsb, xls) backed by `calamine`.",
+      "properties": {
+        "type": {
+          "const": "calamine",
+          "default": "calamine",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "CalamineConfig",
       "type": "object"
     },
     "CallableCommandConfig": {
@@ -9632,7 +9526,7 @@
     },
     "ConversionConfig": {
       "additionalProperties": false,
-      "description": "Global conversion configuration.",
+      "description": "Document conversion configuration (converters from `docler-rs`).",
       "properties": {
         "providers": {
           "anyOf": [
@@ -9640,53 +9534,69 @@
               "items": {
                 "discriminator": {
                   "mapping": {
-                    "aggregated": "#/$defs/AggregatedConverterConfig",
                     "azure": "#/$defs/AzureConfig",
+                    "calamine": "#/$defs/CalamineConfig",
+                    "csv": "#/$defs/CsvConfig",
                     "datalab": "#/$defs/DataLabConfig",
-                    "docling": "#/$defs/DoclingConverterConfig",
-                    "docling_remote": "#/$defs/DoclingRemoteConfig",
+                    "docling_serve": "#/$defs/DoclingServeConfig",
+                    "html": "#/$defs/HtmlConfig",
+                    "hybrid": "#/$defs/HybridConfig",
                     "llamaparse": "#/$defs/LlamaParseConfig",
-                    "llm": "#/$defs/LLMConverterConfig",
-                    "marker": "#/$defs/MarkerConfig",
-                    "markitdown": "#/$defs/MarkItDownConfig",
                     "mistral": "#/$defs/MistralConfig",
+                    "pdf_oxide": "#/$defs/PdfOxideConfig",
+                    "router": "#/$defs/RouterConfig",
+                    "text": "#/$defs/TextConfig",
+                    "undoc": "#/$defs/UndocConfig",
+                    "unpdf": "#/$defs/UnpdfConfig",
                     "upstage": "#/$defs/UpstageConfig"
                   },
                   "propertyName": "type"
                 },
                 "oneOf": [
                   {
+                    "$ref": "#/$defs/UnpdfConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/PdfOxideConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/UndocConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/HtmlConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/TextConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/CalamineConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/CsvConfig"
+                  },
+                  {
                     "$ref": "#/$defs/DataLabConfig"
-                  },
-                  {
-                    "$ref": "#/$defs/DoclingConverterConfig"
-                  },
-                  {
-                    "$ref": "#/$defs/DoclingRemoteConfig"
-                  },
-                  {
-                    "$ref": "#/$defs/LLMConverterConfig"
-                  },
-                  {
-                    "$ref": "#/$defs/MarkItDownConfig"
-                  },
-                  {
-                    "$ref": "#/$defs/MistralConfig"
-                  },
-                  {
-                    "$ref": "#/$defs/LlamaParseConfig"
-                  },
-                  {
-                    "$ref": "#/$defs/AzureConfig"
                   },
                   {
                     "$ref": "#/$defs/UpstageConfig"
                   },
                   {
-                    "$ref": "#/$defs/AggregatedConverterConfig"
+                    "$ref": "#/$defs/DoclingServeConfig"
                   },
                   {
-                    "$ref": "#/$defs/MarkerConfig"
+                    "$ref": "#/$defs/MistralConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/AzureConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/LlamaParseConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/HybridConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/RouterConfig"
                   }
                 ]
               },
@@ -9697,32 +9607,39 @@
             }
           ],
           "default": null,
-          "description": "List of configured converter providers.",
-          "title": "Converter providers"
-        },
-        "default_provider": {
-          "default": null,
-          "description": "Name of default provider for conversions.",
+          "description": "Converters in order of preference: a document goes to the first one supporting its MIME\ntype. Unset uses the local converters (unpdf, undoc, calamine, html, csv, text); an empty\nlist disables conversion.",
           "examples": [
-            "markitdown",
-            "youtube",
-            "whisper_api"
+            [
+              {
+                "type": "unpdf"
+              },
+              {
+                "type": "undoc"
+              }
+            ],
+            [
+              {
+                "ocr": {
+                  "type": "mistral"
+                },
+                "text": {
+                  "type": "unpdf"
+                },
+                "type": "hybrid"
+              }
+            ]
           ],
-          "title": "Default provider",
-          "type": [
-            "string",
-            "null"
-          ]
+          "title": "Converter providers"
         },
         "max_size": {
           "default": null,
-          "description": "Global size limit for all converters.",
+          "description": "Largest document (in bytes) to convert; larger ones are refused.",
           "examples": [
             1048576,
             10485760,
             52428800
           ],
-          "title": "Global size limit",
+          "title": "Size limit",
           "type": [
             "integer",
             "null"
@@ -9814,6 +9731,39 @@
       "type": "object",
       "x-doc-title": "Cron Toolset",
       "x-icon": "octicon:clock-16"
+    },
+    "CsvConfig": {
+      "additionalProperties": false,
+      "description": "Local CSV / TSV converter (one Markdown table).",
+      "properties": {
+        "type": {
+          "const": "csv",
+          "default": "csv",
+          "title": "Type",
+          "type": "string"
+        },
+        "delimiter": {
+          "anyOf": [
+            {
+              "enum": [
+                "comma",
+                "semicolon",
+                "tab",
+                "pipe"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Field delimiter (`comma`, `semicolon`, `tab`, `pipe`). Default: tab for TSV, detected for\nCSV.",
+          "title": "Delimiter"
+        }
+      },
+      "title": "CsvConfig",
+      "type": "object"
     },
     "CustomObservabilityConfig": {
       "additionalProperties": false,
@@ -10115,39 +10065,13 @@
     },
     "DataLabConfig": {
       "additionalProperties": false,
-      "description": "Configuration for DataLab-based converter.",
+      "description": "Remote DataLab Marker API converter.",
       "properties": {
         "type": {
           "const": "datalab",
           "default": "datalab",
-          "description": "Type discriminator for DataLab converter.",
           "title": "Type",
           "type": "string"
-        },
-        "page_range": {
-          "default": null,
-          "description": "Page range(s) to extract, like \"1-5,7-10\" (1-based).",
-          "title": "Page Range",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "languages": {
-          "description": "List of supported languages for the converter.",
-          "items": {
-            "enum": [
-              "en",
-              "de",
-              "fr",
-              "es",
-              "zh"
-            ],
-            "type": "string"
-          },
-          "title": "Languages",
-          "type": "array",
-          "uniqueItems": true
         },
         "api_key": {
           "anyOf": [
@@ -10161,34 +10085,35 @@
             }
           ],
           "default": null,
-          "description": "DataLab API key. If None, will try env var DATALAB_API_KEY.",
+          "description": "DataLab API key. If omitted, falls back to the `DATALAB_API_KEY` environment variable.",
           "title": "Api Key"
+        },
+        "base_url": {
+          "default": null,
+          "description": "Override the DataLab API base URL (default: `\"https://www.datalab.to\"`).",
+          "title": "Base Url",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "disable_image_extraction": {
+          "default": false,
+          "description": "Disable image extraction regardless of request settings (default: `false`).",
+          "title": "Disable Image Extraction",
+          "type": "boolean"
         },
         "force_ocr": {
           "default": false,
-          "description": "Whether to force OCR on every page.",
+          "description": "Force OCR on every page (default: `false`).",
           "title": "Force Ocr",
           "type": "boolean"
         },
         "use_llm": {
           "default": false,
-          "description": "Whether to use LLM for enhanced accuracy.",
+          "description": "Enable DataLab's LLM-enhanced accuracy mode (default: `false`).",
           "title": "Use Llm",
           "type": "boolean"
-        },
-        "max_pages": {
-          "anyOf": [
-            {
-              "minimum": 1,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Maximum number of pages to process.",
-          "title": "Max Pages"
         }
       },
       "title": "DataLabConfig",
@@ -10761,107 +10686,15 @@
       "type": "object",
       "x-doc-title": "Docker Execution Environment"
     },
-    "DoclingConverterConfig": {
+    "DoclingServeConfig": {
       "additionalProperties": false,
-      "description": "Configuration for docling-based converter.",
+      "description": "Remote self-hosted `docling-serve` v1 converter.",
       "properties": {
         "type": {
-          "const": "docling",
-          "default": "docling",
-          "description": "Type discriminator for docling converter.",
+          "const": "docling_serve",
+          "default": "docling_serve",
           "title": "Type",
           "type": "string"
-        },
-        "page_range": {
-          "default": null,
-          "description": "Page range(s) to extract, like \"1-5,7-10\" (1-based).",
-          "title": "Page Range",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "languages": {
-          "description": "List of supported languages for the converter.",
-          "items": {
-            "enum": [
-              "en",
-              "de",
-              "fr",
-              "es",
-              "zh"
-            ],
-            "type": "string"
-          },
-          "title": "Languages",
-          "type": "array",
-          "uniqueItems": true
-        },
-        "image_scale": {
-          "default": 2.0,
-          "description": "Scale factor for image resizing.",
-          "exclusiveMinimum": 0,
-          "title": "Image Scale",
-          "type": "number"
-        },
-        "generate_images": {
-          "default": true,
-          "description": "Whether to generate images.",
-          "title": "Generate Images",
-          "type": "boolean"
-        },
-        "ocr_engine": {
-          "default": "rapid_ocr",
-          "description": "OCR engine to use. Defaults to RapidOCR, which the `docling` extra installs.",
-          "enum": [
-            "easy_ocr",
-            "tesseract_cli_ocr",
-            "tesseract_ocr",
-            "ocr_mac",
-            "rapid_ocr"
-          ],
-          "title": "Ocr Engine",
-          "type": "string"
-        }
-      },
-      "title": "DoclingConverterConfig",
-      "type": "object"
-    },
-    "DoclingRemoteConfig": {
-      "additionalProperties": false,
-      "description": "Configuration for remote Docling service.",
-      "properties": {
-        "type": {
-          "const": "docling_remote",
-          "default": "docling_remote",
-          "description": "Type discriminator for remote docling converter.",
-          "title": "Type",
-          "type": "string"
-        },
-        "page_range": {
-          "default": null,
-          "description": "Page range(s) to extract, like \"1-5,7-10\" (1-based).",
-          "title": "Page Range",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "languages": {
-          "description": "List of supported languages for the converter.",
-          "items": {
-            "enum": [
-              "en",
-              "de",
-              "fr",
-              "es",
-              "zh"
-            ],
-            "type": "string"
-          },
-          "title": "Languages",
-          "type": "array",
-          "uniqueItems": true
         },
         "api_key": {
           "anyOf": [
@@ -10875,99 +10708,50 @@
             }
           ],
           "default": null,
-          "description": "Optional API key for auth.",
+          "description": "Optional API key sent in the `X-Api-Key` header.",
           "title": "Api Key"
         },
-        "endpoint": {
-          "default": "http://localhost:5001/",
-          "description": "Base URL of the Docling service.",
-          "format": "uri",
-          "maxLength": 2083,
-          "minLength": 1,
-          "title": "Endpoint",
-          "type": "string"
-        },
-        "timeout": {
-          "default": 300.0,
-          "description": "HTTP timeout in seconds (large PDFs take minutes). Env: DOCLING_REMOTE_TIMEOUT.",
-          "exclusiveMinimum": 0,
-          "title": "Timeout",
-          "type": "number"
-        },
-        "ocr_engine": {
-          "default": "easy_ocr",
-          "description": "OCR engine to use.",
-          "enum": [
-            "easy_ocr",
-            "tesseract_cli_ocr",
-            "tesseract_ocr",
-            "ocr_mac",
-            "rapid_ocr"
-          ],
-          "title": "Ocr Engine",
-          "type": "string"
-        },
-        "pdf_backend": {
-          "default": "dlparse_v4",
-          "description": "PDF backend to use.",
-          "title": "Pdf Backend",
-          "type": "string"
-        },
-        "table_mode": {
-          "default": "fast",
-          "description": "Table mode to use.",
-          "enum": [
-            "fast",
-            "accurate"
-          ],
-          "title": "Table Mode",
-          "type": "string"
-        },
-        "force_ocr": {
-          "default": false,
-          "description": "Whether to force OCR even on digital documents.",
-          "title": "Force Ocr",
+        "do_ocr": {
+          "default": true,
+          "description": "Enable OCR (`do_ocr`, default: `true`).",
+          "title": "Do Ocr",
           "type": "boolean"
-        },
-        "image_scale": {
-          "default": 2.0,
-          "description": "Scale factor for image resolution.",
-          "exclusiveMinimum": 0,
-          "title": "Image Scale",
-          "type": "number"
         },
         "do_table_structure": {
           "default": true,
-          "description": "Extract table structure.",
+          "description": "Enable table structure extraction (`do_table_structure`, default: `true`).",
           "title": "Do Table Structure",
           "type": "boolean"
         },
-        "do_code_enrichment": {
-          "default": false,
-          "description": "Enable code extraction.",
-          "title": "Do Code Enrichment",
-          "type": "boolean"
+        "endpoint": {
+          "default": null,
+          "description": "`docling-serve` base URL (default: `\"http://localhost:5001\"`).",
+          "title": "Endpoint",
+          "type": [
+            "string",
+            "null"
+          ]
         },
-        "do_formula_enrichment": {
-          "default": false,
-          "description": "Enable formula extraction.",
-          "title": "Do Formula Enrichment",
-          "type": "boolean"
+        "image_export_mode": {
+          "default": null,
+          "description": "Override the `image_export_mode` form field.",
+          "title": "Image Export Mode",
+          "type": [
+            "string",
+            "null"
+          ]
         },
-        "do_picture_classification": {
-          "default": false,
-          "description": "Enable picture classification.",
-          "title": "Do Picture Classification",
-          "type": "boolean"
-        },
-        "do_picture_description": {
-          "default": false,
-          "description": "Enable picture description.",
-          "title": "Do Picture Description",
-          "type": "boolean"
+        "ocr_engine": {
+          "default": null,
+          "description": "OCR engine / preset name sent in the `ocr_engine` form field.",
+          "title": "Ocr Engine",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
-      "title": "DoclingRemoteConfig",
+      "title": "DoclingServeConfig",
       "type": "object"
     },
     "DownloadFileToolConfig": {
@@ -19631,6 +19415,20 @@
       "type": "object",
       "x-doc-title": "Hopx Execution Environment"
     },
+    "HtmlConfig": {
+      "additionalProperties": false,
+      "description": "Local pure-Rust HTML converter backed by `htmd`.",
+      "properties": {
+        "type": {
+          "const": "html",
+          "default": "html",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "HtmlConfig",
+      "type": "object"
+    },
     "HttpFilesystemConfig": {
       "additionalProperties": true,
       "description": "Configuration for HTTP filesystem.",
@@ -19919,6 +19717,174 @@
         }
       },
       "title": "HuggingFace Hub Configuration",
+      "type": "object"
+    },
+    "HybridConfig": {
+      "additionalProperties": false,
+      "description": "Hybrid PDF converter combining per-page OCR classification with local text and remote OCR\nconverters.",
+      "properties": {
+        "type": {
+          "const": "hybrid",
+          "default": "hybrid",
+          "title": "Type",
+          "type": "string"
+        },
+        "ocr": {
+          "description": "OCR converter used for pages flagged by the classifier.",
+          "discriminator": {
+            "mapping": {
+              "azure": "#/$defs/AzureConfig",
+              "calamine": "#/$defs/CalamineConfig",
+              "csv": "#/$defs/CsvConfig",
+              "datalab": "#/$defs/DataLabConfig",
+              "docling_serve": "#/$defs/DoclingServeConfig",
+              "html": "#/$defs/HtmlConfig",
+              "hybrid": "#/$defs/HybridConfig",
+              "llamaparse": "#/$defs/LlamaParseConfig",
+              "mistral": "#/$defs/MistralConfig",
+              "pdf_oxide": "#/$defs/PdfOxideConfig",
+              "router": "#/$defs/RouterConfig",
+              "text": "#/$defs/TextConfig",
+              "undoc": "#/$defs/UndocConfig",
+              "unpdf": "#/$defs/UnpdfConfig",
+              "upstage": "#/$defs/UpstageConfig"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/UnpdfConfig"
+            },
+            {
+              "$ref": "#/$defs/PdfOxideConfig"
+            },
+            {
+              "$ref": "#/$defs/UndocConfig"
+            },
+            {
+              "$ref": "#/$defs/HtmlConfig"
+            },
+            {
+              "$ref": "#/$defs/TextConfig"
+            },
+            {
+              "$ref": "#/$defs/CalamineConfig"
+            },
+            {
+              "$ref": "#/$defs/CsvConfig"
+            },
+            {
+              "$ref": "#/$defs/DataLabConfig"
+            },
+            {
+              "$ref": "#/$defs/UpstageConfig"
+            },
+            {
+              "$ref": "#/$defs/DoclingServeConfig"
+            },
+            {
+              "$ref": "#/$defs/MistralConfig"
+            },
+            {
+              "$ref": "#/$defs/AzureConfig"
+            },
+            {
+              "$ref": "#/$defs/LlamaParseConfig"
+            },
+            {
+              "$ref": "#/$defs/HybridConfig"
+            },
+            {
+              "$ref": "#/$defs/RouterConfig"
+            }
+          ],
+          "title": "Ocr"
+        },
+        "ocr_reasons": {
+          "description": "Classifier reasons that trigger the OCR converter (default: `[\"scanned\"]`).",
+          "items": {
+            "type": "string"
+          },
+          "title": "Ocr Reasons",
+          "type": "array"
+        },
+        "text": {
+          "description": "Local text converter used for digital pages.",
+          "discriminator": {
+            "mapping": {
+              "azure": "#/$defs/AzureConfig",
+              "calamine": "#/$defs/CalamineConfig",
+              "csv": "#/$defs/CsvConfig",
+              "datalab": "#/$defs/DataLabConfig",
+              "docling_serve": "#/$defs/DoclingServeConfig",
+              "html": "#/$defs/HtmlConfig",
+              "hybrid": "#/$defs/HybridConfig",
+              "llamaparse": "#/$defs/LlamaParseConfig",
+              "mistral": "#/$defs/MistralConfig",
+              "pdf_oxide": "#/$defs/PdfOxideConfig",
+              "router": "#/$defs/RouterConfig",
+              "text": "#/$defs/TextConfig",
+              "undoc": "#/$defs/UndocConfig",
+              "unpdf": "#/$defs/UnpdfConfig",
+              "upstage": "#/$defs/UpstageConfig"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/UnpdfConfig"
+            },
+            {
+              "$ref": "#/$defs/PdfOxideConfig"
+            },
+            {
+              "$ref": "#/$defs/UndocConfig"
+            },
+            {
+              "$ref": "#/$defs/HtmlConfig"
+            },
+            {
+              "$ref": "#/$defs/TextConfig"
+            },
+            {
+              "$ref": "#/$defs/CalamineConfig"
+            },
+            {
+              "$ref": "#/$defs/CsvConfig"
+            },
+            {
+              "$ref": "#/$defs/DataLabConfig"
+            },
+            {
+              "$ref": "#/$defs/UpstageConfig"
+            },
+            {
+              "$ref": "#/$defs/DoclingServeConfig"
+            },
+            {
+              "$ref": "#/$defs/MistralConfig"
+            },
+            {
+              "$ref": "#/$defs/AzureConfig"
+            },
+            {
+              "$ref": "#/$defs/LlamaParseConfig"
+            },
+            {
+              "$ref": "#/$defs/HybridConfig"
+            },
+            {
+              "$ref": "#/$defs/RouterConfig"
+            }
+          ],
+          "title": "Text"
+        }
+      },
+      "required": [
+        "ocr",
+        "text"
+      ],
+      "title": "HybridConfig",
       "type": "object"
     },
     "ImageGenerationToolConfig": {
@@ -21050,70 +21016,6 @@
       "title": "Knowledge Configuration",
       "type": "object"
     },
-    "LLMConverterConfig": {
-      "additionalProperties": false,
-      "description": "Configuration for LLM-based converter.",
-      "properties": {
-        "type": {
-          "const": "llm",
-          "default": "llm",
-          "description": "Type discriminator for LLM converter.",
-          "title": "Type",
-          "type": "string"
-        },
-        "page_range": {
-          "default": null,
-          "description": "Page range(s) to extract, like \"1-5,7-10\" (1-based).",
-          "title": "Page Range",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "languages": {
-          "description": "List of supported languages for the converter.",
-          "items": {
-            "enum": [
-              "en",
-              "de",
-              "fr",
-              "es",
-              "zh"
-            ],
-            "type": "string"
-          },
-          "title": "Languages",
-          "type": "array",
-          "uniqueItems": true
-        },
-        "model": {
-          "default": "google-gla:gemini-3.8-flash",
-          "description": "Identifier for an AI model, optionally including provider.",
-          "examples": [
-            "openai:gpt-o1-mini",
-            "anthropic/claude-3-opus"
-          ],
-          "field_type": "model_identifier",
-          "pattern": "^[a-zA-Z0-9\\-]+(/[a-zA-Z0-9\\-]+)*(:[\\w\\-\\.]+)?$",
-          "title": "Model",
-          "type": "string"
-        },
-        "system_prompt": {
-          "default": "\nYou are a OCR engine that can parse PDF documents & images into markdown formatted text.\n",
-          "description": "Optional system prompt to guide conversion.",
-          "title": "System Prompt",
-          "type": "string"
-        },
-        "user_prompt": {
-          "default": "\nConvert this PDF document to markdown format\nPreserve the original formatting and structure where possible.\nInclude any important tables or lists.\nDescribe any images you see in brackets.\nIndicate page breaks with a specially formatted JSON comment,\nlike <!-- docler:page_break {\"next_page\":2} --> for page 2.\nOnly respond with the content, nothing else.\n",
-          "description": "Custom prompt for the conversion task.",
-          "title": "User Prompt",
-          "type": "string"
-        }
-      },
-      "title": "LLMConverterConfig",
-      "type": "object"
-    },
     "LangfuseConfig": {
       "additionalProperties": false,
       "description": "Configuration for Langfuse prompt provider.",
@@ -21722,39 +21624,19 @@
     },
     "LlamaParseConfig": {
       "additionalProperties": false,
-      "description": "Configuration for LlamaParse-based converter.",
+      "description": "Remote LlamaCloud LlamaParse converter.",
       "properties": {
         "type": {
           "const": "llamaparse",
           "default": "llamaparse",
-          "description": "Type discriminator for LlamaParse converter.",
           "title": "Type",
           "type": "string"
         },
-        "page_range": {
-          "default": null,
-          "description": "Page range(s) to extract, like \"1-5,7-10\" (1-based).",
-          "title": "Page Range",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "languages": {
-          "description": "List of supported languages for the converter.",
-          "items": {
-            "enum": [
-              "en",
-              "de",
-              "fr",
-              "es",
-              "zh"
-            ],
-            "type": "string"
-          },
-          "title": "Languages",
-          "type": "array",
-          "uniqueItems": true
+        "adaptive_long_table": {
+          "default": true,
+          "description": "Enable adaptive long-table parsing (default: `true`).",
+          "title": "Adaptive Long Table",
+          "type": "boolean"
         },
         "api_key": {
           "anyOf": [
@@ -21768,67 +21650,53 @@
             }
           ],
           "default": null,
-          "description": "LlamaParse API key. Falls back to LLAMAPARSE_API_KEY env var.",
+          "description": "LlamaCloud API key. If omitted, falls back to the `LLAMAPARSE_API_KEY` environment\nvariable.",
           "title": "Api Key"
         },
-        "adaptive_long_table": {
-          "default": false,
-          "description": "Whether to use adaptive long table.",
-          "title": "Adaptive Long Table",
-          "type": "boolean"
-        },
-        "parse_mode": {
-          "default": "parse_page_with_llm",
-          "description": "Legacy parse mode, used when no `tier` is set.",
-          "enum": [
-            "parse_page_without_llm",
-            "parse_page_with_llm",
-            "parse_page_with_agent"
-          ],
-          "title": "Parse Mode",
-          "type": "string"
-        },
-        "tier": {
-          "anyOf": [
-            {
-              "enum": [
-                "cost_effective",
-                "agentic",
-                "agentic_plus"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
+        "base_url": {
           "default": null,
-          "description": "Parsing tier. Takes precedence over `parse_mode` when set.",
-          "title": "Tier"
+          "description": "Override the LlamaParse API base URL (default: `\"https://api.cloud.llamaindex.ai\"`).",
+          "title": "Base Url",
+          "type": [
+            "string",
+            "null"
+          ]
         },
-        "skip_diagonal_text": {
-          "default": false,
-          "description": "Whether to skip diagonal text.",
-          "title": "Skip Diagonal Text",
+        "continuous_mode": {
+          "default": true,
+          "description": "Merge tables across pages when using a tier (default: `true`).",
+          "title": "Continuous Mode",
           "type": "boolean"
         },
         "disable_ocr": {
           "default": false,
-          "description": "Whether to disable OCR for images.",
+          "description": "Disable OCR for images embedded in documents (default: `false`).",
           "title": "Disable Ocr",
-          "type": "boolean"
-        },
-        "continuous_mode": {
-          "default": true,
-          "description": "Merge tables spanning pages. Only supported with a `tier`.",
-          "title": "Continuous Mode",
           "type": "boolean"
         },
         "html_tables": {
           "default": false,
-          "description": "Whether to output HTML tables instead of markdown.",
+          "description": "Output tables as HTML instead of Markdown (default: `false`).",
           "title": "Html Tables",
           "type": "boolean"
+        },
+        "parse_mode": {
+          "default": null,
+          "description": "Legacy parse mode (e.g. `\"parse_page_with_llm\"`), used when `tier` is not set.",
+          "title": "Parse Mode",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tier": {
+          "default": null,
+          "description": "Parsing tier (e.g. `\"cost_effective\"`, `\"agentic\"`, `\"agentic_plus\"`). Takes precedence\nover `parse_mode`.",
+          "title": "Tier",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "title": "LlamaParseConfig",
@@ -22931,46 +22799,6 @@
       "title": "MCPTokenAuthConfig",
       "type": "object"
     },
-    "MarkItDownConfig": {
-      "additionalProperties": false,
-      "description": "Configuration for MarkItDown-based converter.",
-      "properties": {
-        "type": {
-          "const": "markitdown",
-          "default": "markitdown",
-          "description": "Type discriminator for MarkItDown converter.",
-          "title": "Type",
-          "type": "string"
-        },
-        "page_range": {
-          "default": null,
-          "description": "Page range(s) to extract, like \"1-5,7-10\" (1-based).",
-          "title": "Page Range",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "languages": {
-          "description": "List of supported languages for the converter.",
-          "items": {
-            "enum": [
-              "en",
-              "de",
-              "fr",
-              "es",
-              "zh"
-            ],
-            "type": "string"
-          },
-          "title": "Languages",
-          "type": "array",
-          "uniqueItems": true
-        }
-      },
-      "title": "MarkItDownConfig",
-      "type": "object"
-    },
     "MarkdownFilesystemConfig": {
       "additionalProperties": true,
       "description": "Configuration for Markdown filesystem.",
@@ -23073,56 +22901,6 @@
         "fo"
       ],
       "title": "Markdown Configuration",
-      "type": "object"
-    },
-    "MarkerConfig": {
-      "additionalProperties": false,
-      "description": "Configuration for Marker-based converter.",
-      "properties": {
-        "type": {
-          "const": "marker",
-          "default": "marker",
-          "description": "Type discriminator for Marker converter.",
-          "title": "Type",
-          "type": "string"
-        },
-        "page_range": {
-          "default": null,
-          "description": "Page range(s) to extract, like \"1-5,7-10\" (1-based).",
-          "title": "Page Range",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "dpi": {
-          "default": 192,
-          "description": "DPI setting for image extraction.",
-          "exclusiveMinimum": 0,
-          "title": "Dpi",
-          "type": "integer"
-        },
-        "llm_provider": {
-          "anyOf": [
-            {
-              "enum": [
-                "gemini",
-                "ollama",
-                "vertex",
-                "claude"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Language model provider to use for OCR.",
-          "title": "Llm Provider"
-        }
-      },
-      "title": "MarkerConfig",
       "type": "object"
     },
     "McpFilesystemConfig": {
@@ -23890,39 +23668,13 @@
     },
     "MistralConfig": {
       "additionalProperties": false,
-      "description": "Configuration for Mistral-based converter.",
+      "description": "Remote Mistral OCR API converter.",
       "properties": {
         "type": {
           "const": "mistral",
           "default": "mistral",
-          "description": "Type discriminator for Mistral converter.",
           "title": "Type",
           "type": "string"
-        },
-        "page_range": {
-          "default": null,
-          "description": "Page range(s) to extract, like \"1-5,7-10\" (1-based).",
-          "title": "Page Range",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "languages": {
-          "description": "List of supported languages for the converter.",
-          "items": {
-            "enum": [
-              "en",
-              "de",
-              "fr",
-              "es",
-              "zh"
-            ],
-            "type": "string"
-          },
-          "title": "Languages",
-          "type": "array",
-          "uniqueItems": true
         },
         "api_key": {
           "anyOf": [
@@ -23936,8 +23688,41 @@
             }
           ],
           "default": null,
-          "description": "Mistral API key. If None, will try env var MISTRAL_API_KEY.",
+          "description": "Mistral API key. If omitted, falls back to the `MISTRAL_API_KEY` environment variable.",
           "title": "Api Key"
+        },
+        "base_url": {
+          "default": null,
+          "description": "Override the Mistral API base URL (default: `\"https://api.mistral.ai\"`).",
+          "title": "Base Url",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "image_min_size": {
+          "anyOf": [
+            {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Minimum image size (in pixels) for image extraction.",
+          "title": "Image Min Size"
+        },
+        "model": {
+          "default": null,
+          "description": "Override the OCR model name (default: `\"mistral-ocr-latest\"`).",
+          "title": "Model",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "title": "MistralConfig",
@@ -31352,6 +31137,20 @@
       "title": "Package Configuration",
       "type": "object"
     },
+    "PdfOxideConfig": {
+      "additionalProperties": false,
+      "description": "Local PDF converter backed by `pdf_oxide`.",
+      "properties": {
+        "type": {
+          "const": "pdf_oxide",
+          "default": "pdf_oxide",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "PdfOxideConfig",
+      "type": "object"
+    },
     "Personality": {
       "enum": [
         "none",
@@ -32100,7 +31899,7 @@
     },
     "ReadToolConfig": {
       "additionalProperties": false,
-      "description": "Configuration for file reading tool.\n\nExample:\n    ```yaml\n    tools:\n      - type: read\n        max_file_size_kb: 128\n        max_image_size: 1500\n        large_file_tokens: 10000\n        conversion:\n          default_provider: markitdown\n        environment:\n          type: local\n    ```",
+      "description": "Configuration for file reading tool.\n\nExample:\n    ```yaml\n    tools:\n      - type: read\n        max_file_size_kb: 128\n        max_image_size: 1500\n        large_file_tokens: 10000\n        conversion:\n          providers:\n            - type: unpdf\n            - type: undoc\n        environment:\n          type: local\n    ```",
       "properties": {
         "type": {
           "const": "read",
@@ -34276,6 +34075,119 @@
       "type": "object",
       "x-doc-title": "Remote Code Mode Toolset",
       "x-icon": "octicon:cloud-offline-16"
+    },
+    "RouteConfig": {
+      "additionalProperties": false,
+      "description": "One route entry in a [`ConverterConfig::Router`] configuration.",
+      "properties": {
+        "converter": {
+          "description": "Converter used when this pattern matches.",
+          "discriminator": {
+            "mapping": {
+              "azure": "#/$defs/AzureConfig",
+              "calamine": "#/$defs/CalamineConfig",
+              "csv": "#/$defs/CsvConfig",
+              "datalab": "#/$defs/DataLabConfig",
+              "docling_serve": "#/$defs/DoclingServeConfig",
+              "html": "#/$defs/HtmlConfig",
+              "hybrid": "#/$defs/HybridConfig",
+              "llamaparse": "#/$defs/LlamaParseConfig",
+              "mistral": "#/$defs/MistralConfig",
+              "pdf_oxide": "#/$defs/PdfOxideConfig",
+              "router": "#/$defs/RouterConfig",
+              "text": "#/$defs/TextConfig",
+              "undoc": "#/$defs/UndocConfig",
+              "unpdf": "#/$defs/UnpdfConfig",
+              "upstage": "#/$defs/UpstageConfig"
+            },
+            "propertyName": "type"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/UnpdfConfig"
+            },
+            {
+              "$ref": "#/$defs/PdfOxideConfig"
+            },
+            {
+              "$ref": "#/$defs/UndocConfig"
+            },
+            {
+              "$ref": "#/$defs/HtmlConfig"
+            },
+            {
+              "$ref": "#/$defs/TextConfig"
+            },
+            {
+              "$ref": "#/$defs/CalamineConfig"
+            },
+            {
+              "$ref": "#/$defs/CsvConfig"
+            },
+            {
+              "$ref": "#/$defs/DataLabConfig"
+            },
+            {
+              "$ref": "#/$defs/UpstageConfig"
+            },
+            {
+              "$ref": "#/$defs/DoclingServeConfig"
+            },
+            {
+              "$ref": "#/$defs/MistralConfig"
+            },
+            {
+              "$ref": "#/$defs/AzureConfig"
+            },
+            {
+              "$ref": "#/$defs/LlamaParseConfig"
+            },
+            {
+              "$ref": "#/$defs/HybridConfig"
+            },
+            {
+              "$ref": "#/$defs/RouterConfig"
+            }
+          ],
+          "title": "Converter"
+        },
+        "pattern": {
+          "description": "MIME pattern (e.g. `\"application/pdf\"`, `\"image/*\"`, `\"*\"`).",
+          "title": "Pattern",
+          "type": "string"
+        }
+      },
+      "required": [
+        "converter",
+        "pattern"
+      ],
+      "title": "RouteConfig",
+      "type": "object"
+    },
+    "RouterConfig": {
+      "additionalProperties": false,
+      "description": "Ordered MIME-type router; first matching route whose converter supports the MIME type wins.",
+      "properties": {
+        "type": {
+          "const": "router",
+          "default": "router",
+          "title": "Type",
+          "type": "string"
+        },
+        "routes": {
+          "description": "Ordered list of `(pattern, converter)` routes.",
+          "items": {
+            "$ref": "#/$defs/RouteConfig"
+          },
+          "title": "Routes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "routes"
+      ],
+      "title": "RouterConfig",
+      "type": "object"
     },
     "S3FilesystemConfig": {
       "additionalProperties": true,
@@ -42885,6 +42797,20 @@
       "type": "object",
       "x-doc-title": "Test model"
     },
+    "TextConfig": {
+      "additionalProperties": false,
+      "description": "Local plain text and Markdown converter (passes the text through).",
+      "properties": {
+        "type": {
+          "const": "text",
+          "default": "text",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "TextConfig",
+      "type": "object"
+    },
     "TimeCondition": {
       "additionalProperties": false,
       "description": "Triggers after time period.",
@@ -43490,6 +43416,20 @@
       "title": "URIFileSystemConfig",
       "type": "object"
     },
+    "UndocConfig": {
+      "additionalProperties": false,
+      "description": "Local pure-Rust Microsoft Office converter backed by `undoc`.",
+      "properties": {
+        "type": {
+          "const": "undoc",
+          "default": "undoc",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "UndocConfig",
+      "type": "object"
+    },
     "UnionFilesystemConfig": {
       "additionalProperties": true,
       "description": "Configuration for Union filesystem.",
@@ -43534,25 +43474,29 @@
       "title": "Union Configuration",
       "type": "object"
     },
+    "UnpdfConfig": {
+      "additionalProperties": false,
+      "description": "Local pure-Rust PDF converter backed by `unpdf`.",
+      "properties": {
+        "type": {
+          "const": "unpdf",
+          "default": "unpdf",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "UnpdfConfig",
+      "type": "object"
+    },
     "UpstageConfig": {
       "additionalProperties": false,
-      "description": "Configuration for Upstage Document AI converter.",
+      "description": "Remote Upstage Document Digitization API converter.",
       "properties": {
         "type": {
           "const": "upstage",
           "default": "upstage",
-          "description": "Type discriminator for Upstage converter.",
           "title": "Type",
           "type": "string"
-        },
-        "page_range": {
-          "default": null,
-          "description": "Page range(s) to extract, like \"1-5,7-10\" (1-based).",
-          "title": "Page Range",
-          "type": [
-            "string",
-            "null"
-          ]
         },
         "api_key": {
           "anyOf": [
@@ -43566,42 +43510,41 @@
             }
           ],
           "default": null,
-          "description": "Upstage API key. Falls back to UPSTAGE_API_KEY env var.",
+          "description": "Upstage API key. If omitted, falls back to the `UPSTAGE_API_KEY` environment variable.",
           "title": "Api Key"
         },
         "base_url": {
-          "default": "https://api.upstage.ai/v1/document-ai/document-parse",
-          "description": "API endpoint URL.",
-          "format": "uri",
-          "maxLength": 2083,
-          "minLength": 1,
+          "default": null,
+          "description": "Override the Upstage API base URL (default: `\"https://api.upstage.ai\"`).",
           "title": "Base Url",
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "chart_recognition": {
+          "default": true,
+          "description": "Enable chart recognition (default: `true`).",
+          "title": "Chart Recognition",
+          "type": "boolean"
+        },
+        "model": {
+          "default": null,
+          "description": "Override the model name (default: `\"document-parse\"`).",
+          "title": "Model",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "ocr": {
-          "default": "auto",
-          "description": "OCR mode ('auto' or 'force').",
-          "enum": [
-            "auto",
-            "force"
-          ],
+          "default": null,
+          "description": "Override the OCR mode (e.g. `\"auto\"` or `\"force\"`, default: `\"auto\"`).",
           "title": "Ocr",
-          "type": "string"
-        },
-        "base64_categories": {
-          "description": "Element categories to encode in base64.",
-          "items": {
-            "enum": [
-              "figure",
-              "chart",
-              "table",
-              "paragraph"
-            ],
-            "type": "string"
-          },
-          "title": "Base64 Categories",
-          "type": "array",
-          "uniqueItems": true
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "title": "UpstageConfig",

@@ -1,28 +1,60 @@
 """Converter configuration."""
 
-from docler_config import ConverterConfig
+from docler_rs.config import (
+    CalamineConfig,
+    ConverterConfig,
+    CsvConfig,
+    HtmlConfig,
+    TextConfig,
+    UndocConfig,
+    UnpdfConfig,
+)
 from pydantic import ConfigDict, Field
 from schemez import Schema
 
 
+def default_converter_configs() -> list[ConverterConfig]:
+    """The local converters used when no `providers` are configured.
+
+    All run in-process (pure Rust, no API keys): PDF, Office (docx/pptx/xlsx/...), OpenDocument
+    spreadsheets, HTML, CSV/TSV, and plain text / Markdown.
+    """
+    return [
+        UnpdfConfig(),
+        UndocConfig(),
+        CalamineConfig(),
+        HtmlConfig(),
+        CsvConfig(),
+        TextConfig(),
+    ]
+
+
 class ConversionConfig(Schema):
-    """Global conversion configuration."""
+    """Document conversion configuration (converters from `docler-rs`)."""
 
-    providers: list[ConverterConfig] | None = Field(default=None, title="Converter providers")
-    """List of configured converter providers."""
-
-    default_provider: str | None = Field(
+    providers: list[ConverterConfig] | None = Field(
         default=None,
-        examples=["markitdown", "youtube", "whisper_api"],
-        title="Default provider",
+        examples=[
+            [{"type": "unpdf"}, {"type": "undoc"}],
+            [{"type": "hybrid", "text": {"type": "unpdf"}, "ocr": {"type": "mistral"}}],
+        ],
+        title="Converter providers",
     )
-    """Name of default provider for conversions."""
+    """Converters in order of preference: a document goes to the first one supporting its MIME
+    type. Unset uses the local converters (unpdf, undoc, calamine, html, csv, text); an empty
+    list disables conversion."""
 
     max_size: int | None = Field(
         default=None,
         examples=[1048576, 10485760, 52428800],
-        title="Global size limit",
+        title="Size limit",
     )
-    """Global size limit for all converters."""
+    """Largest document (in bytes) to convert; larger ones are refused."""
 
     model_config = ConfigDict(frozen=True)
+
+    def get_converter_configs(self) -> list[ConverterConfig]:
+        """The configured converters, or the local defaults when none are configured."""
+        if self.providers is None:
+            return default_converter_configs()
+        return list(self.providers)
