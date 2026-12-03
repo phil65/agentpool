@@ -1,93 +1,84 @@
-import asyncio
-from concurrent.futures import ThreadPoolExecutor
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from agentpool.mime_utils import guess_type
 from agentpool_config.converters import ConversionConfig
 
 
 if TYPE_CHECKING:
+    from io import BytesIO
+
     from docler.converters.base import DocumentConverter
     from upathtools import JoinablePathLike
 
 
 class ConversionManager:
-    """Manages document conversion using configured providers.
+    """Converts documents to markdown with the first configured converter that supports them.
 
-    In order to not make things super complex, all Converters will be implemented as sync.
-    The manager will handle async I/O and thread pooling.
+    docler's converters are async (they run blocking backends off the event loop themselves),
+    so they are awaited directly.
     """
 
     def __init__(self, config: ConversionConfig | list[DocumentConverter]) -> None:
+        """Create the manager.
+
+        Args:
+            config: The conversion config, or the converters to use (in order of preference)
+        """
         if isinstance(config, list):
             self.config = ConversionConfig()
             self._converters = config
         else:
             self.config = config
-            self._converters = self._setup_converters()
-        self._executor = ThreadPoolExecutor(max_workers=3)
+            self._converters = [i.get_provider() for i in config.providers or []]
 
-    def __del__(self) -> None:
-        self._executor.shutdown(wait=False)
+    def _find_converter(self, mime_type: str) -> DocumentConverter | None:
+        return next((c for c in self._converters if c.supports_mime_type(mime_type)), None)
 
     def supports_file(self, path: JoinablePathLike) -> bool:
-        """Check if any converter supports the file."""
+        """Whether a converter supports the file (judged by its MIME type).
+
+        Args:
+            path: The file's path
+        """
         mime_type = guess_type(str(path)) or "application/octet-stream"
-        return any(c.supports_mime_type(mime_type) for c in self._converters)
+        return self._find_converter(mime_type) is not None
 
-    def supports_content(self, content: Any, mime_type: str | None = None) -> bool:
-        """Check if any converter supports the file."""
-        return any(c.supports_mime_type(content) for c in self._converters)
+    def supports_content(self, mime_type: str) -> bool:
+        """Whether a converter supports content of this MIME type.
 
-    def _setup_converters(self) -> list[DocumentConverter]:
-        """Create converter instances from config."""
-        return [i.get_provider() for i in self.config.providers or []]
-        # Always add PlainConverter as fallback
-        # if it gets configured by user, that one gets preference.
+        Args:
+            mime_type: The content's MIME type
+        """
+        return self._find_converter(mime_type) is not None
 
     async def convert_file(self, path: JoinablePathLike) -> str:
-        """Convert file using first supporting converter.
+        """Convert a file to markdown with the first converter that supports it.
+
+        Args:
+            path: The file's path (local or remote URI)
 
         Raises:
             ValueError: No converter supports the file's type
         """
-        loop = asyncio.get_running_loop()
         mime_type = guess_type(str(path)) or "text/plain"
+        if (converter := self._find_converter(mime_type)) is None:
+            msg = f"No converter supports {mime_type!r} ({path})"
+            raise ValueError(msg)
+        document = await converter.convert_file(path)
+        return document.content
 
-        for converter in self._converters:
-            # Run support check in thread pool
-            supports = await loop.run_in_executor(
-                self._executor, converter.supports_mime_type, mime_type
-            )
-            if not supports:
-                continue
-            content = await loop.run_in_executor(self._executor, converter.convert_file, path)
-            return str(content)
-        msg = f"No converter supports {mime_type!r} ({path})"
-        raise ValueError(msg)
+    async def convert_content(self, content: bytes | BytesIO | str, mime_type: str) -> str:
+        """Convert content to markdown with the first converter that supports it.
 
-    async def convert_content(self, content: Any, mime_type: str | None = None) -> str:
-        """Convert content using first supporting converter."""
-        loop = asyncio.get_running_loop()
+        Args:
+            content: The content (bytes, BytesIO, or base64-encoded string)
+            mime_type: The content's MIME type
 
-        for converter in self._converters:
-            # Run support check in thread pool
-            supports = await loop.run_in_executor(
-                self._executor, converter.supports_mime_type, mime_type or "text/plain"
-            )
-            if not supports:
-                continue
-
-            doc = await converter.convert_content(content, mime_type or "text/plain")
-            return doc.content
-
-        return str(content)  # Fallback for unsupported content
-
-
-if __name__ == "__main__":
-    from docler_config.converter_configs import MarkItDownConfig
-
-    from agentpool_config.converters import ConversionConfig
-
-    config = ConversionConfig(providers=[MarkItDownConfig()])
-    manager = ConversionManager(config)
+        Raises:
+            ValueError: No converter supports the MIME type
+        """
+        if (converter := self._find_converter(mime_type)) is None:
+            msg = f"No converter supports {mime_type!r}"
+            raise ValueError(msg)
+        document = await converter.convert_content(content, mime_type)
+        return document.content

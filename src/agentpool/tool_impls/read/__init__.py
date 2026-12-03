@@ -83,10 +83,13 @@ def create_read_tool(
         )
 
         # With converter for automatic markdown conversion
+        from docler_config.converter_configs import MarkItDownConfig
+
         from agentpool.prompts.conversion_manager import ConversionManager
-        read = create_read_tool(
-            converter=ConversionManager(),
-        )
+        from agentpool_config.converters import ConversionConfig
+
+        config = ConversionConfig(providers=[MarkItDownConfig()])
+        read = create_read_tool(converter=ConversionManager(config))
     """
     return ReadTool(
         name=name,
