@@ -118,6 +118,66 @@ class ReadTool(Tool[ToolResult]):
             path, fs=fs, content=content, max_tokens=self.map_max_tokens
         )
 
+    async def _convert(
+        self,
+        ctx: AgentContext,
+        path: str,
+        line: int | None,
+        limit: int | None,
+        max_file_size: int,
+    ) -> ToolResult | None:
+        """The document converted to markdown, or None to read the file as it is.
+
+        The converter reads the path itself, so it only runs without a custom filesystem
+        (it would read the host's file). `line` / `limit` select lines of the markdown, as
+        for text files; without them a document above `large_file_tokens` is cut off with
+        a note on its size and how to read on.
+        """
+        if self.converter is None or self.fs is not None:
+            return None
+        try:
+            markdown = await self.converter.convert_file(path)
+        except (ValueError, OSError) as e:
+            # Not a type the converter handles, or the conversion failed: the raw file
+            logger.debug("Reading the file without conversion", path=path, reason=str(e))
+            return None
+        await ctx.events.file_operation("read", path=path, success=True)
+        return ToolResult(content=self._limit_markdown(markdown, line, limit, max_file_size))
+
+    def _limit_markdown(
+        self, markdown: str, line: int | None, limit: int | None, max_file_size: int
+    ) -> str:
+        """`markdown` within the size limits: the requested lines, or the start of a large one."""
+        from agentpool_toolsets.fsspec_toolset.helpers import truncate_lines
+
+        tokens_approx = len(markdown) // 4
+        if line is None and limit is None and tokens_approx <= self.large_file_tokens:
+            return markdown
+        lines = markdown.splitlines()
+        if line is None and limit is None:
+            budget = min(max_file_size, self.large_file_tokens * 4)
+            shown, _ = truncate_lines(lines, 0, None, budget)
+            if not shown:
+                # The first line alone is over the limit (e.g. a long table row): cut it
+                return (
+                    lines[0][:budget]
+                    + f"\n\n[Converted document: {len(lines)} lines, ~{tokens_approx} tokens. "
+                    "Showing the start of line 1, which alone is over the limit; read on "
+                    "with line=2 and limit.]"
+                )
+            return (
+                "\n".join(shown)
+                + f"\n\n[Converted document: {len(lines)} lines, ~{tokens_approx} tokens. "
+                f"Showing lines 1-{len(shown)}; read on with line={len(shown) + 1} and limit. "
+                "Page markers (<!-- docler:page_break ... -->) show where pages start.]"
+            )
+        offset = (line if line < 0 else line - 1) if line else 0
+        shown, was_truncated = truncate_lines(lines, offset, limit, max_file_size)
+        content = "\n".join(shown)
+        if was_truncated:
+            content += f"\n\n[Content truncated at {max_file_size} bytes]"
+        return content
+
     async def _read(  # noqa: PLR0911, PLR0915
         self,
         ctx: AgentContext,
@@ -132,8 +192,10 @@ class ReadTool(Tool[ToolResult]):
             ctx: Agent context for event emission and filesystem access
             path: File path to read
             encoding: Text encoding to use for text files (default: utf-8)
-            line: Optional line number to start reading from (1-based, text files only)
-            limit: Optional maximum number of lines to read (text files only)
+            line: Optional line number to start reading from (1-based; text files and
+                documents converted to markdown)
+            limit: Optional maximum number of lines to read (text files and converted
+                documents)
 
         Returns:
             Text content for text files, BinaryContent for binary files (with optional
@@ -156,18 +218,8 @@ class ReadTool(Tool[ToolResult]):
             mime_type = guess_type(path)
             # Fast path: known binary MIME types (images, audio, video, etc.)
             if is_binary_mime(mime_type):
-                # Try converter first if available (it reads the path itself, so
-                # not for a custom filesystem: it would read the host file)
-                if self.converter is not None and self.fs is None:
-                    try:
-                        content = await self.converter.convert_file(path)
-                        await ctx.events.file_operation("read", path=path, success=True)
-                    except Exception:  # noqa: BLE001
-                        # Converter doesn't support this file type, fall back to binary
-                        pass
-                    else:
-                        # Converter returned markdown
-                        return ToolResult(content=content)
+                if converted := await self._convert(ctx, path, line, limit, max_file_size):
+                    return converted
 
                 # Fall back to native binary handling
                 data = await self._get_fs(ctx)._cat_file(path)
@@ -188,18 +240,8 @@ class ReadTool(Tool[ToolResult]):
             # Read content and probe for binary (git-style null byte detection)
             data = await self._get_fs(ctx)._cat_file(path)
             if is_binary_content(data):
-                # Try converter first if available (it reads the path itself, so
-                # not for a custom filesystem: it would read the host file)
-                if self.converter is not None and self.fs is None:
-                    try:
-                        content = await self.converter.convert_file(path)
-                        await ctx.events.file_operation("read", path=path, success=True)
-                    except Exception:  # noqa: BLE001
-                        # Converter doesn't support this file type, fall back to binary
-                        pass
-                    else:
-                        # Converter returned markdown
-                        return ToolResult(content=content)
+                if converted := await self._convert(ctx, path, line, limit, max_file_size):
+                    return converted
 
                 # Fall back to native binary handling
                 await ctx.events.file_operation("read", path=path, success=True)
