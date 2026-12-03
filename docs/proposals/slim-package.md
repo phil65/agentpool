@@ -26,41 +26,56 @@ need one agent type and one protocol install `agentpool-slim[...]`.
 
 ## Where agentpool is today
 
-- 46 core dependencies. `import agentpool` takes about 4 s and loads 5,555 modules from 106
-  distributions, including the Anthropic and Google GenAI SDKs, OpenTelemetry, uvicorn and
-  starlette.
-- The main cause is eager imports of agent types and protocols, not the dependency list
-  itself (measured with `python -X importtime -c "import agentpool"`):
+The package `__init__`s already declare `__lazy_modules__` (PEP 810). Python 3.15 honors it,
+3.14 ignores it, so the numbers depend on the version (measured 2026-12-03, all extras):
 
-  | Dependency | Import time | First imported by |
-  |---|---|---|
-  | `clawd_code_sdk` (+ `anthropic`) | ~1.1 s | `agentpool.agents.claude_code_agent.converters` |
-  | `codexed` | ~0.56 s | `agentpool.agents.codex_agent.codex_agent` |
-  | `pydantic_ai` | ~0.34 s | `agentpool_config.builtin_tools` |
-  | `mcp`, uvicorn, starlette | ~0.2 s | `agentpool.agents.antigravity_agent.converters` |
-  | `aclientp` | ~0.14 s | `agentpool.acp_utils` |
-  | `fastmcp_events` | ~0.07 s | `agentpool.talk.mcp_events` |
+| | Python 3.14 | Python 3.15 |
+|---|---|---|
+| `import agentpool` | 5.3 s, 5,553 modules | 0.17 s, 289 modules, no SDKs |
+| `from agentpool import AgentsManifest` | 4.6 s | 2.15 s, 1,787 modules |
 
-- Of the 46 core dependencies, several are only imported lazily already (`pyt3client`,
-  `uvicorn`, `jinjarope`, `keyring`, `pillow`, `promptantic`, `ripgrep-rs`, `watchfiles`,
-  `python-dotenv`, `docstring-parser`), and `pydantic-monty` and `pydocket` aren't imported
-  under their module names at all: candidates for extras, or for removal.
+On 3.15, loading the manifest is the remaining cost. Most of it is inherent (pydantic-ai about
+0.38 s, building the config models about 0.6 s). About 0.4 s is avoidable, and it's also what a
+slim package without the extras would trip over:
+
+| Import | Cost | Pulled in by |
+|---|---|---|
+| `aclientp` | ~0.18 s | `agentpool.agents.native_agent.helpers` → `agentpool.acp_utils` |
+| `codexed` | small, but needs the extra | `models/codex_agents.py` uses its types in config fields |
+| `logfire` / OpenTelemetry | ~0.1 s | `models/manifest.py` at module level |
+| `bashlex`, `mcp_types` | ~0.15 s | `agentpool.prompts.prompts`, `agentpool.talk.mcp_events` |
+
+Lazy imports can't help with field types: pydantic resolves annotations when it builds a model,
+which loads a lazily imported module (verified on 3.15.2). Config models must therefore keep SDK
+types out of their fields (literals plus a sync test, as `agentpool_config.model_configs` does).
+
+Considered and rejected: pydantic's `defer_build`. It only moves the about 0.5 s of model
+building to the first validation, which almost every agentpool path does anyway, and it turns
+annotation errors from import-time into first-use failures.
+
+Of the 46 core dependencies, several are only imported lazily already (`pyt3client`,
+`uvicorn`, `jinjarope`, `keyring`, `pillow`, `promptantic`, `ripgrep-rs`, `watchfiles`,
+`python-dotenv`, `docstring-parser`), and `pydantic-monty` and `pydocket` aren't imported
+under their module names at all: candidates for extras, or for removal.
+
+## Python versions
+
+agentpool supports the current and the previous Python release (today 3.14 and 3.15) and
+raises the minimum when a new one ships. A slim package without extras only works where
+`__lazy_modules__` is honored, so `agentpool-slim` would require 3.15 and could use the `lazy`
+keyword directly (ruff and ty support it). No dependency blocks 3.15 anymore: the last one,
+onnxruntime (via fastembed in `mcp-discovery`), is gone with the switch to model2vec.
 
 ## Plan
 
-### Phase 1: import hygiene (precondition, useful on its own)
+### Phase 1: the avoidable manifest imports (useful on its own)
 
-A slim package is only real if `import agentpool` works without the optional dependencies.
-
-- [ ] `agentpool/__init__.py` and the agent registry stop importing agent implementations;
-      agent types are resolved by `type` when a config is loaded or an agent is created.
-- [ ] Converters, MCP and protocol helpers (`acp_utils`, `talk.mcp_events`) are imported
-      where they are used.
-- [ ] Config models stay importable without the agent SDKs (they mostly are: keep SDK types
-      out of `agentpool_config`, as the model configs already do).
-- [ ] A test runs `import agentpool` in a subprocess and asserts that `anthropic`,
-      `clawd_code_sdk`, `codexed`, `aclientp`, `fastapi`, `uvicorn`, `sqlalchemy` and the
-      OpenTelemetry SDK are not in `sys.modules`; a second one bounds the import time.
+- [ ] `acp_utils` stops being imported by the native agent's helpers at module level.
+- [ ] `codex_agents.py` uses local literals instead of `codexed` types, with a sync test.
+- [ ] `models/manifest.py` imports `logfire` / OpenTelemetry where observability is set up.
+- [ ] `bashlex` and `mcp_types` are imported where they are used.
+- [ ] A test runs `from agentpool import AgentsManifest` in a 3.15 subprocess and asserts that
+      no agent SDK, server framework or storage backend is in `sys.modules`.
 - [ ] One helper for missing optional dependencies: using `type: claude_code` without its
       extra fails with "install `agentpool-slim[claude-code]` (or `agentpool`)", not an
       `ImportError` from deep inside.
@@ -124,5 +139,6 @@ mcp-server,sql,conversion,coding,claude-code,codex,logfire`, i.e. what a fresh
 1. Name: `agentpool-slim` (matches pydantic-ai) or `agentpool-lite`.
 2. Which extras the `agentpool` meta package installs by default.
 3. Whether the CLI is core in the slim package (simplest) or an extra (lighter for embedders).
+   The slim package requires Python 3.15 either way (see above).
 4. Whether `mcp` (MCP client) and `exxec` (execution environments) are core.
 5. Whether `pydantic-monty` and `pydocket` are still needed at all.
