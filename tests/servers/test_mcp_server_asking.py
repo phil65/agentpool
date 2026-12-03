@@ -101,8 +101,12 @@ async def test_allowing_for_the_session_is_kept_by_the_session() -> None:
     try:
         handler = _answering("allow_session", [])
         async with Client(server.fastmcp, elicitation_handler=handler) as client:
-            await client.call_tool("ask_cleaner", {"prompt": "clean up"})
-        kept = pool.get_agent("cleaner").session.overrides.tool_decisions
+            result = await client.call_tool("ask_cleaner", {"prompt": "clean up"})
+            session_id = (result.meta or {}).get("session")
+            assert isinstance(session_id, str)
+        session = pool.sessions.get(session_id)
+        assert session is not None
+        kept = session.overrides.tool_decisions
     finally:
         await pool.__aexit__(None, None, None)
     assert calls == ["deleted"]

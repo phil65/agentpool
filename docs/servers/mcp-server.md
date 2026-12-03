@@ -11,12 +11,24 @@ MCP client: Claude Code, other agents, or another AgentPool.
 
 ## What it Serves
 
-- **A tool per agent and team**, `ask_<name>`, taking a `prompt` and returning the node's
-  answer. By default all teams and the agents that are not team members.
+- **A tool per agent and team**, `ask_<name>`, taking a `prompt` and an optional `session`
+  ID, and returning the node's answer together with its `session: <id>`. By default all teams
+  and the agents that are not team members.
 - **The pool's skills**, through the MCP Skills extension (SEP-2640).
 - **The pool's prompt library** as MCP prompts: `prompts.system_prompts` under their names,
   prompts of prompt hubs (`prompts.providers`) as `<provider>.<name>`. Claude Code offers them
   as `/mcp__<server>__<name>` commands.
+
+### Sessions
+
+Each `ask_<name>(prompt, session=None)` call without `session` starts a fresh session for
+that node with an empty conversation history and returns the new session ID (`session: <id>`)
+alongside the answer. Pass that ID back as `session` on a later call to continue the same
+conversation (for follow-ups, multi-turn work, or answering a question from the agent);
+passing an ID the node does not know returns a tool error. Native agents and concurrent
+external backends (ACP, Claude Code, Codex, T3) run distinct sessions in parallel; backends
+that hold one session at a time (AG-UI, OpenCode V2, Antigravity) serialize turns across
+sessions.
 
 ## Quick Start
 

@@ -1,7 +1,7 @@
 """MCP protocol server implementation using FastMCP decorators."""
 
 import asyncio
-from typing import TYPE_CHECKING, Any, assert_never
+from typing import TYPE_CHECKING, Annotated, Any, assert_never
 
 import mcp
 from mcp import types
@@ -10,16 +10,18 @@ import agentpool
 from agentpool.log import get_logger
 from agentpool.mcp_server import constants
 from agentpool_server import BaseServer
-from agentpool_server.mcp_server.asking import ServedRuns
+from agentpool_server.mcp_server.asking import ServedResult, ServedRuns
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable
+    from collections.abc import AsyncGenerator, Callable
     from contextlib import AbstractAsyncContextManager
 
     from evented.event_data import EventData
     from fastmcp import FastMCP
     from fastmcp.server.auth import AuthProvider
+    from fastmcp.tools.base import ToolResult
+    from fastmcp.tools.function_tool import FunctionTool as FastMCPFunctionTool
     from fastmcp_events import EventBatch, EventPoll
     from mcp.server.context import ServerRequestContext
     from mcp.server.lowlevel.server import LifespanResultT
@@ -41,6 +43,14 @@ logger = get_logger(__name__)
 
 ACTIVITY_POLL_MS = 500
 MESSAGE_RESOURCE = "agentpool://sessions/{session_id}/messages/{message_id}"
+SESSION_TOOL_HINT = (
+    "Start without `session` for a new task; pass the returned `session` ID to continue "
+    "the same conversation (e.g. to answer a question or follow up)."
+)
+SESSION_PARAM_DESCRIPTION = (
+    "Session ID returned by a previous call to continue that conversation; "
+    "omit to start a new session."
+)
 UNPUBLISHED_FIELDS = frozenset({"source", "timestamp", "metadata", "body"})
 """Event source fields a published event leaves out: the event has its own topic and
 timestamp, and an email's body is content, not triage (SEP-3415 payload minimality)."""
@@ -91,7 +101,7 @@ class MCPServer(BaseServer):
             case list() as names:
                 nodes = names
         self.provider = PoolResourceProvider(pool, nodes=nodes)
-        self.runs = ServedRuns()
+        self.runs = ServedRuns(pool)
         """Runs of the served nodes, and the ones waiting for the user's answer."""
         self.config = config
 
@@ -259,39 +269,68 @@ class MCPServer(BaseServer):
         return read
 
     async def _register_pool_tools(self) -> None:
-        """Register all pool tools using FastMCP's @tool decorator."""
+        """Register all pool tools on the FastMCP server."""
         if self._tools_registered:
             return
 
         nodes = self.provider.served_nodes()
         for node in nodes:
             tool = node.to_tool()
+            description = (
+                f"{tool.description}\n\n{SESSION_TOOL_HINT}"
+                if tool.description
+                else SESSION_TOOL_HINT
+            )
             # Optional task mode: clients that opt in get a task, all others a normal call
-            self.fastmcp.tool(
+            registered = self._build_ask_tool(
+                node,
                 name=tool.name,
-                description=tool.description,
+                description=description,
                 annotations=tool.hints.to_mcp(),
-                task=self.config.background_tasks,
-            )(self._ask_function(node, tool.fn.__annotations__.get("return", Any)))
+                returns=tool.fn.__annotations__.get("return", Any),
+            )
+            self.fastmcp.add_tool(registered)
 
         self._tools_registered = True
         logger.info("Registered MCP tools", count=len(nodes))
 
-    def _ask_function(
-        self, node: MessageNode[Any, Any], returns: Any
-    ) -> Callable[..., Awaitable[Any]]:
-        """The tool function of ``node``: its runs can ask the client's user (``asking``)."""
+    def _build_ask_tool(
+        self,
+        node: MessageNode[Any, Any],
+        *,
+        name: str,
+        description: str,
+        annotations: types.ToolAnnotations | None,
+        returns: Any,
+    ) -> FastMCPFunctionTool:
+        """Build the MCP tool of ``node``: runs in its own session and can ask the user."""
         from fastmcp import Context
+        from fastmcp.tools.function_tool import FunctionTool as FastMCPFunctionTool
+        from pydantic import Field
 
-        async def ask(prompt: str, ctx: Context) -> Any:
-            return await self.runs.call(node, prompt, ctx)
+        registered: FastMCPFunctionTool | None = None
+
+        async def ask(prompt: str, ctx: Context, session: str | None = None) -> Any:
+            result = await self.runs.call(node, prompt, ctx, session=session)
+            if isinstance(result, types.InputRequiredResult):
+                return result
+            assert registered is not None
+            return _with_session(registered, result)
 
         ask.__annotations__ = {
             "prompt": str,
+            "session": Annotated[str | None, Field(description=SESSION_PARAM_DESCRIPTION)],
             "ctx": Context,
             "return": returns | types.InputRequiredResult,
         }
-        return ask
+        registered = FastMCPFunctionTool.from_function(
+            ask,
+            name=name,
+            description=description,
+            annotations=annotations,
+            task=self.config.background_tasks,
+        )
+        return registered
 
     def _register_logging_handlers(self) -> None:
         """Register logging-related handlers.
@@ -400,6 +439,33 @@ class MCPServer(BaseServer):
         if not session.client_params:
             return None
         return session.client_params.client_info
+
+
+def _with_session(tool: FastMCPFunctionTool, result: ServedResult) -> ToolResult:
+    """Attach the run's session ID to the converted tool result.
+
+    Keeps the agent's answer as the first content block (and preserves structured
+    output for typed agents), adds a trailing ``session: <id>`` text block so any LLM
+    caller sees it, and records ``session`` in ``meta`` (and in wrapped primitive
+    ``structured_content`` where the output schema permits it).
+    """
+    from fastmcp.tools.base import ToolResult
+
+    base = tool.convert_result(result.content)
+    if not result.session_id:
+        return base
+    wrap = bool(tool.output_schema and tool.output_schema.get("x-fastmcp-wrap-result"))
+    structured = (
+        {**base.structured_content, "session": result.session_id}
+        if wrap and base.structured_content is not None
+        else base.structured_content
+    )
+    content: list[types.ContentBlock] = [
+        *base.content,
+        types.TextContent(type="text", text=f"session: {result.session_id}"),
+    ]
+    meta = {**(base.meta or {}), "session": result.session_id}
+    return ToolResult(content=content, structured_content=structured, meta=meta)
 
 
 def auth_provider(config: MCPAuthConfig) -> AuthProvider:

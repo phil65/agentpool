@@ -24,8 +24,14 @@ import uuid
 from mcp import types
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
-from agentpool.agents.events import SubAgentEvent, ToolCallProgressEvent, ToolCallStartEvent
+from agentpool.agents.events import (
+    StreamCompleteEvent,
+    SubAgentEvent,
+    ToolCallProgressEvent,
+    ToolCallStartEvent,
+)
 from agentpool.log import get_logger
+from agentpool.sessions import Session
 from agentpool.tools.decisions import Approve, Deny
 from agentpool.ui.base import InputProvider
 
@@ -34,9 +40,12 @@ if TYPE_CHECKING:
     from fastmcp import Context
     from pydantic import BaseModel
 
+    from agentpool import AgentPool
+    from agentpool.agents.base_agent import BaseAgent
     from agentpool.agents.context import AgentContext
     from agentpool.agents.events import RichAgentStreamEvent
-    from agentpool.messaging import ChatMessage, MessageNode
+    from agentpool.delegation.base_team import BaseTeam
+    from agentpool.messaging import MessageNode
     from agentpool.messaging.context import NodeContext
     from agentpool.tools.decisions import ToolDecision
 
@@ -92,6 +101,14 @@ class _Question:
     answer: asyncio.Future[types.ElicitResult]
 
 
+@dataclass(frozen=True)
+class ServedResult:
+    """Completed result of a served run: the node's answer and its session ID."""
+
+    content: Any
+    session_id: str
+
+
 @dataclass
 class ServedRun:
     """A run of a served node that may wait for the client's user."""
@@ -101,7 +118,7 @@ class ServedRun:
     """Questions are returned as ``InputRequiredResult`` (else asked imperatively)."""
     context: Context
     """The tool call's context (the latest one, for a deferred run)."""
-    task: asyncio.Task[ChatMessage[Any]] | None = None
+    task: asyncio.Task[ServedResult] | None = None
     questions: asyncio.Queue[_Question] = field(default_factory=asyncio.Queue)
     pending: _Question | None = None
     expiry: asyncio.TimerHandle | None = None
@@ -230,28 +247,247 @@ def _deferred(context: Context) -> bool:
 class ServedRuns:
     """The runs of served nodes, and the ones waiting for their user's answer."""
 
-    def __init__(self) -> None:
+    def __init__(self, pool: AgentPool[Any] | None = None) -> None:
+        self._pool = pool
         self._waiting: dict[str, ServedRun] = {}
 
     async def call(
-        self, node: MessageNode[Any, Any], prompt: str, context: Context
-    ) -> Any | types.InputRequiredResult:
+        self,
+        node: MessageNode[Any, Any],
+        prompt: str,
+        context: Context,
+        *,
+        session: str | None = None,
+    ) -> ServedResult | types.InputRequiredResult:
         """One call of a node's ``ask_<name>`` tool: start or resume a run.
 
-        Returns the run's answer, or the question it waits on (deferred runs).
+        Without ``session``, starts a new session of ``node``; with ``session``,
+        continues that session. When resuming a deferred run (``request_state`` set),
+        ``session`` is ignored and the waiting run continues.
+
+        Returns the run's answer with its session ID, or the question it waits on
+        (deferred runs).
         """
         state = context.request_state
         if state is not None and (run := self._waiting.pop(state, None)) is not None:
             run.context = context
             self._answer(run, context)
-        else:
-            run = ServedRun(run_id=uuid.uuid4().hex, deferred=_deferred(context), context=context)
-            provider = ServedRunInputProvider(run)
-            run.task = asyncio.create_task(
-                node.run(prompt, input_provider=provider, event_handlers=[run.report]),
-                name=f"served-{node.name}",
-            )
+            return await self._advance(run)
+
+        run = ServedRun(run_id=uuid.uuid4().hex, deferred=_deferred(context), context=context)
+        provider = ServedRunInputProvider(run)
+        coro = await self._prepare_run(node, prompt, session, provider, run)
+        run.task = asyncio.create_task(coro, name=f"served-{node.name}")
         return await self._advance(run)
+
+    async def _prepare_run(
+        self,
+        node: MessageNode[Any, Any],
+        prompt: str,
+        session_id: str | None,
+        provider: ServedRunInputProvider,
+        run: ServedRun,
+    ) -> Any:
+        """Resolve or create the session for ``node`` and return the run coroutine.
+
+        Agents with ``capabilities.concurrent_sessions`` (native, ACP, Claude Code,
+        Codex, T3) and teams run on their own pool :class:`Session`, so distinct
+        sessions can run in parallel. Agents without ``concurrent_sessions`` (AG-UI,
+        OpenCode V2, Antigravity) serialize turns with :meth:`BaseAgent.session_turn`,
+        resetting on new sessions and loading previous ones when requested.
+        """
+        from fastmcp.exceptions import ToolError
+
+        from agentpool.agents.base_agent import BaseAgent
+        from agentpool.delegation.base_team import BaseTeam
+
+        pool = node.agent_pool or self._pool
+        match node:
+            case BaseAgent() if node.capabilities.concurrent_sessions:
+                pool_session, created = await self._resolve_pool_session(
+                    node, pool, session_id, cwd=node.env.cwd, agent_type=node.AGENT_TYPE
+                )
+                return self._run_agent_session(
+                    node,
+                    prompt,
+                    pool_session,
+                    created=created,
+                    pool=pool,
+                    provider=provider,
+                    run=run,
+                )
+            case BaseTeam():
+                pool_session, created = await self._resolve_pool_session(node, pool, session_id)
+                return self._run_team_session(
+                    node,
+                    prompt,
+                    pool_session,
+                    created=created,
+                    pool=pool,
+                    provider=provider,
+                    run=run,
+                )
+            case BaseAgent():
+                return self._run_serialized_agent(
+                    node, prompt, session_id, pool=pool, provider=provider, run=run
+                )
+            case _:
+                if session_id is not None:
+                    msg = f"Unknown session {session_id!r} for {node.name}"
+                    raise ToolError(msg)
+                return self._run_plain_node(node, prompt, provider=provider, run=run)
+
+    async def _resolve_pool_session(
+        self,
+        node: MessageNode[Any, Any],
+        pool: AgentPool[Any] | None,
+        session_id: str | None,
+        *,
+        cwd: str | None = None,
+        agent_type: str | None = None,
+    ) -> tuple[Session, bool]:
+        """Return ``(session, created)`` for a node running on pool :class:`Session` objects."""
+        from fastmcp.exceptions import ToolError
+
+        if session_id is None:
+            if pool is not None:
+                created = pool.sessions.create(node.name, cwd=cwd, agent_type=agent_type)
+            else:
+                created = Session.create(
+                    node.name, cwd=cwd, agent_type=agent_type, storage=node.storage
+                )
+            return created, True
+
+        if pool is not None:
+            if (existing := pool.sessions.get(session_id)) is not None:
+                if existing.agent_name != node.name:
+                    msg = f"Unknown session {session_id!r} for {node.name}"
+                    raise ToolError(msg)
+                return existing, False
+            if pool.storage is not None:
+                stored = await pool.storage.load_session(session_id)
+                if stored is not None and stored.agent_name == node.name:
+                    restored = await pool.sessions.open(
+                        session_id, node.name, agent_type=agent_type
+                    )
+                    return restored, False
+
+        msg = f"Unknown session {session_id!r} for {node.name}"
+        raise ToolError(msg)
+
+    async def _run_agent_session(
+        self,
+        node: BaseAgent[Any, Any],
+        prompt: str,
+        pool_session: Session,
+        *,
+        created: bool,
+        pool: AgentPool[Any] | None,
+        provider: ServedRunInputProvider,
+        run: ServedRun,
+    ) -> ServedResult:
+        try:
+            msg = await node.run(
+                prompt,
+                session=pool_session,
+                input_provider=provider,
+                event_handlers=[run.report],
+            )
+        except BaseException:
+            if created and pool is not None:
+                pool.sessions.remove(pool_session.session_id)
+            raise
+        return ServedResult(content=msg.content, session_id=pool_session.session_id)
+
+    async def _run_team_session(
+        self,
+        node: BaseTeam[Any, Any],
+        prompt: str,
+        pool_session: Session,
+        *,
+        created: bool,
+        pool: AgentPool[Any] | None,
+        provider: ServedRunInputProvider,
+        run: ServedRun,
+    ) -> ServedResult:
+        from agentpool.delegation.teamrun import TeamRun
+
+        try:
+            results = [
+                event.event.message.content
+                async for event in node.run_stream(
+                    prompt,
+                    session=pool_session,
+                    input_provider=provider,
+                    event_handlers=[run.report],
+                )
+                if isinstance(event, SubAgentEvent) and isinstance(event.event, StreamCompleteEvent)
+            ]
+        except BaseException:
+            if created and pool is not None:
+                pool.sessions.remove(pool_session.session_id)
+            raise
+        content: Any = results[-1] if isinstance(node, TeamRun) and results else results
+        return ServedResult(content=content, session_id=pool_session.session_id)
+
+    async def _run_serialized_agent(
+        self,
+        node: BaseAgent[Any, Any],
+        prompt: str,
+        session_id: str | None,
+        *,
+        pool: AgentPool[Any] | None,
+        provider: ServedRunInputProvider,
+        run: ServedRun,
+    ) -> ServedResult:
+        from fastmcp.exceptions import ToolError
+
+        async with node.session_turn():
+            if session_id is None:
+                await node.start_new_session()
+                sid = node.session.session_id
+            elif node.session_id == session_id:
+                sid = session_id
+            else:
+                if (
+                    pool is not None
+                    and (reg := pool.sessions.get(session_id)) is not None
+                    and reg.agent_name != node.name
+                ):
+                    msg = f"Unknown session {session_id!r} for {node.name}"
+                    raise ToolError(msg)
+                storage = node.storage or (pool.storage if pool is not None else None)
+                if (
+                    storage is not None
+                    and (stored := await storage.load_session(session_id)) is not None
+                    and stored.agent_name != node.name
+                ):
+                    msg = f"Unknown session {session_id!r} for {node.name}"
+                    raise ToolError(msg)
+                loaded = await node.load_session(session_id)
+                if loaded is None or (loaded.agent_name and loaded.agent_name != node.name):
+                    msg = f"Unknown session {session_id!r} for {node.name}"
+                    raise ToolError(msg)
+                node.session_id = session_id
+                sid = session_id
+            msg = await node.run(
+                prompt,
+                session_id=sid,
+                input_provider=provider,
+                event_handlers=[run.report],
+            )
+            return ServedResult(content=msg.content, session_id=msg.session_id or sid)
+
+    async def _run_plain_node(
+        self,
+        node: MessageNode[Any, Any],
+        prompt: str,
+        *,
+        provider: ServedRunInputProvider,
+        run: ServedRun,
+    ) -> ServedResult:
+        msg = await node.run(prompt, input_provider=provider, event_handlers=[run.report])
+        return ServedResult(content=msg.content, session_id=msg.session_id or "")
 
     def _answer(self, run: ServedRun, context: Context) -> None:
         if run.expiry is not None:
@@ -266,7 +502,7 @@ class ServedRuns:
             case _:  # Answered something else, or nothing: treat as cancelled
                 question.answer.set_result(types.ElicitResult(action="cancel"))
 
-    async def _advance(self, run: ServedRun) -> Any | types.InputRequiredResult:
+    async def _advance(self, run: ServedRun) -> ServedResult | types.InputRequiredResult:
         assert run.task is not None
         next_question = asyncio.create_task(run.questions.get())
         try:
@@ -279,7 +515,7 @@ class ServedRuns:
             raise
         if run.task in done:
             next_question.cancel()
-            return run.task.result().content
+            return run.task.result()
         question = next_question.result()
         run.pending = question
         self._waiting[run.run_id] = run
