@@ -37,11 +37,37 @@ All settings are optional and providers will use their defaults if not specified
 
 ## Setting pydantic-ai models by identifier
 
-AgentPool also extends pydantic-ai functionality by allowing to define more models via simple
-string identifiers. These providers are
+Model identifiers are resolved by pydantic-ai, so every provider it knows works as a prefix,
+for example `openrouter:anthropic/claude-sonnet-4.5` (`OPENROUTER_API_KEY`),
+`deepseek:deepseek-chat` (`DEEPSEEK_API_KEY`), `xai:grok-4` (`XAI_API_KEY`, needs
+pydantic-ai's `xai` extra), `github-copilot:gpt-5` (`GITHUB_COPILOT_API_KEY`) and
+`openai-codex:gpt-5` (after `codex login`).
 
-- OpenRouter (`openrouter:provider/model-name`, requires `OPENROUTER_API_KEY` env var)
-- Grok (X) (`grok:grok-2-1212`, requires `X_AI_API_KEY` env var)
-- DeepSeek (`deepsek:deepsek-chat`, requires `DEEPSEEK_API_KEY` env var)
+## OpenAI-compatible services
+
+Any service with an OpenAI-compatible API (LM Studio, Perplexity, Requesty, OpenCode Zen, a
+self-hosted gateway) is configured by its base URL:
+
+```yaml title="agents.yml"
+agents:
+  local:
+    type: native
+    model:
+      type: openai-compatible
+      provider_name: lm-studio
+      base_url: http://localhost:1234/v1
+      identifier: qwen/qwen3-coder
+  zen:
+    type: native
+    model:
+      type: openai-compatible
+      provider_name: opencode-zen
+      base_url: https://opencode.ai/zen/v1
+      api_key: ${OPENCODE_API_KEY}
+      identifier: kimi-k2
+```
+
+`api: responses` selects the Responses API for services that implement it, and `headers` adds
+HTTP headers to every request.
 
 For detailed model documentation and features, see the [llmling-models repository](https://github.com/phil65/llmling-models).
