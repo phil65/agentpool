@@ -19378,10 +19378,14 @@
           "type": "string"
         },
         "kw_args": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "description": "Keyword arguments to pass to the imported model.",
+          "additionalProperties": true,
+          "description": "Keyword arguments to instantiate the imported model class with (any YAML value).",
+          "examples": [
+            {
+              "base_url": "http://localhost:8000",
+              "timeout": 30
+            }
+          ],
           "title": "Model arguments",
           "type": "object"
         }

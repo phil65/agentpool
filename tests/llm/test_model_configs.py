@@ -96,3 +96,19 @@ def test_openai_compatible_config_responses_and_key() -> None:
     assert isinstance(model, OpenAIResponsesModel)
     assert model.client.api_key == "secret"
     assert "secret" not in repr(config)
+
+
+def test_import_config_passes_non_string_kw_args() -> None:
+    """`kw_args` takes any YAML value, not only strings."""
+    from pydantic_ai.models.test import TestModel
+
+    from agentpool_config.model_configs import ImportModelConfig
+
+    config = ImportModelConfig.model_validate({
+        "type": "import",
+        "model": "pydantic_ai.models.test.TestModel",
+        "kw_args": {"call_tools": [], "custom_output_text": "hi", "seed": 3},
+    })
+    model = config.get_model()
+    assert isinstance(model, TestModel)
+    assert (model.call_tools, model.custom_output_text, model.seed) == ([], "hi", 3)

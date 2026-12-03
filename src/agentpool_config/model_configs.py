@@ -96,8 +96,12 @@ class ImportModelConfig(BaseModelConfig):
     )
     """Import path to the model class or function."""
 
-    kw_args: dict[str, str] = Field(default_factory=dict, title="Model arguments")
-    """Keyword arguments to pass to the imported model."""
+    kw_args: dict[str, Any] = Field(
+        default_factory=dict,
+        examples=[{"base_url": "http://localhost:8000", "timeout": 30}],
+        title="Model arguments",
+    )
+    """Keyword arguments to instantiate the imported model class with (any YAML value)."""
 
     def get_model(self) -> Any:
         return self.model(**self.kw_args) if isinstance(self.model, type) else self.model
