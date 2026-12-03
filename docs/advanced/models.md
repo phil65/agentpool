@@ -35,6 +35,13 @@ You can set common model settings to fine-tune the LLM behavior:
 
 All settings are optional and providers will use their defaults if not specified.
 
+Every model config takes pydantic-ai's generic settings, which each provider maps to its own:
+for example `thinking` (`true`, `false` or an effort such as `high`), `tool_choice`, `top_k`,
+`service_tier`, `cache` (prompt caching), `request_timeout` and `max_retries`. The provider
+configs (`openai`, `anthropic`, `gemini`, `openrouter`) add the provider's own settings, named
+without their prefix: `reasoning_effort` on an `openai` config is pydantic-ai's
+`openai_reasoning_effort`.
+
 ## Setting pydantic-ai models by identifier
 
 Model identifiers are resolved by pydantic-ai, so every provider it knows works as a prefix,
@@ -67,5 +74,5 @@ agents:
       identifier: kimi-k2
 ```
 
-`api: responses` selects the Responses API for services that implement it, and `headers` adds
-HTTP headers to every request.
+`api: responses` selects the Responses API for services that implement it, and `extra_headers`
+adds HTTP headers to every request.

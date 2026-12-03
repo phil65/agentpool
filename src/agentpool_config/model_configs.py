@@ -4,7 +4,7 @@ Import-light on purpose: models are built lazily by `get_model()`.
 """
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, cast
 
 from pydantic import ConfigDict, Field, ImportString, SecretStr
 from schemez import Schema
@@ -18,12 +18,8 @@ from tokonomics.model_names.openrouter import OpenrouterModelName
 if TYPE_CHECKING:
     from pydantic_ai import ModelSettings as PyAIModelSettings
     from pydantic_ai.models import Model
-    from pydantic_ai.models.anthropic import AnthropicModelSettings
     from pydantic_ai.models.fallback import FallbackModel
     from pydantic_ai.models.function import FunctionModel
-    from pydantic_ai.models.google import GoogleModelSettings
-    from pydantic_ai.models.openai import OpenAIResponsesModelSettings
-    from pydantic_ai.models.openrouter import OpenRouterModelSettings
 
 
 class BaseModelConfig(Schema):
@@ -107,19 +103,75 @@ class ImportModelConfig(BaseModelConfig):
         return self.model(**self.kw_args) if isinstance(self.model, type) else self.model
 
 
-class StringModelConfig(BaseModelConfig):
-    """Configuration for string-based model references."""
+GENERIC_SETTINGS = frozenset({
+    "cache",
+    "citations",
+    "extra_body",
+    "extra_headers",
+    "first_event_timeout",
+    "framing_announcement",
+    "frequency_penalty",
+    "logit_bias",
+    "max_retries",
+    "max_tokens",
+    "parallel_tool_calls",
+    "presence_penalty",
+    "request_timeout",
+    "seed",
+    "service_tier",
+    "stop_sequences",
+    "temperature",
+    "thinking",
+    "thinking_summary",
+    "timeout",
+    "tool_choice",
+    "top_k",
+    "top_p",
+})
+"""The keys of pydantic-ai's generic `ModelSettings`, which every model config offers."""
 
-    model_config = ConfigDict(json_schema_extra={"x-doc-title": "String model"})
+CacheRetention = Literal["5m", "30m", "1h", "12h"]
+ProviderCacheTtl = Literal["5m", "1h"]
 
-    type: Literal["string"] = Field(default="string", init=False)
-    """Type identifier for string model."""
 
-    identifier: ModelId | str = Field(
-        examples=["openai:gpt-5-nano", "anthropic:claude-sonnet-4-5"],
-        title="Model identifier",
-    )
-    """String identifier for the model."""
+class CacheConfig(Schema):
+    """Detailed prompt-cache configuration (pydantic-ai's `CacheConfig`)."""
+
+    retention: CacheRetention | None = Field(default=None, title="Cache retention")
+    """The retention to cache with, snapped to the nearest tier the provider supports.
+
+    When omitted, the provider's default retention is used.
+    """
+
+    messages: bool | None = Field(default=None, title="Cache messages")
+    """Whether to also cache the growing conversation, not only the stable prompt prefix.
+
+    Default: `True`.
+    """
+
+
+class ToolOrOutputConfig(Schema):
+    """Restricts function tools while keeping output tools and text output available."""
+
+    function_tools: list[str] = Field(examples=[["search", "read"]], title="Function tools")
+    """The names of the function tools available to the model."""
+
+
+class BaseSettingsModelConfig(BaseModelConfig):
+    """Base for model configs carrying pydantic-ai model settings.
+
+    Every field that isn't in `non_settings_fields` is a model setting. Generic settings keep
+    their name; a provider config's own fields are named after the provider's settings key
+    without its prefix (`reasoning_effort` is `openai_reasoning_effort`), unless that would
+    collide with a generic setting, in which case they keep the full key
+    (`openai_service_tier`).
+    """
+
+    settings_prefix: ClassVar[str | None] = None
+    """Prefix of the provider's own settings keys (`openai` for `openai_*`)."""
+
+    non_settings_fields: ClassVar[frozenset[str]] = frozenset({"type", "identifier"})
+    """Fields that configure the model itself rather than its requests."""
 
     max_tokens: int | None = Field(
         default=None,
@@ -146,25 +198,50 @@ class StringModelConfig(BaseModelConfig):
     )
     """An alternative to sampling with temperature, called nucleus sampling."""
 
+    top_k: int | None = Field(default=None, ge=1, examples=[40], title="Top-k")
+    """Only sample from the top K options for each subsequent token."""
+
     timeout: float | None = Field(
         default=None,
         ge=0.0,
         examples=[30.0, 60.0, 120.0],
         title="Request timeout",
     )
-    """Override the client-level default timeout for a request, in seconds."""
+    """Override the client-level default timeout for a request (each attempt), in seconds."""
 
-    parallel_tool_calls: bool | None = Field(
+    request_timeout: float | None = Field(
         default=None,
-        title="Allow parallel tool calls",
+        gt=0.0,
+        examples=[120.0],
+        title="Overall request deadline",
     )
+    """A deadline for one request to one model including SDK retries, in seconds."""
+
+    first_event_timeout: float | None = Field(
+        default=None,
+        gt=0.0,
+        examples=[30.0],
+        title="First event deadline",
+    )
+    """A deadline for a streamed request to produce its first output, in seconds."""
+
+    max_retries: int | None = Field(default=None, ge=0, examples=[0, 2], title="SDK retries")
+    """How many times the provider SDK retries a failed request (`0`: a single attempt)."""
+
+    parallel_tool_calls: bool | None = Field(default=None, title="Allow parallel tool calls")
     """Whether to allow parallel tool calls."""
 
-    seed: int | None = Field(
-        default=None,
-        examples=[42, 123, 999],
-        title="Random seed",
+    tool_choice: Literal["none", "required", "auto"] | list[str] | ToolOrOutputConfig | None = (
+        Field(default=None, examples=["auto", ["search"]], title="Tool choice")
     )
+    """Which tools the model can use.
+
+    `auto` (default) lets the model decide, `required` forces a tool call, `none` disables
+    function tools, a list of names forces a call to one of them, and `function_tools`
+    restricts function tools while keeping output tools available.
+    """
+
+    seed: int | None = Field(default=None, examples=[42, 123, 999], title="Random seed")
     """The random seed to use for the model, theoretically allowing for deterministic results."""
 
     presence_penalty: float | None = Field(
@@ -187,8 +264,8 @@ class StringModelConfig(BaseModelConfig):
 
     logit_bias: dict[str, int] | None = Field(
         default=None,
-        title="Logit bias",
         examples=[{"5678": -100}, {"1234": 100}],
+        title="Logit bias",
     )
     """Modify the likelihood of specified tokens appearing in the completion."""
 
@@ -199,38 +276,108 @@ class StringModelConfig(BaseModelConfig):
     )
     """Sequences that will cause the model to stop generating."""
 
+    thinking: bool | Literal["minimal", "low", "medium", "high", "xhigh", "max"] | None = Field(
+        default=None,
+        examples=[True, "high"],
+        title="Thinking",
+    )
+    """Enable (`true`), disable (`false`) or set the effort of thinking/reasoning.
+
+    Mapped to each provider's own setting; a provider-specific thinking setting takes
+    precedence.
+    """
+
+    thinking_summary: bool | None = Field(default=None, title="Thinking summary")
+    """Whether the model should return readable thinking (a summary of its reasoning)."""
+
+    service_tier: Literal["auto", "default", "flex", "priority"] | None = Field(
+        default=None,
+        title="Service tier",
+    )
+    """The cross-provider service tier, mapped to each provider's own tiers."""
+
+    cache: bool | CacheRetention | CacheConfig | None = Field(
+        default=None,
+        examples=[True, "1h", {"retention": "1h", "messages": False}],
+        title="Prompt caching",
+    )
+    """Enable, configure or disable library-managed prompt caching.
+
+    `true` caches with the provider's default retention, a retention string picks one, and
+    `false` turns caching off where the provider would cache by default.
+    """
+
+    citations: bool | None = Field(default=None, title="Citations")
+    """Whether to ask for citations from providers that only cite when asked."""
+
+    framing_announcement: Literal["always", "when_needed", "never"] | None = Field(
+        default=None,
+        title="Framing announcement",
+    )
+    """When to tell the model what the application's `<system>` blocks mean."""
+
     extra_headers: dict[str, str] | None = Field(
         default=None,
         examples=[{"Custom-Header": "value"}],
         title="Extra headers",
     )
-    """Extra headers to send to the model."""
+    """Extra HTTP headers sent with every request."""
 
-    extra_body: Any | None = Field(
-        default=None,
-        title="Extra body",
-    )
-    """Extra body to send to the model."""
+    extra_body: Any | None = Field(default=None, title="Extra body")
+    """Extra JSON fields sent in the request body (service-specific options)."""
+
+    @classmethod
+    def settings_key(cls, field_name: str) -> str:
+        """The pydantic-ai settings key a field is sent as.
+
+        Args:
+            field_name: Name of a settings field of this config
+        """
+        prefix = cls.settings_prefix
+        if prefix is None or field_name in GENERIC_SETTINGS or field_name.startswith(f"{prefix}_"):
+            return field_name
+        return f"{prefix}_{field_name}"
+
+    def convert_setting(self, field_name: str, value: Any) -> Any:
+        """Turn a config value into the value pydantic-ai expects.
+
+        Args:
+            field_name: Name of the settings field
+            value: Its (non-None) value
+        """
+        match value:
+            case ToolOrOutputConfig(function_tools=tools):
+                from pydantic_ai.settings import ToolOrOutput
+
+                return ToolOrOutput(function_tools=tools)
+            case Schema():
+                return value.model_dump(exclude_none=True)
+            case _:
+                return value
 
     def get_model_settings(self) -> PyAIModelSettings:
         """Get model settings in pydantic-ai format."""
-        from pydantic_ai.settings import ModelSettings
-
         settings = {
-            "max_tokens": self.max_tokens,
-            "temperature": self.temperature,
-            "top_p": self.top_p,
-            "timeout": self.timeout,
-            "parallel_tool_calls": self.parallel_tool_calls,
-            "seed": self.seed,
-            "presence_penalty": self.presence_penalty,
-            "frequency_penalty": self.frequency_penalty,
-            "logit_bias": self.logit_bias,
-            "stop_sequences": self.stop_sequences,
-            "extra_headers": self.extra_headers,
-            "extra_body": self.extra_body,
+            self.settings_key(name): self.convert_setting(name, value)
+            for name, value in self
+            if name not in self.non_settings_fields and value is not None
         }
-        return ModelSettings(**{k: v for k, v in settings.items() if v is not None})  # type: ignore[typeddict-item, no-any-return]
+        return cast("PyAIModelSettings", settings)
+
+
+class StringModelConfig(BaseSettingsModelConfig):
+    """Configuration for string-based model references."""
+
+    model_config = ConfigDict(json_schema_extra={"x-doc-title": "String model"})
+
+    type: Literal["string"] = Field(default="string", init=False)
+    """Type identifier for string model."""
+
+    identifier: ModelId | str = Field(
+        examples=["openai:gpt-5-nano", "anthropic:claude-sonnet-4-5"],
+        title="Model identifier",
+    )
+    """String identifier for the model."""
 
     def get_model(self) -> Model:
         from agentpool.llm import infer_model
@@ -308,120 +455,59 @@ class TestModelConfig(BaseModelConfig):
         )
 
 
-class OpenAIModelConfig(BaseModelConfig):
-    """Configuration for OpenAI models."""
+class OpenAIModelConfig(BaseSettingsModelConfig):
+    """Configuration for OpenAI models (Responses API)."""
 
     model_config = ConfigDict(json_schema_extra={"x-doc-title": "OpenAI model"})
+
+    settings_prefix: ClassVar[str | None] = "openai"
 
     type: Literal["openai"] = Field(default="openai", init=False)
     """Type identifier for OpenAI model."""
 
     identifier: OpenaiModelName | str = Field(
-        examples=["gpt-4", "gpt-4-turbo"],
+        examples=["gpt-5", "gpt-5-mini"],
         title="Model identifier",
     )
     """String identifier for the model."""
 
-    max_tokens: int | None = Field(
-        default=None,
-        ge=1,
-        examples=[1024, 2048, 4096],
-        title="Maximum tokens",
-    )
-    """The maximum number of tokens to generate before stopping."""
-
-    temperature: float | None = Field(
-        default=None,
-        ge=0.0,
-        examples=[0.0, 0.7, 1.0, 2.0],
-        title="Temperature",
-    )
-    """Amount of randomness injected into the response."""
-
-    top_p: float | None = Field(
-        default=None,
-        ge=0.0,
-        le=1.0,
-        examples=[0.1, 0.9, 1.0],
-        title="Top-p (nucleus sampling)",
-    )
-    """An alternative to sampling with temperature, called nucleus sampling."""
-
-    timeout: float | None = Field(
-        default=None,
-        examples=[30.0, 60.0, 120.0],
-        title="Request timeout",
-    )
-    """Override the client-level default timeout for a request, in seconds."""
-
-    parallel_tool_calls: bool | None = Field(
-        default=None,
-        title="Allow parallel tool calls",
-    )
-    """Whether to allow parallel tool calls."""
-
-    seed: int | None = Field(
-        default=None,
-        examples=[42, 123, 999],
-        title="Random seed",
-    )
-    """The random seed to use for the model, theoretically allowing for deterministic results."""
-
-    presence_penalty: float | None = Field(
-        default=None,
-        ge=-2.0,
-        le=2.0,
-        examples=[-1.0, 0.0, 0.5, 1.0],
-        title="Presence penalty",
-    )
-    """Penalize new tokens based on whether they have appeared in the text so far."""
-
-    frequency_penalty: float | None = Field(
-        default=None,
-        ge=-2.0,
-        le=2.0,
-        examples=[-1.0, 0.0, 0.5, 1.0],
-        title="Frequency penalty",
-    )
-    """Penalize new tokens based on their existing frequency in the text so far."""
-
-    logit_bias: dict[str, int] | None = Field(
-        default=None,
-        title="Logit bias",
-        examples=[{"5678": -100}, {"1234": 100}],
-    )
-    """Modify the likelihood of specified tokens appearing in the completion."""
-
-    stop_sequences: list[str] | None = Field(
-        default=None,
-        examples=[["STOP", "END"], ["\n\n"]],
-        title="Stop sequences",
-    )
-    """Sequences that will cause the model to stop generating."""
-
-    extra_headers: dict[str, str] | None = Field(
-        default=None,
-        examples=[{"Custom-Header": "value"}],
-        title="Extra headers",
-    )
-    """Extra headers to send to the model."""
-
-    extra_body: Any | None = Field(
-        default=None,
-        title="Extra body",
-    )
-    """Extra body to send to the model."""
-
-    reasoning_effort: Literal["none", "minimal", "low", "medium", "high", "xhigh"] | None = Field(
-        default=None,
-        title="Reasoning effort",
+    reasoning_effort: Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"] | None = (
+        Field(default=None, title="Reasoning effort")
     )
     """Constrains effort on reasoning for reasoning models."""
 
-    logprobs: bool | None = Field(
+    reasoning_summary: Literal["detailed", "concise", "auto"] | None = Field(
         default=None,
-        title="Include log probabilities",
+        title="Reasoning summary",
     )
+    """A summary of the reasoning performed by the model: `concise`, `detailed` or `auto`."""
+
+    reasoning_context: Literal["auto", "current_turn", "all_turns"] | None = Field(
+        default=None,
+        title="Reasoning context",
+    )
+    """Which prior-turn reasoning items the model can use, for models that support it."""
+
+    reasoning_mode: Literal["standard", "pro"] | None = Field(
+        default=None,
+        title="Reasoning mode",
+    )
+    """`pro` performs more model work for reliability on hard tasks (GPT-5.6 family)."""
+
+    send_reasoning_ids: bool | None = Field(default=None, title="Send reasoning IDs")
+    """Whether to send the IDs of reasoning, text and function call parts from the history.
+
+    Enabled by default for reasoning models. Disable if you get errors about items not
+    matching.
+    """
+
+    text_verbosity: Literal["low", "medium", "high"] | None = Field(
+        default=None,
+        title="Text verbosity",
+    )
+    """Constrains the verbosity of the model's text response."""
+
+    logprobs: bool | None = Field(default=None, title="Include log probabilities")
     """Include log probabilities in the response."""
 
     top_logprobs: int | None = Field(
@@ -432,107 +518,98 @@ class OpenAIModelConfig(BaseModelConfig):
     )
     """Include log probabilities of the top n tokens in the response."""
 
-    user: str | None = Field(
+    user: str | None = Field(default=None, title="User identifier")
+    """A unique identifier representing the end-user (being replaced by `safety_identifier`)."""
+
+    safety_identifier: str | None = Field(default=None, title="Safety identifier")
+    """A stable (hashed) identifier of the end-user, to help OpenAI detect policy violations."""
+
+    openai_service_tier: (
+        Literal["auto", "default", "flex", "scale", "priority", "fast", "ultrafast"] | None
+    ) = Field(default=None, title="OpenAI service tier")
+    """OpenAI's own service tier; takes precedence over the generic `service_tier`."""
+
+    store: bool | None = Field(default=None, title="Store output")
+    """Whether OpenAI stores the output of this request."""
+
+    moderation: dict[str, Any] | None = Field(
         default=None,
-        title="User identifier",
+        examples=[{"model": "omni-moderation-latest"}],
+        title="Moderation",
     )
-    """A unique identifier representing the end-user."""
+    """Run moderation on the input and output of the request."""
 
-    service_tier: Literal["auto", "default", "flex", "priority"] | None = Field(
-        default=None,
-        title="Service tier",
-    )
-    """The service tier to use for the model request."""
+    prompt_cache_key: str | None = Field(default=None, title="Prompt cache key")
+    """Used by OpenAI to cache responses for similar requests to optimize cache hit rates."""
 
-    prompt_cache_key: str | None = Field(
-        default=None,
-        title="Prompt cache key",
-    )
-    """Used by OpenAI to cache responses for similar requests to optimize your cache hit rates.
-
-    See the [OpenAI Prompt Caching documentation](https://platform.openai.com/docs/guides/prompt-caching#how-it-works) for more information.
-    """  # noqa: E501
-
-    prompt_cache_retention: Literal["in-memory", "24h"] | None = Field(
+    prompt_cache_retention: Literal["in_memory", "24h"] | None = Field(
         default=None,
         title="Prompt cache retention",
     )
-    """The retention policy for the prompt cache. Set to 24h to enable extended prompt caching, which keeps cached prefixes active for longer, up to a maximum of 24 hours.
+    """The prompt cache retention; `24h` enables extended caching (before GPT-5.6)."""
 
-    See the [OpenAI Prompt Caching documentation](https://platform.openai.com/docs/guides/prompt-caching#how-it-works) for more information.
-    """  # noqa: E501
+    prompt_cache_options: dict[str, Any] | None = Field(
+        default=None,
+        examples=[{"mode": "explicit", "ttl": "12h"}],
+        title="Prompt cache options",
+    )
+    """Implicit/explicit cache breakpoints (`mode`) and their `ttl`, for GPT-5.6 and later."""
+
+    prompt_cache_diagnostics: bool | None = Field(
+        default=None,
+        title="Prompt cache diagnostics",
+    )
+    """Whether to request prompt cache diagnostics (default `true` where supported)."""
+
+    cache_instructions: bool | None = Field(default=None, title="Cache instructions")
+    """Whether to add a prompt cache breakpoint after the last static instruction."""
 
     prediction: dict[str, Any] | None = Field(
         default=None,
-        title="Predicted output",
         examples=[{"type": "content", "content": "predicted response text"}],
+        title="Predicted output",
     )
-    """Predicted output for the model to use as a starting point.
+    """Predicted output for the model to use as a starting point (predictive outputs)."""
 
-    Can be a simple string content or structured with text parts:
-    - Simple: {"type": "content", "content": "predicted text"}
-    - Parts: {"type": "content", "content": [{"type": "text", "text": "predicted"}]}
-    """
-
-    # Responses API specific settings
-    builtin_tools: list[dict[str, Any]] | None = Field(
+    native_tools: list[dict[str, Any]] | None = Field(
         default=None,
-        title="Built-in tools",
+        examples=[[{"type": "web_search"}]],
+        title="Native tools",
     )
-    """The provided OpenAI built-in tools to use (file_search, web_search, computer).
-
-    See [OpenAI's built-in tools](https://platform.openai.com/docs/guides/tools?api-mode=responses)
-    for more details.
-    """
-
-    reasoning_summary: Literal["detailed", "concise", "auto"] | None = Field(
-        default=None,
-        title="Reasoning summary",
-    )
-    """A summary of the reasoning performed by the model.
-
-    This can be useful for debugging and understanding the model's reasoning process.
-    One of `concise`, `detailed`, or `auto`.
-    """
-
-    send_reasoning_ids: bool | None = Field(
-        default=None,
-        title="Send reasoning IDs",
-    )
-    """Whether to send the unique IDs of reasoning, text, and function call parts from the message
-    history to the model.
-
-    Enabled by default for reasoning models. Disable if you get errors about items not matching.
-    """
-
-    truncation: Literal["disabled", "auto"] | None = Field(
-        default=None,
-        title="Truncation strategy",
-    )
-    """The truncation strategy to use for the model response.
-
-    - `disabled` (default): Request fails if response exceeds context window.
-    - `auto`: Model truncates by dropping input items in the middle of the conversation.
-    """
-
-    text_verbosity: Literal["low", "medium", "high"] | None = Field(
-        default=None,
-        title="Text verbosity",
-    )
-    """Constrains the verbosity of the model's text response.
-
-    Lower values will result in more concise responses, while higher values will
-    result in more verbose responses.
-    """
+    """OpenAI's built-in tools to use (file search, web search, ...)."""
 
     previous_response_id: Literal["auto"] | str | None = Field(  # noqa: PYI051
         default=None,
         title="Previous response ID",
     )
-    """The ID of a previous response to use as the starting point for a continued conversation.
+    """A prior response to continue server-side; `auto` uses the latest one in the history."""
 
-    When set to `'auto'`, the request automatically uses the most recent provider_response_id.
-    """
+    conversation_id: Literal["auto"] | str | None = Field(  # noqa: PYI051
+        default=None,
+        title="Conversation ID",
+    )
+    """An OpenAI conversation to continue server-side; `auto` uses the latest one in the history."""
+
+    background: bool | None = Field(default=None, title="Background mode")
+    """Run the request in background mode and poll until it completes (long requests)."""
+
+    context_management: list[dict[str, Any]] | None = Field(
+        default=None,
+        title="Context management",
+    )
+    """Server-side automatic compaction inside the regular `/responses` call."""
+
+    truncation: Literal["disabled", "auto"] | None = Field(
+        default=None,
+        title="Truncation strategy",
+    )
+    """`auto` drops input items in the middle of the conversation to fit the context window."""
+
+    transport: Literal["http", "websocket"] | None = Field(default=None, title="Transport")
+    """Send requests over HTTP (default) or one kept-open Responses WebSocket."""
+
+    continuous_usage_stats: bool | None = Field(default=None, title="Continuous usage stats")
+    """Return cumulative usage with each streamed chunk."""
 
     include_code_execution_outputs: bool | None = Field(
         default=None,
@@ -540,57 +617,32 @@ class OpenAIModelConfig(BaseModelConfig):
     )
     """Whether to include the code execution results in the response."""
 
-    include_web_search_sources: bool | None = Field(
-        default=None,
-        title="Include web search sources",
-    )
-    """Whether to include the web search results in the response."""
-
     include_file_search_results: bool | None = Field(
         default=None,
         title="Include file search results",
     )
     """Whether to include the file search results in the response."""
 
-    def get_model_settings(self) -> OpenAIResponsesModelSettings:
-        """Get model settings in pydantic-ai format."""
-        from pydantic_ai.models.openai import OpenAIResponsesModelSettings
+    include_web_search_sources: bool | None = Field(
+        default=None,
+        title="Include web search sources",
+    )
+    """Whether to include the sources of each web search in the response."""
 
-        settings = {
-            # Base model settings
-            "max_tokens": self.max_tokens,
-            "temperature": self.temperature,
-            "top_p": self.top_p,
-            "timeout": self.timeout,
-            "parallel_tool_calls": self.parallel_tool_calls,
-            "seed": self.seed,
-            "presence_penalty": self.presence_penalty,
-            "frequency_penalty": self.frequency_penalty,
-            "logit_bias": self.logit_bias,
-            "stop_sequences": self.stop_sequences,
-            "extra_headers": self.extra_headers,
-            "extra_body": self.extra_body,
-            # OpenAI Chat settings
-            "openai_reasoning_effort": self.reasoning_effort,
-            "openai_logprobs": self.logprobs,
-            "openai_top_logprobs": self.top_logprobs,
-            "openai_user": self.user,
-            "openai_service_tier": self.service_tier,
-            "openai_prompt_cache_key": self.prompt_cache_key,
-            "openai_prompt_cache_retention": self.prompt_cache_retention,
-            "openai_prediction": self.prediction,
-            # Responses API specific settings
-            "openai_builtin_tools": self.builtin_tools,
-            "openai_reasoning_summary": self.reasoning_summary,
-            "openai_send_reasoning_ids": self.send_reasoning_ids,
-            "openai_truncation": self.truncation,
-            "openai_text_verbosity": self.text_verbosity,
-            "openai_previous_response_id": self.previous_response_id,
-            "openai_include_code_execution_outputs": self.include_code_execution_outputs,
-            "openai_include_web_search_sources": self.include_web_search_sources,
-            "openai_include_file_search_results": self.include_file_search_results,
-        }
-        return OpenAIResponsesModelSettings(**{k: v for k, v in settings.items() if v is not None})  # type: ignore[typeddict-item, no-any-return]
+    include_web_search_results: bool | None = Field(
+        default=None,
+        title="Include web search results",
+    )
+    """Whether to include the text the model read from web searches in the response."""
+
+    include_raw_annotations: bool | None = Field(default=None, title="Include raw annotations")
+    """Whether to keep the raw annotation payloads in `TextPart.provider_details`."""
+
+    include_unmapped_response_data: bool | None = Field(
+        default=None,
+        title="Include unmapped response data",
+    )
+    """Whether to keep response data pydantic-ai doesn't map in `provider_details`."""
 
     def get_model(self) -> Any:
         from agentpool.llm import infer_model
@@ -598,7 +650,7 @@ class OpenAIModelConfig(BaseModelConfig):
         return infer_model("openai:" + self.identifier)
 
 
-class OpenAICompatibleModelConfig(BaseModelConfig):
+class OpenAICompatibleModelConfig(BaseSettingsModelConfig):
     """A model served by any OpenAI-compatible API, given its base URL.
 
     For gateways and local servers without a provider of their own in pydantic-ai, such as
@@ -607,6 +659,15 @@ class OpenAICompatibleModelConfig(BaseModelConfig):
     """
 
     model_config = ConfigDict(json_schema_extra={"x-doc-title": "OpenAI-compatible model"})
+
+    non_settings_fields: ClassVar[frozenset[str]] = frozenset({
+        "type",
+        "identifier",
+        "base_url",
+        "provider_name",
+        "api_key",
+        "api",
+    })
 
     type: Literal["openai-compatible"] = Field(default="openai-compatible", init=False)
     """Type identifier for OpenAI-compatible models."""
@@ -636,60 +697,6 @@ class OpenAICompatibleModelConfig(BaseModelConfig):
     api: Literal["chat", "responses"] = Field(default="chat", title="API")
     """Which OpenAI API the service implements: Chat Completions, or the Responses API."""
 
-    headers: dict[str, str] | None = Field(
-        default=None,
-        examples=[{"HTTP-Referer": "https://example.com", "X-Title": "My App"}],
-        title="Extra headers",
-    )
-    """Extra HTTP headers sent with every request."""
-
-    max_tokens: int | None = Field(
-        default=None, ge=1, examples=[1024, 4096], title="Maximum tokens"
-    )
-    """The maximum number of tokens to generate before stopping."""
-
-    temperature: float | None = Field(
-        default=None, ge=0.0, examples=[0.0, 0.7, 1.0], title="Temperature"
-    )
-    """Amount of randomness injected into the response."""
-
-    top_p: float | None = Field(
-        default=None, ge=0.0, le=1.0, examples=[0.9, 1.0], title="Top-p (nucleus sampling)"
-    )
-    """Nucleus sampling: only tokens within this cumulative probability are considered."""
-
-    timeout: float | None = Field(
-        default=None, gt=0, examples=[60.0, 600.0], title="Request timeout"
-    )
-    """Override the client-level default timeout for a request, in seconds."""
-
-    seed: int | None = Field(default=None, examples=[42], title="Random seed")
-    """The random seed to use, if the service supports it."""
-
-    stop_sequences: list[str] | None = Field(
-        default=None, examples=[["\n\n"]], title="Stop sequences"
-    )
-    """Sequences that make the model stop generating."""
-
-    extra_body: dict[str, Any] | None = Field(default=None, title="Extra body")
-    """Extra JSON fields sent in the request body (service-specific options)."""
-
-    def get_model_settings(self) -> PyAIModelSettings:
-        """Get model settings in pydantic-ai format."""
-        from pydantic_ai import ModelSettings
-
-        settings = {
-            "max_tokens": self.max_tokens,
-            "temperature": self.temperature,
-            "top_p": self.top_p,
-            "timeout": self.timeout,
-            "seed": self.seed,
-            "stop_sequences": self.stop_sequences,
-            "extra_headers": self.headers,
-            "extra_body": self.extra_body,
-        }
-        return ModelSettings(**{k: v for k, v in settings.items() if v is not None})  # type: ignore[typeddict-item]
-
     def get_model(self) -> Model:
         """Create the model, talking to the configured base URL."""
         from pydantic_ai.models.openai import OpenAIChatModel, OpenAIResponsesModel
@@ -705,7 +712,7 @@ class OpenAICompatibleModelConfig(BaseModelConfig):
         return OpenAIChatModel(self.identifier, provider=provider)
 
 
-class OpenRouterModelConfig(BaseModelConfig):
+class OpenRouterModelConfig(BaseSettingsModelConfig):
     """Configuration for OpenRouter models.
 
     OpenRouter provides access to many models through a unified API.
@@ -713,174 +720,72 @@ class OpenRouterModelConfig(BaseModelConfig):
 
     model_config = ConfigDict(json_schema_extra={"x-doc-title": "OpenRouter model"})
 
+    settings_prefix: ClassVar[str | None] = "openrouter"
+
     type: Literal["openrouter"] = Field(default="openrouter", init=False)
     """Type identifier for OpenRouter model."""
 
     identifier: OpenrouterModelName | str = Field(
-        examples=["anthropic/claude-3.5-sonnet", "openai/gpt-4-turbo"],
+        examples=["anthropic/claude-sonnet-4.5", "openai/gpt-5"],
         title="Model identifier",
     )
     """String identifier for the model."""
 
-    # Base model settings
-    max_tokens: int | None = Field(
-        default=None,
-        ge=1,
-        examples=[1024, 2048, 4096],
-        title="Maximum tokens",
-    )
-    """The maximum number of tokens to generate before stopping."""
-
-    temperature: float | None = Field(
-        default=None,
-        ge=0.0,
-        examples=[0.0, 0.7, 1.0, 2.0],
-        title="Temperature",
-    )
-    """Amount of randomness injected into the response."""
-
-    top_p: float | None = Field(
-        default=None,
-        ge=0.0,
-        le=1.0,
-        examples=[0.1, 0.9, 1.0],
-        title="Top-p (nucleus sampling)",
-    )
-    """An alternative to sampling with temperature, called nucleus sampling."""
-
-    timeout: float | None = Field(
-        default=None,
-        examples=[30.0, 60.0, 120.0],
-        title="Request timeout",
-    )
-    """Override the client-level default timeout for a request, in seconds."""
-
-    seed: int | None = Field(
-        default=None,
-        examples=[42, 123, 999],
-        title="Random seed",
-    )
-    """The random seed to use for the model."""
-
-    presence_penalty: float | None = Field(
-        default=None,
-        ge=-2.0,
-        le=2.0,
-        examples=[-1.0, 0.0, 0.5, 1.0],
-        title="Presence penalty",
-    )
-    """Penalize new tokens based on whether they have appeared in the text so far."""
-
-    frequency_penalty: float | None = Field(
-        default=None,
-        ge=-2.0,
-        le=2.0,
-        examples=[-1.0, 0.0, 0.5, 1.0],
-        title="Frequency penalty",
-    )
-    """Penalize new tokens based on their existing frequency in the text so far."""
-
-    stop_sequences: list[str] | None = Field(
-        default=None,
-        examples=[["STOP", "END"], ["\n\n"]],
-        title="Stop sequences",
-    )
-    """Sequences that will cause the model to stop generating."""
-
-    extra_headers: dict[str, str] | None = Field(
-        default=None,
-        examples=[{"Custom-Header": "value"}],
-        title="Extra headers",
-    )
-    """Extra headers to send to the model."""
-
-    # OpenRouter-specific settings
     models: list[str] | None = Field(
         default=None,
+        examples=[["anthropic/claude-sonnet-4.5", "openai/gpt-5"]],
         title="Fallback models",
-        examples=[["anthropic/claude-3-sonnet", "openai/gpt-4"]],
     )
-    """List of fallback models to try if the primary model fails."""
+    """Models to try, in order, if the main model returns an error."""
 
     provider: dict[str, Any] | None = Field(
         default=None,
-        title="Provider configuration",
         examples=[
             {"order": ["anthropic", "openai"], "allow_fallbacks": True},
             {"only": ["anthropic"], "data_collection": "deny"},
         ],
+        title="Provider routing",
     )
-    """Provider routing configuration.
+    """How requests are routed to the model's providers.
 
-    Options include:
-    - order: List of provider preferences
-    - allow_fallbacks: Whether to allow fallback providers
-    - require_parameters: Require providers to support all parameters
-    - data_collection: 'allow' or 'deny' data collection
-    - only: Restrict to specific providers
-    - ignore: Exclude specific providers
-    - quantizations: Preferred quantization levels
-    - sort: Sort by 'price', 'throughput', or 'latency'
+    Options include `order`, `allow_fallbacks`, `require_parameters`, `data_collection`,
+    `only`, `ignore`, `quantizations` and `sort` (`price`, `throughput` or `latency`).
     """
 
-    preset: str | None = Field(
-        default=None,
-        title="Preset configuration",
-    )
-    """Named preset configuration for common use cases."""
+    preset: str | None = Field(default=None, title="Preset")
+    """A preset managed in the OpenRouter web application."""
 
-    transforms: list[Literal["middle-out"]] | None = Field(
-        default=None,
-        title="Transforms",
-    )
-    """List of transforms to apply to requests."""
+    transforms: list[Literal["middle-out"]] | None = Field(default=None, title="Transforms")
+    """Transforms for prompts exceeding the context window (`middle-out`)."""
 
     reasoning: dict[str, Any] | None = Field(
         default=None,
-        title="Reasoning configuration",
-        examples=[
-            {"effort": "high", "max_tokens": 10000},
-            {"effort": "medium", "exclude": True},
-        ],
+        examples=[{"effort": "high"}, {"max_tokens": 10000, "exclude": True}],
+        title="Reasoning",
     )
-    """Reasoning/thinking configuration.
-
-    Options include:
-    - effort: 'high', 'medium', or 'low'
-    - max_tokens: Maximum tokens for reasoning
-    - exclude: Whether to exclude reasoning from response
-    - enabled: Enable/disable reasoning
-    """
+    """Reasoning configuration: `effort`, `max_tokens`, `exclude` and `enabled`."""
 
     usage: dict[str, Any] | None = Field(
         default=None,
-        title="Usage configuration",
         examples=[{"include": True}],
+        title="Usage accounting",
     )
-    """Usage tracking configuration."""
+    """Usage accounting configuration."""
 
-    def get_model_settings(self) -> OpenRouterModelSettings:
-        """Get model settings in pydantic-ai format."""
-        from pydantic_ai.models.openrouter import OpenRouterModelSettings
+    cache_instructions: bool | ProviderCacheTtl | None = Field(
+        default=None,
+        title="Cache instructions",
+    )
+    """Whether to add `cache_control` to stable system instructions (`true` uses 5m)."""
 
-        settings: dict[str, Any] = {
-            "max_tokens": self.max_tokens,
-            "temperature": self.temperature,
-            "top_p": self.top_p,
-            "timeout": self.timeout,
-            "seed": self.seed,
-            "presence_penalty": self.presence_penalty,
-            "frequency_penalty": self.frequency_penalty,
-            "stop_sequences": self.stop_sequences,
-            "extra_headers": self.extra_headers,
-            "openrouter_models": self.models,
-            "openrouter_provider": self.provider,
-            "openrouter_preset": self.preset,
-            "openrouter_transforms": self.transforms,
-            "openrouter_reasoning": self.reasoning,
-            "openrouter_usage": self.usage,
-        }
-        return OpenRouterModelSettings(**{k: v for k, v in settings.items() if v is not None})  # type: ignore[typeddict-item, no-any-return]
+    cache_messages: bool | ProviderCacheTtl | None = Field(default=None, title="Cache messages")
+    """Whether to cache the last message in the conversation."""
+
+    cache_tool_definitions: bool | ProviderCacheTtl | None = Field(
+        default=None,
+        title="Cache tool definitions",
+    )
+    """Whether to add `cache_control` to the last tool definition."""
 
     def get_model(self) -> Any:
         from pydantic_ai.models.openrouter import OpenRouterModel
@@ -888,196 +793,141 @@ class OpenRouterModelConfig(BaseModelConfig):
         return OpenRouterModel(self.identifier)
 
 
-class AnthropicModelConfig(BaseModelConfig):
+class AnthropicModelConfig(BaseSettingsModelConfig):
     """Configuration for Anthropic models."""
 
     model_config = ConfigDict(json_schema_extra={"x-doc-title": "Anthropic model"})
+
+    settings_prefix: ClassVar[str | None] = "anthropic"
 
     type: Literal["anthropic"] = Field(default="anthropic", init=False)
     """Type identifier for Anthropic model."""
 
     identifier: AnthropicModelName | str = Field(
-        examples=["claude-3-opus", "claude-3-sonnet"],
+        examples=["claude-sonnet-4-5", "claude-opus-4-5"],
         title="Model identifier",
     )
     """String identifier for the model."""
 
-    max_tokens: int | None = Field(
+    anthropic_thinking: dict[str, Any] | None = Field(
         default=None,
-        ge=1,
-        examples=[1024, 2048, 4096],
-        title="Maximum tokens",
+        examples=[{"type": "enabled", "budget_tokens": 10000}, {"type": "adaptive"}],
+        title="Anthropic thinking",
     )
-    """The maximum number of tokens to generate before stopping."""
+    """Anthropic's own thinking configuration; takes precedence over the generic `thinking`."""
 
-    temperature: float | None = Field(
+    thinking_display: Literal["summarized", "omitted"] | None = Field(
         default=None,
-        ge=0.0,
-        examples=[0.0, 0.7, 1.0, 2.0],
-        title="Temperature",
+        title="Thinking display",
     )
-    """Amount of randomness injected into the response."""
+    """Receive a summary of the thinking, or only thinking signatures."""
 
-    top_p: float | None = Field(
+    effort: Literal["low", "medium", "high", "xhigh", "max"] | None = Field(
         default=None,
-        ge=0.0,
-        le=1.0,
-        examples=[0.1, 0.9, 1.0],
-        title="Top-p (nucleus sampling)",
+        title="Effort",
     )
-    """An alternative to sampling with temperature, called nucleus sampling."""
+    """The effort level for the model to use when generating a response."""
 
-    timeout: float | None = Field(
-        default=None,
-        examples=[30.0, 60.0, 120.0],
-        title="Request timeout",
-    )
-    """Override the client-level default timeout for a request, in seconds."""
+    task_budget: dict[str, Any] | None = Field(default=None, title="Task budget")
+    """Task budget configuration (`output_config.task_budget`) for supporting models."""
 
-    parallel_tool_calls: bool | None = Field(
-        default=None,
-        title="Allow parallel tool calls",
-    )
-    """Whether to allow parallel tool calls."""
+    speed: Literal["standard", "fast"] | None = Field(default=None, title="Speed")
+    """`fast` enables high output-tokens-per-second inference on supported models."""
 
-    seed: int | None = Field(
+    anthropic_service_tier: Literal["auto", "standard_only"] | None = Field(
         default=None,
-        examples=[42, 123, 999],
-        title="Random seed",
+        title="Anthropic service tier",
     )
-    """The random seed to use for the model, theoretically allowing for deterministic results."""
+    """Anthropic's own service tier; takes precedence over the generic `service_tier`."""
 
-    presence_penalty: float | None = Field(
+    inference_geo: Literal["us", "global"] | str | None = Field(  # noqa: PYI051
         default=None,
-        ge=-2.0,
-        le=2.0,
-        examples=[-1.0, 0.0, 0.5, 1.0],
-        title="Presence penalty",
+        title="Inference geography",
     )
-    """Penalize new tokens based on whether they have appeared in the text so far."""
-
-    frequency_penalty: float | None = Field(
-        default=None,
-        ge=-2.0,
-        le=2.0,
-        examples=[-1.0, 0.0, 0.5, 1.0],
-        title="Frequency penalty",
-    )
-    """Penalize new tokens based on their existing frequency in the text so far."""
-
-    logit_bias: dict[str, int] | None = Field(
-        default=None,
-        title="Logit bias",
-        examples=[{"5678": -100}, {"1234": 100}],
-    )
-    """Modify the likelihood of specified tokens appearing in the completion."""
-
-    stop_sequences: list[str] | None = Field(
-        default=None,
-        examples=[["STOP", "END"], ["\n\n"]],
-        title="Stop sequences",
-    )
-    """Sequences that will cause the model to stop generating."""
-
-    extra_headers: dict[str, str] | None = Field(
-        default=None,
-        examples=[{"Custom-Header": "value"}],
-        title="Extra headers",
-    )
-    """Extra headers to send to the model."""
-
-    extra_body: Any | None = Field(
-        default=None,
-        title="Extra body",
-    )
-    """Extra body to send to the model."""
+    """Where model inference runs (`us` costs 1.1x the standard price)."""
 
     metadata: dict[str, Any] | None = Field(
         default=None,
+        examples=[{"user_id": "user-123"}],
         title="Request metadata",
     )
-    """An object describing metadata about the request."""
+    """Metadata about the request, such as the `user_id` of the end user."""
 
-    cache_tool_definitions: bool | Literal["5m", "1h"] | None = Field(
+    betas: list[str] | None = Field(
         default=None,
-        title="Cache tool definitions",
+        examples=[["interleaved-thinking-2025-05-14"]],
+        title="Beta features",
     )
-    """Whether to add cache_control to the last tool definition."""
+    """Anthropic beta features to enable, merged with the betas added automatically."""
 
-    cache_instructions: bool | Literal["5m", "1h"] | None = Field(
+    anthropic_cache: bool | ProviderCacheTtl | None = Field(
+        default=None,
+        title="Anthropic automatic caching",
+    )
+    """Anthropic's top-level automatic cache breakpoint; takes precedence over `cache`."""
+
+    cache_instructions: bool | ProviderCacheTtl | None = Field(
         default=None,
         title="Cache instructions",
     )
-    """Whether to add cache_control to the last system prompt block."""
+    """Whether to add `cache_control` to the last system prompt block (`true` uses 5m)."""
 
-    cache_messages: bool | Literal["5m", "1h"] | None = Field(
+    cache_messages: bool | ProviderCacheTtl | None = Field(default=None, title="Cache messages")
+    """Whether to add `cache_control` to the last message content block."""
+
+    cache_tool_definitions: bool | ProviderCacheTtl | None = Field(
         default=None,
-        title="Cache messages",
+        title="Cache tool definitions",
     )
-    """Convenience setting to enable caching for the last user message."""
+    """Whether to add `cache_control` to the last tool definition."""
 
-    thinking_budget: int | None = Field(
+    cache_diagnostics: bool | None = Field(default=None, title="Cache diagnostics")
+    """Request cache diagnostics on every request."""
+
+    previous_message_id: Literal["auto"] | None = Field(
         default=None,
-        ge=1024,
-        examples=[10000, 50000, 100000],
-        title="Thinking budget tokens",
+        title="Continue message thread",
     )
-    """Budget tokens for extended thinking mode.
+    """`auto` continues the Anthropic message thread of the latest response in the history."""
 
-    When set, enables Claude's extended thinking capability, allowing the model
-    to reason through complex problems before responding. Higher values allow
-    for more thorough reasoning but increase latency and cost.
-    """
-
-    container: dict[str, Any] | Literal[False] | None = Field(
+    container: dict[str, Any] | str | Literal[False] | None = Field(
         default=None,
-        title="Container sandbox",
         examples=[
-            {"id": "container-123"},
-            {"id": "my-container", "skills": [{"skill_id": "computer", "type": "anthropic"}]},
+            "container-123",
+            {"id": "my-container", "skills": [{"skill_id": "pdf", "type": "anthropic"}]},
             False,
         ],
+        title="Container",
     )
-    """Container sandbox configuration for Claude.
+    """Container for code execution: an ID, a configuration, or `false` to not reuse one."""
 
-    Enables running Claude in a sandboxed container environment with optional skills.
-    Set to False to explicitly disable container mode, or provide config dict:
-    - id: Container identifier
-    - skills: List of skills with skill_id, type ('anthropic' or 'custom'), and version
-    """
+    code_execution_tool_version: Literal["20250825", "20260120", "auto"] | None = Field(
+        default=None,
+        title="Code execution tool version",
+    )
+    """Which code execution tool version to send (`auto`: from the model profile)."""
 
-    def get_model_settings(self) -> AnthropicModelSettings:
-        """Get model settings in pydantic-ai format."""
-        from pydantic_ai.models.anthropic import AnthropicModelSettings
+    context_management: dict[str, Any] | None = Field(
+        default=None,
+        title="Context management",
+    )
+    """Automatic compaction of older context above a token threshold."""
 
-        settings: dict[str, Any] = {
-            "max_tokens": self.max_tokens,
-            "temperature": self.temperature,
-            "top_p": self.top_p,
-            "timeout": self.timeout,
-            "parallel_tool_calls": self.parallel_tool_calls,
-            "seed": self.seed,
-            "presence_penalty": self.presence_penalty,
-            "frequency_penalty": self.frequency_penalty,
-            "logit_bias": self.logit_bias,
-            "stop_sequences": self.stop_sequences,
-            "extra_headers": self.extra_headers,
-            "extra_body": self.extra_body,
-            "anthropic_metadata": self.metadata,
-            "anthropic_cache_tool_definitions": self.cache_tool_definitions,
-            "anthropic_cache_instructions": self.cache_instructions,
-            "anthropic_cache_messages": self.cache_messages,
-        }
-        # Add thinking config if budget is set
-        if self.thinking_budget is not None:
-            settings["anthropic_thinking"] = {
-                "type": "enabled",
-                "budget_tokens": self.thinking_budget,
-            }
-        # Add container config if set (can be dict or False)
-        if self.container is not None:
-            settings["anthropic_container"] = self.container
-        return AnthropicModelSettings(**{k: v for k, v in settings.items() if v is not None})  # type: ignore[typeddict-item, no-any-return]
+    eager_input_streaming: bool | None = Field(default=None, title="Eager input streaming")
+    """Stream tool call arguments incrementally instead of buffering them."""
+
+    web_tools_allowed_callers: (
+        list[
+            Literal[
+                "direct",
+                "code_execution_20250825",
+                "code_execution_20260120",
+                "code_execution_20260521",
+            ]
+        ]
+        | None
+    ) = Field(default=None, title="Web tools allowed callers")
+    """Who may invoke the web search and web fetch tools."""
 
     def get_model(self) -> Any:
         from agentpool.llm import infer_model
@@ -1085,150 +935,84 @@ class AnthropicModelConfig(BaseModelConfig):
         return infer_model("anthropic:" + self.identifier)
 
 
-class GeminiModelConfig(BaseModelConfig):
+class GeminiModelConfig(BaseSettingsModelConfig):
     """Configuration for Gemini models."""
 
     model_config = ConfigDict(json_schema_extra={"x-doc-title": "Gemini model"})
+
+    settings_prefix: ClassVar[str | None] = "google"
 
     type: Literal["gemini"] = Field(default="gemini", init=False)
     """Type identifier for Gemini model."""
 
     identifier: GeminiModelName | str = Field(
-        examples=["gemini-2.0-flash", "gemini-1.5-pro"],
+        examples=["gemini-2.5-flash", "gemini-2.5-pro"],
         title="Model identifier",
     )
     """String identifier for the model."""
 
-    max_tokens: int | None = Field(
-        default=None,
-        ge=1,
-        examples=[1024, 2048, 4096],
-        title="Maximum tokens",
-    )
-    """The maximum number of tokens to generate before stopping."""
-
-    temperature: float | None = Field(
-        default=None,
-        ge=0.0,
-        examples=[0.0, 0.7, 1.0, 2.0],
-        title="Temperature",
-    )
-    """Amount of randomness injected into the response."""
-
-    top_p: float | None = Field(
-        default=None,
-        ge=0.0,
-        le=1.0,
-        examples=[0.1, 0.9, 1.0],
-        title="Top-p (nucleus sampling)",
-    )
-    """An alternative to sampling with temperature, called nucleus sampling."""
-
-    timeout: float | None = Field(
-        default=None,
-        examples=[30.0, 60.0, 120.0],
-        title="Request timeout",
-    )
-    """Override the client-level default timeout for a request, in seconds."""
-
-    parallel_tool_calls: bool | None = Field(
-        default=None,
-        title="Allow parallel tool calls",
-    )
-    """Whether to allow parallel tool calls."""
-
-    seed: int | None = Field(
-        default=None,
-        examples=[42, 123, 999],
-        title="Random seed",
-    )
-    """The random seed to use for the model, theoretically allowing for deterministic results."""
-
-    presence_penalty: float | None = Field(
-        default=None,
-        ge=-2.0,
-        le=2.0,
-        examples=[-1.0, 0.0, 0.5, 1.0],
-        title="Presence penalty",
-    )
-    """Penalize new tokens based on whether they have appeared in the text so far."""
-
-    frequency_penalty: float | None = Field(
-        default=None,
-        ge=-2.0,
-        le=2.0,
-        examples=[-1.0, 0.0, 0.5, 1.0],
-        title="Frequency penalty",
-    )
-    """Penalize new tokens based on their existing frequency in the text so far."""
-
-    logit_bias: dict[str, int] | None = Field(
-        default=None,
-        title="Logit bias",
-        examples=[{"5678": -100}, {"1234": 100}],
-    )
-    """Modify the likelihood of specified tokens appearing in the completion."""
-
-    stop_sequences: list[str] | None = Field(
-        default=None,
-        examples=[["STOP", "END"], ["\n\n"]],
-        title="Stop sequences",
-    )
-    """Sequences that will cause the model to stop generating."""
-
-    extra_headers: dict[str, str] | None = Field(
-        default=None,
-        examples=[{"Custom-Header": "value"}],
-        title="Extra headers",
-    )
-    """Extra headers to send to the model."""
-
-    extra_body: Any | None = Field(
-        default=None,
-        title="Extra body",
-    )
-    """Extra body to send to the model."""
-
-    safety_settings: list[dict[str, Any]] | None = Field(
-        default=None,
-        title="Safety settings",
-    )
-    """Safety settings options for Gemini model request."""
-
     thinking_config: dict[str, Any] | None = Field(
         default=None,
+        examples=[{"thinking_budget": 2048, "include_thoughts": True}],
         title="Thinking configuration",
     )
-    """Thinking features configuration."""
+    """Google's own thinking configuration."""
 
-    labels: dict[str, str] | None = Field(
-        default=None,
-        title="Vertex AI labels",
-    )
-    """User-defined metadata to break down billed charges."""
+    safety_settings: list[dict[str, Any]] | None = Field(default=None, title="Safety settings")
+    """Safety settings for the request."""
 
-    def get_model_settings(self) -> GoogleModelSettings:
-        """Get model settings in pydantic-ai format."""
-        from pydantic_ai.models.google import GoogleModelSettings
+    labels: dict[str, str] | None = Field(default=None, title="Labels")
+    """User-defined metadata, used on Vertex AI to break down billed charges."""
 
-        settings = {
-            "max_tokens": self.max_tokens,
-            "temperature": self.temperature,
-            "top_p": self.top_p,
-            "timeout": self.timeout,
-            "parallel_tool_calls": self.parallel_tool_calls,
-            "seed": self.seed,
-            "presence_penalty": self.presence_penalty,
-            "frequency_penalty": self.frequency_penalty,
-            "logit_bias": self.logit_bias,
-            "stop_sequences": self.stop_sequences,
-            "extra_headers": self.extra_headers,
-            "extra_body": self.extra_body,
-            "google_safety_settings": self.safety_settings,
-            "google_thinking_config": self.thinking_config,
-            "google_labels": self.labels,
-        }
-        return GoogleModelSettings(**{k: v for k, v in settings.items() if v is not None})  # type: ignore[typeddict-item, no-any-return]
+    cached_content: str | None = Field(default=None, title="Cached content")
+    """The name of cached content to use (it then owns instructions and tools)."""
+
+    cloud_service_tier: (
+        Literal[
+            "pt_then_on_demand",
+            "pt_only",
+            "pt_then_flex",
+            "pt_then_priority",
+            "on_demand",
+            "flex_only",
+            "priority_only",
+        ]
+        | None
+    ) = Field(default=None, title="Google Cloud service tier")
+    """Routing for Provisioned Throughput, Flex and Priority PayGo on Google Cloud."""
+
+    logprobs: bool | None = Field(default=None, title="Include log probabilities")
+    """Include log probabilities in the response (Vertex AI only)."""
+
+    top_logprobs: int | None = Field(default=None, ge=0, title="Top log probabilities")
+    """Include log probabilities of the top n tokens in the response (Vertex AI only)."""
+
+    model_armor_config: dict[str, Any] | None = Field(default=None, title="Model Armor")
+    """Model Armor templates for screening prompts and responses (Vertex AI only)."""
+
+    video_resolution: (
+        Literal[
+            "MEDIA_RESOLUTION_UNSPECIFIED",
+            "MEDIA_RESOLUTION_LOW",
+            "MEDIA_RESOLUTION_MEDIUM",
+            "MEDIA_RESOLUTION_HIGH",
+        ]
+        | None
+    ) = Field(default=None, title="Video resolution")
+    """The resolution videos are processed at."""
+
+    def convert_setting(self, field_name: str, value: Any) -> Any:
+        """Turn a config value into the value pydantic-ai expects.
+
+        Args:
+            field_name: Name of the settings field
+            value: Its (non-None) value
+        """
+        if field_name == "video_resolution":
+            from google.genai.types import MediaResolution
+
+            return MediaResolution(value)
+        return super().convert_setting(field_name, value)
 
     def get_model(self) -> Any:
         from agentpool.llm import infer_model

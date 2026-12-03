@@ -67,7 +67,7 @@ def test_openai_compatible_config_chat() -> None:
         identifier="qwen/qwen3-coder",
         base_url="http://localhost:1234/v1",
         provider_name="lm-studio",
-        headers={"X-Title": "agentpool"},
+        extra_headers={"X-Title": "agentpool"},
         temperature=0.2,
     )
     model = config.get_model()

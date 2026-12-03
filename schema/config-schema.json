@@ -2268,33 +2268,6 @@
           "title": "Type",
           "type": "string"
         },
-        "identifier": {
-          "anyOf": [
-            {
-              "enum": [
-                "claude-fable-5",
-                "claude-fable-5-1",
-                "claude-fable-5-2",
-                "claude-haiku-5-5",
-                "claude-opus-4-8",
-                "claude-opus-5",
-                "claude-opus-5-5",
-                "claude-sonnet-5",
-                "claude-sonnet-5-5"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "string"
-            }
-          ],
-          "description": "String identifier for the model.",
-          "examples": [
-            "claude-3-opus",
-            "claude-3-sonnet"
-          ],
-          "title": "Model identifier"
-        },
         "max_tokens": {
           "anyOf": [
             {
@@ -2354,19 +2327,93 @@
           ],
           "title": "Top-p (nucleus sampling)"
         },
-        "timeout": {
+        "top_k": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "default": null,
-          "description": "Override the client-level default timeout for a request, in seconds.",
+          "description": "Only sample from the top K options for each subsequent token.",
+          "examples": [
+            40
+          ],
+          "title": "Top-k"
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Override the client-level default timeout for a request (each attempt), in seconds.",
           "examples": [
             30.0,
             60.0,
             120.0
           ],
-          "title": "Request timeout",
-          "type": [
-            "number",
-            "null"
-          ]
+          "title": "Request timeout"
+        },
+        "request_timeout": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A deadline for one request to one model including SDK retries, in seconds.",
+          "examples": [
+            120.0
+          ],
+          "title": "Overall request deadline"
+        },
+        "first_event_timeout": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A deadline for a streamed request to produce its first output, in seconds.",
+          "examples": [
+            30.0
+          ],
+          "title": "First event deadline"
+        },
+        "max_retries": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How many times the provider SDK retries a failed request (`0`: a single attempt).",
+          "examples": [
+            0,
+            2
+          ],
+          "title": "SDK retries"
         },
         "parallel_tool_calls": {
           "default": null,
@@ -2376,6 +2423,39 @@
             "boolean",
             "null"
           ]
+        },
+        "tool_choice": {
+          "anyOf": [
+            {
+              "enum": [
+                "none",
+                "required",
+                "auto"
+              ],
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/ToolOrOutputConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Which tools the model can use.\n\n`auto` (default) lets the model decide, `required` forces a tool call, `none` disables\nfunction tools, a list of names forces a call to one of them, and `function_tools`\nrestricts function tools while keeping output tools available.",
+          "examples": [
+            "auto",
+            [
+              "search"
+            ]
+          ],
+          "title": "Tool choice"
         },
         "seed": {
           "default": null,
@@ -2482,6 +2562,122 @@
           ],
           "title": "Stop sequences"
         },
+        "thinking": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Enable (`true`), disable (`false`) or set the effort of thinking/reasoning.\n\nMapped to each provider's own setting; a provider-specific thinking setting takes\nprecedence.",
+          "examples": [
+            true,
+            "high"
+          ],
+          "title": "Thinking"
+        },
+        "thinking_summary": {
+          "default": null,
+          "description": "Whether the model should return readable thinking (a summary of its reasoning).",
+          "title": "Thinking summary",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "service_tier": {
+          "anyOf": [
+            {
+              "enum": [
+                "auto",
+                "default",
+                "flex",
+                "priority"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The cross-provider service tier, mapped to each provider's own tiers.",
+          "title": "Service tier"
+        },
+        "cache": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "5m",
+                "30m",
+                "1h",
+                "12h"
+              ],
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/CacheConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Enable, configure or disable library-managed prompt caching.\n\n`true` caches with the provider's default retention, a retention string picks one, and\n`false` turns caching off where the provider would cache by default.",
+          "examples": [
+            true,
+            "1h",
+            {
+              "messages": false,
+              "retention": "1h"
+            }
+          ],
+          "title": "Prompt caching"
+        },
+        "citations": {
+          "default": null,
+          "description": "Whether to ask for citations from providers that only cite when asked.",
+          "title": "Citations",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "framing_announcement": {
+          "anyOf": [
+            {
+              "enum": [
+                "always",
+                "when_needed",
+                "never"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When to tell the model what the application's `<system>` blocks mean.",
+          "title": "Framing announcement"
+        },
         "extra_headers": {
           "anyOf": [
             {
@@ -2495,7 +2691,7 @@
             }
           ],
           "default": null,
-          "description": "Extra headers to send to the model.",
+          "description": "Extra HTTP headers sent with every request.",
           "examples": [
             {
               "Custom-Header": "value"
@@ -2511,8 +2707,163 @@
             }
           ],
           "default": null,
-          "description": "Extra body to send to the model.",
+          "description": "Extra JSON fields sent in the request body (service-specific options).",
           "title": "Extra body"
+        },
+        "identifier": {
+          "anyOf": [
+            {
+              "enum": [
+                "claude-fable-5",
+                "claude-fable-5-1",
+                "claude-fable-5-2",
+                "claude-haiku-5-5",
+                "claude-opus-4-8",
+                "claude-opus-5",
+                "claude-opus-5-5",
+                "claude-sonnet-5",
+                "claude-sonnet-5-5"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "String identifier for the model.",
+          "examples": [
+            "claude-sonnet-4-5",
+            "claude-opus-4-5"
+          ],
+          "title": "Model identifier"
+        },
+        "anthropic_thinking": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Anthropic's own thinking configuration; takes precedence over the generic `thinking`.",
+          "examples": [
+            {
+              "budget_tokens": 10000,
+              "type": "enabled"
+            },
+            {
+              "type": "adaptive"
+            }
+          ],
+          "title": "Anthropic thinking"
+        },
+        "thinking_display": {
+          "anyOf": [
+            {
+              "enum": [
+                "summarized",
+                "omitted"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Receive a summary of the thinking, or only thinking signatures.",
+          "title": "Thinking display"
+        },
+        "effort": {
+          "anyOf": [
+            {
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The effort level for the model to use when generating a response.",
+          "title": "Effort"
+        },
+        "task_budget": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Task budget configuration (`output_config.task_budget`) for supporting models.",
+          "title": "Task budget"
+        },
+        "speed": {
+          "anyOf": [
+            {
+              "enum": [
+                "standard",
+                "fast"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "`fast` enables high output-tokens-per-second inference on supported models.",
+          "title": "Speed"
+        },
+        "anthropic_service_tier": {
+          "anyOf": [
+            {
+              "enum": [
+                "auto",
+                "standard_only"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Anthropic's own service tier; takes precedence over the generic `service_tier`.",
+          "title": "Anthropic service tier"
+        },
+        "inference_geo": {
+          "anyOf": [
+            {
+              "enum": [
+                "us",
+                "global"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where model inference runs (`us` costs 1.1x the standard price).",
+          "title": "Inference geography"
         },
         "metadata": {
           "anyOf": [
@@ -2525,10 +2876,36 @@
             }
           ],
           "default": null,
-          "description": "An object describing metadata about the request.",
+          "description": "Metadata about the request, such as the `user_id` of the end user.",
+          "examples": [
+            {
+              "user_id": "user-123"
+            }
+          ],
           "title": "Request metadata"
         },
-        "cache_tool_definitions": {
+        "betas": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Anthropic beta features to enable, merged with the betas added automatically.",
+          "examples": [
+            [
+              "interleaved-thinking-2025-05-14"
+            ]
+          ],
+          "title": "Beta features"
+        },
+        "anthropic_cache": {
           "anyOf": [
             {
               "type": "boolean"
@@ -2545,8 +2922,8 @@
             }
           ],
           "default": null,
-          "description": "Whether to add cache_control to the last tool definition.",
-          "title": "Cache tool definitions"
+          "description": "Anthropic's top-level automatic cache breakpoint; takes precedence over `cache`.",
+          "title": "Anthropic automatic caching"
         },
         "cache_instructions": {
           "anyOf": [
@@ -2565,7 +2942,7 @@
             }
           ],
           "default": null,
-          "description": "Whether to add cache_control to the last system prompt block.",
+          "description": "Whether to add `cache_control` to the last system prompt block (`true` uses 5m).",
           "title": "Cache instructions"
         },
         "cache_messages": {
@@ -2585,33 +2962,60 @@
             }
           ],
           "default": null,
-          "description": "Convenience setting to enable caching for the last user message.",
+          "description": "Whether to add `cache_control` to the last message content block.",
           "title": "Cache messages"
         },
-        "thinking_budget": {
+        "cache_tool_definitions": {
           "anyOf": [
             {
-              "minimum": 1024,
-              "type": "integer"
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "5m",
+                "1h"
+              ],
+              "type": "string"
             },
             {
               "type": "null"
             }
           ],
           "default": null,
-          "description": "Budget tokens for extended thinking mode.\n\nWhen set, enables Claude's extended thinking capability, allowing the model\nto reason through complex problems before responding. Higher values allow\nfor more thorough reasoning but increase latency and cost.",
-          "examples": [
-            10000,
-            50000,
-            100000
+          "description": "Whether to add `cache_control` to the last tool definition.",
+          "title": "Cache tool definitions"
+        },
+        "cache_diagnostics": {
+          "default": null,
+          "description": "Request cache diagnostics on every request.",
+          "title": "Cache diagnostics",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "previous_message_id": {
+          "anyOf": [
+            {
+              "const": "auto",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
           ],
-          "title": "Thinking budget tokens"
+          "default": null,
+          "description": "`auto` continues the Anthropic message thread of the latest response in the history.",
+          "title": "Continue message thread"
         },
         "container": {
           "anyOf": [
             {
               "additionalProperties": true,
               "type": "object"
+            },
+            {
+              "type": "string"
             },
             {
               "const": false,
@@ -2622,23 +3026,84 @@
             }
           ],
           "default": null,
-          "description": "Container sandbox configuration for Claude.\n\nEnables running Claude in a sandboxed container environment with optional skills.\nSet to False to explicitly disable container mode, or provide config dict:\n- id: Container identifier\n- skills: List of skills with skill_id, type ('anthropic' or 'custom'), and version",
+          "description": "Container for code execution: an ID, a configuration, or `false` to not reuse one.",
           "examples": [
-            {
-              "id": "container-123"
-            },
+            "container-123",
             {
               "id": "my-container",
               "skills": [
                 {
-                  "skill_id": "computer",
+                  "skill_id": "pdf",
                   "type": "anthropic"
                 }
               ]
             },
             false
           ],
-          "title": "Container sandbox"
+          "title": "Container"
+        },
+        "code_execution_tool_version": {
+          "anyOf": [
+            {
+              "enum": [
+                "20250825",
+                "20260120",
+                "auto"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Which code execution tool version to send (`auto`: from the model profile).",
+          "title": "Code execution tool version"
+        },
+        "context_management": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Automatic compaction of older context above a token threshold.",
+          "title": "Context management"
+        },
+        "eager_input_streaming": {
+          "default": null,
+          "description": "Stream tool call arguments incrementally instead of buffering them.",
+          "title": "Eager input streaming",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "web_tools_allowed_callers": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "direct",
+                  "code_execution_20250825",
+                  "code_execution_20260120",
+                  "code_execution_20260521"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Who may invoke the web search and web fetch tools.",
+          "title": "Web tools allowed callers"
         }
       },
       "required": [
@@ -5252,6 +5717,42 @@
         }
       },
       "title": "BraveSearchConfig",
+      "type": "object"
+    },
+    "CacheConfig": {
+      "additionalProperties": false,
+      "description": "Detailed prompt-cache configuration (pydantic-ai's `CacheConfig`).",
+      "properties": {
+        "retention": {
+          "anyOf": [
+            {
+              "enum": [
+                "5m",
+                "30m",
+                "1h",
+                "12h"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The retention to cache with, snapped to the nearest tier the provider supports.\n\nWhen omitted, the provider's default retention is used.",
+          "title": "Cache retention"
+        },
+        "messages": {
+          "default": null,
+          "description": "Whether to also cache the growing conversation, not only the stable prompt prefix.\n\nDefault: `True`.",
+          "title": "Cache messages",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "title": "CacheConfig",
       "type": "object"
     },
     "CallableCommandConfig": {
@@ -17402,85 +17903,6 @@
           "title": "Type",
           "type": "string"
         },
-        "identifier": {
-          "anyOf": [
-            {
-              "enum": [
-                "antigravity-preview-05-2026",
-                "antigravity-preview-09-2026",
-                "antigravity-preview-latest",
-                "aqa",
-                "deep-research-max-preview-04-2026",
-                "deep-research-preview-04-2026",
-                "gemini-2.5-computer-use-preview-10-2025",
-                "gemini-2.5-flash",
-                "gemini-2.5-flash-image",
-                "gemini-2.5-flash-lite",
-                "gemini-2.5-flash-native-audio-latest",
-                "gemini-2.5-flash-native-audio-preview-09-2025",
-                "gemini-2.5-flash-native-audio-preview-12-2025",
-                "gemini-2.5-flash-preview-tts",
-                "gemini-2.5-pro",
-                "gemini-2.5-pro-preview-tts",
-                "gemini-3-flash-preview",
-                "gemini-3-pro-image",
-                "gemini-3-pro-image-preview",
-                "gemini-3.1-flash-image",
-                "gemini-3.1-flash-image-preview",
-                "gemini-3.1-flash-lite",
-                "gemini-3.1-flash-lite-image",
-                "gemini-3.1-flash-lite-preview",
-                "gemini-3.1-flash-live-preview",
-                "gemini-3.1-flash-tts-preview",
-                "gemini-3.1-pro-preview",
-                "gemini-3.1-pro-preview-customtools",
-                "gemini-3.5-flash",
-                "gemini-3.5-flash-lite",
-                "gemini-3.5-live-translate-preview",
-                "gemini-3.5-transcribe",
-                "gemini-3.5-transcribe-live",
-                "gemini-3.6-flash",
-                "gemini-3.7-flash",
-                "gemini-3.8-flash",
-                "gemini-3.8-flash-lite-tts",
-                "gemini-3.8-flash-tts",
-                "gemini-3.8-live",
-                "gemini-3.8-live-extended-thinking",
-                "gemini-4-argon",
-                "gemini-4-carbon",
-                "gemini-4-hydrogen",
-                "gemini-4-neon",
-                "gemini-flash-latest",
-                "gemini-flash-lite-latest",
-                "gemini-nano-banana-2.1",
-                "gemini-omni-1.1-flash",
-                "gemini-omni-1.2-flash",
-                "gemini-omni-flash-preview",
-                "gemini-pro-latest",
-                "gemini-robotics-er-2-preview",
-                "gemini-robotics-er-2-streaming-preview",
-                "gemma-4-26b-a4b-it",
-                "gemma-4-31b-it",
-                "genie-4",
-                "lyria-3-clip-preview",
-                "lyria-3-pro-preview",
-                "lyria-3.5",
-                "lyria-realtime-exp",
-                "nano-banana-pro-preview"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "string"
-            }
-          ],
-          "description": "String identifier for the model.",
-          "examples": [
-            "gemini-2.0-flash",
-            "gemini-1.5-pro"
-          ],
-          "title": "Model identifier"
-        },
         "max_tokens": {
           "anyOf": [
             {
@@ -17540,19 +17962,93 @@
           ],
           "title": "Top-p (nucleus sampling)"
         },
-        "timeout": {
+        "top_k": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "default": null,
-          "description": "Override the client-level default timeout for a request, in seconds.",
+          "description": "Only sample from the top K options for each subsequent token.",
+          "examples": [
+            40
+          ],
+          "title": "Top-k"
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Override the client-level default timeout for a request (each attempt), in seconds.",
           "examples": [
             30.0,
             60.0,
             120.0
           ],
-          "title": "Request timeout",
-          "type": [
-            "number",
-            "null"
-          ]
+          "title": "Request timeout"
+        },
+        "request_timeout": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A deadline for one request to one model including SDK retries, in seconds.",
+          "examples": [
+            120.0
+          ],
+          "title": "Overall request deadline"
+        },
+        "first_event_timeout": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A deadline for a streamed request to produce its first output, in seconds.",
+          "examples": [
+            30.0
+          ],
+          "title": "First event deadline"
+        },
+        "max_retries": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How many times the provider SDK retries a failed request (`0`: a single attempt).",
+          "examples": [
+            0,
+            2
+          ],
+          "title": "SDK retries"
         },
         "parallel_tool_calls": {
           "default": null,
@@ -17562,6 +18058,39 @@
             "boolean",
             "null"
           ]
+        },
+        "tool_choice": {
+          "anyOf": [
+            {
+              "enum": [
+                "none",
+                "required",
+                "auto"
+              ],
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/ToolOrOutputConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Which tools the model can use.\n\n`auto` (default) lets the model decide, `required` forces a tool call, `none` disables\nfunction tools, a list of names forces a call to one of them, and `function_tools`\nrestricts function tools while keeping output tools available.",
+          "examples": [
+            "auto",
+            [
+              "search"
+            ]
+          ],
+          "title": "Tool choice"
         },
         "seed": {
           "default": null,
@@ -17668,6 +18197,122 @@
           ],
           "title": "Stop sequences"
         },
+        "thinking": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Enable (`true`), disable (`false`) or set the effort of thinking/reasoning.\n\nMapped to each provider's own setting; a provider-specific thinking setting takes\nprecedence.",
+          "examples": [
+            true,
+            "high"
+          ],
+          "title": "Thinking"
+        },
+        "thinking_summary": {
+          "default": null,
+          "description": "Whether the model should return readable thinking (a summary of its reasoning).",
+          "title": "Thinking summary",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "service_tier": {
+          "anyOf": [
+            {
+              "enum": [
+                "auto",
+                "default",
+                "flex",
+                "priority"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The cross-provider service tier, mapped to each provider's own tiers.",
+          "title": "Service tier"
+        },
+        "cache": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "5m",
+                "30m",
+                "1h",
+                "12h"
+              ],
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/CacheConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Enable, configure or disable library-managed prompt caching.\n\n`true` caches with the provider's default retention, a retention string picks one, and\n`false` turns caching off where the provider would cache by default.",
+          "examples": [
+            true,
+            "1h",
+            {
+              "messages": false,
+              "retention": "1h"
+            }
+          ],
+          "title": "Prompt caching"
+        },
+        "citations": {
+          "default": null,
+          "description": "Whether to ask for citations from providers that only cite when asked.",
+          "title": "Citations",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "framing_announcement": {
+          "anyOf": [
+            {
+              "enum": [
+                "always",
+                "when_needed",
+                "never"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When to tell the model what the application's `<system>` blocks mean.",
+          "title": "Framing announcement"
+        },
         "extra_headers": {
           "anyOf": [
             {
@@ -17681,7 +18326,7 @@
             }
           ],
           "default": null,
-          "description": "Extra headers to send to the model.",
+          "description": "Extra HTTP headers sent with every request.",
           "examples": [
             {
               "Custom-Header": "value"
@@ -17697,8 +18342,107 @@
             }
           ],
           "default": null,
-          "description": "Extra body to send to the model.",
+          "description": "Extra JSON fields sent in the request body (service-specific options).",
           "title": "Extra body"
+        },
+        "identifier": {
+          "anyOf": [
+            {
+              "enum": [
+                "antigravity-preview-05-2026",
+                "antigravity-preview-09-2026",
+                "antigravity-preview-latest",
+                "aqa",
+                "deep-research-max-preview-04-2026",
+                "deep-research-preview-04-2026",
+                "gemini-2.5-computer-use-preview-10-2025",
+                "gemini-2.5-flash",
+                "gemini-2.5-flash-image",
+                "gemini-2.5-flash-lite",
+                "gemini-2.5-flash-native-audio-latest",
+                "gemini-2.5-flash-native-audio-preview-09-2025",
+                "gemini-2.5-flash-native-audio-preview-12-2025",
+                "gemini-2.5-flash-preview-tts",
+                "gemini-2.5-pro",
+                "gemini-2.5-pro-preview-tts",
+                "gemini-3-flash-preview",
+                "gemini-3-pro-image",
+                "gemini-3-pro-image-preview",
+                "gemini-3.1-flash-image",
+                "gemini-3.1-flash-image-preview",
+                "gemini-3.1-flash-lite",
+                "gemini-3.1-flash-lite-image",
+                "gemini-3.1-flash-lite-preview",
+                "gemini-3.1-flash-live-preview",
+                "gemini-3.1-flash-tts-preview",
+                "gemini-3.1-pro-preview",
+                "gemini-3.1-pro-preview-customtools",
+                "gemini-3.5-flash",
+                "gemini-3.5-flash-lite",
+                "gemini-3.5-live-translate-preview",
+                "gemini-3.5-transcribe",
+                "gemini-3.5-transcribe-live",
+                "gemini-3.6-flash",
+                "gemini-3.7-flash",
+                "gemini-3.8-flash",
+                "gemini-3.8-flash-lite-tts",
+                "gemini-3.8-flash-tts",
+                "gemini-3.8-live",
+                "gemini-3.8-live-extended-thinking",
+                "gemini-4-argon",
+                "gemini-4-carbon",
+                "gemini-4-hydrogen",
+                "gemini-4-neon",
+                "gemini-flash-latest",
+                "gemini-flash-lite-latest",
+                "gemini-nano-banana-2.1",
+                "gemini-omni-1.1-flash",
+                "gemini-omni-1.2-flash",
+                "gemini-omni-flash-preview",
+                "gemini-pro-latest",
+                "gemini-robotics-er-2-preview",
+                "gemini-robotics-er-2-streaming-preview",
+                "gemma-4-26b-a4b-it",
+                "gemma-4-31b-it",
+                "genie-4",
+                "lyria-3-clip-preview",
+                "lyria-3-pro-preview",
+                "lyria-3.5",
+                "lyria-realtime-exp",
+                "nano-banana-pro-preview"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "String identifier for the model.",
+          "examples": [
+            "gemini-2.5-flash",
+            "gemini-2.5-pro"
+          ],
+          "title": "Model identifier"
+        },
+        "thinking_config": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Google's own thinking configuration.",
+          "examples": [
+            {
+              "include_thoughts": true,
+              "thinking_budget": 2048
+            }
+          ],
+          "title": "Thinking configuration"
         },
         "safety_settings": {
           "anyOf": [
@@ -17714,22 +18458,8 @@
             }
           ],
           "default": null,
-          "description": "Safety settings options for Gemini model request.",
+          "description": "Safety settings for the request.",
           "title": "Safety settings"
-        },
-        "thinking_config": {
-          "anyOf": [
-            {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Thinking features configuration.",
-          "title": "Thinking configuration"
         },
         "labels": {
           "anyOf": [
@@ -17744,8 +18474,95 @@
             }
           ],
           "default": null,
-          "description": "User-defined metadata to break down billed charges.",
-          "title": "Vertex AI labels"
+          "description": "User-defined metadata, used on Vertex AI to break down billed charges.",
+          "title": "Labels"
+        },
+        "cached_content": {
+          "default": null,
+          "description": "The name of cached content to use (it then owns instructions and tools).",
+          "title": "Cached content",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cloud_service_tier": {
+          "anyOf": [
+            {
+              "enum": [
+                "pt_then_on_demand",
+                "pt_only",
+                "pt_then_flex",
+                "pt_then_priority",
+                "on_demand",
+                "flex_only",
+                "priority_only"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Routing for Provisioned Throughput, Flex and Priority PayGo on Google Cloud.",
+          "title": "Google Cloud service tier"
+        },
+        "logprobs": {
+          "default": null,
+          "description": "Include log probabilities in the response (Vertex AI only).",
+          "title": "Include log probabilities",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "top_logprobs": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Include log probabilities of the top n tokens in the response (Vertex AI only).",
+          "title": "Top log probabilities"
+        },
+        "model_armor_config": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Model Armor templates for screening prompts and responses (Vertex AI only).",
+          "title": "Model Armor"
+        },
+        "video_resolution": {
+          "anyOf": [
+            {
+              "enum": [
+                "MEDIA_RESOLUTION_UNSPECIFIED",
+                "MEDIA_RESOLUTION_LOW",
+                "MEDIA_RESOLUTION_MEDIUM",
+                "MEDIA_RESOLUTION_HIGH"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The resolution videos are processed at.",
+          "title": "Video resolution"
         }
       },
       "required": [
@@ -26900,258 +27717,6 @@
           "title": "Type",
           "type": "string"
         },
-        "identifier": {
-          "description": "The model's name as the service knows it.",
-          "examples": [
-            "qwen/qwen3-coder",
-            "sonar-pro"
-          ],
-          "title": "Model identifier",
-          "type": "string"
-        },
-        "base_url": {
-          "description": "The base URL of the service's OpenAI-compatible API.",
-          "examples": [
-            "http://localhost:1234/v1",
-            "https://router.requesty.ai/v1"
-          ],
-          "title": "Base URL",
-          "type": "string"
-        },
-        "provider_name": {
-          "description": "Names the service in message history and telemetry.\n\nStateful history data (response and file IDs) is only sent back to a provider of the same\nname, so changing it later stops that data from being sent for older history.",
-          "examples": [
-            "lm-studio",
-            "requesty",
-            "perplexity"
-          ],
-          "title": "Provider name",
-          "type": "string"
-        },
-        "api_key": {
-          "anyOf": [
-            {
-              "format": "password",
-              "type": "string",
-              "writeOnly": true
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "The service's API key, if it needs one (`OPENAI_API_KEY` is never sent to it).",
-          "examples": [
-            "sk-..."
-          ],
-          "title": "API key"
-        },
-        "api": {
-          "default": "chat",
-          "description": "Which OpenAI API the service implements: Chat Completions, or the Responses API.",
-          "enum": [
-            "chat",
-            "responses"
-          ],
-          "title": "API",
-          "type": "string"
-        },
-        "headers": {
-          "anyOf": [
-            {
-              "additionalProperties": {
-                "type": "string"
-              },
-              "type": "object"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Extra HTTP headers sent with every request.",
-          "examples": [
-            {
-              "HTTP-Referer": "https://example.com",
-              "X-Title": "My App"
-            }
-          ],
-          "title": "Extra headers"
-        },
-        "max_tokens": {
-          "anyOf": [
-            {
-              "minimum": 1,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "The maximum number of tokens to generate before stopping.",
-          "examples": [
-            1024,
-            4096
-          ],
-          "title": "Maximum tokens"
-        },
-        "temperature": {
-          "anyOf": [
-            {
-              "minimum": 0.0,
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Amount of randomness injected into the response.",
-          "examples": [
-            0.0,
-            0.7,
-            1.0
-          ],
-          "title": "Temperature"
-        },
-        "top_p": {
-          "anyOf": [
-            {
-              "maximum": 1.0,
-              "minimum": 0.0,
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Nucleus sampling: only tokens within this cumulative probability are considered.",
-          "examples": [
-            0.9,
-            1.0
-          ],
-          "title": "Top-p (nucleus sampling)"
-        },
-        "timeout": {
-          "anyOf": [
-            {
-              "exclusiveMinimum": 0,
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Override the client-level default timeout for a request, in seconds.",
-          "examples": [
-            60.0,
-            600.0
-          ],
-          "title": "Request timeout"
-        },
-        "seed": {
-          "default": null,
-          "description": "The random seed to use, if the service supports it.",
-          "examples": [
-            42
-          ],
-          "title": "Random seed",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "stop_sequences": {
-          "anyOf": [
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Sequences that make the model stop generating.",
-          "examples": [
-            [
-              "\n\n"
-            ]
-          ],
-          "title": "Stop sequences"
-        },
-        "extra_body": {
-          "anyOf": [
-            {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Extra JSON fields sent in the request body (service-specific options).",
-          "title": "Extra body"
-        }
-      },
-      "required": [
-        "identifier",
-        "base_url",
-        "provider_name"
-      ],
-      "title": "OpenAICompatibleModelConfig",
-      "type": "object",
-      "x-doc-title": "OpenAI-compatible model"
-    },
-    "OpenAIModelConfig": {
-      "additionalProperties": false,
-      "description": "Configuration for OpenAI models.",
-      "properties": {
-        "type": {
-          "const": "openai",
-          "default": "openai",
-          "description": "Type identifier for OpenAI model.",
-          "title": "Type",
-          "type": "string"
-        },
-        "identifier": {
-          "anyOf": [
-            {
-              "enum": [
-                "gpt-5.6",
-                "gpt-5.6-luna",
-                "gpt-5.6-sol",
-                "gpt-5.6-terra",
-                "gpt-6-astra",
-                "gpt-6-luna",
-                "gpt-6-sol",
-                "gpt-6.1-sol",
-                "gpt-6.1-terra",
-                "gpt-6.2-astra",
-                "gpt-6.2-sol",
-                "gpt-daybreak-blue-latest",
-                "gpt-daybreak-red-latest",
-                "gpt-realtime-2.1"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "string"
-            }
-          ],
-          "description": "String identifier for the model.",
-          "examples": [
-            "gpt-4",
-            "gpt-4-turbo"
-          ],
-          "title": "Model identifier"
-        },
         "max_tokens": {
           "anyOf": [
             {
@@ -27211,19 +27776,93 @@
           ],
           "title": "Top-p (nucleus sampling)"
         },
-        "timeout": {
+        "top_k": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "default": null,
-          "description": "Override the client-level default timeout for a request, in seconds.",
+          "description": "Only sample from the top K options for each subsequent token.",
+          "examples": [
+            40
+          ],
+          "title": "Top-k"
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Override the client-level default timeout for a request (each attempt), in seconds.",
           "examples": [
             30.0,
             60.0,
             120.0
           ],
-          "title": "Request timeout",
-          "type": [
-            "number",
-            "null"
-          ]
+          "title": "Request timeout"
+        },
+        "request_timeout": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A deadline for one request to one model including SDK retries, in seconds.",
+          "examples": [
+            120.0
+          ],
+          "title": "Overall request deadline"
+        },
+        "first_event_timeout": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A deadline for a streamed request to produce its first output, in seconds.",
+          "examples": [
+            30.0
+          ],
+          "title": "First event deadline"
+        },
+        "max_retries": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How many times the provider SDK retries a failed request (`0`: a single attempt).",
+          "examples": [
+            0,
+            2
+          ],
+          "title": "SDK retries"
         },
         "parallel_tool_calls": {
           "default": null,
@@ -27233,6 +27872,39 @@
             "boolean",
             "null"
           ]
+        },
+        "tool_choice": {
+          "anyOf": [
+            {
+              "enum": [
+                "none",
+                "required",
+                "auto"
+              ],
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/ToolOrOutputConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Which tools the model can use.\n\n`auto` (default) lets the model decide, `required` forces a tool call, `none` disables\nfunction tools, a list of names forces a call to one of them, and `function_tools`\nrestricts function tools while keeping output tools available.",
+          "examples": [
+            "auto",
+            [
+              "search"
+            ]
+          ],
+          "title": "Tool choice"
         },
         "seed": {
           "default": null,
@@ -27339,6 +28011,122 @@
           ],
           "title": "Stop sequences"
         },
+        "thinking": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Enable (`true`), disable (`false`) or set the effort of thinking/reasoning.\n\nMapped to each provider's own setting; a provider-specific thinking setting takes\nprecedence.",
+          "examples": [
+            true,
+            "high"
+          ],
+          "title": "Thinking"
+        },
+        "thinking_summary": {
+          "default": null,
+          "description": "Whether the model should return readable thinking (a summary of its reasoning).",
+          "title": "Thinking summary",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "service_tier": {
+          "anyOf": [
+            {
+              "enum": [
+                "auto",
+                "default",
+                "flex",
+                "priority"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The cross-provider service tier, mapped to each provider's own tiers.",
+          "title": "Service tier"
+        },
+        "cache": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "5m",
+                "30m",
+                "1h",
+                "12h"
+              ],
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/CacheConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Enable, configure or disable library-managed prompt caching.\n\n`true` caches with the provider's default retention, a retention string picks one, and\n`false` turns caching off where the provider would cache by default.",
+          "examples": [
+            true,
+            "1h",
+            {
+              "messages": false,
+              "retention": "1h"
+            }
+          ],
+          "title": "Prompt caching"
+        },
+        "citations": {
+          "default": null,
+          "description": "Whether to ask for citations from providers that only cite when asked.",
+          "title": "Citations",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "framing_announcement": {
+          "anyOf": [
+            {
+              "enum": [
+                "always",
+                "when_needed",
+                "never"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When to tell the model what the application's `<system>` blocks mean.",
+          "title": "Framing announcement"
+        },
         "extra_headers": {
           "anyOf": [
             {
@@ -27352,7 +28140,7 @@
             }
           ],
           "default": null,
-          "description": "Extra headers to send to the model.",
+          "description": "Extra HTTP headers sent with every request.",
           "examples": [
             {
               "Custom-Header": "value"
@@ -27368,8 +28156,559 @@
             }
           ],
           "default": null,
-          "description": "Extra body to send to the model.",
+          "description": "Extra JSON fields sent in the request body (service-specific options).",
           "title": "Extra body"
+        },
+        "identifier": {
+          "description": "The model's name as the service knows it.",
+          "examples": [
+            "qwen/qwen3-coder",
+            "sonar-pro"
+          ],
+          "title": "Model identifier",
+          "type": "string"
+        },
+        "base_url": {
+          "description": "The base URL of the service's OpenAI-compatible API.",
+          "examples": [
+            "http://localhost:1234/v1",
+            "https://router.requesty.ai/v1"
+          ],
+          "title": "Base URL",
+          "type": "string"
+        },
+        "provider_name": {
+          "description": "Names the service in message history and telemetry.\n\nStateful history data (response and file IDs) is only sent back to a provider of the same\nname, so changing it later stops that data from being sent for older history.",
+          "examples": [
+            "lm-studio",
+            "requesty",
+            "perplexity"
+          ],
+          "title": "Provider name",
+          "type": "string"
+        },
+        "api_key": {
+          "anyOf": [
+            {
+              "format": "password",
+              "type": "string",
+              "writeOnly": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The service's API key, if it needs one (`OPENAI_API_KEY` is never sent to it).",
+          "examples": [
+            "sk-..."
+          ],
+          "title": "API key"
+        },
+        "api": {
+          "default": "chat",
+          "description": "Which OpenAI API the service implements: Chat Completions, or the Responses API.",
+          "enum": [
+            "chat",
+            "responses"
+          ],
+          "title": "API",
+          "type": "string"
+        }
+      },
+      "required": [
+        "identifier",
+        "base_url",
+        "provider_name"
+      ],
+      "title": "OpenAICompatibleModelConfig",
+      "type": "object",
+      "x-doc-title": "OpenAI-compatible model"
+    },
+    "OpenAIModelConfig": {
+      "additionalProperties": false,
+      "description": "Configuration for OpenAI models (Responses API).",
+      "properties": {
+        "type": {
+          "const": "openai",
+          "default": "openai",
+          "description": "Type identifier for OpenAI model.",
+          "title": "Type",
+          "type": "string"
+        },
+        "max_tokens": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The maximum number of tokens to generate before stopping.",
+          "examples": [
+            1024,
+            2048,
+            4096
+          ],
+          "title": "Maximum tokens"
+        },
+        "temperature": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Amount of randomness injected into the response.",
+          "examples": [
+            0.0,
+            0.7,
+            1.0,
+            2.0
+          ],
+          "title": "Temperature"
+        },
+        "top_p": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An alternative to sampling with temperature, called nucleus sampling.",
+          "examples": [
+            0.1,
+            0.9,
+            1.0
+          ],
+          "title": "Top-p (nucleus sampling)"
+        },
+        "top_k": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only sample from the top K options for each subsequent token.",
+          "examples": [
+            40
+          ],
+          "title": "Top-k"
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Override the client-level default timeout for a request (each attempt), in seconds.",
+          "examples": [
+            30.0,
+            60.0,
+            120.0
+          ],
+          "title": "Request timeout"
+        },
+        "request_timeout": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A deadline for one request to one model including SDK retries, in seconds.",
+          "examples": [
+            120.0
+          ],
+          "title": "Overall request deadline"
+        },
+        "first_event_timeout": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A deadline for a streamed request to produce its first output, in seconds.",
+          "examples": [
+            30.0
+          ],
+          "title": "First event deadline"
+        },
+        "max_retries": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How many times the provider SDK retries a failed request (`0`: a single attempt).",
+          "examples": [
+            0,
+            2
+          ],
+          "title": "SDK retries"
+        },
+        "parallel_tool_calls": {
+          "default": null,
+          "description": "Whether to allow parallel tool calls.",
+          "title": "Allow parallel tool calls",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tool_choice": {
+          "anyOf": [
+            {
+              "enum": [
+                "none",
+                "required",
+                "auto"
+              ],
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/ToolOrOutputConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Which tools the model can use.\n\n`auto` (default) lets the model decide, `required` forces a tool call, `none` disables\nfunction tools, a list of names forces a call to one of them, and `function_tools`\nrestricts function tools while keeping output tools available.",
+          "examples": [
+            "auto",
+            [
+              "search"
+            ]
+          ],
+          "title": "Tool choice"
+        },
+        "seed": {
+          "default": null,
+          "description": "The random seed to use for the model, theoretically allowing for deterministic results.",
+          "examples": [
+            42,
+            123,
+            999
+          ],
+          "title": "Random seed",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "presence_penalty": {
+          "anyOf": [
+            {
+              "maximum": 2.0,
+              "minimum": -2.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Penalize new tokens based on whether they have appeared in the text so far.",
+          "examples": [
+            -1.0,
+            0.0,
+            0.5,
+            1.0
+          ],
+          "title": "Presence penalty"
+        },
+        "frequency_penalty": {
+          "anyOf": [
+            {
+              "maximum": 2.0,
+              "minimum": -2.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Penalize new tokens based on their existing frequency in the text so far.",
+          "examples": [
+            -1.0,
+            0.0,
+            0.5,
+            1.0
+          ],
+          "title": "Frequency penalty"
+        },
+        "logit_bias": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Modify the likelihood of specified tokens appearing in the completion.",
+          "examples": [
+            {
+              "5678": -100
+            },
+            {
+              "1234": 100
+            }
+          ],
+          "title": "Logit bias"
+        },
+        "stop_sequences": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Sequences that will cause the model to stop generating.",
+          "examples": [
+            [
+              "STOP",
+              "END"
+            ],
+            [
+              "\n\n"
+            ]
+          ],
+          "title": "Stop sequences"
+        },
+        "thinking": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Enable (`true`), disable (`false`) or set the effort of thinking/reasoning.\n\nMapped to each provider's own setting; a provider-specific thinking setting takes\nprecedence.",
+          "examples": [
+            true,
+            "high"
+          ],
+          "title": "Thinking"
+        },
+        "thinking_summary": {
+          "default": null,
+          "description": "Whether the model should return readable thinking (a summary of its reasoning).",
+          "title": "Thinking summary",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "service_tier": {
+          "anyOf": [
+            {
+              "enum": [
+                "auto",
+                "default",
+                "flex",
+                "priority"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The cross-provider service tier, mapped to each provider's own tiers.",
+          "title": "Service tier"
+        },
+        "cache": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "5m",
+                "30m",
+                "1h",
+                "12h"
+              ],
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/CacheConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Enable, configure or disable library-managed prompt caching.\n\n`true` caches with the provider's default retention, a retention string picks one, and\n`false` turns caching off where the provider would cache by default.",
+          "examples": [
+            true,
+            "1h",
+            {
+              "messages": false,
+              "retention": "1h"
+            }
+          ],
+          "title": "Prompt caching"
+        },
+        "citations": {
+          "default": null,
+          "description": "Whether to ask for citations from providers that only cite when asked.",
+          "title": "Citations",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "framing_announcement": {
+          "anyOf": [
+            {
+              "enum": [
+                "always",
+                "when_needed",
+                "never"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When to tell the model what the application's `<system>` blocks mean.",
+          "title": "Framing announcement"
+        },
+        "extra_headers": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Extra HTTP headers sent with every request.",
+          "examples": [
+            {
+              "Custom-Header": "value"
+            }
+          ],
+          "title": "Extra headers"
+        },
+        "extra_body": {
+          "anyOf": [
+            {},
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Extra JSON fields sent in the request body (service-specific options).",
+          "title": "Extra body"
+        },
+        "identifier": {
+          "anyOf": [
+            {
+              "enum": [
+                "gpt-5.6",
+                "gpt-5.6-luna",
+                "gpt-5.6-sol",
+                "gpt-5.6-terra",
+                "gpt-6-astra",
+                "gpt-6-luna",
+                "gpt-6-sol",
+                "gpt-6.1-sol",
+                "gpt-6.1-terra",
+                "gpt-6.2-astra",
+                "gpt-6.2-sol",
+                "gpt-daybreak-blue-latest",
+                "gpt-daybreak-red-latest",
+                "gpt-realtime-2.1"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "String identifier for the model.",
+          "examples": [
+            "gpt-5",
+            "gpt-5-mini"
+          ],
+          "title": "Model identifier"
         },
         "reasoning_effort": {
           "anyOf": [
@@ -27380,7 +28719,8 @@
                 "low",
                 "medium",
                 "high",
-                "xhigh"
+                "xhigh",
+                "max"
               ],
               "type": "string"
             },
@@ -27391,6 +28731,86 @@
           "default": null,
           "description": "Constrains effort on reasoning for reasoning models.",
           "title": "Reasoning effort"
+        },
+        "reasoning_summary": {
+          "anyOf": [
+            {
+              "enum": [
+                "detailed",
+                "concise",
+                "auto"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A summary of the reasoning performed by the model: `concise`, `detailed` or `auto`.",
+          "title": "Reasoning summary"
+        },
+        "reasoning_context": {
+          "anyOf": [
+            {
+              "enum": [
+                "auto",
+                "current_turn",
+                "all_turns"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Which prior-turn reasoning items the model can use, for models that support it.",
+          "title": "Reasoning context"
+        },
+        "reasoning_mode": {
+          "anyOf": [
+            {
+              "enum": [
+                "standard",
+                "pro"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "`pro` performs more model work for reliability on hard tasks (GPT-5.6 family).",
+          "title": "Reasoning mode"
+        },
+        "send_reasoning_ids": {
+          "default": null,
+          "description": "Whether to send the IDs of reasoning, text and function call parts from the history.\n\nEnabled by default for reasoning models. Disable if you get errors about items not\nmatching.",
+          "title": "Send reasoning IDs",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "text_verbosity": {
+          "anyOf": [
+            {
+              "enum": [
+                "low",
+                "medium",
+                "high"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Constrains the verbosity of the model's text response.",
+          "title": "Text verbosity"
         },
         "logprobs": {
           "default": null,
@@ -27418,21 +28838,33 @@
         },
         "user": {
           "default": null,
-          "description": "A unique identifier representing the end-user.",
+          "description": "A unique identifier representing the end-user (being replaced by `safety_identifier`).",
           "title": "User identifier",
           "type": [
             "string",
             "null"
           ]
         },
-        "service_tier": {
+        "safety_identifier": {
+          "default": null,
+          "description": "A stable (hashed) identifier of the end-user, to help OpenAI detect policy violations.",
+          "title": "Safety identifier",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "openai_service_tier": {
           "anyOf": [
             {
               "enum": [
                 "auto",
                 "default",
                 "flex",
-                "priority"
+                "scale",
+                "priority",
+                "fast",
+                "ultrafast"
               ],
               "type": "string"
             },
@@ -27441,12 +28873,40 @@
             }
           ],
           "default": null,
-          "description": "The service tier to use for the model request.",
-          "title": "Service tier"
+          "description": "OpenAI's own service tier; takes precedence over the generic `service_tier`.",
+          "title": "OpenAI service tier"
+        },
+        "store": {
+          "default": null,
+          "description": "Whether OpenAI stores the output of this request.",
+          "title": "Store output",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "moderation": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Run moderation on the input and output of the request.",
+          "examples": [
+            {
+              "model": "omni-moderation-latest"
+            }
+          ],
+          "title": "Moderation"
         },
         "prompt_cache_key": {
           "default": null,
-          "description": "Used by OpenAI to cache responses for similar requests to optimize your cache hit rates.\n\nSee the [OpenAI Prompt Caching documentation](https://platform.openai.com/docs/guides/prompt-caching#how-it-works) for more information.",
+          "description": "Used by OpenAI to cache responses for similar requests to optimize cache hit rates.",
           "title": "Prompt cache key",
           "type": [
             "string",
@@ -27457,7 +28917,7 @@
           "anyOf": [
             {
               "enum": [
-                "in-memory",
+                "in_memory",
                 "24h"
               ],
               "type": "string"
@@ -27467,8 +28927,46 @@
             }
           ],
           "default": null,
-          "description": "The retention policy for the prompt cache. Set to 24h to enable extended prompt caching, which keeps cached prefixes active for longer, up to a maximum of 24 hours.\n\nSee the [OpenAI Prompt Caching documentation](https://platform.openai.com/docs/guides/prompt-caching#how-it-works) for more information.",
+          "description": "The prompt cache retention; `24h` enables extended caching (before GPT-5.6).",
           "title": "Prompt cache retention"
+        },
+        "prompt_cache_options": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Implicit/explicit cache breakpoints (`mode`) and their `ttl`, for GPT-5.6 and later.",
+          "examples": [
+            {
+              "mode": "explicit",
+              "ttl": "12h"
+            }
+          ],
+          "title": "Prompt cache options"
+        },
+        "prompt_cache_diagnostics": {
+          "default": null,
+          "description": "Whether to request prompt cache diagnostics (default `true` where supported).",
+          "title": "Prompt cache diagnostics",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "cache_instructions": {
+          "default": null,
+          "description": "Whether to add a prompt cache breakpoint after the last static instruction.",
+          "title": "Cache instructions",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "prediction": {
           "anyOf": [
@@ -27481,7 +28979,7 @@
             }
           ],
           "default": null,
-          "description": "Predicted output for the model to use as a starting point.\n\nCan be a simple string content or structured with text parts:\n- Simple: {\"type\": \"content\", \"content\": \"predicted text\"}\n- Parts: {\"type\": \"content\", \"content\": [{\"type\": \"text\", \"text\": \"predicted\"}]}",
+          "description": "Predicted output for the model to use as a starting point (predictive outputs).",
           "examples": [
             {
               "content": "predicted response text",
@@ -27490,7 +28988,7 @@
           ],
           "title": "Predicted output"
         },
-        "builtin_tools": {
+        "native_tools": {
           "anyOf": [
             {
               "items": {
@@ -27504,70 +29002,15 @@
             }
           ],
           "default": null,
-          "description": "The provided OpenAI built-in tools to use (file_search, web_search, computer).\n\nSee [OpenAI's built-in tools](https://platform.openai.com/docs/guides/tools?api-mode=responses)\nfor more details.",
-          "title": "Built-in tools"
-        },
-        "reasoning_summary": {
-          "anyOf": [
-            {
-              "enum": [
-                "detailed",
-                "concise",
-                "auto"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
+          "description": "OpenAI's built-in tools to use (file search, web search, ...).",
+          "examples": [
+            [
+              {
+                "type": "web_search"
+              }
+            ]
           ],
-          "default": null,
-          "description": "A summary of the reasoning performed by the model.\n\nThis can be useful for debugging and understanding the model's reasoning process.\nOne of `concise`, `detailed`, or `auto`.",
-          "title": "Reasoning summary"
-        },
-        "send_reasoning_ids": {
-          "default": null,
-          "description": "Whether to send the unique IDs of reasoning, text, and function call parts from the message\nhistory to the model.\n\nEnabled by default for reasoning models. Disable if you get errors about items not matching.",
-          "title": "Send reasoning IDs",
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "truncation": {
-          "anyOf": [
-            {
-              "enum": [
-                "disabled",
-                "auto"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "The truncation strategy to use for the model response.\n\n- `disabled` (default): Request fails if response exceeds context window.\n- `auto`: Model truncates by dropping input items in the middle of the conversation.",
-          "title": "Truncation strategy"
-        },
-        "text_verbosity": {
-          "anyOf": [
-            {
-              "enum": [
-                "low",
-                "medium",
-                "high"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Constrains the verbosity of the model's text response.\n\nLower values will result in more concise responses, while higher values will\nresult in more verbose responses.",
-          "title": "Text verbosity"
+          "title": "Native tools"
         },
         "previous_response_id": {
           "anyOf": [
@@ -27583,8 +29026,94 @@
             }
           ],
           "default": null,
-          "description": "The ID of a previous response to use as the starting point for a continued conversation.\n\nWhen set to `'auto'`, the request automatically uses the most recent provider_response_id.",
+          "description": "A prior response to continue server-side; `auto` uses the latest one in the history.",
           "title": "Previous response ID"
+        },
+        "conversation_id": {
+          "anyOf": [
+            {
+              "const": "auto",
+              "type": "string"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An OpenAI conversation to continue server-side; `auto` uses the latest one in the history.",
+          "title": "Conversation ID"
+        },
+        "background": {
+          "default": null,
+          "description": "Run the request in background mode and poll until it completes (long requests).",
+          "title": "Background mode",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "context_management": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Server-side automatic compaction inside the regular `/responses` call.",
+          "title": "Context management"
+        },
+        "truncation": {
+          "anyOf": [
+            {
+              "enum": [
+                "disabled",
+                "auto"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "`auto` drops input items in the middle of the conversation to fit the context window.",
+          "title": "Truncation strategy"
+        },
+        "transport": {
+          "anyOf": [
+            {
+              "enum": [
+                "http",
+                "websocket"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Send requests over HTTP (default) or one kept-open Responses WebSocket.",
+          "title": "Transport"
+        },
+        "continuous_usage_stats": {
+          "default": null,
+          "description": "Return cumulative usage with each streamed chunk.",
+          "title": "Continuous usage stats",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "include_code_execution_outputs": {
           "default": null,
@@ -27595,19 +29124,46 @@
             "null"
           ]
         },
+        "include_file_search_results": {
+          "default": null,
+          "description": "Whether to include the file search results in the response.",
+          "title": "Include file search results",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "include_web_search_sources": {
           "default": null,
-          "description": "Whether to include the web search results in the response.",
+          "description": "Whether to include the sources of each web search in the response.",
           "title": "Include web search sources",
           "type": [
             "boolean",
             "null"
           ]
         },
-        "include_file_search_results": {
+        "include_web_search_results": {
           "default": null,
-          "description": "Whether to include the file search results in the response.",
-          "title": "Include file search results",
+          "description": "Whether to include the text the model read from web searches in the response.",
+          "title": "Include web search results",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "include_raw_annotations": {
+          "default": null,
+          "description": "Whether to keep the raw annotation payloads in `TextPart.provider_details`.",
+          "title": "Include raw annotations",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "include_unmapped_response_data": {
+          "default": null,
+          "description": "Whether to keep response data pydantic-ai doesn't map in `provider_details`.",
+          "title": "Include unmapped response data",
           "type": [
             "boolean",
             "null"
@@ -28720,6 +30276,448 @@
           "title": "Type",
           "type": "string"
         },
+        "max_tokens": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The maximum number of tokens to generate before stopping.",
+          "examples": [
+            1024,
+            2048,
+            4096
+          ],
+          "title": "Maximum tokens"
+        },
+        "temperature": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Amount of randomness injected into the response.",
+          "examples": [
+            0.0,
+            0.7,
+            1.0,
+            2.0
+          ],
+          "title": "Temperature"
+        },
+        "top_p": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An alternative to sampling with temperature, called nucleus sampling.",
+          "examples": [
+            0.1,
+            0.9,
+            1.0
+          ],
+          "title": "Top-p (nucleus sampling)"
+        },
+        "top_k": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only sample from the top K options for each subsequent token.",
+          "examples": [
+            40
+          ],
+          "title": "Top-k"
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Override the client-level default timeout for a request (each attempt), in seconds.",
+          "examples": [
+            30.0,
+            60.0,
+            120.0
+          ],
+          "title": "Request timeout"
+        },
+        "request_timeout": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A deadline for one request to one model including SDK retries, in seconds.",
+          "examples": [
+            120.0
+          ],
+          "title": "Overall request deadline"
+        },
+        "first_event_timeout": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A deadline for a streamed request to produce its first output, in seconds.",
+          "examples": [
+            30.0
+          ],
+          "title": "First event deadline"
+        },
+        "max_retries": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How many times the provider SDK retries a failed request (`0`: a single attempt).",
+          "examples": [
+            0,
+            2
+          ],
+          "title": "SDK retries"
+        },
+        "parallel_tool_calls": {
+          "default": null,
+          "description": "Whether to allow parallel tool calls.",
+          "title": "Allow parallel tool calls",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tool_choice": {
+          "anyOf": [
+            {
+              "enum": [
+                "none",
+                "required",
+                "auto"
+              ],
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/ToolOrOutputConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Which tools the model can use.\n\n`auto` (default) lets the model decide, `required` forces a tool call, `none` disables\nfunction tools, a list of names forces a call to one of them, and `function_tools`\nrestricts function tools while keeping output tools available.",
+          "examples": [
+            "auto",
+            [
+              "search"
+            ]
+          ],
+          "title": "Tool choice"
+        },
+        "seed": {
+          "default": null,
+          "description": "The random seed to use for the model, theoretically allowing for deterministic results.",
+          "examples": [
+            42,
+            123,
+            999
+          ],
+          "title": "Random seed",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "presence_penalty": {
+          "anyOf": [
+            {
+              "maximum": 2.0,
+              "minimum": -2.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Penalize new tokens based on whether they have appeared in the text so far.",
+          "examples": [
+            -1.0,
+            0.0,
+            0.5,
+            1.0
+          ],
+          "title": "Presence penalty"
+        },
+        "frequency_penalty": {
+          "anyOf": [
+            {
+              "maximum": 2.0,
+              "minimum": -2.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Penalize new tokens based on their existing frequency in the text so far.",
+          "examples": [
+            -1.0,
+            0.0,
+            0.5,
+            1.0
+          ],
+          "title": "Frequency penalty"
+        },
+        "logit_bias": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Modify the likelihood of specified tokens appearing in the completion.",
+          "examples": [
+            {
+              "5678": -100
+            },
+            {
+              "1234": 100
+            }
+          ],
+          "title": "Logit bias"
+        },
+        "stop_sequences": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Sequences that will cause the model to stop generating.",
+          "examples": [
+            [
+              "STOP",
+              "END"
+            ],
+            [
+              "\n\n"
+            ]
+          ],
+          "title": "Stop sequences"
+        },
+        "thinking": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Enable (`true`), disable (`false`) or set the effort of thinking/reasoning.\n\nMapped to each provider's own setting; a provider-specific thinking setting takes\nprecedence.",
+          "examples": [
+            true,
+            "high"
+          ],
+          "title": "Thinking"
+        },
+        "thinking_summary": {
+          "default": null,
+          "description": "Whether the model should return readable thinking (a summary of its reasoning).",
+          "title": "Thinking summary",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "service_tier": {
+          "anyOf": [
+            {
+              "enum": [
+                "auto",
+                "default",
+                "flex",
+                "priority"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The cross-provider service tier, mapped to each provider's own tiers.",
+          "title": "Service tier"
+        },
+        "cache": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "5m",
+                "30m",
+                "1h",
+                "12h"
+              ],
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/CacheConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Enable, configure or disable library-managed prompt caching.\n\n`true` caches with the provider's default retention, a retention string picks one, and\n`false` turns caching off where the provider would cache by default.",
+          "examples": [
+            true,
+            "1h",
+            {
+              "messages": false,
+              "retention": "1h"
+            }
+          ],
+          "title": "Prompt caching"
+        },
+        "citations": {
+          "default": null,
+          "description": "Whether to ask for citations from providers that only cite when asked.",
+          "title": "Citations",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "framing_announcement": {
+          "anyOf": [
+            {
+              "enum": [
+                "always",
+                "when_needed",
+                "never"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When to tell the model what the application's `<system>` blocks mean.",
+          "title": "Framing announcement"
+        },
+        "extra_headers": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Extra HTTP headers sent with every request.",
+          "examples": [
+            {
+              "Custom-Header": "value"
+            }
+          ],
+          "title": "Extra headers"
+        },
+        "extra_body": {
+          "anyOf": [
+            {},
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Extra JSON fields sent in the request body (service-specific options).",
+          "title": "Extra body"
+        },
         "identifier": {
           "anyOf": [
             {
@@ -28958,185 +30956,10 @@
           ],
           "description": "String identifier for the model.",
           "examples": [
-            "anthropic/claude-3.5-sonnet",
-            "openai/gpt-4-turbo"
+            "anthropic/claude-sonnet-4.5",
+            "openai/gpt-5"
           ],
           "title": "Model identifier"
-        },
-        "max_tokens": {
-          "anyOf": [
-            {
-              "minimum": 1,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "The maximum number of tokens to generate before stopping.",
-          "examples": [
-            1024,
-            2048,
-            4096
-          ],
-          "title": "Maximum tokens"
-        },
-        "temperature": {
-          "anyOf": [
-            {
-              "minimum": 0.0,
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Amount of randomness injected into the response.",
-          "examples": [
-            0.0,
-            0.7,
-            1.0,
-            2.0
-          ],
-          "title": "Temperature"
-        },
-        "top_p": {
-          "anyOf": [
-            {
-              "maximum": 1.0,
-              "minimum": 0.0,
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "An alternative to sampling with temperature, called nucleus sampling.",
-          "examples": [
-            0.1,
-            0.9,
-            1.0
-          ],
-          "title": "Top-p (nucleus sampling)"
-        },
-        "timeout": {
-          "default": null,
-          "description": "Override the client-level default timeout for a request, in seconds.",
-          "examples": [
-            30.0,
-            60.0,
-            120.0
-          ],
-          "title": "Request timeout",
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "seed": {
-          "default": null,
-          "description": "The random seed to use for the model.",
-          "examples": [
-            42,
-            123,
-            999
-          ],
-          "title": "Random seed",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "presence_penalty": {
-          "anyOf": [
-            {
-              "maximum": 2.0,
-              "minimum": -2.0,
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Penalize new tokens based on whether they have appeared in the text so far.",
-          "examples": [
-            -1.0,
-            0.0,
-            0.5,
-            1.0
-          ],
-          "title": "Presence penalty"
-        },
-        "frequency_penalty": {
-          "anyOf": [
-            {
-              "maximum": 2.0,
-              "minimum": -2.0,
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Penalize new tokens based on their existing frequency in the text so far.",
-          "examples": [
-            -1.0,
-            0.0,
-            0.5,
-            1.0
-          ],
-          "title": "Frequency penalty"
-        },
-        "stop_sequences": {
-          "anyOf": [
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Sequences that will cause the model to stop generating.",
-          "examples": [
-            [
-              "STOP",
-              "END"
-            ],
-            [
-              "\n\n"
-            ]
-          ],
-          "title": "Stop sequences"
-        },
-        "extra_headers": {
-          "anyOf": [
-            {
-              "additionalProperties": {
-                "type": "string"
-              },
-              "type": "object"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Extra headers to send to the model.",
-          "examples": [
-            {
-              "Custom-Header": "value"
-            }
-          ],
-          "title": "Extra headers"
         },
         "models": {
           "anyOf": [
@@ -29151,11 +30974,11 @@
             }
           ],
           "default": null,
-          "description": "List of fallback models to try if the primary model fails.",
+          "description": "Models to try, in order, if the main model returns an error.",
           "examples": [
             [
-              "anthropic/claude-3-sonnet",
-              "openai/gpt-4"
+              "anthropic/claude-sonnet-4.5",
+              "openai/gpt-5"
             ]
           ],
           "title": "Fallback models"
@@ -29171,7 +30994,7 @@
             }
           ],
           "default": null,
-          "description": "Provider routing configuration.\n\nOptions include:\n- order: List of provider preferences\n- allow_fallbacks: Whether to allow fallback providers\n- require_parameters: Require providers to support all parameters\n- data_collection: 'allow' or 'deny' data collection\n- only: Restrict to specific providers\n- ignore: Exclude specific providers\n- quantizations: Preferred quantization levels\n- sort: Sort by 'price', 'throughput', or 'latency'",
+          "description": "How requests are routed to the model's providers.\n\nOptions include `order`, `allow_fallbacks`, `require_parameters`, `data_collection`,\n`only`, `ignore`, `quantizations` and `sort` (`price`, `throughput` or `latency`).",
           "examples": [
             {
               "allow_fallbacks": true,
@@ -29187,12 +31010,12 @@
               ]
             }
           ],
-          "title": "Provider configuration"
+          "title": "Provider routing"
         },
         "preset": {
           "default": null,
-          "description": "Named preset configuration for common use cases.",
-          "title": "Preset configuration",
+          "description": "A preset managed in the OpenRouter web application.",
+          "title": "Preset",
           "type": [
             "string",
             "null"
@@ -29212,7 +31035,7 @@
             }
           ],
           "default": null,
-          "description": "List of transforms to apply to requests.",
+          "description": "Transforms for prompts exceeding the context window (`middle-out`).",
           "title": "Transforms"
         },
         "reasoning": {
@@ -29226,18 +31049,17 @@
             }
           ],
           "default": null,
-          "description": "Reasoning/thinking configuration.\n\nOptions include:\n- effort: 'high', 'medium', or 'low'\n- max_tokens: Maximum tokens for reasoning\n- exclude: Whether to exclude reasoning from response\n- enabled: Enable/disable reasoning",
+          "description": "Reasoning configuration: `effort`, `max_tokens`, `exclude` and `enabled`.",
           "examples": [
             {
-              "effort": "high",
-              "max_tokens": 10000
+              "effort": "high"
             },
             {
-              "effort": "medium",
-              "exclude": true
+              "exclude": true,
+              "max_tokens": 10000
             }
           ],
-          "title": "Reasoning configuration"
+          "title": "Reasoning"
         },
         "usage": {
           "anyOf": [
@@ -29250,13 +31072,73 @@
             }
           ],
           "default": null,
-          "description": "Usage tracking configuration.",
+          "description": "Usage accounting configuration.",
           "examples": [
             {
               "include": true
             }
           ],
-          "title": "Usage configuration"
+          "title": "Usage accounting"
+        },
+        "cache_instructions": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "5m",
+                "1h"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Whether to add `cache_control` to stable system instructions (`true` uses 5m).",
+          "title": "Cache instructions"
+        },
+        "cache_messages": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "5m",
+                "1h"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Whether to cache the last message in the conversation.",
+          "title": "Cache messages"
+        },
+        "cache_tool_definitions": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "5m",
+                "1h"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Whether to add `cache_control` to the last tool definition.",
+          "title": "Cache tool definitions"
         }
       },
       "required": [
@@ -37213,6 +39095,448 @@
           "title": "Type",
           "type": "string"
         },
+        "max_tokens": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The maximum number of tokens to generate before stopping.",
+          "examples": [
+            1024,
+            2048,
+            4096
+          ],
+          "title": "Maximum tokens"
+        },
+        "temperature": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Amount of randomness injected into the response.",
+          "examples": [
+            0.0,
+            0.7,
+            1.0,
+            2.0
+          ],
+          "title": "Temperature"
+        },
+        "top_p": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An alternative to sampling with temperature, called nucleus sampling.",
+          "examples": [
+            0.1,
+            0.9,
+            1.0
+          ],
+          "title": "Top-p (nucleus sampling)"
+        },
+        "top_k": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only sample from the top K options for each subsequent token.",
+          "examples": [
+            40
+          ],
+          "title": "Top-k"
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Override the client-level default timeout for a request (each attempt), in seconds.",
+          "examples": [
+            30.0,
+            60.0,
+            120.0
+          ],
+          "title": "Request timeout"
+        },
+        "request_timeout": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A deadline for one request to one model including SDK retries, in seconds.",
+          "examples": [
+            120.0
+          ],
+          "title": "Overall request deadline"
+        },
+        "first_event_timeout": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A deadline for a streamed request to produce its first output, in seconds.",
+          "examples": [
+            30.0
+          ],
+          "title": "First event deadline"
+        },
+        "max_retries": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How many times the provider SDK retries a failed request (`0`: a single attempt).",
+          "examples": [
+            0,
+            2
+          ],
+          "title": "SDK retries"
+        },
+        "parallel_tool_calls": {
+          "default": null,
+          "description": "Whether to allow parallel tool calls.",
+          "title": "Allow parallel tool calls",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tool_choice": {
+          "anyOf": [
+            {
+              "enum": [
+                "none",
+                "required",
+                "auto"
+              ],
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/ToolOrOutputConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Which tools the model can use.\n\n`auto` (default) lets the model decide, `required` forces a tool call, `none` disables\nfunction tools, a list of names forces a call to one of them, and `function_tools`\nrestricts function tools while keeping output tools available.",
+          "examples": [
+            "auto",
+            [
+              "search"
+            ]
+          ],
+          "title": "Tool choice"
+        },
+        "seed": {
+          "default": null,
+          "description": "The random seed to use for the model, theoretically allowing for deterministic results.",
+          "examples": [
+            42,
+            123,
+            999
+          ],
+          "title": "Random seed",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "presence_penalty": {
+          "anyOf": [
+            {
+              "maximum": 2.0,
+              "minimum": -2.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Penalize new tokens based on whether they have appeared in the text so far.",
+          "examples": [
+            -1.0,
+            0.0,
+            0.5,
+            1.0
+          ],
+          "title": "Presence penalty"
+        },
+        "frequency_penalty": {
+          "anyOf": [
+            {
+              "maximum": 2.0,
+              "minimum": -2.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Penalize new tokens based on their existing frequency in the text so far.",
+          "examples": [
+            -1.0,
+            0.0,
+            0.5,
+            1.0
+          ],
+          "title": "Frequency penalty"
+        },
+        "logit_bias": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Modify the likelihood of specified tokens appearing in the completion.",
+          "examples": [
+            {
+              "5678": -100
+            },
+            {
+              "1234": 100
+            }
+          ],
+          "title": "Logit bias"
+        },
+        "stop_sequences": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Sequences that will cause the model to stop generating.",
+          "examples": [
+            [
+              "STOP",
+              "END"
+            ],
+            [
+              "\n\n"
+            ]
+          ],
+          "title": "Stop sequences"
+        },
+        "thinking": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Enable (`true`), disable (`false`) or set the effort of thinking/reasoning.\n\nMapped to each provider's own setting; a provider-specific thinking setting takes\nprecedence.",
+          "examples": [
+            true,
+            "high"
+          ],
+          "title": "Thinking"
+        },
+        "thinking_summary": {
+          "default": null,
+          "description": "Whether the model should return readable thinking (a summary of its reasoning).",
+          "title": "Thinking summary",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "service_tier": {
+          "anyOf": [
+            {
+              "enum": [
+                "auto",
+                "default",
+                "flex",
+                "priority"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The cross-provider service tier, mapped to each provider's own tiers.",
+          "title": "Service tier"
+        },
+        "cache": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "enum": [
+                "5m",
+                "30m",
+                "1h",
+                "12h"
+              ],
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/CacheConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Enable, configure or disable library-managed prompt caching.\n\n`true` caches with the provider's default retention, a retention string picks one, and\n`false` turns caching off where the provider would cache by default.",
+          "examples": [
+            true,
+            "1h",
+            {
+              "messages": false,
+              "retention": "1h"
+            }
+          ],
+          "title": "Prompt caching"
+        },
+        "citations": {
+          "default": null,
+          "description": "Whether to ask for citations from providers that only cite when asked.",
+          "title": "Citations",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "framing_announcement": {
+          "anyOf": [
+            {
+              "enum": [
+                "always",
+                "when_needed",
+                "never"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When to tell the model what the application's `<system>` blocks mean.",
+          "title": "Framing announcement"
+        },
+        "extra_headers": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Extra HTTP headers sent with every request.",
+          "examples": [
+            {
+              "Custom-Header": "value"
+            }
+          ],
+          "title": "Extra headers"
+        },
+        "extra_body": {
+          "anyOf": [
+            {},
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Extra JSON fields sent in the request body (service-specific options).",
+          "title": "Extra body"
+        },
         "identifier": {
           "anyOf": [
             {
@@ -38872,230 +41196,6 @@
             "anthropic:claude-sonnet-4-5"
           ],
           "title": "Model identifier"
-        },
-        "max_tokens": {
-          "anyOf": [
-            {
-              "minimum": 1,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "The maximum number of tokens to generate before stopping.",
-          "examples": [
-            1024,
-            2048,
-            4096
-          ],
-          "title": "Maximum tokens"
-        },
-        "temperature": {
-          "anyOf": [
-            {
-              "minimum": 0.0,
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Amount of randomness injected into the response.",
-          "examples": [
-            0.0,
-            0.7,
-            1.0,
-            2.0
-          ],
-          "title": "Temperature"
-        },
-        "top_p": {
-          "anyOf": [
-            {
-              "maximum": 1.0,
-              "minimum": 0.0,
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "An alternative to sampling with temperature, called nucleus sampling.",
-          "examples": [
-            0.1,
-            0.9,
-            1.0
-          ],
-          "title": "Top-p (nucleus sampling)"
-        },
-        "timeout": {
-          "anyOf": [
-            {
-              "minimum": 0.0,
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Override the client-level default timeout for a request, in seconds.",
-          "examples": [
-            30.0,
-            60.0,
-            120.0
-          ],
-          "title": "Request timeout"
-        },
-        "parallel_tool_calls": {
-          "default": null,
-          "description": "Whether to allow parallel tool calls.",
-          "title": "Allow parallel tool calls",
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "seed": {
-          "default": null,
-          "description": "The random seed to use for the model, theoretically allowing for deterministic results.",
-          "examples": [
-            42,
-            123,
-            999
-          ],
-          "title": "Random seed",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "presence_penalty": {
-          "anyOf": [
-            {
-              "maximum": 2.0,
-              "minimum": -2.0,
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Penalize new tokens based on whether they have appeared in the text so far.",
-          "examples": [
-            -1.0,
-            0.0,
-            0.5,
-            1.0
-          ],
-          "title": "Presence penalty"
-        },
-        "frequency_penalty": {
-          "anyOf": [
-            {
-              "maximum": 2.0,
-              "minimum": -2.0,
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Penalize new tokens based on their existing frequency in the text so far.",
-          "examples": [
-            -1.0,
-            0.0,
-            0.5,
-            1.0
-          ],
-          "title": "Frequency penalty"
-        },
-        "logit_bias": {
-          "anyOf": [
-            {
-              "additionalProperties": {
-                "type": "integer"
-              },
-              "type": "object"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Modify the likelihood of specified tokens appearing in the completion.",
-          "examples": [
-            {
-              "5678": -100
-            },
-            {
-              "1234": 100
-            }
-          ],
-          "title": "Logit bias"
-        },
-        "stop_sequences": {
-          "anyOf": [
-            {
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Sequences that will cause the model to stop generating.",
-          "examples": [
-            [
-              "STOP",
-              "END"
-            ],
-            [
-              "\n\n"
-            ]
-          ],
-          "title": "Stop sequences"
-        },
-        "extra_headers": {
-          "anyOf": [
-            {
-              "additionalProperties": {
-                "type": "string"
-              },
-              "type": "object"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Extra headers to send to the model.",
-          "examples": [
-            {
-              "Custom-Header": "value"
-            }
-          ],
-          "title": "Extra headers"
-        },
-        "extra_body": {
-          "anyOf": [
-            {},
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Extra body to send to the model.",
-          "title": "Extra body"
         }
       },
       "required": [
@@ -41164,6 +43264,31 @@
         }
       },
       "title": "ToolHints",
+      "type": "object"
+    },
+    "ToolOrOutputConfig": {
+      "additionalProperties": false,
+      "description": "Restricts function tools while keeping output tools and text output available.",
+      "properties": {
+        "function_tools": {
+          "description": "The names of the function tools available to the model.",
+          "examples": [
+            [
+              "search",
+              "read"
+            ]
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Function tools",
+          "type": "array"
+        }
+      },
+      "required": [
+        "function_tools"
+      ],
+      "title": "ToolOrOutputConfig",
       "type": "object"
     },
     "TreeSitterFilesystemConfig": {
