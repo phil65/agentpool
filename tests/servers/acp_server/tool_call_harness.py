@@ -29,12 +29,12 @@ from aclientp import ClientCapabilities
 from aclientp.client.implementations import HeadlessACPClient
 from aclientp.schema import TextContentBlock
 from exxec import MockExecutionEnvironment
-from llmling_models_config import TestModelConfig
 
 from agentpool import AgentsManifest
 from agentpool.delegation import AgentPool
 from agentpool.models.agents import NativeAgentConfig
 from agentpool.utils.tasks import TaskManager
+from agentpool_config.model_configs import TestModelConfig
 from agentpool_server.acp_server.session import ACPSession
 
 

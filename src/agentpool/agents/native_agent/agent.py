@@ -538,8 +538,7 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
             name: Optional name for the agent
             **kwargs: Additional arguments for agent
         """
-        from llmling_models import function_to_model
-
+        from agentpool.llm import function_to_model
         from agentpool.utils.inspection import get_fn_name
         from agentpool.utils.signatures import get_return_type
 
@@ -568,7 +567,7 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
             Tuple of (Model instance, ModelSettings or None)
             Settings are only returned for variants.
         """
-        from llmling_models import infer_model
+        from agentpool.llm import infer_model
 
         # Check if it's a variant
         if self.agent_pool and model in self.agent_pool.manifest.model_variants:

@@ -3,12 +3,12 @@
 # ///
 
 
-"""Example of AI-Human interaction using agent capabilities.
+"""Example of AI-human interaction: the agent asks the user when unsure.
 
 This example demonstrates:
-- Using a human agent for interactive input
-- AI agent querying human agent when unsure
-- Using the can_ask_agents capability
+- Giving an agent the `question` tool
+- The agent asking the user instead of guessing
+- The pool's input provider collecting the answer (the console here)
 """
 
 import os
@@ -24,7 +24,7 @@ os.environ["OPENAI_API_KEY"] = os.environ.get("OPENAI_API_KEY", "your_api_key_he
 QUESTION = """
 What is the current status of Project DoomsDay?
 This is crucial information that only a human would know.
-If you don't know, ask the agent named "human".
+If you don't know, ask me.
 """
 
 

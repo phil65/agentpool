@@ -13,33 +13,26 @@ hide:
 ///
 
 
-This example demonstrates how AI agents can interact with humans:
+This example demonstrates how an agent can ask the user for information it doesn't have:
 
-- Using agent capabilities for human interaction
-- Setting up a human agent in the pool
-- Allowing AI to request human input when needed
+- Giving an agent the `question` tool
+- Letting the agent decide when to ask instead of guessing
+- Collecting the answer through the pool's input provider
 
 ## How It Works
 
-1. We set up two agents:
-   - An AI assistant with `can_ask_agents` capability
-   - A human agent using the special "human" provider type
+1. The assistant gets the `question` tool (`tools: - type: question`).
 
-2. When the AI assistant encounters a question it can't answer:
-   - It recognizes the need for human input
-   - Uses its `can_ask_agents` capability to interact with the human agent
-   - Incorporates the human's response into its answer
+2. When it meets a question it can't answer:
+   - It calls the `question` tool with what it needs to know
+   - The pool's input provider asks the user: on the console here, or in the client
+     when the agent is served over ACP, AG-UI or OpenCode
+   - It uses the answer in its reply
 
 3. The conversation might look like this:
 
    ```text
-   Assistant: I need to check about Project DoomsDay's status. Let me ask the human.
-   Human: Project DoomsDay is currently in Phase 2, with 60% completion.
-   Assistant: Based on the human's input, Project DoomsDay is in Phase 2 and is 60% complete.
+   Assistant (question): What is the current status of Project DoomsDay?
+   User: Project DoomsDay is currently in Phase 2, with 60% completion.
+   Assistant: Project DoomsDay is in Phase 2 and is 60% complete.
    ```
-
-This demonstrates how to:
-
-- Enable AI-human collaboration
-- Control when AI can request human input
-- Integrate human knowledge into AI responses

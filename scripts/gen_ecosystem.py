@@ -21,7 +21,6 @@ GROUPS: dict[str, list[str]] = {
         "clawd-code-sdk",
         "codexed",
         "pyt3client",
-        "llmling-models",
         "tokonomics",
     ],
     "Tools & execution": [

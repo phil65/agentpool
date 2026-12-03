@@ -1,7 +1,7 @@
 """Lightweight logging configuration for CLI startup.
 
 This is a simplified copy of agentpool.log to avoid importing the full
-agentpool package (which pulls in pydantic-ai, llmling-models, etc.)
+agentpool package (which pulls in pydantic-ai, etc.)
 just for CLI help text.
 """
 

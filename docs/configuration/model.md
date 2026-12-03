@@ -50,11 +50,11 @@ agents:
 ## Available Model Types
 
 /// mknodes
-{{ "llmling_models_config.AnyModelConfig" | config_union_table }}
+{{ "agentpool_config.model_configs.AnyModelConfig" | config_union_table }}
 ///
 
 ## Configuration Reference
 
 /// mknodes
-{{ "llmling_models_config.AnyModelConfig" | union_to_markdown(display_mode="yaml", header_style="pymdownx") }}
+{{ "agentpool_config.model_configs.AnyModelConfig" | union_to_markdown(display_mode="yaml", header_style="pymdownx") }}
 ///

@@ -6,10 +6,10 @@ icon: material/cpu-64-bit
 
 # Provider models
 
-In addition to the regular pydantic-ai models,
-AgentPool supports all model types from [llmling-models](https://github.com/phil65/llmling-models) through YAML configuration. Each model is identified by its `type` field.
-These models often are some kind of "meta-models", allowing model selection patterns as well
-as human-in-the-loop interactions.
+Besides plain model ids (`model: "openai:gpt-5"`), a model can be configured in detail through
+YAML. Each model config is identified by its `type` field: provider configs with all of their
+settings (`openai`, `anthropic`, `gemini`, `openrouter`, `openai-compatible`), `fallback`
+chains, and `string`, `import`, `function` and `test` models.
 
 ## Basic Configuration
 
@@ -69,5 +69,3 @@ agents:
 
 `api: responses` selects the Responses API for services that implement it, and `headers` adds
 HTTP headers to every request.
-
-For detailed model documentation and features, see the [llmling-models repository](https://github.com/phil65/llmling-models).

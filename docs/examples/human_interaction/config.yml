@@ -4,12 +4,7 @@ agents:
     type: native
     model: openai:gpt-6-luna
     tools:
-      - type: agent_cli
+      - type: question  # Ask the user a clarifying question
     system_prompt: |
       You are a helpful assistant. When you're not sure about something,
-      don't hesitate to ask the human agent for guidance.
-
-  human:
-    model:
-      type: input
-    description: "A human who can provide answers"
+      ask the user with the `question` tool instead of guessing.

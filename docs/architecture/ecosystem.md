@@ -22,7 +22,6 @@ graph LR
     clawd_code_sdk[clawd-code-sdk]
     codexed[codexed]
     pyt3client[pyt3client]
-    llmling_models[llmling-models]
     tokonomics[tokonomics]
   end
   subgraph Tools["Tools & execution"]
@@ -54,13 +53,13 @@ graph LR
   agentpool --> Tools
   aclientp --> anyenv
   aclientp --> upathtools
-  anyvoice --> schemez
   clawd_code_sdk --> anyenv
   codexed --> anyenv
   docler --> anyenv
   docler --> schemez
   docler --> upathtools
   evented --> anyenv
+  evented --> jinjarope
   evented --> schemez
   exxec --> anyenv
   exxec --> schemez
@@ -68,16 +67,13 @@ graph LR
   jinjarope --> anyenv
   jinjarope --> epregistry
   jinjarope --> upathtools
-  llmling_models --> anyenv
-  llmling_models --> schemez
-  llmling_models --> tokonomics
   promptantic --> schemez
   searchly --> anyenv
   searchly --> schemez
   tokonomics --> anyenv
   tokonomics --> schemez
   toprompt --> clinspector
-  toprompt --> jinjarope
+  toprompt --> schemez
   upathtools --> ripgrep_rs
   yamling --> anyenv
   yamling --> upathtools
@@ -89,24 +85,23 @@ graph LR
 | [clawd-code-sdk](https://github.com/phil65/claude-agent-sdk-python) | Protocols & agent backends | Python SDK for Claude Code | agentpool |
 | [codexed](https://github.com/phil65/codexed) | Protocols & agent backends | Async, typed Python client for the OpenAI Codex app-server JSON-RPC protocol | agentpool |
 | [pyt3client](https://github.com/phil65/pyt3client) | Protocols & agent backends | Thin, typed Python client for T3 Code environments (via their MCP endpoint) | agentpool |
-| [llmling-models](https://github.com/phil65/llmling-models) | Protocols & agent backends | Extra pydantic-ai models, providers and toolsets (human-in-the-loop, model routing, Claude Code, code mode) for AgentPool | agentpool |
-| [tokonomics](https://github.com/phil65/tokonomics) | Protocols & agent backends | Calculate LLM usage costs from token counts and discover models and pricing across providers | agentpool, llmling-models |
+| [tokonomics](https://github.com/phil65/tokonomics) | Protocols & agent backends | Calculate LLM usage costs from token counts and discover models and pricing across providers | agentpool |
 | [exxec](https://github.com/phil65/exxec) | Tools & execution | Unified async API to run code and commands locally, in Docker, over SSH, or in cloud sandboxes | agentpool |
-| [docler](https://github.com/phil65/docler) | Tools & execution | Abstractions & Tools for OCR / document processing | agentpool |
-| [searchly](https://github.com/phil65/searchly) | Tools & execution | Search tools for agents | agentpool |
-| [sublime-search](https://github.com/phil65/sublime-search) | Tools & execution |  | agentpool |
-| [ripgrep-rs](https://github.com/phil65/python-ripgrep) | Tools & execution | A Python wrapper for ripgrep | agentpool, upathtools |
-| [evented](https://github.com/phil65/evented) | Tools & execution | Event emitters. | agentpool |
-| [anyvoice](https://github.com/phil65/anyvoice) | Tools & execution | Common interface for streaming tts providers | agentpool (`tts` extra) |
+| [docler](https://github.com/phil65/docler) | Tools & execution | Unified async interface to OCR and document-AI services for converting documents to markdown | agentpool |
+| [searchly](https://github.com/phil65/searchly) | Tools & execution | Unified async clients for web and news search APIs, built for AI agents | agentpool |
+| [sublime-search](https://github.com/phil65/sublime-search) | Tools & execution | Fast Rust-powered fuzzy matching, fuzzy search-and-replace and locationless diff application for Python | agentpool |
+| [ripgrep-rs](https://github.com/phil65/python-ripgrep) | Tools & execution | Fast regex search and .gitignore-aware file listing for Python, built on ripgrep's Rust crates | agentpool, upathtools |
+| [evented](https://github.com/phil65/evented) | Tools & execution | Async event sources (file watching, webhooks, email, cron) with typed pydantic events and an event manager. | agentpool |
+| [anyvoice](https://github.com/phil65/anyvoice) | Tools & execution | Common async interface for streaming text-to-speech providers (OpenAI, Edge TTS) with pluggable audio sinks | agentpool (`tts` extra) |
 | [promptantic](https://github.com/phil65/promptantic) | Prompting & UI | Terminal forms for JSON Schemas and Python types (Textual or prompt-toolkit) | agentpool |
-| [slashed](https://github.com/phil65/slashed) | Prompting & UI | Slash commands and autocompletions | agentpool |
+| [slashed](https://github.com/phil65/slashed) | Prompting & UI | Async slash commands with typed arguments and autocompletion for Textual and prompt_toolkit | agentpool |
 | [toprompt](https://github.com/phil65/toprompt) | Prompting & UI | Convert python objects to LLM-friendly descriptions | agentpool |
-| [jinjarope](https://github.com/phil65/jinjarope) | Prompting & UI | Jinja2 toolkit: enhanced Environment, extra filters / tests, fsspec-based loaders and TOML JinjaFiles. | agentpool, toprompt |
+| [jinjarope](https://github.com/phil65/jinjarope) | Prompting & UI | Jinja2 toolkit: enhanced Environment, extra filters / tests, fsspec-based loaders and TOML JinjaFiles. | agentpool, evented |
 | [clinspector](https://github.com/phil65/clinspector) | Prompting & UI | Introspect Python CLI apps (Typer, Click, Cleo, Cappa, Cyclopts, argparse) into structured data. | toprompt |
-| [anyenv](https://github.com/phil65/anyenv) | Foundation | Compatibility layer for some basic operations to allow painless operation in PyOdide and Python pre-releases | aclientp, agentpool, clawd-code-sdk, codexed, docler, evented, exxec, jinjarope, llmling-models, searchly, tokonomics, yamling |
+| [anyenv](https://github.com/phil65/anyenv) | Foundation | Compatibility layer for some basic operations to allow painless operation in PyOdide and Python pre-releases | aclientp, agentpool, clawd-code-sdk, codexed, docler, evented, exxec, jinjarope, searchly, tokonomics, yamling |
 | [upathtools](https://github.com/phil65/upathtools) | Foundation | Async helpers, typed base classes and many filesystem implementations for fsspec and universal-pathlib | aclientp, agentpool, docler, exxec, jinjarope, yamling |
-| [schemez](https://github.com/phil65/schemez) | Foundation | Pydantic toolkit for function schemas, JSON Schema to model conversion, tool code generation and config models | agentpool, anyvoice, docler, evented, exxec, llmling-models, promptantic, searchly, tokonomics |
-| [epregistry](https://github.com/phil65/epregistry) | Foundation | A registry for entry points (cached and generically typed) | agentpool, jinjarope |
+| [schemez](https://github.com/phil65/schemez) | Foundation | Pydantic toolkit for function schemas, JSON Schema to model conversion, tool code generation and config models | agentpool, docler, evented, exxec, promptantic, searchly, tokonomics, toprompt |
+| [epregistry](https://github.com/phil65/epregistry) | Foundation | Cached, generically typed registries for Python entry points, plus package/distribution name mapping | jinjarope |
 | [yamling](https://github.com/phil65/yamling) | Foundation | Enhanced YAML loading and dumping. | agentpool |
 
 ## Docs toolchain
@@ -128,6 +123,7 @@ graph LR
   subgraph Foundation["Foundation"]
     anyenv[anyenv]
     upathtools[upathtools]
+    schemez[schemez]
     epregistry[epregistry]
     yamling[yamling]
   end
@@ -135,6 +131,7 @@ graph LR
     mknodes[mknodes]
   end
   agentpool --> Docs
+  agentpool --> Foundation
   githarbor --> upathtools
   jinjarope --> anyenv
   jinjarope --> epregistry
@@ -153,12 +150,13 @@ graph LR
 
 | Package | Role | Description | Used by |
 |---|---|---|---|
-| [ripgrep-rs](https://github.com/phil65/python-ripgrep) | Tools & execution | A Python wrapper for ripgrep | upathtools |
-| [githarbor](https://github.com/phil65/githarbor) | Tools & execution | Unified client for GitHub, GitLab and BitBucket | mknodes |
+| [ripgrep-rs](https://github.com/phil65/python-ripgrep) | Tools & execution | Fast regex search and .gitignore-aware file listing for Python, built on ripgrep's Rust crates | upathtools |
+| [githarbor](https://github.com/phil65/githarbor) | Tools & execution | Unified Python client for GitHub, GitLab, Gitea, Azure DevOps and local Git repositories | mknodes |
 | [jinjarope](https://github.com/phil65/jinjarope) | Prompting & UI | Jinja2 toolkit: enhanced Environment, extra filters / tests, fsspec-based loaders and TOML JinjaFiles. | mknodes |
 | [clinspector](https://github.com/phil65/clinspector) | Prompting & UI | Introspect Python CLI apps (Typer, Click, Cleo, Cappa, Cyclopts, argparse) into structured data. | mknodes |
 | [anyenv](https://github.com/phil65/anyenv) | Foundation | Compatibility layer for some basic operations to allow painless operation in PyOdide and Python pre-releases | jinjarope, mknodes, yamling |
 | [upathtools](https://github.com/phil65/upathtools) | Foundation | Async helpers, typed base classes and many filesystem implementations for fsspec and universal-pathlib | githarbor, jinjarope, mknodes, yamling |
-| [epregistry](https://github.com/phil65/epregistry) | Foundation | A registry for entry points (cached and generically typed) | jinjarope, mknodes |
+| [schemez](https://github.com/phil65/schemez) | Foundation | Pydantic toolkit for function schemas, JSON Schema to model conversion, tool code generation and config models | agentpool |
+| [epregistry](https://github.com/phil65/epregistry) | Foundation | Cached, generically typed registries for Python entry points, plus package/distribution name mapping | jinjarope, mknodes |
 | [yamling](https://github.com/phil65/yamling) | Foundation | Enhanced YAML loading and dumping. | mknodes |
 | [mknodes](https://github.com/phil65/mknodes) | Docs toolchain | Build Markdown documentation in Python from composable, project-aware nodes. | agentpool |

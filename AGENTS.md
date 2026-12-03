@@ -108,6 +108,8 @@ The codebase is organized into focused packages under `src/`:
   - `tools/` - Tool framework and implementations
   - `tool_impls/` - Concrete tool implementations (bash, read, grep, etc.)
   - `models/` - Pydantic data models and configuration schemas
+  - `llm/` - pydantic-ai model helpers: `infer_model` (string ids), `function_to_model`,
+    `FixedArgsTestModel` (formerly the llmling-models package)
   - `prompts/` - Prompt management and templating
   - `storage/` - Interaction tracking and analytics
   - `mcp_server/` - MCP server integration
@@ -118,6 +120,8 @@ The codebase is organized into focused packages under `src/`:
 
 - **`agentpool_config/`** - Configuration models (separated for clean imports)
   - YAML schema definitions for agents, teams, tools, MCP servers
+  - `model_configs.py` - model configs (`AnyModelConfig`: string, fallback, openai,
+    openai-compatible, anthropic, gemini, openrouter, test, ...)
 
 - **`agentpool_server/`** - Protocol servers
   - `acp_server/` - Agent Client Protocol server

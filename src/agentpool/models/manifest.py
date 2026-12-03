@@ -3,7 +3,6 @@
 from functools import cached_property
 from typing import TYPE_CHECKING, Annotated, Any, Self
 
-from llmling_models_config import AnyModelConfig, StringModelConfig
 from pydantic import ConfigDict, Field, model_validator
 from schemez import Schema
 from upathtools_config import FilesystemConfigType
@@ -23,6 +22,7 @@ from agentpool_config.commands import CommandConfig, StaticCommandConfig
 from agentpool_config.compaction import CompactionConfig
 from agentpool_config.converters import ConversionConfig
 from agentpool_config.mcp_server import BaseMCPServerConfig, MCPServerConfig
+from agentpool_config.model_configs import AnyModelConfig, StringModelConfig
 from agentpool_config.observability import ObservabilityConfig
 from agentpool_config.output_types import StructuredResponseConfig
 from agentpool_config.pool_server import MCPPoolServerConfig
@@ -712,9 +712,6 @@ class AgentsManifest(Schema):
 
 
 if __name__ == "__main__":
-    from llmling_models_config import InputModelConfig
-
-    model = InputModelConfig()
-    agent_cfg = NativeAgentConfig(name="test_agent", model=model)
+    agent_cfg = NativeAgentConfig(name="test_agent", model="test")
     manifest = AgentsManifest(agents=dict(test_agent=agent_cfg))
     print(AgentsManifest.generate_test_data(mode="maximal").model_dump_yaml())

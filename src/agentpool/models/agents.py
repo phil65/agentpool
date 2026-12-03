@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal, assert_never
 from uuid import UUID
 
-from llmling_models_config import AnyModelConfig  # noqa: TC002
 from pydantic import ConfigDict, Field, model_validator
 from pydantic_ai import EndStrategy, UsageLimits  # noqa: TC002
 from tokonomics.model_discovery import ProviderType  # noqa: TC002
@@ -21,6 +20,7 @@ from agentpool_config import NativeAgentToolConfig
 from agentpool_config.agentpool_tools import BashToolConfig
 from agentpool_config.builtin_tools import BaseBuiltinToolConfig
 from agentpool_config.knowledge import Knowledge  # noqa: TC001
+from agentpool_config.model_configs import AnyModelConfig  # noqa: TC001
 from agentpool_config.nodes import BaseAgentConfig
 from agentpool_config.session import MemoryConfig, SessionQuery
 from agentpool_config.tools import BaseToolConfig, ImportToolConfig

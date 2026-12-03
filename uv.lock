@@ -87,7 +87,6 @@ dependencies = [
     { name = "jinja2" },
     { name = "jinjarope" },
     { name = "keyring" },
-    { name = "llmling-models" },
     { name = "logfire", extra = ["fastapi"] },
     { name = "mcp" },
     { name = "pillow" },
@@ -268,7 +267,6 @@ requires-dist = [
     { name = "keyring", specifier = ">=25.6.0" },
     { name = "lancedb", marker = "extra == 'mcp-discovery'", specifier = ">=0.30.0" },
     { name = "langfuse", marker = "extra == 'langfuse'" },
-    { name = "llmling-models", specifier = ">=2.0.0" },
     { name = "logfire", extras = ["fastapi"] },
     { name = "markitdown", marker = "python_full_version < '3.15' and extra == 'markitdown'" },
     { name = "mcp", specifier = ">=2.0.0" },
@@ -2878,23 +2876,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/b6/07/1acf68a04a60ab916bce01637f91f051bf1e7dd0e79a5a92b8e1afe8691d/lazy_object_proxy-1.13.0-cp315-cp315t-musllinux_1_2_x86_64.whl", hash = "sha256:dd0c8ce17ec708cc81d541697d3746f2dcd8e45d039078aee980f865f2f5d41b", size = 79936, upload-time = "2026-10-20T01:06:18.854Z" },
     { url = "https://files.pythonhosted.org/packages/34/72/da0ef19fd182290d4cc465a9944be676c89529569e2e1bdb158bf0312850/lazy_object_proxy-1.13.0-cp315-cp315t-win_amd64.whl", hash = "sha256:68d6e346300c136dd4714a4772e592521beb1c0744c3f18f797854affeca96b5", size = 26657, upload-time = "2026-10-17T16:37:57.699Z" },
     { url = "https://files.pythonhosted.org/packages/6d/46/e27854a795dc70349a15f30195d62d1ecf53b107d9b4fd80a3834df63b6c/lazy_object_proxy-1.13.0-cp315-cp315t-win_arm64.whl", hash = "sha256:e97aa65f98cc4521f2e366a49dfb6a3c2315dbbf5d84e97d5d1e21b649de72fa", size = 25291, upload-time = "2026-10-17T16:37:58.808Z" },
-]
-
-[[package]]
-name = "llmling-models"
-version = "2.0.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "anyenv", extra = ["httpx2"] },
-    { name = "httpx2" },
-    { name = "pydantic" },
-    { name = "pydantic-ai-slim", extra = ["openai"] },
-    { name = "schemez" },
-    { name = "tokonomics" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/cf/8e/b7e69d775dbf66d3371b19d67971ff2a9912442ac1a9dc93678e58672baa/llmling_models-2.0.0.tar.gz", hash = "sha256:35110fa604147561458d90ed5e8613d41caea8bb6816bfd6b4eec402e92fee25", size = 38429, upload-time = "2026-12-03T13:38:43.879Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/0e/ee/5dc2f77796a207f539ae2ef6a1b91604df94f330c61f4582f88c1f9b3cf9/llmling_models-2.0.0-py3-none-any.whl", hash = "sha256:f2b164171040825f761f85012c3b2449804fd805c39a13a26f8453ade23c63f9", size = 44956, upload-time = "2026-12-03T13:38:42.492Z" },
 ]
 
 [[package]]
