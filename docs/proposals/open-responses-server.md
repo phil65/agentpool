@@ -1,6 +1,8 @@
 # Proposal: `serve-api` as a multi-session Open Responses agent server
 
-Status: draft (2026-12-04)
+Status: in progress (2026-12-04). Done: types (step 0), sessions (1), model mapping (2),
+stateless Chat Completions (3), and request `instructions` (per turn, through the session's
+instructions). Next: Open Responses items (4), compliance suite (5), clients (6).
 
 ## Why
 
@@ -83,18 +85,28 @@ credentials.
   (pydantic-ai's `HandleDeferredToolCalls`).
 - Usage, `in_progress`/`completed`/`failed`/`incomplete` states as the spec's state machines.
 
-### `instructions`: for that turn, outside the cached prefix
+### `instructions`: for that turn only
 
 A request's `instructions` apply to that response only (as in the OpenAI Responses API, they
 are not carried over by `previous_response_id`), and never replace the agent's system prompt:
 replacing it changes the start of every request, so the whole conversation would miss the
 prompt cache.
 
-- **Native agents**: a pydantic-ai dynamic system prompt with `on_change='append'` and
-  `scope='request'`. It goes into the message history instead of rewriting the instruction
-  prefix, so the cached prefix stays valid, and the model sees it only in that request.
-- **Other agents** (Claude Code, Codex, ACP, ...), which take no per-turn system prompt: a
-  context block at the start of that turn's user prompt.
+Implemented through the session's instructions (`SessionEnvironment.instructions`, which the
+OpenCode server uses for a client's own system prompt), so every agent type is covered:
+
+- **Native agents**: added to their instructions per run. A client sending the same
+  instructions every turn (the usual case) keeps the prompt cache.
+- **Claude Code, Codex**: the process's system prompt or the thread's developer instructions;
+  a change reaches them as text with the next turn's prompt (`instructions_update`).
+- **Other agents** (no `session_instructions` capability): a block before the prompt.
+
+Follow-up: native agents still rewrite their instructions when they change between turns
+(a cache miss for the rest of the conversation). pydantic-ai's `system_prompt(on_change=
+'append')` appends the change instead and keeps the cached prefix. That changes where native
+agents' session instructions land for all three servers (a `<pyai:context>` element in the
+history instead of the request's instructions; the OpenCode server's tests check the
+latter), so it is a change of its own.
 
 ### Compaction
 
@@ -142,7 +154,7 @@ Breaking for `serve-api` users: conversations are no longer shared server-wide, 
 ## Decided (2026-12-04)
 
 - **Tool items**: both, by client: `agentpool:` items by default, `mcp_call` on request.
-- **`instructions`**: for that turn, appended outside the cached prefix (see above).
+- **`instructions`**: for that turn only, never replacing the agent's system prompt (see above).
 - **Retention**: response ids stay continuable as long as their session's history is kept
   (normal history storage and `agentpool history` cleanup; no separate setting).
 - **Naming**: `serve-api` stays.

@@ -1,5 +1,6 @@
 """OpenAI-compatible API server for AgentPool."""
 
+from contextlib import AsyncExitStack
 import hmac
 from typing import TYPE_CHECKING, Annotated, Any
 
@@ -14,6 +15,7 @@ from openai.pagination import SyncPage
 from openai.types.chat import ChatCompletion, ChatCompletionMessage
 from openai.types.chat.chat_completion import Choice
 from openai.types.completion_usage import CompletionUsage
+from starlette.background import BackgroundTask
 
 from agentpool.log import get_logger
 from agentpool_server import BaseServer
@@ -22,10 +24,18 @@ from agentpool_server.openai_api_server.completions.helpers import stream_respon
 from agentpool_server.openai_api_server.completions.models import (
     ChatCompletionRequest,
     OpenAIModelInfo,
+    parse_messages,
 )
-from agentpool_server.openai_api_server.responses.helpers import handle_request
+from agentpool_server.openai_api_server.conversations import (
+    ConversationConflictError,
+    Conversations,
+    ResponseNotFoundError,
+)
+from agentpool_server.openai_api_server.model_choices import ModelChoices, UnknownModelError
+from agentpool_server.openai_api_server.responses.helpers import final_message, handle_request
 from agentpool_server.openai_api_server.responses.models import (
-    ResponseRequest,  # noqa: TC001 (request body model, resolved by FastAPI at runtime)
+    ResponseRequest,
+    parse_input,
 )
 
 
@@ -36,16 +46,18 @@ if TYPE_CHECKING:
 
     from agentpool import AgentPool
     from agentpool.agents.base_agent import BaseAgent
+    from agentpool_server.openai_api_server.conversations import RequestInput, Turn
 
 logger = get_logger(__name__)
 
 
 class OpenAIAPIServer(BaseServer):
-    """OpenAI-compatible API server backed by a single agent.
+    """OpenAI-compatible API server for one agent, with a session per conversation.
 
-    Uses one main agent from the pool and exposes its available models
-    through the standard OpenAI models endpoint. Provides both chat
-    completions and responses endpoints.
+    The agent is fixed at startup (the pool's main agent); ``/v1/models`` lists its
+    model choices, and a request's ``model`` picks one for its turn. ``/v1/responses``
+    keeps conversations as sessions (``previous_response_id`` continues or forks one);
+    ``/v1/chat/completions`` is stateless (the client sends the conversation).
     """
 
     def __init__(
@@ -93,7 +105,11 @@ class OpenAIAPIServer(BaseServer):
         self.log_level = log_level
         self.api_key = api_key
         self.app = FastAPI()
-        self._last_response_id: str | None = None
+        self._agent = pool.main_agent
+        self.models = ModelChoices(self._agent)
+        """The agent's model choices (what ``model`` may name)."""
+        self.conversations = Conversations(pool, self._agent, self.models.configured_model)
+        """The sessions requests run in."""
         logfire.instrument_fastapi(self.app)
 
         if cors_origins:
@@ -120,8 +136,8 @@ class OpenAIAPIServer(BaseServer):
 
     @property
     def agent(self) -> BaseAgent[Any, Any]:
-        """The main agent serving requests."""
-        return self.pool.main_agent
+        """The served agent (fixed at startup: the pool's main agent)."""
+        return self._agent
 
     def verify_api_key(self, authorization: Annotated[str | None, Header()] = None) -> None:
         """Verify the bearer token if an API key is configured (no-op otherwise)."""
@@ -138,70 +154,93 @@ class OpenAIAPIServer(BaseServer):
             raise HTTPException(401, "Invalid API key")
 
     async def list_models(self) -> SyncPage[OpenAIModelInfo]:
-        """List available models from the agent's model discovery."""
-        models: list[OpenAIModelInfo] = []
-        try:
-            available = await self.agent.get_available_models()
-            if available:
-                models = [
-                    OpenAIModelInfo(
-                        id=m.id_override or m.id,
-                        created=0,
-                        description=m.description or m.id,
-                        object="model",
-                        owned_by=m.owned_by or m.provider,
-                    )
-                    for m in available
-                ]
-        except Exception:
-            logger.exception("Failed to get available models")
-        # Always include the agent's current model as fallback
-        if not models:
-            models = [
-                OpenAIModelInfo(
-                    id=self.agent.name,
-                    created=0,
-                    description=self.agent.description,
-                    object="model",
-                    owned_by="agentpool",
-                )
-            ]
+        """The served agent (its configured model), then its model choices."""
+        models = [
+            OpenAIModelInfo(
+                id=choice.id,
+                created=0,
+                description=choice.description,
+                object="model",
+                owned_by=choice.owned_by,
+            )
+            for choice in await self.models.all()
+        ]
         return SyncPage[OpenAIModelInfo](data=models, object="list")
 
+    async def _open_turn(
+        self,
+        stack: AsyncExitStack,
+        request_input: RequestInput,
+        *,
+        model: str | None,
+        previous_response_id: str | None = None,
+        store: bool,
+    ) -> Turn:
+        """Enter the request's turn on ``stack``; request errors become HTTP errors."""
+        from fastapi import HTTPException
+
+        try:
+            target = await self.models.resolve(model)
+            turn = self.conversations.turn(
+                previous_response_id,
+                model=target,
+                instructions=request_input.instructions,
+                store=store,
+                context=request_input.context,
+            )
+            return await stack.enter_async_context(turn)
+        except UnknownModelError as e:
+            raise HTTPException(400, str(e)) from e
+        except ResponseNotFoundError as e:
+            raise HTTPException(404, str(e)) from e
+        except ConversationConflictError as e:
+            raise HTTPException(409, str(e)) from e
+
     async def create_chat_completion(self, request: ChatCompletionRequest) -> Response:
-        """Handle chat completion requests."""
-        agent = self.agent
-        content = request.messages[-1].content or ""
+        """Handle chat completion requests (stateless: the client sends the conversation)."""
+        from fastapi import HTTPException
+
+        try:
+            request_input = parse_messages(request)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        stack = AsyncExitStack()
+        turn = await self._open_turn(stack, request_input, model=request.model, store=False)
         if request.stream:
+
+            async def _stream() -> AsyncGenerator[str]:
+                async with stack:
+                    async for line in stream_response(turn, request_input.prompt, request.model):
+                        yield line
+
             return StreamingResponse(
-                stream_response(agent, content, request),
+                _stream(),
                 media_type="text/event-stream",
+                background=BackgroundTask(stack.aclose),  # If the stream never ran
             )
         try:
-            response = await agent.run(content)
-            message = ChatCompletionMessage(role="assistant", content=str(response.content))
-            usage = None
-            if response.cost_info:
-                usage = CompletionUsage(
-                    prompt_tokens=response.usage.input_tokens,
-                    completion_tokens=response.usage.output_tokens,
-                    total_tokens=response.usage.total_tokens,
-                )
-            completion_response = ChatCompletion(
-                id=response.message_id,
-                object="chat.completion",
-                created=int(response.timestamp.timestamp()),
-                model=request.model,
-                choices=[Choice(index=0, message=message, finish_reason="stop")],
-                usage=usage,
-            )
-            json = completion_response.model_dump_json()
-            return Response(content=json, media_type="application/json")
+            async with stack:
+                response = await final_message(turn, request_input.prompt)
         except Exception as e:
             self.log.exception("Error processing chat completion")
-            from fastapi import HTTPException
-
             raise HTTPException(500, f"Error: {e!s}") from e
+        message = ChatCompletionMessage(role="assistant", content=str(response.content))
+        usage = CompletionUsage(
+            prompt_tokens=response.usage.input_tokens,
+            completion_tokens=response.usage.output_tokens,
+            total_tokens=response.usage.total_tokens,
+        )
+        completion_response = ChatCompletion(
+            id=f"chatcmpl-{response.message_id}",
+            object="chat.completion",
+            created=int(response.timestamp.timestamp()),
+            model=request.model,
+            choices=[Choice(index=0, message=message, finish_reason="stop")],
+            usage=usage,
+        )
+        return Response(
+            content=completion_response.model_dump_json(), media_type="application/json"
+        )
 
     async def create_response(
         self,
@@ -209,52 +248,48 @@ class OpenAIAPIServer(BaseServer):
     ) -> ResponsesResponse | StreamingResponse:
         """Handle response creation requests.
 
-        The server keeps one conversation (the agent's), so only the most recent
-        response ID can be continued. It is recorded once a response completed.
+        ``previous_response_id`` continues the conversation of that response: in its
+        session if it is the latest, else in a fork of it (see ``conversations``).
         """
         from fastapi import HTTPException
 
-        from agentpool_server.openai_api_server.responses.models import extract_user_content
-
-        # Validate previous_response_id if provided
-        if (
-            req_body.previous_response_id is not None
-            and req_body.previous_response_id != self._last_response_id
-        ):
-            raise HTTPException(
-                404,
-                f"Response '{req_body.previous_response_id}' not found. "
-                "Only the most recent response ID is supported for continuation.",
-            )
-        # Validate the input before streaming starts (afterwards the status is sent)
         try:
-            content_parts = extract_user_content(req_body)
+            request_input = parse_input(req_body)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
+        model = req_body.model or self.agent.name
+        stack = AsyncExitStack()
+        turn = await self._open_turn(
+            stack,
+            request_input,
+            model=req_body.model,
+            previous_response_id=req_body.previous_response_id,
+            store=req_body.store,
+        )
+        if req_body.stream:
+            from agentpool_server.openai_api_server.responses.stream_adapter import (
+                ResponsesStreamAdapter,
+                stream_responses,
+            )
 
-        try:
-            if req_body.stream:
-                from agentpool_server.openai_api_server.responses.stream_adapter import (
-                    ResponsesStreamAdapter,
-                    stream_responses,
-                )
+            adapter = ResponsesStreamAdapter(req_body, model=model, response_id=turn.response_id)
 
-                adapter = ResponsesStreamAdapter(req_body)
-
-                async def _stream() -> AsyncGenerator[str]:
-                    async for line in stream_responses(self.agent, content_parts, adapter):
+            async def _stream() -> AsyncGenerator[str]:
+                async with stack:
+                    async for line in stream_responses(turn, request_input.prompt, adapter):
                         yield line
-                    self._last_response_id = adapter.response_id
 
-                return StreamingResponse(_stream(), media_type="text/event-stream")
-            response = await handle_request(req_body, self.agent, content_parts)
-            self._last_response_id = response.id
-        except HTTPException:
-            raise
+            return StreamingResponse(
+                _stream(),
+                media_type="text/event-stream",
+                background=BackgroundTask(stack.aclose),  # If the stream never ran
+            )
+        try:
+            async with stack:
+                return await handle_request(req_body, turn, request_input.prompt, model)
         except Exception as e:
+            self.log.exception("Error processing response")
             raise HTTPException(500, str(e)) from e
-        else:
-            return response
 
     async def _start_async(self) -> None:
         """Start the server (blocking async - runs until stopped)."""

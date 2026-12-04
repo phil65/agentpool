@@ -294,6 +294,21 @@ def bump_opencode(ctx, version: str):
 
 
 @duty(capture=False)
+def bump_open_responses(ctx, version: str):
+    """Pin another Open Responses spec release: download its spec, regenerate models, run tests.
+
+    Usage:
+        duty bump-open-responses 2026-04-24
+    """
+    ctx.run(f"uv run python scripts/generate_open_responses_models.py --version {version}")
+    ctx.run(
+        "git diff --stat -- schema/open-responses "
+        "src/agentpool_server/openai_api_server/open_responses"
+    )
+    ctx.run("uv run pytest -q tests/servers/test_open_responses_models.py")
+
+
+@duty(capture=False)
 def acp_tck(  # noqa: D417
     ctx,
     *args: str,

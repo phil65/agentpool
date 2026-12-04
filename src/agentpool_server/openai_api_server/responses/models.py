@@ -8,8 +8,12 @@ from pydantic import Field
 from pydantic_ai import BinaryContent, DocumentUrl, ImageUrl, UploadedFile
 from schemez import Schema
 
+from agentpool_server.openai_api_server.conversations import ContextMessage, RequestInput
+
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from openai.types.responses.response_input_content_param import ResponseInputContentParam
     from pydantic_ai import UserContent
 
@@ -31,7 +35,8 @@ class Reasoning(Schema):
 class ResponseRequest(Schema):
     """Request for /v1/responses endpoint."""
 
-    model: str
+    model: str | None = None
+    """One of the served agent's choices (GET /v1/models); omitted: its configured model."""
     input: str | list[EasyInputMessageParam] | None = None
     instructions: str | None = None
     previous_response_id: str | None = None
@@ -73,31 +78,55 @@ def _convert_content_part(part: ResponseInputContentParam) -> UserContent | None
             return None
 
 
-def extract_user_content(request: ResponseRequest) -> list[UserContent]:
-    """Extract user content from a ResponseRequest as pydantic-ai UserContent parts.
+def _message_text(content: str | Iterable[ResponseInputContentParam]) -> str:
+    if isinstance(content, str):
+        return content
+    texts = [part["text"] for part in content if part["type"] == "input_text"]
+    return "\n".join(texts)
+
+
+def parse_input(request: ResponseRequest) -> RequestInput:
+    """Split the request's input into prompt, earlier messages and instructions.
 
     Raises:
-        ValueError: If input format is invalid or required fields are missing.
+        ValueError: The input is empty, or doesn't end with a user message.
     """
+    instructions = [request.instructions] if request.instructions else []
     match request.input:
         case str():
-            return [request.input]
-        case []:
-            msg = "'input' must not be an empty list"
-            raise ValueError(msg)
-        case list():
-            last_msg = request.input[-1]
-            msg_content = last_msg["content"]
-            if isinstance(msg_content, str):
-                return [msg_content]
-            parts = [converted for p in msg_content if (converted := _convert_content_part(p))]
-            if not parts:
-                return [""]
-            return parts
+            return RequestInput(prompt=[request.input], instructions=request.instructions)
         case None:
             if request.previous_response_id is None:
                 msg = "Either 'input' or 'previous_response_id' is required"
                 raise ValueError(msg)
-            return [""]
+            return RequestInput(prompt=[""], instructions=request.instructions)
+        case []:
+            msg = "'input' must not be an empty list"
+            raise ValueError(msg)
+        case list():
+            messages: list[EasyInputMessageParam] = []
+            for message in request.input:
+                if message["role"] in ("system", "developer"):
+                    instructions.append(_message_text(message["content"]))
+                else:
+                    messages.append(message)
+            if not messages or messages[-1]["role"] != "user":
+                msg = "'input' must end with a user message"
+                raise ValueError(msg)
+            *earlier, last = messages
+            content = last["content"]
+            if isinstance(content, str):
+                prompt: list[UserContent] = [content]
+            else:
+                prompt = [c for p in content if (c := _convert_content_part(p))] or [""]
+            context = [
+                ContextMessage(
+                    role="user" if m["role"] == "user" else "assistant",
+                    text=_message_text(m["content"]),
+                )
+                for m in earlier
+            ]
+            joined = "\n\n".join(i for i in instructions if i) or None
+            return RequestInput(prompt=prompt, context=context, instructions=joined)
         case _ as unreachable:
             assert_never(unreachable)

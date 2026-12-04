@@ -385,6 +385,7 @@ max-complexity = 15
 "__init__.py" = ["E402", "I001"]
 "scripts/*" = ["INP001", "ANN"]
 "src/opencode_v2_sdk/models.py" = ["D", "E501", "PYI051", "PIE790", "I001", "TID251"]  # generated
+"src/agentpool_server/openai_api_server/open_responses/models.py" = ["D", "E501", "PYI051", "PIE790", "I001", "TID251"]  # generated
 "*tests/*" = ["D100", "PLR2004", "ANN"]  # tests need not be fully annotated
 "duties.py" = ["ANN"]  # tooling, not package code
 "examples/**/*.py" = ["ANN"]

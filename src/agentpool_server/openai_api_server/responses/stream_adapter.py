@@ -50,7 +50,7 @@ if TYPE_CHECKING:
     from pydantic_ai import UserContent
 
     from agentpool.agents.events import RichAgentStreamEvent
-    from agentpool.common_types import SupportsRunStream
+    from agentpool_server.openai_api_server.conversations import Turn
     from agentpool_server.openai_api_server.responses.models import ResponseRequest
 
 logger = get_logger(__name__)
@@ -59,18 +59,18 @@ SERVER_LABEL = "agentpool"
 
 
 async def stream_responses(
-    agent: SupportsRunStream[Any],
-    content_parts: list[UserContent],
+    turn: Turn,
+    prompt: list[UserContent],
     adapter: ResponsesStreamAdapter,
 ) -> AsyncGenerator[str]:
-    """Stream a responses API request through the adapter.
+    """Stream a turn's events through the adapter.
 
-    ``content_parts`` come from ``extract_user_content``, validated before the
-    streaming response starts (an error raised here could not change the status).
+    ``prompt`` comes from ``parse_input``, validated before the streaming response
+    starts (an error raised here could not change the status).
     """
 
     async def _event_gen() -> AsyncGenerator[Any]:
-        async for event in agent.run_stream(*content_parts):
+        async for event in turn.run_stream(prompt):
             yield event
 
     async for line in adapter.stream(_event_gen()):
@@ -93,7 +93,9 @@ class ResponsesStreamAdapter:
     """
 
     request: ResponseRequest
-    response_id: str = field(default_factory=lambda: f"resp_{uuid4().hex}")
+    model: str
+    """The model the response names (the request's, else the served agent's name)."""
+    response_id: str
     _seq: int = field(default=0, init=False)
     _msg_id: str = field(default_factory=lambda: f"msg_{uuid4().hex}")
     _text_parts: list[str] = field(default_factory=list)
@@ -126,7 +128,7 @@ class ResponsesStreamAdapter:
         return Response(
             id=self.response_id,
             created_at=self._created_at,
-            model=self.request.model,
+            model=self.model,
             object="response",
             output=output,
             parallel_tool_calls=self.request.parallel_tool_calls,

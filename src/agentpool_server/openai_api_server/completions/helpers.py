@@ -18,8 +18,9 @@ from agentpool.log import get_logger
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    from agentpool.common_types import SupportsRunStream
-    from agentpool_server.openai_api_server.completions.models import ChatCompletionRequest
+    from pydantic_ai import UserContent
+
+    from agentpool_server.openai_api_server.conversations import Turn
 
 logger = get_logger(__name__)
 
@@ -40,12 +41,12 @@ def _format_tool_result(tool_name: str, content: Any, is_error: bool = False) ->
 
 
 async def stream_response(
-    agent: SupportsRunStream[Any],
-    content: str,
-    request: ChatCompletionRequest,
+    turn: Turn,
+    prompt: list[UserContent],
+    model: str,
 ) -> AsyncGenerator[str]:
-    """Generate streaming response chunks."""
-    response_id = f"chatcmpl-{int(time.time() * 1000)}"
+    """Generate streaming response chunks of ``turn``; ``model`` names it."""
+    response_id = f"chatcmpl-{turn.reply_id}"
     created = int(time.time())
 
     def _make_chunk(text: str) -> str:
@@ -53,7 +54,7 @@ async def stream_response(
             "id": response_id,
             "object": "chat.completion.chunk",
             "created": created,
-            "model": request.model,
+            "model": model,
             "choices": [{"index": 0, "delta": {"content": text}, "finish_reason": None}],
         }
         return f"data: {anyenv.dump_json(chunk_data)}\n\n"
@@ -64,13 +65,13 @@ async def stream_response(
             "id": response_id,
             "object": "chat.completion.chunk",
             "created": created,
-            "model": request.model,
+            "model": model,
             "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}],
         }
         yield f"data: {anyenv.dump_json(first_chunk)}\n\n"
 
         announced: set[str] = set()
-        async for event in agent.run_stream(content):
+        async for event in turn.run_stream(prompt):
             match event:
                 # Text output
                 case PartStartEvent(part=TextPart(content=delta)) if delta:
@@ -99,7 +100,7 @@ async def stream_response(
             "id": response_id,
             "object": "chat.completion.chunk",
             "created": created,
-            "model": request.model,
+            "model": model,
             "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
         }
         yield f"data: {anyenv.dump_json(final_chunk)}\n\n"
@@ -112,7 +113,7 @@ async def stream_response(
             "id": response_id,
             "object": "chat.completion.chunk",
             "created": created,
-            "model": request.model,
+            "model": model,
             "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
         }
         yield f"data: {anyenv.dump_json(error_final)}\n\n"

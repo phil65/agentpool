@@ -61,9 +61,10 @@ def test_serve_api_stores_conversations_in_a_fresh_database(tmp_path: Path) -> N
             assert time.monotonic() < deadline, "serve-api did not start"
             time.sleep(0.2)
 
-        body = {"model": "assistant", "messages": [{"role": "user", "content": "hi"}]}
-        response = httpx2.post(f"{url}/chat/completions", headers=headers, json=body, timeout=30)
-        assert response.json()["choices"][0]["message"]["content"] == "Hello from serve-api"
+        body = {"model": "assistant", "input": "hi"}  # Responses are stored (chat: stateless)
+        response = httpx2.post(f"{url}/responses", headers=headers, json=body, timeout=30)
+        output = response.json()["output"]
+        assert output[-1]["content"][0]["text"] == "Hello from serve-api"
     finally:
         process.terminate()
         process.wait(timeout=30)

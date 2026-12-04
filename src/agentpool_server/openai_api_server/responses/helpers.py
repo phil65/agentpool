@@ -13,22 +13,38 @@ from openai.types.responses import (
 )
 from openai.types.responses.response_usage import InputTokensDetails, OutputTokensDetails
 
+from agentpool.agents.events import StreamCompleteEvent
+
 
 if TYPE_CHECKING:
     from openai.types.responses import ResponseOutputItem
     from pydantic_ai import UserContent
 
-    from agentpool.agents.base_agent import BaseAgent
+    from agentpool import ChatMessage
+    from agentpool_server.openai_api_server.conversations import Turn
     from agentpool_server.openai_api_server.responses.models import ResponseRequest
+
+
+async def final_message(turn: Turn, prompt: list[UserContent]) -> ChatMessage[Any]:
+    """Run ``turn`` to its end: its final message."""
+    message: ChatMessage[Any] | None = None
+    async for event in turn.run_stream(prompt):
+        if isinstance(event, StreamCompleteEvent):
+            message = event.message
+    if message is None:
+        msg = "The turn ended without a final message"
+        raise RuntimeError(msg)
+    return message
 
 
 async def handle_request(
     request: ResponseRequest,
-    agent: BaseAgent[Any, Any],
-    content_parts: list[UserContent],
+    turn: Turn,
+    prompt: list[UserContent],
+    model: str,
 ) -> Response:
-    """Run the agent on ``content_parts`` (validated input of ``request``)."""
-    message = await agent.run(*content_parts)
+    """Run ``turn`` on ``prompt`` (validated input of ``request``); ``model`` names it."""
+    message = await final_message(turn, prompt)
     text = ResponseOutputText(text=str(message.content), annotations=[], type="output_text")
     output_msg_id = f"msg_{uuid4().hex}"
     output_msg = ResponseOutputMessage(
@@ -62,9 +78,9 @@ async def handle_request(
     )
 
     return Response(
-        id=f"resp_{uuid4().hex}",
+        id=turn.response_id,
         created_at=int(datetime.now().timestamp()),
-        model=request.model,
+        model=model,
         object="response",
         output=output,
         parallel_tool_calls=True,

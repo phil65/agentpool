@@ -144,7 +144,7 @@ async def test_responses_bad_input_is_400(pool, stream: bool):
     assert r.status_code == 400, r.text
 
 
-async def test_responses_continuation_id_set_after_completion(pool):
+async def test_responses_continue_and_stream(pool):
     server = OpenAIAPIServer(pool)
     async with client_for(server) as c:
         r = await c.post("/v1/responses", json={"model": "helper", "input": "hi"})
@@ -160,9 +160,6 @@ async def test_responses_continuation_id_set_after_completion(pool):
         )
     assert streamed.status_code == 200
     assert "response.completed" in streamed.text
-    # The streamed response (completed) is now the one to continue from
-    assert server._last_response_id is not None
-    assert server._last_response_id in streamed.text
 
 
 def test_openapi_schema_reads_auth_from_header_and_body_from_json(pool):
