@@ -20,7 +20,13 @@ from agentpool.agents.capabilities import AgentCapabilities
 from agentpool.agents.definition import AgentDefinition
 from agentpool.agents.events import StreamCompleteEvent, resolve_event_handlers
 from agentpool.agents.modes import ModeInfo
-from agentpool.agents.runtime import RunMode, SessionRuntime, activate, active_runtime
+from agentpool.agents.runtime import (
+    RunMode,
+    RunRecord,
+    SessionRuntime,
+    activate,
+    active_runtime,
+)
 from agentpool.hooks import AgentHooks
 from agentpool.log import get_logger
 from agentpool.messaging import ChatMessage, MessageHistory, MessageNode
@@ -1542,35 +1548,37 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         Raises:
             RuntimeError: If no turn ran (the run failed before its prompt started)
         """
-        runtime = self.runtime(session)
+        # This call's turn: the runtime's last turn may be another caller's by now
+        record: RunRecord[TResult] = RunRecord()
+        stream = self.runtime(session).run_stream(
+            *prompts,
+            mode=mode,
+            record=record,
+            store_history=store_history,
+            message_id=message_id,
+            user_message_id=user_message_id,
+            session_id=session_id,
+            parent_id=parent_id,
+            message_history=message_history,
+            input_provider=input_provider,
+            deps=deps,
+            event_handlers=event_handlers,
+        )
         try:
-            async for _event in self.run_stream(
-                *prompts,
-                store_history=store_history,
-                message_id=message_id,
-                user_message_id=user_message_id,
-                session=session,
-                session_id=session_id,
-                parent_id=parent_id,
-                message_history=message_history,
-                deps=deps,
-                input_provider=input_provider,
-                event_handlers=event_handlers,
-                mode=mode,
-            ):
-                pass
+            async with closing(stream):
+                async for _event in stream:
+                    pass
         except asyncio.CancelledError:
-            interrupted = runtime.interrupted and (turn := runtime.last_turn) is not None
-            if not interrupted or (task := asyncio.current_task()) is None:
+            turn = record.turn
+            if turn is None or not record.interrupted or (task := asyncio.current_task()) is None:
                 raise  # Cancelled from outside: not ours to answer
             task.uncancel()
-            assert turn is not None
             return turn
         except Exception:
-            if (turn := runtime.last_turn) is None or turn.completed:
+            if (turn := record.turn) is None or turn.completed:
                 raise  # It failed outside a turn: nothing to return
             return turn
-        if (turn := runtime.last_turn) is None:
+        if (turn := record.turn) is None:
             raise RuntimeError("No turn ran")
         return turn
 

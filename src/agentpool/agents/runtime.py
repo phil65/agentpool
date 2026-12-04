@@ -22,7 +22,7 @@ definition still lives on the agent instance; this splits off the session-bound 
 import asyncio
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import time
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
@@ -79,6 +79,16 @@ else queued). To stop the running turn and replace it: ``interrupt()``, then run
 """
 
 
+@dataclass
+class RunRecord[TResult = Any]:
+    """What one ``run_stream`` call ran (for ``run_turn``, which returns it)."""
+
+    turn: Turn[TResult] | None = None
+    """Its last turn, once it ended (however it ended)."""
+    interrupted: bool = False
+    """Whether ``interrupt()`` ended it (not a cancellation from outside)."""
+
+
 class SessionRuntime[TDeps = Any, TResult = Any]:
     """One session's turns on an agent instance, and what they change while running.
 
@@ -120,6 +130,10 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
         """The last turn of the running (or last) ``run_stream``, however it ended."""
         self._run_serial = 0
         """Counts the (outermost) runs: a nested run ending late can tell the turn ended."""
+        self._cancel_baseline = 0
+        """Cancellations of the running turn's task requested before the turn started."""
+        self._interrupt_cancels = 0
+        """Cancellations of the running turn's task that ``interrupt()`` requested."""
         self._nested_usage = RunUsage()
         """Usage of the nested runs of the running turn (it reports them with its own)."""
         self._turn_lock = asyncio.Lock()
@@ -155,6 +169,7 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
         self,
         *prompts: PromptCompatible,
         mode: RunMode = "queue",
+        record: RunRecord[TResult] | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[RichAgentStreamEvent[TResult]]:
         """Run the prompts as this session's turn, then any queued during it.
@@ -167,15 +182,18 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
         :data:`RunMode`): queue behind it, or steer into it. A steered run yields the
         running turn's final event once it ends (the answer that took the message in).
         Runs from inside the running turn (same context) run nested at once.
+        ``record`` gets the turn this call ran (not another caller's), once it ended.
         """
+        record = record if record is not None else RunRecord()
         if active_runtime(self.agent) is self:  # A nested self-call: don't wait for itself
-            async with closing(self._run_stream_now(*prompts, nested=True, **kwargs)) as stream:
+            stream = self._run_stream_now(*prompts, nested=True, record=record, **kwargs)
+            async with closing(stream):
                 async for event in stream:
                     yield event
             return
         if mode == "steer" and self.running and (text := self._steerable(prompts)) is not None:
-            async with closing(self._steer(text)) as stream:
-                async for event in stream:
+            async with closing(self._steer(text, record)) as steered:
+                async for event in steered:
                     yield event
             return
         self.waiting += 1
@@ -187,8 +205,8 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
         done: asyncio.Future[Turn[TResult] | None] = loop.create_future()
         self._run_done = done
         try:
-            async with closing(self._run_stream_now(*prompts, **kwargs)) as stream:
-                async for event in stream:
+            async with closing(self._run_stream_now(*prompts, record=record, **kwargs)) as run:
+                async for event in run:
                     yield event
         finally:
             if not done.done():
@@ -204,13 +222,16 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
             return None
         return "\n\n".join(p for p in prompts if isinstance(p, str))
 
-    async def _steer(self, text: str) -> AsyncIterator[RichAgentStreamEvent[TResult]]:
+    async def _steer(
+        self, text: str, record: RunRecord[TResult]
+    ) -> AsyncIterator[RichAgentStreamEvent[TResult]]:
         """Steer ``text`` into the running turn; yield its final event once it ended."""
         done = self._run_done
         await self.agent.steer(text, session_id=self.session.session_id)
         if done is None:
             return
         turn = await asyncio.shield(done)
+        record.turn = turn  # The turn that took the message in
         if turn is not None and turn.result is not None:
             yield StreamCompleteEvent(message=turn.result, turn=turn)
 
@@ -227,6 +248,7 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
         deps: TDeps | None = None,
         event_handlers: Sequence[AnyEventHandlerType] | None = None,
         nested: bool = False,
+        record: RunRecord[TResult] | None = None,
     ) -> AsyncIterator[RichAgentStreamEvent[TResult]]:
         """Run the prompts now (the caller holds the turn lock, or runs nested).
 
@@ -260,11 +282,13 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
             baseline = run_task.cancelling() if run_task is not None else 0
             nested_prompts: list[Sequence[PromptCompatible]] = []
             run_serial = self._run_serial
+            turn_before = self.last_turn  # A nested run's turn is the one it sets
             if nested:
                 nested_prompts.append(prompts)
             else:
                 # Reset cancellation state and track current task
                 self.cancelled = self.interrupted = False
+                self._cancel_baseline, self._interrupt_cancels = baseline, 0
                 self.task = run_task
                 self._run_serial = run_serial = run_serial + 1
                 self._nested_usage = RunUsage()
@@ -306,19 +330,24 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
                                 yield event
                         if not nested:  # Flush unconsumed injections to the queue
                             self.injections.flush_pending_to_queue()
+                if not nested and run_task is not None:
+                    # The agent ended an interrupted turn instead of raising: the
+                    # cancellations ``interrupt()`` requested are used up (left pending,
+                    # they would cancel whatever the task runs next)
+                    while self._interrupt_cancels and run_task.cancelling() > baseline:
+                        run_task.uncancel()
+                        self._interrupt_cancels -= 1
                 # Cancelled from outside, and the agent ended its turn instead of raising
                 # (native, Claude Code): the turn is stored, the cancellation goes on
-                swallowed = (
-                    run_task is not None
-                    and run_task.cancelling() > baseline
-                    and not self.interrupted
-                )
+                swallowed = run_task is not None and run_task.cancelling() > baseline
                 if not self.cancelled:
                     stop_reason = "end_turn"
             except Exception as e:
                 stop_reason, error = "error", str(e)
                 raise
             finally:
+                if record is not None and (not nested or self.last_turn is not turn_before):
+                    record.turn, record.interrupted = self.last_turn, self.interrupted
                 if nested:  # Its usage is the turn's (unless the turn ended meanwhile)
                     if self._run_serial == run_serial:
                         self._nested_usage.incr(usage)
@@ -565,8 +594,9 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
             self.last_turn = ended
             return ended
 
-        def _cancel_requested() -> bool:
-            return (task := asyncio.current_task()) is not None and task.cancelling() > 0
+        def _cancel_requested() -> bool:  # Since the turn started (earlier ones aren't its)
+            task = asyncio.current_task()
+            return task is not None and task.cancelling() > self._cancel_baseline
 
         with running_turn(scope):  # Turns started within it are its children
             await agent.message_received.emit(user_msg)
@@ -746,9 +776,13 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
 
     async def interrupt(self) -> None:
         """Cancel this session's running turn (the agent's ``_interrupt`` acts on it)."""
+        task = self.task
+        before = task.cancelling() if task is not None else 0
         with activate(self.agent, self):
             self.cancelled = self.interrupted = True
             await self.agent._interrupt()
+        if task is not None and task is self.task:  # Agents may cancel the turn's task
+            self._interrupt_cancels += max(task.cancelling() - before, 0)
 
 
 _STOPPING: set[asyncio.Task[None]] = set()
