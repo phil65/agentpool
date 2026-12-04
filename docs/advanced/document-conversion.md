@@ -149,9 +149,7 @@ Fields that changed in the converters that kept their `type`:
 - `docling_serve` (was `docling_remote`) keeps `endpoint`, `api_key`, `ocr_engine` and
   `do_table_structure`, adds `do_ocr` and `image_export_mode`; the other options are gone.
 
-Before:
-
-```yaml
+```yaml title="Before (docler, no longer valid)"
 conversion:
   default_provider: markitdown
   providers:
@@ -160,9 +158,7 @@ conversion:
       languages: ["en"]
 ```
 
-After (local converters first, Mistral OCR for what they don't take):
-
-```yaml
+```yaml title="After: local converters first, Mistral OCR for what they don't take"
 conversion:
   providers:
     - type: unpdf

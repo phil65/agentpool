@@ -25,7 +25,11 @@ SKIPPED_DIRS = {"proposals", "superpowers"}
 """Design documents describe planned config, not the current one."""
 
 MANIFEST_KEYS = set(AgentsManifest.model_fields) - {"config_file_path"}
-FENCE = re.compile(r"^([ \t]*)```(yaml|yml)[^\n]*\n(.*?)^\1```[ \t]*$", re.DOTALL | re.MULTILINE)
+FENCE = re.compile(
+    r"^([ \t]*)```(?:yaml|yml)([^\n]*)\n(.*?)^\1```[ \t]*$", re.DOTALL | re.MULTILINE
+)
+OUTDATED_TITLE = 'title="Before'
+"""Fence title of an example showing an old config (in an upgrade guide): not validated."""
 FILTER_REF = re.compile(r'\{\{\s*"([\w.:]+)"\s*\|\s*(union_to_markdown|schema_to_markdown)')
 
 
@@ -45,7 +49,9 @@ def _manifest_examples() -> list[Any]:
     for page in _doc_pages():
         text = page.read_text(encoding="utf-8")
         for match in FENCE.finditer(text):
-            indent, _, body = match.groups()
+            indent, info, body = match.groups()
+            if OUTDATED_TITLE in info:
+                continue
             body = "\n".join(line.removeprefix(indent) for line in body.splitlines())
             try:
                 data = yaml.safe_load(body)
