@@ -512,15 +512,16 @@ async def _log_stream(session: V2Session, after: int, *, follow: bool) -> AsyncI
     queue = session.follow() if follow else None
     try:
         backlog = session.events_after(after)
+        # The watermark of this read: events emitted while the backlog streams come later
+        # from the queue, after the synced marker
+        watermark = session.seq
         last = after
         for event in backlog:
             last = event.durable.seq
             yield sse_frame(event)
         if queue is None:
             return
-        yield sse_frame(
-            EventLogSynced(aggregate_id=session.id, seq=session.seq if session.seq else None)
-        )
+        yield sse_frame(EventLogSynced(aggregate_id=session.id, seq=watermark or None))
         while True:
             try:
                 event = await asyncio.wait_for(queue.get(), timeout=15)

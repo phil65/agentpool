@@ -239,8 +239,8 @@ class ServerState:
             return None
 
     async def _load_session(self, session_id: str) -> V2Session | None:
-        if not session_id.startswith("ses"):
-            return None
+        if not session_id.startswith("ses") or not self.store.valid_id(session_id):
+            return None  # No session of this server (and no file name)
         events = await self.store.load(session_id)
         if events:
             try:

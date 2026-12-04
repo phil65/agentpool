@@ -41,8 +41,13 @@ class EventStore:
         self.directory = Path(directory) if directory is not None else DEFAULT_EVENT_DIR
         self._locks: dict[str, anyio.Lock] = {}
 
+    @staticmethod
+    def valid_id(session_id: str) -> bool:
+        """Whether ``session_id`` can name a log (a safe file name)."""
+        return _SAFE_ID.match(session_id) is not None
+
     def _path(self, session_id: str) -> Path:
-        if not _SAFE_ID.match(session_id):
+        if not self.valid_id(session_id):
             msg = f"Invalid session ID for event store: {session_id!r}"
             raise ValueError(msg)
         return self.directory / f"{session_id}.jsonl"

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, assert_never
 
 from agentpool_server.opencode_v2_server.events import message_id_from_event
 from opencode_v2_sdk.models import (
+    LocationPublicRef,
     SessionAgentSelected,
     SessionArchived,
     SessionCompactionEnded,
@@ -119,7 +120,6 @@ if TYPE_CHECKING:
 
     from agentpool_server.opencode_v2_server.events import DurableSessionEvent
     from opencode_v2_sdk.models import (
-        LocationPublicRef,
         ModelRef,
         SessionInboxInfo,
         SessionMessageInfo,
@@ -277,6 +277,7 @@ class SessionProjection:
         created = event.created
         match event:
             case SessionCreated(data=data):
+                self.location = LocationPublicRef(directory=data.location.directory)
                 self.agent = data.agent
                 self.model = data.model
                 self.project_id = data.project_id
@@ -345,6 +346,7 @@ class SessionProjection:
                         "time": SessionMessageLocationSwitchedTime(created=created),
                     })
                 )
+                self.location = LocationPublicRef(directory=data.location.directory)
                 self.project_id = data.project_id
                 self.subpath = data.subpath
             case SessionInboxEnqueued(data=data):
@@ -734,7 +736,7 @@ class SessionProjection:
             )
             return
         current = self.current_assistant()
-        if current is not None:
+        if current is not None and current.time.completed is None:  # Ends with the new step
             self._replace(
                 current.model_copy(
                     update={

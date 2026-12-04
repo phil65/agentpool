@@ -330,6 +330,8 @@ async def shell_output(
         count = int(float(limit)) if limit else None
     except ValueError, OverflowError:  # OverflowError: "inf"
         raise invalid_request("cursor and limit must be numbers") from None
+    if start < 0 or (count is not None and count < 0):
+        raise invalid_request("cursor and limit must not be negative")
     return ok(ShellOutputResponse(location=public_ref(directory), data=entry.read(start, count)))
 
 
