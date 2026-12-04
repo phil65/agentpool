@@ -294,6 +294,12 @@ def bump_opencode(ctx, version: str):
 
 
 @duty(capture=False)
+def open_responses_compliance(ctx):
+    """Run the Open Responses compliance suite against serve-api (needs bun)."""
+    ctx.run("uv run python scripts/open_responses_compliance.py")
+
+
+@duty(capture=False)
 def bump_open_responses(ctx, version: str):
     """Pin another Open Responses spec release: download its spec, regenerate models, run tests.
 

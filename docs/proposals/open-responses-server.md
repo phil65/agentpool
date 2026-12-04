@@ -5,9 +5,10 @@ stateless Chat Completions (3), request `instructions` (per turn, through the se
 instructions), and step 4: responses, items and events built from the spec's types,
 `agentpool:tool_call` items (`mcp_call` for OpenAI clients), reasoning items, error
 objects, `/v1/responses/compact`, and client function tools (the turn waits for the
-client, across responses; native agents). The compliance suite passes all its HTTP tests;
-its WebSocket tests wait for the WebSocket transport. Next: the suite in CI (5), clients
-(6), client tools for external agents (the tool bridge serving a session's own tools).
+client, across responses; native agents), and step 5: the compliance suite's HTTP tests
+run in CI (`scripts/open_responses_compliance.py`, all passing); its WebSocket tests wait
+for the WebSocket transport. Next: clients (6), client tools for external agents (the
+tool bridge serving a session's own tools).
 
 ## Why
 
