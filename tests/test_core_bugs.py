@@ -70,3 +70,18 @@ def test_structured_tool_returns_become_request_content() -> None:
 
     assert isinstance(part, UserPromptPart)
     assert "42" in str(part.content[0])
+
+
+async def test_an_agent_recovers_its_stored_session() -> None:
+    """#72.4: the messages of ``session=`` end up in the agent's conversation."""
+    from agentpool.storage import StorageManager
+    from agentpool_config.storage import MemoryStorageConfig, StorageConfig
+
+    storage = StorageManager(config=StorageConfig(providers=[MemoryStorageConfig()]))
+    stored = ChatMessage(content="earlier", role="user", name="a", session_id="s1")
+    await storage.log_message(stored)
+
+    async with Agent(name="a", model="test", session="s1", storage=storage) as agent:
+        history = agent.conversation.get_history()
+
+    assert [m.content for m in history] == ["earlier"]

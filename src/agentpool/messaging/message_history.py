@@ -61,9 +61,8 @@ class MessageHistory:
         self._pending_parts: deque[UserContent] = deque()
         self._config = session_config
         self._resources = list(resources)  # Store for async loading
-        # Generate new ID if none provided
-        if session_config and session_config.session:
-            self._current_history = self.storage.filter_messages.sync(session_config.session)
+        self._session_query = session_config.session if session_config else None
+        """The stored session to recover (loaded with the initialization tasks)."""
 
     @property
     def storage(self) -> StorageManager:
@@ -75,7 +74,15 @@ class MessageHistory:
             self.load_context_source(source) for source in self._resources
         ]
         self._resources = []  # Clear so we dont load again on async init
+        if self._session_query is not None:
+            tasks.append(self._recover_session(self._session_query))
+            self._session_query = None
         return tasks
+
+    async def _recover_session(self, query: SessionQuery) -> None:
+        """Put the stored messages of ``query``'s session before the history's own."""
+        recovered = await self.storage.filter_messages(query)
+        self.set_history([*recovered, *self.chat_messages])
 
     async def __aenter__(self) -> Self:
         """Initialize when used standalone."""
