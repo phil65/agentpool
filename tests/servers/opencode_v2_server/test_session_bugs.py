@@ -1,14 +1,16 @@
 """Session operations and permissions of the OpenCode V2 server (#70)."""
 
 import asyncio
+import base64
 from typing import TYPE_CHECKING, Any
 
+from pydantic_ai import ModelRequest, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from agentpool import Agent
 from agentpool_server.opencode_v2_server.interactions import PermissionRegistry
 
-from .conftest import create_session, messages, prompt_and_wait
+from .conftest import create_session, messages, prompt_and_wait, wait_for
 
 
 if TYPE_CHECKING:
@@ -148,3 +150,73 @@ async def test_cancelling_a_session_drops_its_api_created_permissions(tmp_path: 
     assert registry.for_session("ses_6") == []
     assert future.result().cancelled
     assert other.id in registry.pending
+
+
+class _Gate:
+    """A model whose turns on prompts containing ``hold`` wait until released."""
+
+    def __init__(self, hold: str) -> None:
+        self.hold = hold
+        self.held = asyncio.Event()
+        self.release = asyncio.Event()
+        self.prompts: list[str] = []
+        """The newest request's user content of each model call."""
+
+    async def stream(self, messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        request = messages[-1]
+        assert isinstance(request, ModelRequest)
+        prompt = " ".join(repr(p.content) for p in request.parts if isinstance(p, UserPromptPart))
+        self.prompts.append(prompt)
+        if self.hold in prompt:
+            self.held.set()
+            await self.release.wait()
+        yield "answer"
+
+
+def _gated(pool: Any, hold: str) -> _Gate:
+    gate = _Gate(hold)
+    agent = pool.all_agents["helper"]
+    assert isinstance(agent, Agent)
+    agent._model = FunctionModel(stream_function=gate.stream)
+    return gate
+
+
+async def test_a_prompt_during_compaction_gets_its_own_turn(client: AsyncClient, pool: Any) -> None:
+    """#70.5: a prompt sent while compacting is not steered into the summary turn."""
+    gate = _gated(pool, "Provide a detailed prompt")
+    sid = await create_session(client, agent="helper")
+    await prompt_and_wait(client, sid, "first")
+    assert (await client.post(f"/api/session/{sid}/compact", json={})).status_code == 200
+    await asyncio.wait_for(gate.held.wait(), 5)
+
+    response = await client.post(f"/api/session/{sid}/prompt", json={"text": "meanwhile"})
+    assert response.status_code == 200
+    gate.release.set()
+    await client.post(f"/api/experimental/session/{sid}/wait")
+
+    assert any("meanwhile" in p and "Provide a detailed" not in p for p in gate.prompts)
+    items = [(m["type"], m.get("text")) for m in await messages(client, sid)]
+    asked = items.index(("user", "meanwhile"))
+    assert any(kind == "assistant" for kind, _ in items[asked:])
+
+
+async def test_a_steered_prompt_keeps_its_attachments(client: AsyncClient, pool: Any) -> None:
+    """#70.5: a prompt with files sent during a turn runs with them after it."""
+    gate = _gated(pool, "hold on")
+    sid = await create_session(client, agent="helper")
+    response = await client.post(f"/api/session/{sid}/prompt", json={"text": "hold on"})
+    assert response.status_code == 200
+    await asyncio.wait_for(gate.held.wait(), 5)
+    data = base64.b64encode(b"SECRET_ATTACHMENT_CONTENT").decode()
+    attachment = {"uri": f"data:text/plain;base64,{data}", "name": "note.txt"}
+    body = {"text": "see the note", "files": [attachment]}
+
+    response = await client.post(f"/api/session/{sid}/prompt", json=body)
+
+    assert response.status_code == 200
+    gate.release.set()
+
+    async def attachment_seen() -> bool:
+        return any("SECRET_ATTACHMENT_CONTENT" in p for p in gate.prompts)
+
+    await wait_for(attachment_seen)

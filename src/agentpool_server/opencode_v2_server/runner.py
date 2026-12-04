@@ -349,19 +349,27 @@ class SessionRunner:
     async def steer(self, inbox_id: str) -> bool:
         """Steer an input into the running turn (see ``BaseAgent.steer``).
 
+        Only text reaches a running turn (agents steer with text), and only a prompt's
+        turn: a compaction would summarize the input away. Other inputs wait for the
+        next turn.
+
         Returns:
             True if the input was delivered into the running turn.
         """
         item = self.session.projection.inbox.get(inbox_id)
         node = self._current_node()
-        if not self.running or item is None or not isinstance(node, BaseAgent):
+        # The converter exists while a prompt's turn streams (not during a compaction)
+        prompt_turn = self.running and self.converter is not None
+        if not prompt_turn or item is None or not isinstance(node, BaseAgent):
             return False
         match item:
-            case SessionInboxUser(payload=payload):
+            case SessionInboxUser(payload=payload) if not (
+                payload.files or payload.skills or payload.agents
+            ):
                 text = payload.text
             case SessionInboxSynthetic(payload=payload):
                 text = payload.text
-            case _:
+            case _:  # Attachments, compactions, moves: a turn of their own
                 return False
         await node.steer(text, session_id=self.session.id)
         self.session.emit(
