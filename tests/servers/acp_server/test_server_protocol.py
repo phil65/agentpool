@@ -203,6 +203,39 @@ async def test_loading_restores_into_the_sessions_own_history(server: AgentPoolA
     assert _texts(server, UserMessageChunk).count("hi") == 1  # Replayed from it
 
 
+@pytest.mark.parametrize("action", ["load", "resume", "prompt"])
+async def test_a_reattached_session_keeps_its_switched_agent(
+    server: AgentPoolACPAgent, action: str
+) -> None:
+    pool = server.default_agent.agent_pool
+    assert pool is not None
+    pool.register(
+        "b", Agent(name="b", model=FunctionModel(stream_function=_stream), agent_pool=pool)
+    )
+    session_id = await _new_session(server)
+    session = server.session_manager.get_session(session_id)
+    assert session is not None
+    await session.switch_active_agent("b")
+    await server.session_manager.close_session(session_id)  # E.g. the editor restarted
+
+    match action:
+        case "load":
+            request = LoadSessionRequest(session_id=session_id, cwd="/tmp", mcp_servers=[])
+            response = await server.load_session(request)
+            assert response.modes is not None  # Like session/new, it reports the modes
+        case "resume":
+            await server.resume_session(ResumeSessionRequest(session_id=session_id, cwd="/tmp"))
+        case _:
+            await server.prompt(_prompt(session_id))
+
+    reattached = server.session_manager.get_session(session_id)
+    assert reattached is not None
+    assert reattached.agent.name == "b"
+    stored = await server.session_manager.storage.load_session(session_id)
+    assert stored is not None
+    assert stored.agent_name == "b"
+
+
 async def test_prompt_for_stored_inactive_session_recreates_it(server: AgentPoolACPAgent) -> None:
     await server.session_manager.storage.save_session(
         SessionData(session_id="stored", agent_name="a", cwd="/tmp")

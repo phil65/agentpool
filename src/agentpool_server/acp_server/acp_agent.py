@@ -323,23 +323,39 @@ class AgentPoolACPAgent(ACPAgent):
             return session
         raise RequestError.resource_not_found(session_id)
 
+    def _stored_agent(self, agent_name: str) -> BaseAgent[Any, Any]:
+        """The agent a stored session ran with (it may have switched), else the default."""
+        pool = self.default_agent.agent_pool
+        if pool is not None and agent_name in pool.all_agents:
+            return pool.all_agents[agent_name]
+        if agent_name != self.default_agent.name:
+            logger.warning("Session agent no longer exists, using default", agent=agent_name)
+        return self.default_agent
+
     async def _create_session(
         self,
         params: NewSessionRequest | LoadSessionRequest | ResumeSessionRequest | ForkSessionRequest,
         session_id: str | None = None,
+        agent: BaseAgent[Any, Any] | None = None,
     ) -> ACPSession:
         """Create an ACP session from a session setup request.
+
+        Args:
+            params: The setup request
+            session_id: The session's id (a new one if None)
+            agent: The session's agent (the default agent if None)
 
         Raises:
             RequestError: The session's agent failed to start
         """
-        if (pool := self.default_agent.agent_pool) is not None:
+        agent = agent or self.default_agent
+        if (pool := agent.agent_pool) is not None:
             try:
-                pool.check_node(self.default_agent.name)
+                pool.check_node(agent.name)
             except RuntimeError as e:
                 raise RequestError.internal_error({"details": str(e)}) from e
         session = await self.session_manager.create_session(
-            agent=self.default_agent,
+            agent=agent,
             cwd=params.cwd or "",
             client=self.client,
             acp_agent=self,
@@ -365,9 +381,18 @@ class AgentPoolACPAgent(ACPAgent):
         """
         if session := self.session_manager.get_session(params.session_id):
             return session
-        if not await self.session_manager.storage.load_session(params.session_id):
+        if not (stored := await self.session_manager.storage.load_session(params.session_id)):
             raise RequestError.resource_not_found(params.session_id)
-        return await self._create_session(params, session_id=params.session_id)
+        agent = self._stored_agent(stored.agent_name)
+        return await self._create_session(params, session_id=params.session_id, agent=agent)
+
+    async def _session_modes(self, session: ACPSession) -> SessionModeState | None:
+        """The modes ``session`` offers (a nested ACP agent's own, passed through)."""
+        from agentpool.agents.acp_agent import ACPAgent as ACPAgentClient
+
+        if isinstance(session.agent, ACPAgentClient):
+            return session.agent._state.modes if session.agent._state else None
+        return await session.mode_state()
 
     async def _restore_session(self, session: ACPSession, action: str) -> MessageHistory:
         """Have the agent restore ``session`` (its history, its backend session).
@@ -413,18 +438,10 @@ class AgentPoolACPAgent(ACPAgent):
 
     async def new_session(self, params: NewSessionRequest) -> NewSessionResponse:
         """Create a new session."""
-        from agentpool.agents.acp_agent import ACPAgent as ACPAgentClient
-
         self._require_initialized()
         logger.info("Creating new session", default_agent=self.default_agent.name)
         session = await self._create_session(params)
-        state: SessionModeState | None = None
-        if isinstance(session.agent, ACPAgentClient):
-            # Nested ACP agent - pass through its state directly
-            if session.agent._state:
-                state = session.agent._state.modes
-        else:
-            state = await session.mode_state()
+        state = await self._session_modes(session)
         config_options = await session.config_options()
         # Schedule follow-up work to run after the response is sent
         self._schedule_session_setup(session, new=True)
@@ -442,7 +459,6 @@ class AgentPoolACPAgent(ACPAgent):
         Delegates to the agent's load_session method, which populates agent.conversation.
         Then replays the conversation to the client via ACP notifications.
         """
-        from agentpool.agents.acp_agent import ACPAgent as ACPAgentClient
         from agentpool.agents.acp_agent.acp_converters import model_messages_to_session_updates
 
         self._require_initialized()
@@ -459,9 +475,7 @@ class AgentPoolACPAgent(ACPAgent):
             session_id=params.session_id,
             message_count=len(model_messages),
         )
-        mode_state: SessionModeState | None = None
-        if isinstance(self.default_agent, ACPAgentClient) and self.default_agent._state:
-            mode_state = self.default_agent._state.modes
+        mode_state = await self._session_modes(session)
         config_opts = await session.config_options()
         self._schedule_session_setup(session)
         logger.info("Session loaded", session_id=params.session_id)
@@ -575,7 +589,7 @@ class AgentPoolACPAgent(ACPAgent):
             raise RequestError.resource_not_found(session_id)
         logger.info("Session not active, recreating", session_id=session_id)
         session = await self.session_manager.create_session(
-            agent=self.default_agent,
+            agent=self._stored_agent(stored.agent_name),
             cwd=stored.cwd or ".",
             client=self.client,
             acp_agent=self,
