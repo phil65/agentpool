@@ -61,7 +61,7 @@ Time: {{ timestamp.strftime('%Y-%m-%d %H:%M:%S') }}
 {{ content }}
 ----------------------------------------
 {%- if show_costs and cost_info %}
-Tokens: {{ "{:,}".format(cost_info.token_usage.total_tokens) }}
+Tokens: {{ "{:,}".format(usage.total_tokens) }}
 Cost: ${{ "%.6f"|format(cost_info.total_cost) }}
 {%- if response_time %}
 Response time: {{ "%.2f"|format(response_time) }}s
@@ -83,7 +83,7 @@ MARKDOWN_TEMPLATE = """## {{ name or role.title() }}
 {%- if show_costs and cost_info %}
 ---
 **Stats:**
-- Tokens: {{ "{:,}".format(cost_info.token_usage.total_tokens) }}
+- Tokens: {{ "{:,}".format(usage.total_tokens) }}
 - Cost: ${{ "%.6f"|format(cost_info.total_cost) }}
 {%- if response_time %}
 - Response time: {{ "%.2f"|format(response_time) }}s
@@ -338,6 +338,7 @@ class ChatMessage[TContent]:
                     content=content,
                     role="user",
                     message_id=run_id or str(uuid.uuid4()),
+                    session_id=session_id,
                     name=name,
                     parent_id=parent_id,
                 )
@@ -469,9 +470,8 @@ class ChatMessage[TContent]:
                                     user_content.append(item)
                                 else:
                                     user_content.append(str(item))
-                case BaseToolReturnPart():
-                    # Other tool return parts become user content strings
-                    user_content.append(part.model_response_str())
+                        case _:  # Structured returns (dicts, models, numbers) as text
+                            user_content.append(part.model_response_str())
                 case ToolCallPart():
                     # Tool return parts become user content strings
                     user_content.append(part.args_as_json_str())

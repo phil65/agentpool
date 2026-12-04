@@ -50,6 +50,7 @@ def dataclasses_no_defaults_repr(self: Any) -> str:
 @overload
 async def execute[T](
     func: Callable[..., Awaitable[T]],
+    /,
     *args: Any,
     use_thread: bool = False,
     **kwargs: Any,
@@ -59,6 +60,7 @@ async def execute[T](
 @overload
 async def execute[T](
     func: Callable[..., T | Awaitable[T]],
+    /,
     *args: Any,
     use_thread: bool = False,
     **kwargs: Any,
@@ -67,6 +69,7 @@ async def execute[T](
 
 async def execute[T](
     func: Callable[..., T | Awaitable[T]],
+    /,
     *args: Any,
     use_thread: bool = False,
     **kwargs: Any,

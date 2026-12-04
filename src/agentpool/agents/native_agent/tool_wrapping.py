@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from functools import wraps
+import inspect
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -14,7 +15,7 @@ from pydantic_ai.tools import DeferredToolRequests, DeferredToolResults
 from agentpool.agents.context import AgentContext
 from agentpool.tools.base import ToolResult
 from agentpool.tools.decisions import Approve, Deny
-from agentpool.utils.inspection import execute, get_argument_key
+from agentpool.utils.inspection import get_argument_key
 from agentpool.utils.pydantic_ai_helpers import safe_args_as_dict
 from agentpool.utils.signatures import (
     create_modified_signature,
@@ -102,6 +103,7 @@ def wrap_tool[TReturn](
     async def _execute_with_hooks(
         execute_fn: Callable[..., Awaitable[TReturn]],
         tool_input: dict[str, Any],
+        /,  # The tool's own arguments may have any name
         *args: Any,
         **kwargs: Any,
     ) -> TReturn | ToolReturn:
@@ -146,10 +148,10 @@ def wrap_tool[TReturn](
         tool_input = {k: v for k, v in kwargs.items() if k != agent_ctx_key}
         if run_ctx_key:  # The function takes the RunContext (as its first parameter)
             return await _execute_with_hooks(
-                lambda *a, **kw: execute(fn, ctx, *a, **kw), tool_input, *args, **kwargs
+                lambda *a, **kw: _call(fn, ctx, *a, **kw), tool_input, *args, **kwargs
             )
         return await _execute_with_hooks(
-            lambda *a, **kw: execute(fn, *a, **kw), tool_input, *args, **kwargs
+            lambda *a, **kw: _call(fn, *a, **kw), tool_input, *args, **kwargs
         )
 
     # Apply wraps first
@@ -167,6 +169,14 @@ def wrap_tool[TReturn](
     )
     update_signature(wrapped, new_sig)
     return wrapped
+
+
+async def _call[T](fn: Callable[..., T | Awaitable[T]], /, *args: Any, **kwargs: Any) -> T:
+    """Call a sync or async tool function (no keyword of its own: tools name theirs freely)."""
+    result = fn(*args, **kwargs)
+    if inspect.isawaitable(result):
+        return await result  # type: ignore[no-any-return]
+    return result
 
 
 async def _gate_call(

@@ -2,6 +2,7 @@
 
 from abc import abstractmethod
 from dataclasses import dataclass, field
+import functools
 import inspect
 from typing import TYPE_CHECKING, Any, Literal, cast, get_type_hints
 
@@ -233,7 +234,8 @@ class Tool[TOutputType = Any]:
     @logfire.instrument("Executing tool {self.name} kwargs={kwargs}")
     async def run(self, **kwargs: Any) -> Any:
         """Execute tool, handling both sync and async cases."""
-        return await execute(self.get_callable(), **kwargs, use_thread=True)
+        # Bound first: a tool argument may be named like ``execute``'s own keywords
+        return await execute(functools.partial(self.get_callable(), **kwargs), use_thread=True)
 
     async def execute_and_unwrap(self, **kwargs: Any) -> Any:
         """Execute tool and unwrap ToolResult if present."""
