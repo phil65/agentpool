@@ -1,8 +1,10 @@
 # syntax=docker/dockerfile:1
-# AgentPool image: runs any `agentpool` command, by default the OpenAI-compatible API server.
+# AgentPool image: runs any `agentpool` command, by default the OpenCode server.
 #
-#   docker run -p 8000:8000 -e AGENTPOOL_API_KEY=secret -e OPENAI_API_KEY=... \
-#     -v ./agentpool.yml:/config/agentpool.yml:ro ghcr.io/phil65/agentpool/agentpool
+#   docker run -p 4096:4096 -e OPENCODE_PASSWORD=secret -e OPENAI_API_KEY=... \
+#     -v ./agentpool.yml:/config/agentpool.yml:ro -v ./project:/workspace \
+#     ghcr.io/phil65/agentpool/agentpool
+#   opencode --server http://localhost:4096
 #
 # Extras are build arguments: docker build --build-arg EXTRAS="coding mcp-discovery" .
 
@@ -35,7 +37,7 @@ ENV PATH="/app/.venv/bin:$PATH" \
 USER agentpool
 # Agents work on files here; mount a project to give them one
 WORKDIR /workspace
-EXPOSE 8000
+EXPOSE 4096
 ENTRYPOINT ["agentpool"]
-# A non-loopback host needs AGENTPOOL_API_KEY: the server refuses to start without it
-CMD ["serve-api", "/config/agentpool.yml", "--host", "0.0.0.0", "--port", "8000"]
+# A non-loopback host needs OPENCODE_PASSWORD: the server refuses to start without it
+CMD ["serve-opencode", "/config/agentpool.yml", "--host", "0.0.0.0", "--port", "4096"]

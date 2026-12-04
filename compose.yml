@@ -1,19 +1,18 @@
-# AgentPool's OpenAI-compatible API server with a local config.
+# AgentPool's OpenCode server with a local config.
 #
 #   1. Write agentpool.yml (agents, models) next to this file.
-#   2. Put AGENTPOOL_API_KEY (clients send it as a bearer token) and the model provider keys
+#   2. Put OPENCODE_PASSWORD (Basic auth, username "opencode") and the model provider keys
 #      (OPENAI_API_KEY, ANTHROPIC_API_KEY, ...) into .env.
-#   3. docker compose up
+#   3. docker compose up, then: opencode --server http://localhost:4096
 #
-# For another server, override `command`, e.g.
-# ["serve-opencode", "/config/agentpool.yml", "--host", "0.0.0.0", "--port", "8000"]
-# (set OPENCODE_PASSWORD: that server doesn't require one on its own).
+# For another server, override `command`, e.g. the OpenAI-compatible API (needs AGENTPOOL_API_KEY):
+# ["serve-api", "/config/agentpool.yml", "--host", "0.0.0.0", "--port", "4096"]
 services:
   agentpool:
     image: ghcr.io/phil65/agentpool/agentpool:latest
     build: .
     ports:
-      - "8000:8000"
+      - "4096:4096"
     env_file:
       - path: .env
         required: false
@@ -26,8 +25,8 @@ services:
         - CMD
         - python
         - -c
-        # The port accepts connections (no API call: /v1/models fetches a model catalog)
-        - import socket; socket.create_connection(('127.0.0.1', 8000), timeout=5).close()
+        # The port accepts connections (an HTTP check would need the password)
+        - import socket; socket.create_connection(('127.0.0.1', 4096), timeout=5).close()
       interval: 30s
       timeout: 10s
       retries: 3

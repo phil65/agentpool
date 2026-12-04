@@ -16,7 +16,14 @@ agentpool serve-opencode config.yml --port 4096
 
 # Optional Basic auth (username: opencode)
 agentpool serve-opencode config.yml --port 4096 --password secret
+
+# Reachable from other machines: a password is required
+agentpool serve-opencode config.yml --host 0.0.0.0 --port 4096 --password secret
 ```
+
+Agents run tools (shell, files) on the server's machine, so the server refuses to listen on a
+non-loopback host (anything but `127.0.0.1`, `::1` or `localhost`) without a password. Behind an
+authenticating proxy, `--allow-unauthenticated` turns that check off.
 
 See [`serve-opencode`](../cli/serve-opencode.md) for all CLI options.
 
@@ -66,7 +73,7 @@ async def main() -> None:
 
 | Variable | Description |
 |----------|-------------|
-| `OPENCODE_PASSWORD` | HTTP Basic auth password (username `opencode`). Auth is disabled when unset. |
+| `OPENCODE_PASSWORD` | HTTP Basic auth password (username `opencode`). Auth is disabled when unset, which is only allowed on a loopback host. |
 | `OPENCODE_SERVER_PASSWORD` | Alternative env var accepted for the Basic auth password. |
 
 ## See Also

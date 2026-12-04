@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import asynccontextmanager
+import ipaddress
 from typing import TYPE_CHECKING, Any, Self
 
 from agentpool.log import get_logger
@@ -15,6 +16,16 @@ if TYPE_CHECKING:
     from agentpool import AgentPool
 
 logger = get_logger(__name__)
+
+
+def is_loopback_host(host: str) -> bool:
+    """Whether ``host`` only accepts connections from this machine."""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 class BaseServer:

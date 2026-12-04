@@ -22,7 +22,7 @@ ACP is a standardized JSON-RPC 2.0 protocol that provides:
 
 ```bash
 # Using uvx (no installation required)
-uvx --python 3.13 agentpool@latest serve-acp config.yml
+uvx --python 3.14 agentpool@latest serve-acp config.yml
 
 # Or with installed package
 agentpool serve-acp config.yml
@@ -42,7 +42,7 @@ Add to your Zed `settings.json`:
     "AgentPool": {
       "command": "uvx",
       "args": [
-        "--python", "3.13",
+        "--python", "3.14",
         "agentpool[coding]@latest",
         "serve-acp",
         "path/to/config.yml"

@@ -21,7 +21,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from agentpool.log import get_logger
-from agentpool_server.base import BaseServer
+from agentpool_server.base import BaseServer, is_loopback_host
 from agentpool_server.opencode_v2_server.auth import (
     AUTH_TOKEN_QUERY,
     CORS_ORIGIN_REGEX,
@@ -191,6 +191,7 @@ class OpenCodeV2Server(BaseServer):
         port: int = 4096,
         working_dir: str | None = None,
         password: str | None = None,
+        allow_unauthenticated: bool = False,
         raise_exceptions: bool = False,
     ) -> None:
         """Initialize the server.
@@ -198,12 +199,25 @@ class OpenCodeV2Server(BaseServer):
         Args:
             pool: The agent pool to expose
             name: Optional server name
-            host: Host to bind to
+            host: Host to bind to. A non-loopback host requires a password.
             port: Port to listen on
             working_dir: Default location directory
             password: Basic auth password (defaults to ``OPENCODE_PASSWORD``)
+            allow_unauthenticated: Serve a non-loopback host without a password (for a
+                network that is protected otherwise, e.g. behind an authenticating proxy)
             raise_exceptions: Whether to raise exceptions during server start
+
+        Raises:
+            ValueError: A non-loopback host without a password and without
+                ``allow_unauthenticated``: agents run tools (shell, files) on this machine
         """
+        unprotected = resolve_password(password) is None and not allow_unauthenticated
+        if unprotected and not is_loopback_host(host):
+            msg = (
+                f"OpenCode server on non-loopback host {host!r} requires a password "
+                "(OPENCODE_PASSWORD)"
+            )
+            raise ValueError(msg)
         super().__init__(pool, name=name, raise_exceptions=raise_exceptions)
         self.host = host
         self.port = port

@@ -33,7 +33,7 @@ The key difference is that ACP agents run as **separate processes** communicatin
 Using uvx for one-off usage:
 
 ```bash
-uvx --python 3.13 agentpool@latest serve-acp --help
+uvx --python 3.14 agentpool@latest serve-acp --help
 ```
 
 ## CLI Usage
@@ -64,7 +64,7 @@ Add this configuration to your Zed `settings.json`:
       "command": "uvx",
       "args": [
         "--python",
-        "3.13",
+        "3.14",
         "agentpool[coding]@latest",
         "serve-acp",
         "https://raw.githubusercontent.com/phil65/agentpool/refs/heads/main/docs/examples/create_docs/config.yml"

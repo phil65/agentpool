@@ -33,9 +33,9 @@ uv tool install agentpool[default, coding]
 No installation needed - run directly with uvx:
 
 ```bash
-uvx --python 3.13 agentpool@latest serve-acp 
+uvx --python 3.14 agentpool@latest serve-acp 
 
 # or
 
-uvx --python 3.13 agentpool@latest serve-acp path/to/agents.yml
+uvx --python 3.14 agentpool@latest serve-acp path/to/agents.yml
 ```

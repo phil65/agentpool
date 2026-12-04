@@ -42,9 +42,22 @@ def opencode_command(
         str | None,
         t.Option(
             "--password",
-            help="Basic auth password (username 'opencode'). Defaults to OPENCODE_PASSWORD.",
+            help=(
+                "Basic auth password (username 'opencode'). Defaults to OPENCODE_PASSWORD. "
+                "Required when binding to a non-loopback host"
+            ),
         ),
     ] = None,
+    allow_unauthenticated: Annotated[
+        bool,
+        t.Option(
+            "--allow-unauthenticated",
+            help=(
+                "Serve a non-loopback host without a password (only on a network that is "
+                "protected otherwise, e.g. behind an authenticating proxy)"
+            ),
+        ),
+    ] = False,
 ) -> None:
     """Serve the agent pool through the OpenCode V2 HTTP API.
 
@@ -79,19 +92,23 @@ def opencode_command(
         sources = [f"{layer.source}:{layer.path}" for layer in resolved.layers if layer.path]
         logger.info("Config layers loaded", sources=sources, host=host, port=port)
     pool = AgentPool(manifest, main_agent_name=agent)
+    try:
+        server = OpenCodeV2Server(
+            pool,
+            host=host,
+            port=port,
+            working_dir=working_dir,
+            password=password,
+            allow_unauthenticated=allow_unauthenticated,
+            raise_exceptions=True,
+        )
+    except ValueError as e:
+        raise t.BadParameter(str(e)) from e
 
     async def run_server() -> None:
         async with pool:
             for pool_agent in pool.all_agents.values():
                 await pool_agent.load_rules(working_dir)
-            server = OpenCodeV2Server(
-                pool,
-                host=host,
-                port=port,
-                working_dir=working_dir,
-                password=password,
-                raise_exceptions=True,
-            )
             url = f"http://{host}:{port}"
             logger.info("OpenCode server starting", url=url)
             t.echo(f"OpenCode server listening on {url} (connect: opencode --server {url})")

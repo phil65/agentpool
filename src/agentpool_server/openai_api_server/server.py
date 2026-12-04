@@ -1,7 +1,6 @@
 """OpenAI-compatible API server for AgentPool."""
 
 import hmac
-import ipaddress
 from typing import TYPE_CHECKING, Annotated, Any
 
 import anyenv
@@ -18,6 +17,7 @@ from openai.types.completion_usage import CompletionUsage
 
 from agentpool.log import get_logger
 from agentpool_server import BaseServer
+from agentpool_server.base import is_loopback_host
 from agentpool_server.openai_api_server.completions.helpers import stream_response
 from agentpool_server.openai_api_server.completions.models import (
     ChatCompletionRequest,
@@ -38,16 +38,6 @@ if TYPE_CHECKING:
     from agentpool.agents.base_agent import BaseAgent
 
 logger = get_logger(__name__)
-
-
-def is_loopback_host(host: str) -> bool:
-    """Whether ``host`` only accepts connections from this machine."""
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
 
 
 class OpenAIAPIServer(BaseServer):
