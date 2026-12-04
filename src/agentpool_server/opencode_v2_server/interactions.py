@@ -128,25 +128,31 @@ class PermissionRegistry:
     pending: dict[str, PendingPermission] = field(default_factory=dict)
     saved: list[PermissionSavedInfo] = field(default_factory=list)
     _loaded: bool = False
+    _file_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False, repr=False)
+    """Guards the rules file: a load completes before anyone reads or writes the rules,
+    and writes don't interleave."""
 
     async def load(self) -> None:
-        """Load saved rules from disk (once)."""
-        if self._loaded:
-            return
-        self._loaded = True
-        path = anyio.Path(self.saved_file)
-        if not await path.exists():
-            return
-        try:
-            self.saved = _SAVED_ADAPTER.validate_json(await path.read_text(encoding="utf-8"))
-        except ValidationError, OSError:
-            logger.warning("Could not read saved permissions", path=str(self.saved_file))
+        """Load saved rules from disk (once; concurrent callers wait for it)."""
+        async with self._file_lock:
+            if self._loaded:
+                return
+            path = anyio.Path(self.saved_file)
+            if await path.exists():
+                try:
+                    text = await path.read_text(encoding="utf-8")
+                    self.saved = _SAVED_ADAPTER.validate_json(text)
+                except ValidationError, OSError:
+                    logger.warning("Could not read saved permissions", path=str(self.saved_file))
+            self._loaded = True
 
     async def _store(self) -> None:
-        path = anyio.Path(self.saved_file)
-        await path.parent.mkdir(parents=True, exist_ok=True)
-        data = _SAVED_ADAPTER.dump_json(self.saved, by_alias=True, exclude_none=True)
-        await path.write_bytes(data)
+        async with self._file_lock:
+            path = anyio.Path(self.saved_file)
+            await path.parent.mkdir(parents=True, exist_ok=True)
+            # The rules as they are when this write runs (a later change writes again)
+            data = _SAVED_ADAPTER.dump_json(self.saved, by_alias=True, exclude_none=True)
+            await path.write_bytes(data)
 
     def is_saved(self, project_id: str, action: str, resources: list[str]) -> bool:
         """Whether a saved rule allows the action on all resources."""
@@ -312,9 +318,12 @@ class PermissionRegistry:
         return [p.request for p in self.pending.values() if p.request.session_id == session_id]
 
     def cancel_session(self, session_id: str) -> None:
-        """Reject all pending requests of a session (e.g. on interrupt)."""
-        for pending in list(self.pending.values()):
-            if pending.request.session_id == session_id and not pending.future.done():
+        """Reject all pending requests of a session (e.g. on interrupt) and drop them."""
+        for request_id, pending in list(self.pending.items()):
+            if pending.request.session_id != session_id:
+                continue
+            del self.pending[request_id]
+            if not pending.future.done():
                 pending.future.set_result(PermissionAnswer("reject", cancelled=True))
 
 

@@ -1,16 +1,19 @@
 """Session operations and permissions of the OpenCode V2 server (#70)."""
 
+import asyncio
 from typing import TYPE_CHECKING, Any
 
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from agentpool import Agent
+from agentpool_server.opencode_v2_server.interactions import PermissionRegistry
 
 from .conftest import create_session, messages, prompt_and_wait
 
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
+    from pathlib import Path
 
     from httpx2 import AsyncClient
     from pydantic_ai import ModelMessage
@@ -84,3 +87,64 @@ async def test_a_fork_of_a_reverted_session_keeps_the_revert(client: AsyncClient
     source_types = [m["type"] for m in await messages(client, sid)]
     assert [m["type"] for m in await messages(client, fork["id"])] == source_types
     assert _user_texts(await messages(client, fork["id"])) == ["first"]
+
+
+def _registry(path: Path) -> PermissionRegistry:
+    return PermissionRegistry(publish=lambda *a, **k: None, saved_file=path)
+
+
+async def test_concurrent_loads_all_see_the_saved_rules(tmp_path: Path) -> None:
+    """#70.4: a load waiting on the first one's file read doesn't return without rules."""
+    path = tmp_path / "perm.json"
+    first = _registry(path)
+    request = first.create(
+        session_id="ses_1", project_id="p", directory="/d", action="edit", resources=["old"]
+    )
+    await first.reply("ses_1", request.id, "always", "/d")
+    registry = _registry(path)
+
+    async def load_and_read() -> list[str]:
+        await registry.load()
+        return [rule.resource for rule in registry.saved]
+
+    assert await asyncio.gather(load_and_read(), load_and_read()) == [["old"], ["old"]]
+
+
+async def test_a_rule_saved_during_the_first_load_is_kept(tmp_path: Path) -> None:
+    """#70.4: an ``always`` reply racing the load neither loses nor clobbers rules."""
+    path = tmp_path / "perm.json"
+    first = _registry(path)
+    request = first.create(
+        session_id="ses_1", project_id="p", directory="/d", action="edit", resources=["old"]
+    )
+    await first.reply("ses_1", request.id, "always", "/d")
+    registry = _registry(path)
+    request = registry.create(
+        session_id="ses_1", project_id="p", directory="/d", action="edit", resources=["new"]
+    )
+
+    await asyncio.gather(registry.load(), registry.reply("ses_1", request.id, "always", "/d"))
+
+    assert sorted(rule.resource for rule in registry.saved) == ["new", "old"]
+    reloaded = _registry(path)
+    await reloaded.load()
+    assert sorted(rule.resource for rule in reloaded.saved) == ["new", "old"]
+
+
+async def test_cancelling_a_session_drops_its_api_created_permissions(tmp_path: Path) -> None:
+    """#70.6: requests created through the API don't stay listed after an interrupt."""
+    registry = _registry(tmp_path / "perm.json")
+    request = registry.create(
+        session_id="ses_6", project_id="p", directory="/d", action="edit", resources=["a"]
+    )
+    future = registry.pending[request.id].future
+    other = registry.create(
+        session_id="ses_7", project_id="p", directory="/d", action="edit", resources=["a"]
+    )
+
+    registry.cancel_session("ses_6")
+
+    assert request.id not in registry.pending
+    assert registry.for_session("ses_6") == []
+    assert future.result().cancelled
+    assert other.id in registry.pending
