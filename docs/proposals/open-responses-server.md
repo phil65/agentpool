@@ -2,11 +2,12 @@
 
 Status: in progress (2026-12-04). Done: types (step 0), sessions (1), model mapping (2),
 stateless Chat Completions (3), request `instructions` (per turn, through the session's
-instructions), and of step 4 everything but client function tools: responses, items and
-events built from the spec's types, `agentpool:tool_call` items (`mcp_call` for OpenAI
-clients), reasoning items, error objects, `/v1/responses/compact`. The compliance suite
-passes all its HTTP tests but `tool-calling` (client tools); its WebSocket tests wait for
-the WebSocket transport. Next: client function tools, the suite in CI (5), clients (6).
+instructions), and step 4: responses, items and events built from the spec's types,
+`agentpool:tool_call` items (`mcp_call` for OpenAI clients), reasoning items, error
+objects, `/v1/responses/compact`, and client function tools (the turn waits for the
+client, across responses; native agents). The compliance suite passes all its HTTP tests;
+its WebSocket tests wait for the WebSocket transport. Next: the suite in CI (5), clients
+(6), client tools for external agents (the tool bridge serving a session's own tools).
 
 ## Why
 

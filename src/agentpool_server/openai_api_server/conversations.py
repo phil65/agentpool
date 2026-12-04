@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from agentpool import AgentPool
     from agentpool.agents.base_agent import BaseAgent
     from agentpool.agents.events import RichAgentStreamEvent
+    from agentpool.resource_providers import ResourceProvider
     from agentpool.sessions import Session
 
 
@@ -66,11 +67,16 @@ class ResponseRef:
 
     session_id: str
     message_id: str
-    """The response's final message."""
+    """The final message of the response's turn."""
+    part: int | None = None
+    """Which response of its turn (a turn waiting for client tool results spans several)."""
 
     def encode(self) -> str:
         """The response id (URL-safe)."""
-        raw = f"{self.session_id}{_SEPARATOR}{self.message_id}".encode()
+        fields = [self.session_id, self.message_id]
+        if self.part is not None:
+            fields.append(str(self.part))
+        raw = _SEPARATOR.join(fields).encode()
         return RESPONSE_ID_PREFIX + base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
     @classmethod
@@ -83,10 +89,15 @@ class ResponseRef:
             raw = base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)).decode()
         except binascii.Error, UnicodeDecodeError:
             return None
-        session_id, sep, message_id = raw.partition(_SEPARATOR)
-        if not sep or not session_id or not message_id:
-            return None
-        return cls(session_id, message_id)
+        match raw.split(_SEPARATOR):
+            case [str(session_id), str(message_id)] if session_id and message_id:
+                return cls(session_id, message_id)
+            case [str(session_id), str(message_id), str(part)] if (
+                session_id and message_id and part.isdigit()
+            ):
+                return cls(session_id, message_id, int(part))
+            case _:
+                return None
 
 
 def unstored_response_id() -> str:
@@ -112,6 +123,8 @@ class RequestInput:
     """The messages before it (a client bringing its conversation along)."""
     instructions: str | None = None
     """``instructions`` and the system and developer messages of the input."""
+    tool_outputs: dict[str, str] = field(default_factory=dict)
+    """Results of client tool calls (``function_call_output``), by call id."""
 
 
 def as_context(messages: Sequence[ChatMessage[Any]]) -> list[ContextMessage]:
@@ -159,29 +172,39 @@ class Turn:
     """The pool session (agents with concurrent sessions); None: the agent's own session."""
     prompt_prefix: list[UserContent] = field(default_factory=list)
     """Sent before the request's prompts (instructions, for agents that don't take them)."""
+    environment: SessionEnvironment | None = None
+    """The turn's session environment (instructions, client tools), if it has one."""
     reply_id: str = field(default_factory=lambda: str(uuid4()))
     """The id of the turn's final message, set before it runs (the response id holds it)."""
+    part: int | None = None
+    """Which response of the turn is streaming (None: the turn has one response)."""
     _unstored_id: str = field(default_factory=unstored_response_id)
 
     @property
     def response_id(self) -> str:
-        """The id of this turn's response (known before it runs, for streamed responses)."""
+        """The id of the turn's current response (known before it runs, for streaming)."""
         if not self.store:
-            return self._unstored_id
-        return ResponseRef(self.session_id, self.reply_id).encode()
+            return self._unstored_id if self.part is None else f"{self._unstored_id}_{self.part}"
+        return ResponseRef(self.session_id, self.reply_id, self.part).encode()
 
-    def run_stream(
+    async def run_stream(
         self, prompts: Sequence[UserContent]
     ) -> AsyncIterator[RichAgentStreamEvent[Any]]:
-        """The turn's events; its final message gets ``reply_id``."""
-        return self.agent.run_stream(
-            *self.prompt_prefix,
-            *prompts,
-            session=self.session,
-            session_id=self.session_id,
-            store_history=self.store,
-            message_id=self.reply_id,
-        )
+        """The turn's events; its final message gets ``reply_id``.
+
+        The turn's environment is current while it runs, in the task that runs it (a
+        live turn's own task, not the request's).
+        """
+        with use_session_environment(self.environment):
+            async for event in self.agent.run_stream(
+                *self.prompt_prefix,
+                *prompts,
+                session=self.session,
+                session_id=self.session_id,
+                store_history=self.store,
+                message_id=self.reply_id,
+            ):
+                yield event
 
     async def final_message(self, prompts: Sequence[UserContent]) -> ChatMessage[Any]:
         """Run the turn to its end: its final message."""
@@ -223,6 +246,7 @@ class Conversations:
         instructions: str | None,
         store: bool = True,
         context: Sequence[ContextMessage] = (),
+        providers: Sequence[ResourceProvider] = (),
     ) -> AsyncGenerator[Turn]:
         """The turn of a request, ready to run while the block runs.
 
@@ -234,6 +258,7 @@ class Conversations:
             context: Messages the request brings before its prompt. A new conversation of
                 a native agent starts with them as history; otherwise (agents whose backend
                 keeps the history, a continued conversation) they go before the prompt.
+            providers: Tools of this turn only (the request's client tools)
 
         Raises:
             ResponseNotFoundError: ``previous_response_id`` names no stored response
@@ -244,13 +269,18 @@ class Conversations:
             ref = ResponseRef.decode(previous_response_id)
             if ref is None:
                 raise ResponseNotFoundError(previous_response_id)
-        environment = None
         prefix: list[UserContent] = []
+        session_instructions = ""
         if instructions:
             if self.agent.capabilities.session_instructions:
-                environment = SessionEnvironment(env=self.agent.env, instructions=instructions)
+                session_instructions = instructions
             else:  # Agents that don't take session instructions get them with the prompt
                 prefix.append(f"<instructions>\n{instructions}\n</instructions>")
+        environment = None
+        if session_instructions or providers:
+            environment = SessionEnvironment(
+                env=self.agent.env, instructions=session_instructions, providers=tuple(providers)
+            )
         seed = list(context) if ref is None and self._keeps_history else []
         if context and not seed:
             prefix.append(transcript(context))
@@ -258,14 +288,14 @@ class Conversations:
             session_turn = self._session_turn(ref, model, store, previous_response_id, seed)
             async with session_turn as turn:
                 turn.prompt_prefix = prefix
-                with use_session_environment(environment):
-                    yield turn
+                turn.environment = environment
+                yield turn
         else:
             async with self.agent.session_turn():  # One native session: turns take turns
                 turn = await self._bind(ref, model, store, previous_response_id)
                 turn.prompt_prefix = prefix
-                with use_session_environment(environment):
-                    yield turn
+                turn.environment = environment
+                yield turn
 
     @asynccontextmanager
     async def _session_turn(

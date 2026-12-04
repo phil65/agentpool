@@ -43,6 +43,13 @@ def api_command(
     show_messages: Annotated[
         bool, t.Option("--show-messages", help="Show message activity")
     ] = False,
+    client_tool_timeout: Annotated[
+        float,
+        t.Option(
+            "--client-tool-timeout",
+            help="Seconds a call of a client's function tool waits for its result",
+        ),
+    ] = 600.0,
 ) -> None:
     """Run an agent as an OpenAI-compatible completions API server.
 
@@ -84,6 +91,7 @@ def api_command(
             api_key=api_key,
             raise_exceptions=True,
             log_level=log_level.lower(),
+            client_tool_timeout=client_tool_timeout,
         )
     except ValueError as e:
         raise t.BadParameter(str(e)) from e

@@ -1,0 +1,144 @@
+"""Turns that outlive the request that started them.
+
+A turn with client tools can span several responses: one until its calls wait for the
+client, the next once the client sent their results. So it runs in its own task; its events
+go into a queue, which each response streams from. A response ending while the turn waits
+leaves it running; one cut off (the client went away) cancels it.
+"""
+
+import asyncio
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from agentpool.log import get_logger
+
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Callable, Sequence
+    from contextlib import AsyncExitStack
+
+    from pydantic_ai import UserContent
+
+    from agentpool.agents.events import RichAgentStreamEvent
+    from agentpool_server.openai_api_server.client_tools import ClientTools
+    from agentpool_server.openai_api_server.conversations import Turn
+
+
+logger = get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class CallsWaiting:
+    """A client tool call started waiting (the response may end here)."""
+
+
+@dataclass(frozen=True)
+class TurnEnded:
+    """The turn is over; ``error`` if it failed."""
+
+    error: BaseException | None = None
+
+
+type TurnItem = RichAgentStreamEvent[Any] | CallsWaiting | TurnEnded
+
+
+class LiveTurn:
+    """A turn running in its own task, its events queued for the responses streaming it."""
+
+    def __init__(
+        self,
+        turn: Turn,
+        stack: AsyncExitStack,
+        prompts: Sequence[UserContent],
+        client_tools: ClientTools | None,
+    ) -> None:
+        """Prepare the turn (``start`` runs it).
+
+        Args:
+            turn: The turn, entered on ``stack`` (closed when the turn ends)
+            stack: What the turn holds while it runs (its session)
+            prompts: The turn's prompts
+            client_tools: The turn's client tools, if the request had any
+        """
+        self.turn = turn
+        self.client_tools = client_tools
+        self._stack = stack
+        self._prompts = list(prompts)
+        self._queue: asyncio.Queue[TurnItem] = asyncio.Queue()
+        self._task: asyncio.Task[None] | None = None
+        self._end_callbacks: list[Callable[[], None]] = []
+
+    def start(self) -> None:
+        """Run the turn."""
+        self._task = asyncio.create_task(self._run(), name=f"turn-{self.turn.session_id}")
+
+    def on_end(self, callback: Callable[[], None]) -> None:
+        """Call ``callback`` once the turn is over."""
+        self._end_callbacks.append(callback)
+
+    def calls_waiting(self) -> None:
+        """Note that a client tool call started waiting (called from the turn's task)."""
+        self._queue.put_nowait(CallsWaiting())
+
+    async def items(self) -> AsyncIterator[TurnItem]:
+        """The turn's next items, until it ends (or the caller stops reading)."""
+        while True:
+            item = await self._queue.get()
+            yield item
+            if isinstance(item, TurnEnded):
+                return
+
+    def cancel(self) -> None:
+        """Stop the turn (its response was cut off)."""
+        if self._task is not None and not self._task.done():
+            self._task.cancel()
+
+    async def _run(self) -> None:
+        error: BaseException | None = None
+        try:
+            async with self._stack:
+                async for event in self.turn.run_stream(self._prompts):
+                    self._queue.put_nowait(event)
+        except asyncio.CancelledError as e:
+            error = e
+            raise
+        except Exception as e:
+            logger.exception("Turn failed", session_id=self.turn.session_id)
+            error = e
+        finally:
+            self._queue.put_nowait(TurnEnded(error))
+            for callback in self._end_callbacks:
+                callback()
+
+
+class LiveTurns:
+    """The live turns waiting for client tool results, by response id and call id."""
+
+    def __init__(self) -> None:
+        self._by_response: dict[str, LiveTurn] = {}
+        self._by_call: dict[str, LiveTurn] = {}
+
+    def waiting(self, response_id: str, live: LiveTurn, call_ids: Sequence[str]) -> None:
+        """``live`` waits for the results of ``call_ids``, asked for by ``response_id``."""
+        self._by_response[response_id] = live
+        for call_id in call_ids:
+            self._by_call[call_id] = live
+        live.on_end(lambda: self.resumed(live))  # Timed out: nothing waits anymore
+
+    def for_response(self, response_id: str) -> LiveTurn | None:
+        """The turn waiting since ``response_id``, if one is."""
+        return self._by_response.get(response_id)
+
+    def for_calls(self, call_ids: Sequence[str]) -> LiveTurn | None:
+        """The turn waiting for results of ``call_ids`` (all its own), if one is."""
+        turns = {self._by_call.get(call_id) for call_id in call_ids}
+        match list(turns):
+            case [LiveTurn() as live]:
+                return live
+            case _:
+                return None
+
+    def resumed(self, live: LiveTurn) -> None:
+        """``live`` got its results: it no longer waits."""
+        self._by_response = {k: v for k, v in self._by_response.items() if v is not live}
+        self._by_call = {k: v for k, v in self._by_call.items() if v is not live}

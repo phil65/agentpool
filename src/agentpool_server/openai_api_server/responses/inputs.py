@@ -148,10 +148,20 @@ def _instruction(message: SystemMessageItemParam | DeveloperMessageItemParam) ->
     return "\n".join(part.text for part in message.content)
 
 
+def _output_text(item: FunctionCallOutputItemParam) -> str:
+    if isinstance(item.output, str):
+        return item.output
+    return "\n".join(part.text for part in item.output if isinstance(part, InputTextContentParam))
+
+
 def _split(
-    items: Sequence[InputItem],
+    items: Sequence[InputItem], tool_outputs: dict[str, str]
 ) -> tuple[list[ContextMessage], list[str], UserMessageItemParam | None]:
-    """Context messages, instructions, and the final user message (if the input ends so)."""
+    """Context messages, instructions, and the final user message (if the input ends so).
+
+    Function calls and their results are context too (as text, a client replaying its
+    conversation); the results also go into ``tool_outputs``, for a turn waiting on them.
+    """
     context: list[ContextMessage] = []
     instructions: list[str] = []
     messages: list[UserMessageItemParam | AssistantMessageItemParam] = []
@@ -169,9 +179,15 @@ def _split(
             case ItemReferenceParam():
                 msg = "item_reference is not supported: send the item, or previous_response_id"
                 raise InputError(msg, param=f"input[{index}]")
-            case FunctionCallItemParam() | FunctionCallOutputItemParam():
-                msg = "function_call items are not supported in input yet"
-                raise InputError(msg, param=f"input[{index}]")
+            case FunctionCallItemParam(call_id=call_id, name=name, arguments=arguments):
+                context.extend(_flush(messages))
+                text = f"[called {name}({arguments}), call {call_id}]"
+                context.append(ContextMessage(role="assistant", text=text))
+            case FunctionCallOutputItemParam(call_id=call_id):
+                context.extend(_flush(messages))
+                output = _output_text(item)
+                tool_outputs[call_id] = output
+                context.append(ContextMessage(role="user", text=f"[result of {call_id}]\n{output}"))
             case _ as unreachable:
                 assert_never(unreachable)
     last: UserMessageItemParam | None = None
@@ -216,13 +232,15 @@ def parse_input(request: CreateResponseBody) -> RequestInput:
         case []:
             raise InputError("'input' must not be an empty list")
         case list(items):
-            context, more, last = _split(items)
-            if last is None:
+            tool_outputs: dict[str, str] = {}
+            context, more, last = _split(items, tool_outputs)
+            if last is None and not tool_outputs:
                 raise InputError("'input' must end with a user message")
             return RequestInput(
-                prompt=_user_prompt(last),
+                prompt=_user_prompt(last) if last is not None else [],
                 context=context,
                 instructions=_joined([*instructions, *more]),
+                tool_outputs=tool_outputs,
             )
         case _ as unreachable:
             assert_never(unreachable)
@@ -243,7 +261,7 @@ def parse_compaction_input(
         case None:
             return [], _joined(instructions)
         case list(items):
-            context, more, last = _split(items)
+            context, more, last = _split(items, {})
             if last is not None:
                 context.append(ContextMessage(role="user", text=_text(last)))
             return context, _joined([*instructions, *more])

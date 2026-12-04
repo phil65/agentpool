@@ -29,6 +29,7 @@ from agentpool_server.openai_api_server.open_responses.models import (
     AllowedToolChoice,
     AllowedToolsParam,
     Error,
+    FunctionCall,
     FunctionTool,
     FunctionToolChoice,
     InputTokensDetails,
@@ -58,7 +59,7 @@ if TYPE_CHECKING:
     )
 
     type ResponseStatus = Literal["in_progress", "completed", "failed", "incomplete"]
-    type OutputItem = Message | ReasoningBody | AgentToolCall | OpenAIMcpCall
+    type OutputItem = Message | ReasoningBody | FunctionCall | AgentToolCall | OpenAIMcpCall
 
 type Event = dict[str, Any]
 
@@ -119,6 +120,8 @@ class ResponseBuilder:
     model: str
     """What the response names as its model (the request's, else the agent's name)."""
     tool_items: ToolItemStyle
+    client_tools: frozenset[str] = frozenset()
+    """Names of the request's function tools: their calls are ``function_call`` items."""
     created_at: int = field(default_factory=lambda: int(datetime.now().timestamp()))
     completed_at: int | None = None
     output: list[OutputItem] = field(default_factory=list)
@@ -128,6 +131,8 @@ class ResponseBuilder:
     _reasoning: _OpenReasoning | None = None
     _tool_calls: dict[str, int] = field(default_factory=dict)
     """Output index of each tool call, by its id."""
+    _running: set[str] = field(default_factory=set)
+    """Ids of the tool calls started in this response and not completed yet."""
 
     def resource(self, status: ResponseStatus, error: Error | None = None) -> dict[str, Any]:
         """The response object as it stands."""
@@ -227,6 +232,18 @@ class ResponseBuilder:
         events.append(self._event("response.completed", response=self.resource("completed")))
         return events
 
+    def waits_for(self, pending: set[str]) -> bool:
+        """Whether the turn waits for the client only: every running call is one of them."""
+        return bool(pending) and self._running == pending
+
+    def pause(self) -> list[Event]:
+        """The events closing the response while its turn waits for the client's results.
+
+        The response is complete (its ``function_call`` items are what the client acts
+        on); the turn goes on in the response the client's results start.
+        """
+        return self.complete()
+
     def fail(self, message: str, *, code: str = "server_error") -> list[Event]:
         """The events of a turn that failed: an error, then the failed response."""
         events = self._close_open_items()
@@ -306,6 +323,23 @@ class ResponseBuilder:
     def _tool_started(self, call_id: str, name: str, raw: dict[str, Any]) -> list[Event]:
         events = self._close_open_items()
         self._tool_calls[call_id] = len(self.output)
+        self._running.add(call_id)
+        if name in self.client_tools:  # The client runs it: a function call to act on
+            call = FunctionCall(
+                id=f"fc_{call_id}",
+                call_id=call_id,
+                name=name,
+                arguments=_arguments(raw),
+                status="completed",
+            )
+            self.output.append(call)
+            position = {"output_index": self._tool_calls[call_id]}
+            added = call.model_copy(update={"status": "in_progress"})
+            return [
+                *events,
+                self._event("response.output_item.added", **position, item=dump(added)),
+                self._event("response.output_item.done", **position, item=dump(call)),
+            ]
         item = tool_call_item(
             self.tool_items,
             call_id=call_id,
@@ -324,8 +358,11 @@ class ResponseBuilder:
         return events
 
     def _tool_completed(self, event: ToolCallCompleteEvent) -> list[Event]:
+        self._running.discard(event.tool_call_id)
         index = self._tool_calls[event.tool_call_id]
         started = self.output[index]
+        if isinstance(started, FunctionCall):  # A client call: its result was the client's
+            return []
         assert not isinstance(started, Message | ReasoningBody)
         failed = event.error is not None
         item = tool_call_item(

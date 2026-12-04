@@ -103,8 +103,27 @@ native session (AG-UI, Antigravity, OpenCode) continue only from the latest resp
   `response.failed` when the turn fails.
 - Reasoning (the model's thinking) appears as `reasoning` items.
 - Not supported (HTTP 400, rather than silently ignored): `background`, `text.format`
-  other than text (the agent decides its output type), function `tools` of the client,
-  and `item_reference` input items.
+  other than text (the agent decides its output type), and `item_reference` input items.
+
+### Client function tools
+
+A request's function `tools` are tools the model can call and the client runs (native
+agents). The turn waits for the client, as it waits for a tool confirmation: the response
+ends with the calls as `function_call` items, and the client sends their results as
+`function_call_output` items in its next request (with `previous_response_id`, or by
+`call_id` alone). That request's response is the rest of the same turn:
+
+```json
+{
+  "previous_response_id": "resp_...",
+  "input": [{"type": "function_call_output", "call_id": "call_1", "output": "sunny"}]
+}
+```
+
+All calls a response asked for are answered at once. A call without a result within
+`--client-tool-timeout` seconds (default 600) fails, the model is told so, and the turn
+goes on without the client. Function calls and results of earlier turns in `input` (a
+client replaying its conversation) are context, as text.
 
 ### Tool calls
 

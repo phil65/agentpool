@@ -23,6 +23,11 @@ from agentpool.agents.native_agent import Agent
 from agentpool.log import get_logger
 from agentpool_server import BaseServer
 from agentpool_server.base import is_loopback_host
+from agentpool_server.openai_api_server.client_tools import (
+    DEFAULT_TIMEOUT as DEFAULT_CLIENT_TOOL_TIMEOUT,
+    ClientToolError,
+    ClientTools,
+)
 from agentpool_server.openai_api_server.compaction import compact_context
 from agentpool_server.openai_api_server.completions.helpers import stream_response
 from agentpool_server.openai_api_server.completions.models import (
@@ -38,6 +43,12 @@ from agentpool_server.openai_api_server.conversations import (
     as_context,
 )
 from agentpool_server.openai_api_server.errors import ApiError, install_error_handlers
+from agentpool_server.openai_api_server.live_turns import (
+    CallsWaiting,
+    LiveTurn,
+    LiveTurns,
+    TurnEnded,
+)
 from agentpool_server.openai_api_server.model_choices import ModelChoices, UnknownModelError
 from agentpool_server.openai_api_server.open_responses.models import (
     CompactionBody,
@@ -64,7 +75,9 @@ if TYPE_CHECKING:
 
     from agentpool import AgentPool
     from agentpool.agents.base_agent import BaseAgent
+    from agentpool.resource_providers import ResourceProvider
     from agentpool_server.openai_api_server.conversations import RequestInput, Turn
+    from agentpool_server.openai_api_server.responses.builder import Event
 
 logger = get_logger(__name__)
 
@@ -80,9 +93,6 @@ def _check_supported(body: CreateResponseBody) -> None:
     if body.text is not None and not isinstance(body.text.format, TextResponseFormat | None):
         msg = "Only text output is supported: the agent decides its output type"
         raise ApiError(400, msg, param="text.format")
-    if body.tools:
-        msg = "Function tools are not supported yet: the agent runs its own tools"
-        raise ApiError(400, msg, param="tools")
 
 
 class OpenAIAPIServer(BaseServer):
@@ -105,6 +115,7 @@ class OpenAIAPIServer(BaseServer):
         api_key: str | None = None,
         raise_exceptions: bool = False,
         log_level: str = "info",
+        client_tool_timeout: float = DEFAULT_CLIENT_TOOL_TIMEOUT,
     ) -> None:
         """Initialize OpenAI-compatible server.
 
@@ -120,6 +131,7 @@ class OpenAIAPIServer(BaseServer):
                 None: no authentication (only allowed on a loopback host).
             raise_exceptions: Whether to raise exceptions during server start
             log_level: uvicorn's log level
+            client_tool_timeout: Seconds a call of a client tool waits for its result
 
         Raises:
             ValueError: A non-loopback host or ``"*"`` origin without an API key
@@ -144,6 +156,9 @@ class OpenAIAPIServer(BaseServer):
         """The agent's model choices (what ``model`` may name)."""
         self.conversations = Conversations(pool, self._agent, self.models.configured_model)
         """The sessions requests run in."""
+        self.live_turns = LiveTurns()
+        """Turns waiting for the results of client tool calls."""
+        self.client_tool_timeout = client_tool_timeout
         logfire.instrument_fastapi(self.app)
 
         if cors_origins:
@@ -211,6 +226,7 @@ class OpenAIAPIServer(BaseServer):
         model: str | None,
         previous_response_id: str | None = None,
         store: bool,
+        providers: Sequence[ResourceProvider] = (),
     ) -> Turn:
         """Enter the request's turn on ``stack``; request errors become API errors."""
         try:
@@ -221,6 +237,7 @@ class OpenAIAPIServer(BaseServer):
                 instructions=request_input.instructions,
                 store=store,
                 context=request_input.context,
+                providers=providers,
             )
             return await stack.enter_async_context(turn)
         except UnknownModelError as e:
@@ -278,13 +295,32 @@ class OpenAIAPIServer(BaseServer):
         """Handle response creation requests (Open Responses).
 
         ``previous_response_id`` continues the conversation of that response: in its
-        session if it is the latest, else in a fork of it (see ``conversations``).
+        session if it is the latest, else in a fork of it (see ``conversations``). With
+        the results of client tool calls a turn waits for (``function_call_output``), the
+        response streams the rest of that turn.
         """
         try:
             request_input = parse_input(body)
         except InputError as e:
             raise ApiError(400, str(e), param=e.param) from e
         _check_supported(body)
+        if (live := self._waiting_turn(body, request_input)) is not None:
+            return await self._resume(live, body, request_input, request)
+        if body.previous_response_id is not None and self.live_turns.for_response(
+            body.previous_response_id
+        ):
+            msg = "The response waits for the results of its function calls (function_call_output)"
+            raise ApiError(409, msg, param="input")
+        if not request_input.prompt:
+            calls = ", ".join(sorted(request_input.tool_outputs))
+            msg = f"No turn waits for the results of these calls: {calls}"
+            raise ApiError(400, msg, param="input")
+        client_tools = None
+        if body.tools:
+            if not isinstance(self.agent, Agent):
+                msg = f"{self.agent.name} can't call the client's tools (native agents only)"
+                raise ApiError(400, msg, param="tools")
+            client_tools = ClientTools(body.tools, timeout=self.client_tool_timeout)
         stack = AsyncExitStack()
         turn = await self._open_turn(
             stack,
@@ -292,45 +328,119 @@ class OpenAIAPIServer(BaseServer):
             model=body.model,
             previous_response_id=body.previous_response_id,
             store=True if body.store is None else body.store,
+            providers=[client_tools.provider] if client_tools else [],
         )
-        builder = ResponseBuilder(
+        if client_tools is not None:
+            turn.part = 1  # It may span responses: one per wait for the client
+        live = LiveTurn(turn, stack, request_input.prompt, client_tools)
+        if client_tools is not None:
+            client_tools.bind(live.calls_waiting)
+        live.start()
+        builder = self._builder(body, turn, request)
+        return await self._serve(live, builder, stream=bool(body.stream))
+
+    def _waiting_turn(
+        self, body: CreateResponseBody, request_input: RequestInput
+    ) -> LiveTurn | None:
+        """The live turn the request's function call results are for, if any.
+
+        Raises:
+            ApiError: The results are for a waiting turn, but don't fit it
+        """
+        if not request_input.tool_outputs:
+            return None
+        live = self.live_turns.for_calls(list(request_input.tool_outputs))
+        previous = body.previous_response_id
+        waiting_since = self.live_turns.for_response(previous) if previous else None
+        if live is None and waiting_since is None:
+            return None  # Results of earlier calls: context of a new turn
+        if live is None or (previous is not None and waiting_since is not live):
+            msg = "These function call results are not the ones the response waits for"
+            raise ApiError(400, msg, param="input")
+        if request_input.prompt:
+            msg = "Send the function call results alone: the turn goes on with them"
+            raise ApiError(400, msg, param="input")
+        return live
+
+    async def _resume(
+        self,
+        live: LiveTurn,
+        body: CreateResponseBody,
+        request_input: RequestInput,
+        request: Request,
+    ) -> Response:
+        """Hand the client's results to the waiting turn and stream the rest of it."""
+        assert live.client_tools is not None
+        try:
+            live.client_tools.resolve(request_input.tool_outputs)
+        except ClientToolError as e:
+            raise ApiError(400, str(e), param="input") from e
+        self.live_turns.resumed(live)
+        live.turn.part = (live.turn.part or 1) + 1
+        builder = self._builder(body, live.turn, request)
+        return await self._serve(live, builder, stream=bool(body.stream))
+
+    def _builder(self, body: CreateResponseBody, turn: Turn, request: Request) -> ResponseBuilder:
+        return ResponseBuilder(
             body,
             response_id=turn.response_id,
             model=body.model or self.agent.name,
             tool_items=tool_item_style(request.headers),
+            client_tools=frozenset(tool.name for tool in body.tools or []),
         )
-        if body.stream:
 
-            async def _stream() -> AsyncGenerator[str]:
-                async with stack:
-                    for event in builder.start():
-                        yield sse(event)
-                    try:
-                        async for agent_event in turn.run_stream(request_input.prompt):
-                            for event in builder.handle(agent_event):
-                                yield sse(event)
-                    except Exception as e:
-                        self.log.exception("Error streaming response")
-                        for event in builder.fail(str(e), code="model_error"):
-                            yield sse(event)
-                        return
-                    for event in builder.complete():
-                        yield sse(event)
+    async def _serve(self, live: LiveTurn, builder: ResponseBuilder, *, stream: bool) -> Response:
+        if stream:
 
-            return StreamingResponse(
-                _stream(),
-                media_type="text/event-stream",
-                background=BackgroundTask(stack.aclose),  # If the stream never ran
-            )
-        try:
-            async with stack:
-                async for agent_event in turn.run_stream(request_input.prompt):
-                    builder.handle(agent_event)
-        except Exception as e:
-            self.log.exception("Error processing response")
-            raise ApiError(500, str(e), error_type="model_error") from e
-        builder.complete()
+            async def _sse() -> AsyncGenerator[str]:
+                async for event in self._events(live, builder):
+                    yield sse(event)
+
+            return StreamingResponse(_sse(), media_type="text/event-stream")
+        events = [event async for event in self._events(live, builder)]
+        if (
+            failed := next((e for e in events if e["type"] == "response.failed"), None)
+        ) is not None:
+            message = failed["response"]["error"]["message"]
+            raise ApiError(500, message, error_type="model_error")
         return JSONResponse(builder.resource("completed"))
+
+    async def _events(self, live: LiveTurn, builder: ResponseBuilder) -> AsyncGenerator[Event]:
+        """The response's events: until its turn ends, or waits for the client.
+
+        A response cut off before (the client went away) stops the turn.
+        """
+        finished = False
+        try:
+            for event in builder.start():
+                yield event
+            async for item in live.items():
+                match item:
+                    case CallsWaiting():
+                        pass
+                    case TurnEnded(error=None):
+                        finished = True
+                        for event in builder.complete():
+                            yield event
+                        return
+                    case TurnEnded(error=error):
+                        finished = True
+                        for event in builder.fail(str(error), code="model_error"):
+                            yield event
+                        return
+                    case _:
+                        for event in builder.handle(item):
+                            yield event
+                pending = set(live.client_tools.pending) if live.client_tools else set()
+                if builder.waits_for(pending):
+                    finished = True
+                    self.live_turns.waiting(builder.response_id, live, sorted(pending))
+                    for event in builder.pause():
+                        yield event
+                    return
+        finally:
+            if not finished:
+                live.cancel()
 
     async def compact_response(self, body: CompactResponseMethodPublicBody) -> Response:
         """Compact a conversation into a window to continue from (``/responses/compact``).
