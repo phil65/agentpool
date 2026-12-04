@@ -6,6 +6,7 @@ to recognize the key for as long as it keeps the session, across restarts. The r
 therefore live in the session's stored metadata, next to its other ACP data.
 """
 
+import asyncio
 from typing import TYPE_CHECKING, Any
 import weakref
 
@@ -40,6 +41,8 @@ class SessionStorageIdempotencyBackend:
     def __init__(self, storage: StorageManager) -> None:
         self.storage = storage
         self._live: dict[tuple[str, str], str] = {}
+        self._locks: dict[str, asyncio.Lock] = {}
+        """One per session: its records are read, merged and written back as one step."""
 
     async def get(self, session_id: str, key: str) -> str | None:
         try:
@@ -54,17 +57,24 @@ class SessionStorageIdempotencyBackend:
         return self._live.get((session_id, key))
 
     async def put(self, session_id: str, key: str, message_id: str) -> None:
+        """Record ``key``; concurrent prompts of one session (distinct keys) keep theirs.
+
+        Writes for one session are serialized, and each writes every key this process
+        knows for it, so none is lost to a concurrent read-modify-write.
+        """
         self._live[session_id, key] = message_id
-        try:
-            data = await self.storage.load_session(session_id)
-            if data is None:
-                return
-            records = _records(data.metadata)
-            session_records = {**records.get(session_id, {}), key: message_id}
-            updated = data.with_metadata(**{METADATA_KEY: {session_id: session_records}})
-            await self.storage.save_session(updated)
-        except Exception:
-            logger.exception("Could not store an idempotency key", session_id=session_id)
+        lock = self._locks.setdefault(session_id, asyncio.Lock())
+        async with lock:
+            try:
+                data = await self.storage.load_session(session_id)
+                if data is None:
+                    return
+                known = {k: v for (sid, k), v in self._live.items() if sid == session_id}
+                session_records = {**_records(data.metadata).get(session_id, {}), **known}
+                updated = data.with_metadata(**{METADATA_KEY: {session_id: session_records}})
+                await self.storage.save_session(updated)
+            except Exception:
+                logger.exception("Could not store an idempotency key", session_id=session_id)
 
 
 def _records(metadata: dict[str, Any]) -> dict[str, dict[str, Any]]:
