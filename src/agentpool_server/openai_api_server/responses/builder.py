@@ -83,12 +83,25 @@ def _tool_choice(
             return literal
 
 
-def _usage(usage: RunUsage) -> Usage:
+class CacheInputTokensDetails(InputTokensDetails):
+    """Input token details with ``cache_write_tokens`` (an allowed extension field).
+
+    OpenAI's API sends it, and its SDKs' types require it.
+    """
+
+    cache_write_tokens: int = 0
+
+
+def usage_of(usage: RunUsage) -> Usage:
+    """The usage of a turn."""
+    details = CacheInputTokensDetails(
+        cached_tokens=usage.cache_read_tokens, cache_write_tokens=usage.cache_write_tokens
+    )
     return Usage(
         input_tokens=usage.input_tokens,
         output_tokens=usage.output_tokens,
         total_tokens=usage.input_tokens + usage.output_tokens,
-        input_tokens_details=InputTokensDetails(cached_tokens=usage.cache_read_tokens),
+        input_tokens_details=details,
         output_tokens_details=OutputTokensDetails(reasoning_tokens=usage.output_reasoning_tokens),
     )
 
@@ -133,6 +146,8 @@ class ResponseBuilder:
     """Output index of each tool call, by its id."""
     _running: set[str] = field(default_factory=set)
     """Ids of the tool calls started in this response and not completed yet."""
+    _completed: set[str] = field(default_factory=set)
+    """Ids of the tool calls completed in this response."""
 
     def resource(self, status: ResponseStatus, error: Error | None = None) -> dict[str, Any]:
         """The response object as it stands."""
@@ -220,7 +235,7 @@ class ResponseBuilder:
                 # An extension event (ignorable): the agent compacted its context
                 return [self._event("agentpool:compaction", phase=phase)]
             case StreamCompleteEvent(message=message):
-                self.usage = _usage(message.usage)
+                self.usage = usage_of(message.usage)
                 return []
             case _:
                 return []
@@ -232,9 +247,15 @@ class ResponseBuilder:
         events.append(self._event("response.completed", response=self.resource("completed")))
         return events
 
-    def waits_for(self, pending: set[str]) -> bool:
-        """Whether the turn waits for the client only: every running call is one of them."""
-        return bool(pending) and self._running == pending
+    def waits_for(self, pending: set[str], step_calls: set[str]) -> bool:
+        """Whether the turn waits for the client only.
+
+        Every call of the model step (``step_calls``) either waits for the client
+        (``pending``, and its start was streamed) or is done (a server tool's, streamed).
+        """
+        if not pending or not pending <= self._running:
+            return False
+        return step_calls <= pending | self._completed
 
     def pause(self) -> list[Event]:
         """The events closing the response while its turn waits for the client's results.
@@ -359,6 +380,7 @@ class ResponseBuilder:
 
     def _tool_completed(self, event: ToolCallCompleteEvent) -> list[Event]:
         self._running.discard(event.tool_call_id)
+        self._completed.add(event.tool_call_id)
         index = self._tool_calls[event.tool_call_id]
         started = self.output[index]
         if isinstance(started, FunctionCall):  # A client call: its result was the client's

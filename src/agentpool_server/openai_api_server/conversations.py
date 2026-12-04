@@ -340,6 +340,8 @@ class Conversations:
         if ref is None:
             raise ResponseNotFoundError(response_id)
         if (session := self.pool.sessions.get(ref.session_id)) is not None:
+            if session.agent_name != self.agent.name:  # Another agent's conversation
+                raise ResponseNotFoundError(response_id)
             messages = session.history.get_history()
         else:
             stored = await self.pool.storage.load_session(ref.session_id)
@@ -379,7 +381,10 @@ class Conversations:
     async def _open(self, ref: ResponseRef, response_id: str) -> Session:
         """The session ``ref`` points into (registered, else restored from storage)."""
         sessions = self.pool.sessions
-        if sessions.get(ref.session_id) is None:
+        if (registered := sessions.get(ref.session_id)) is not None:
+            if registered.agent_name != self.agent.name:  # Another agent's: never rebind it
+                raise ResponseNotFoundError(response_id)
+        else:
             stored = await self.pool.storage.load_session(ref.session_id)
             if stored is None or stored.agent_name != self.agent.name:
                 raise ResponseNotFoundError(response_id)

@@ -17,6 +17,7 @@ from openai.pagination import SyncPage
 from openai.types.chat import ChatCompletion, ChatCompletionMessage
 from openai.types.chat.chat_completion import Choice
 from openai.types.completion_usage import CompletionUsage
+from pydantic_ai import RunUsage
 from starlette.background import BackgroundTask
 
 from agentpool.agents.native_agent import Agent
@@ -27,6 +28,7 @@ from agentpool_server.openai_api_server.client_tools import (
     DEFAULT_TIMEOUT as DEFAULT_CLIENT_TOOL_TIMEOUT,
     ClientToolError,
     ClientTools,
+    ClientToolSchemaError,
 )
 from agentpool_server.openai_api_server.compaction import compact_context
 from agentpool_server.openai_api_server.completions.helpers import stream_response
@@ -55,12 +57,9 @@ from agentpool_server.openai_api_server.open_responses.models import (
     CompactResource,
     CompactResponseMethodPublicBody,
     CreateResponseBody,
-    InputTokensDetails,
-    OutputTokensDetails,
     TextResponseFormat,
-    Usage,
 )
-from agentpool_server.openai_api_server.responses.builder import ResponseBuilder, sse
+from agentpool_server.openai_api_server.responses.builder import ResponseBuilder, sse, usage_of
 from agentpool_server.openai_api_server.responses.inputs import (
     InputError,
     encode_compaction,
@@ -320,7 +319,10 @@ class OpenAIAPIServer(BaseServer):
             if not isinstance(self.agent, Agent):
                 msg = f"{self.agent.name} can't call the client's tools (native agents only)"
                 raise ApiError(400, msg, param="tools")
-            client_tools = ClientTools(body.tools, timeout=self.client_tool_timeout)
+            try:
+                client_tools = ClientTools(body.tools, timeout=self.client_tool_timeout)
+            except ClientToolSchemaError as e:
+                raise ApiError(400, str(e), param="tools") from e
         stack = AsyncExitStack()
         turn = await self._open_turn(
             stack,
@@ -336,7 +338,7 @@ class OpenAIAPIServer(BaseServer):
         if client_tools is not None:
             client_tools.bind(live.calls_waiting)
         live.start()
-        builder = self._builder(body, turn, request)
+        builder = self._builder(body, turn, request, client_tools)
         return await self._serve(live, builder, stream=bool(body.stream))
 
     def _waiting_turn(
@@ -377,16 +379,26 @@ class OpenAIAPIServer(BaseServer):
             raise ApiError(400, str(e), param="input") from e
         self.live_turns.resumed(live)
         live.turn.part = (live.turn.part or 1) + 1
-        builder = self._builder(body, live.turn, request)
+        builder = self._builder(body, live.turn, request, live.client_tools)
         return await self._serve(live, builder, stream=bool(body.stream))
 
-    def _builder(self, body: CreateResponseBody, turn: Turn, request: Request) -> ResponseBuilder:
+    def _builder(
+        self,
+        body: CreateResponseBody,
+        turn: Turn,
+        request: Request,
+        client_tools: ClientTools | None,
+    ) -> ResponseBuilder:
+        """The builder of a response of ``turn``.
+
+        Its client tools are the turn's, which a continuation request need not send again.
+        """
         return ResponseBuilder(
             body,
             response_id=turn.response_id,
             model=body.model or self.agent.name,
             tool_items=tool_item_style(request.headers),
-            client_tools=frozenset(tool.name for tool in body.tools or []),
+            client_tools=client_tools.names if client_tools else frozenset(),
         )
 
     async def _serve(self, live: LiveTurn, builder: ResponseBuilder, *, stream: bool) -> Response:
@@ -431,8 +443,9 @@ class OpenAIAPIServer(BaseServer):
                     case _:
                         for event in builder.handle(item):
                             yield event
-                pending = set(live.client_tools.pending) if live.client_tools else set()
-                if builder.waits_for(pending):
+                tools = live.client_tools
+                pending = set(tools.pending) if tools else set()
+                if tools is not None and builder.waits_for(pending, tools.step_calls):
                     finished = True
                     self.live_turns.waiting(builder.response_id, live, sorted(pending))
                     for event in builder.pause():
@@ -483,13 +496,7 @@ class OpenAIAPIServer(BaseServer):
             id=f"resp_{uuid4().hex}",
             output=[item],
             created_at=int(datetime.now().timestamp()),
-            usage=Usage(
-                input_tokens=0,
-                output_tokens=0,
-                total_tokens=0,
-                input_tokens_details=InputTokensDetails(cached_tokens=0),
-                output_tokens_details=OutputTokensDetails(reasoning_tokens=0),
-            ),
+            usage=usage_of(RunUsage()),
         )
         return JSONResponse(dump(resource))
 

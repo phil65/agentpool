@@ -130,8 +130,11 @@ class LiveTurns:
         return self._by_response.get(response_id)
 
     def for_calls(self, call_ids: Sequence[str]) -> LiveTurn | None:
-        """The turn waiting for results of ``call_ids`` (all its own), if one is."""
-        turns = {self._by_call.get(call_id) for call_id in call_ids}
+        """The one turn waiting for results among ``call_ids``, if there is one.
+
+        Ids of no waiting call (earlier rounds a client replays) don't count.
+        """
+        turns = {live for call_id in call_ids if (live := self._by_call.get(call_id))}
         match list(turns):
             case [LiveTurn() as live]:
                 return live

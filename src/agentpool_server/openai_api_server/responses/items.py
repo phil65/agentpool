@@ -9,7 +9,7 @@ OpenAI SDKs, which send ``X-Stainless-*`` headers), so they get that form; the
 
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, RootModel
 
 
 if TYPE_CHECKING:
@@ -107,6 +107,8 @@ def dump(value: Any) -> Any:
     message's ``phase``, ``logprobs``) are left out unless given.
     """
     match value:
+        case RootModel():
+            return dump(value.root)
         case BaseModel():
             fields = type(value).model_fields
             result: dict[str, Any] = {}

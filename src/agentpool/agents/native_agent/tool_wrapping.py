@@ -127,8 +127,8 @@ def wrap_tool[TReturn](
                 result = _inject_additional_context(result, additional)
         return result
 
-    async def wrapped(
-        ctx: RunContext, *args: Any, **kwargs: Any
+    async def wrapped(  # ctx positional-only: a tool argument may be named "ctx"
+        ctx: RunContext, /, *args: Any, **kwargs: Any
     ) -> TReturn | ToolReturn | ToolDenied:
         if (denied := await _gate_call(tool, agent_ctx, hooks, ctx, kwargs)) is not None:
             return denied
