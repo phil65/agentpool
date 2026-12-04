@@ -203,3 +203,25 @@ async def test_shutdown_cancels_the_runs_waiting_for_an_answer() -> None:
     finally:
         await pool.__aexit__(None, None, None)
     assert calls == []
+
+
+async def test_an_answer_for_an_ended_run_does_not_start_a_new_one() -> None:
+    """#69.6: a stale ``request_state`` (expired, or answered twice) is an error."""
+    from unittest.mock import Mock
+
+    from fastmcp import Context
+    from fastmcp.exceptions import ToolError
+
+    calls: list[str] = []
+    pool, server = await _served(calls)
+    try:
+        context = Mock(spec=Context)
+        context.request_state = "a-run-that-ended"
+        node = pool.get_agent("cleaner")
+        with pytest.raises(ToolError, match="ended or timed out"):
+            await server.runs.call(node, "clean up", context)
+        assert server.runs._waiting == {}
+        assert len(pool.sessions) == 0
+    finally:
+        await pool.__aexit__(None, None, None)
+    assert calls == []

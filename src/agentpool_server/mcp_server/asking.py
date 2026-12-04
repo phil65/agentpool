@@ -267,9 +267,17 @@ class ServedRuns:
 
         Returns the run's answer with its session ID, or the question it waits on
         (deferred runs).
+
+        Raises:
+            ToolError: ``request_state`` names no waiting run (it ended, timed out, or the
+                answer was already sent): the call is not run again as a new prompt
         """
-        state = context.request_state
-        if state is not None and (run := self._waiting.pop(state, None)) is not None:
+        from fastmcp.exceptions import ToolError
+
+        if (state := context.request_state) is not None:
+            if (run := self._waiting.pop(state, None)) is None:
+                msg = "The run this answer is for has ended or timed out; call again without it"
+                raise ToolError(msg)
             run.context = context
             self._answer(run, context)
             return await self._advance(run)
