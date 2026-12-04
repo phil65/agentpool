@@ -226,6 +226,14 @@ class ACPEventConverter:
         self._subagent_tool_calls.add(tool_call_id)
         return True
 
+    def note_content(self, tool_call_id: str) -> None:
+        """Tool call ``tool_call_id`` shows content sent besides this converter.
+
+        A child session's reference: the call's completion must not replace it.
+        """
+        if (state := self._tool_states.get(tool_call_id)) is not None:
+            state.has_content = True
+
     def _cleanup_tool_state(self, tool_call_id: str) -> None:
         """Remove tool state after completion."""
         self._tool_states.pop(tool_call_id, None)

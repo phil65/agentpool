@@ -1010,6 +1010,17 @@ async def test_a_subagent_run_is_a_child_session(tmp_path: Any) -> None:
         if isinstance(u, v2.AgentMessageChunk) and isinstance(u.content, v2.TextContent)
     )
     assert "hi from the helper" not in parent_text
+    # The task call's completion keeps the reference: no content replacing it (#69)
+    task_call = next(u.tool_call_id for u in links if isinstance(u.content, v2.SessionReference))
+    completed = [
+        u
+        for u in _under(recorder, session_id)
+        if isinstance(u, v2.ToolCallSessionUpdate)
+        and u.tool_call_id == task_call
+        and u.status == "completed"
+    ]
+    assert completed
+    assert all(not v2.is_set(u.content) for u in completed)
     # It ended: idle on the child, mirrored on the parent's association
     state_kinds = (
         v2.RunningStateSessionUpdate,
@@ -1104,3 +1115,42 @@ async def test_a_stoppable_child_is_cancelled_and_refuses_other_methods(tmp_path
                 break
             await asyncio.sleep(0.02)
         assert states[-1].stop_reason == "cancelled"
+
+
+async def test_a_disconnect_cancels_the_running_turn(tmp_path: Any) -> None:
+    """The client went away mid-turn: the turn stops, not just its session (#69)."""
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def slow(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        yield "thinking"
+        started.set()
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        yield "done"
+
+    storage = StorageConfig(providers=[SQLStorageConfig(url="sqlite+aiosqlite:///:memory:")])
+    async with AgentPool(AgentsManifest(storage=storage)) as pool:
+        agent = Agent(name="a", model=FunctionModel(stream_function=slow), agent_pool=pool)
+        pool.register("a", agent)
+        to_agent_send, to_agent_recv = anyio.create_memory_object_stream[bytes](100)
+        to_client_send, to_client_recv = anyio.create_memory_object_stream[bytes](100)
+        agent_conn = AgentSideConnection(
+            lambda conn: AgentPoolV2Agent(conn, default_agent=agent),
+            _Writer(to_client_send),
+            _Reader(to_agent_recv),
+        )
+        client_conn = ClientSideConnection(
+            RecordingClient(), _Writer(to_agent_send), _Reader(to_client_recv)
+        )
+        session_id = await _new_session(client_conn, str(tmp_path))
+        await client_conn.prompt(_prompt(session_id))
+        await asyncio.wait_for(started.wait(), TIMEOUT)
+        await to_agent_send.aclose()  # The client's end of the transport goes away
+        await to_client_recv.aclose()
+        await asyncio.wait_for(cancelled.wait(), TIMEOUT)
+        await client_conn.close()
+        await agent_conn.close()

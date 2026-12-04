@@ -210,6 +210,22 @@ class AgentPoolACPAgent(ACPAgent):
         self._metadata_pool.storage.metadata_generated.connect(self._on_metadata_generated)
         self._watching_connection = False
 
+    def _can_disconnect(self) -> bool:
+        """Whether the client is a connection that tells when it closed (v1 or v2)."""
+        from aclientp.agent.connection import AgentSideConnection
+
+        from agentpool_server.acp_server.v2_client import V2ClientAdapter
+
+        return isinstance(self.client, AgentSideConnection | V2ClientAdapter)
+
+    async def _wait_closed(self) -> None:
+        from aclientp.agent.connection import AgentSideConnection
+
+        from agentpool_server.acp_server.v2_client import V2ClientAdapter
+
+        assert isinstance(self.client, AgentSideConnection | V2ClientAdapter)
+        await self.client.wait_closed()
+
     async def _close_when_disconnected(self, wait_closed: Callable[[], Awaitable[Any]]) -> None:
         try:
             await wait_closed()
@@ -217,9 +233,17 @@ class AgentPoolACPAgent(ACPAgent):
             await self.aclose()
 
     async def aclose(self) -> None:
-        """The client disconnected: close its sessions, stop listening to the pool."""
+        """The client disconnected: stop its turns, close its sessions, stop listening.
+
+        Turns are cancelled first (as ``session/close`` does), and the connection's
+        tasks (detached v2 turns, rules loading, command updates) end before the sessions
+        release what those use.
+        """
         with contextlib.suppress(ValueError):
             self._metadata_pool.storage.metadata_generated.disconnect(self._on_metadata_generated)
+        for session in self.session_manager.active_sessions:
+            await session.cancel()
+        await self.tasks.cancel_tasks()
         await self.session_manager.__aexit__(None, None, None)
 
     async def _on_metadata_generated(self, event: SessionMetadataGeneratedEvent) -> None:
@@ -257,10 +281,9 @@ class AgentPoolACPAgent(ACPAgent):
         self.client_info = params.client_info
         logger.info("Client info", request=params.model_dump_json())
         self._initialized = True
-        wait_closed = getattr(self.client, "wait_closed", None)
-        if wait_closed is not None and not self._watching_connection:
+        if self._can_disconnect() and not self._watching_connection:
             self._watching_connection = True  # Clean up once the client disconnected
-            self.tasks.create_task(self._close_when_disconnected(wait_closed))
+            self.tasks.create_task(self._close_when_disconnected(self._wait_closed))
         response = InitializeResponse.create(
             protocol_version=version,
             name="agentpool",

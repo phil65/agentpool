@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 
     from agentpool.agents.events import RichAgentStreamEvent
     from agentpool.turns import TurnOutcome
+    from agentpool_server.acp_server.event_converter import ACPEventConverter
     from agentpool_server.acp_server.output import AgentStateChange
     from agentpool_server.acp_server.session import ACPSession
     from agentpool_server.acp_server.v2_subagents import Outgoing
@@ -57,12 +58,25 @@ class V2SessionOutput(V1SessionOutput):
         for session_id, update in outgoing:
             await self._client.send_update(session_id, update)
 
-    async def subagents(self, event: RichAgentStreamEvent[Any]) -> bool:
-        """Show subagent runs as child sessions; True if ``event`` was a subagent's."""
+    async def subagents(
+        self, event: RichAgentStreamEvent[Any], turn_converter: ACPEventConverter | None = None
+    ) -> bool:
+        """Show subagent runs as child sessions; True if ``event`` was a subagent's.
+
+        ``turn_converter`` (the running turn's) learns which of its tool calls show a
+        child session, so their completion keeps that reference.
+        """
         registry = self._client.subagents
         pending = registry.observe(
             self._session.session_id, event, converter=self._converter, cwd=self._session.cwd
         )
+        for session_id, update in pending.out:
+            if (
+                turn_converter is not None
+                and session_id == self._session.session_id
+                and isinstance(update, v2.ToolCallContentChunk)
+            ):
+                turn_converter.note_content(update.tool_call_id)
         await self.send_to(pending.out)
         if (child := pending.child) is None or pending.inner is None:
             return False
@@ -102,7 +116,7 @@ class V2TurnOutput(V1TurnOutput):
 
     async def event(self, event: RichAgentStreamEvent[Any]) -> None:
         await self._v2.send(self._v2.terminals.updates(event))
-        if await self._v2.subagents(event):  # A child session's (not the parent's)
+        if await self._v2.subagents(event, self._converter):  # A child session's
             return
         match event:
             case ToolCallProgressEvent(process=ProcessSignal(exit_code=int()), items=items):

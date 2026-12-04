@@ -154,6 +154,14 @@ class TaskManager:
             await asyncio.gather(*others, return_exceptions=True)
         self._pending_tasks.clear()
 
+    async def cancel_tasks(self) -> None:
+        """Cancel the pending tasks (but the calling one) and wait until they ended."""
+        current = asyncio.current_task()
+        others = [t for t in self._pending_tasks if t is not current and not t.done()]
+        for task in others:
+            task.cancel()
+        await asyncio.gather(*others, return_exceptions=True)
+
     async def complete_tasks(self, cancel: bool = False) -> None:
         """Wait for all pending tasks to complete."""
         if cancel:

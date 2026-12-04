@@ -144,105 +144,149 @@ def model_messages_to_session_updates(
         SessionUpdate instances ready to be sent via a client.
     """
     tool_call_inputs: dict[str, dict[str, Any]] = {}
+    ids = _TurnMessageIds()
     for message in messages:
-        # A user prompt next to tool returns is the tools' content (pydantic-ai's
-        # ``ToolReturn.content``), with the messages the user sent mid-turn in it
-        returns_tools = any(
-            isinstance(part, ToolReturnPart | NativeToolReturnPart) for part in message.parts
-        )
-        for part in message.parts:
-            match part:
-                case UserPromptPart(content=content) if returns_tools:
-                    items = [content] if isinstance(content, str) else content
-                    for text in _steered_messages(items):
-                        yield UserMessageChunk.text(text=text)
+        if _starts_turn(message):  # As a live turn does: its own message ids
+            ids = _TurnMessageIds()
+        for update in _message_updates(message, tool_call_inputs):
+            yield ids.assign(update)
 
-                case UserPromptPart(content=str(content)) if is_injected(content):
-                    pass
-                case TextPart(content=content):
-                    yield AgentMessageChunk.text(text=content)
 
-                case ThinkingPart(content=content):
-                    yield AgentThoughtChunk.text(text=content)
+@dataclass
+class _TurnMessageIds:
+    """The message ids of one replayed turn: one for its user, agent and thought text.
 
-                case (
-                    ToolCallPart(tool_call_id=tool_call_id, tool_name=tool_name)
-                    | NativeToolCallPart(tool_call_id=tool_call_id, tool_name=tool_name)
-                ):
-                    tool_input = safe_args_as_dict(part)
-                    tool_call_inputs[tool_call_id] = tool_input
-                    title = generate_tool_title(tool_name, tool_input)
-                    yield ToolCallStart(
-                        tool_call_id=tool_call_id,
-                        status="pending",
-                        title=title,
-                        kind=infer_tool_kind(tool_name),
-                        raw_input=tool_input,
-                    )
+    Clients coalesce chunks by message id, so turns sharing one would merge.
+    """
 
-                case FilePart(content=content) if content.is_image:
-                    yield AgentMessageChunk.image(
-                        data=content.data,
-                        mime_type=content.media_type,
-                    )
-                case FilePart(content=content) if content.is_audio:
-                    yield AgentMessageChunk.audio(
-                        data=content.data,
-                        mime_type=content.media_type,
-                    )
-                case FilePart():
-                    pass
+    user: str = field(default_factory=lambda: str(uuid4()))
+    agent: str = field(default_factory=lambda: str(uuid4()))
+    thought: str = field(default_factory=lambda: str(uuid4()))
 
-                case UserPromptPart(content=str(content)):
-                    yield UserMessageChunk.text(text=content)
+    def assign(self, update: SessionUpdate) -> SessionUpdate:
+        """``update`` with its turn's message id, if it is a message chunk without one."""
+        match update:
+            case UserMessageChunk(message_id=None):
+                return update.model_copy(update={"message_id": self.user})
+            case AgentMessageChunk(message_id=None):
+                return update.model_copy(update={"message_id": self.agent})
+            case AgentThoughtChunk(message_id=None):
+                return update.model_copy(update={"message_id": self.thought})
+            case _:
+                return update
 
-                case UserPromptPart(content=content):
-                    # Without the context agentpool added (rules, staged content)
-                    user_items = [c for c in content if not is_injected(c)]
-                    yield from _user_content_to_updates(user_items)
 
-                case (
-                    ToolReturnPart(content=content, tool_name=tool_name, tool_call_id=tool_call_id)
-                    | NativeToolReturnPart(
-                        content=content, tool_name=tool_name, tool_call_id=tool_call_id
-                    )
-                ):
-                    converted = to_acp_content_blocks(content)
-                    tool_input = tool_call_inputs.get(tool_call_id, {})
-                    acp_content = [ContentToolCallContent(content=block) for block in converted]
-                    locations = [
-                        ToolCallLocation(path=value)
-                        for key, value in tool_input.items()
-                        if key in {"path", "file_path", "filepath"} and isinstance(value, str)
-                    ]
-                    title = generate_tool_title(tool_name, tool_input)
-                    yield ToolCallProgress(
-                        tool_call_id=tool_call_id,
-                        title=title,
-                        status="completed",
-                        locations=locations or None,
-                        content=acp_content or None,
-                        raw_output=converted,
-                    )
-                    tool_call_inputs.pop(tool_call_id, None)
+def _returns_tools(message: ModelMessage) -> bool:
+    return any(isinstance(part, ToolReturnPart | NativeToolReturnPart) for part in message.parts)
 
-                case (
-                    SystemPromptPart()
-                    | RetryFeedbackPart()
-                    | CompactionPart()
-                    | SpeechPart()
-                    | ToolAvailabilityDeltaPart()
-                    | CapabilityLoadDeltaPart()
-                    | ModelSettingsDeltaPart()
-                    | InstructionDeltaPart()
-                    | InstructionBaselinePart()
-                    | CapabilityPart()  # What a capability tells the model
-                    # deprecated; only kept in the union for typing
-                    | RetryPromptPart()  # ty: ignore[deprecated]
-                ):
-                    pass
-                case _ as unreachable:
-                    assert_never(unreachable)
+
+def _starts_turn(message: ModelMessage) -> bool:
+    """Whether ``message`` is a user's prompt (not tool results the turn goes on with)."""
+    if not isinstance(message, ModelRequest) or _returns_tools(message):
+        return False
+    return any(isinstance(part, UserPromptPart) for part in message.parts)
+
+
+def _message_updates(
+    message: ModelMessage, tool_call_inputs: dict[str, dict[str, Any]]
+) -> Iterator[SessionUpdate]:
+    """The session updates of one message's parts."""
+    # A user prompt next to tool returns is the tools' content (pydantic-ai's
+    # ``ToolReturn.content``), with the messages the user sent mid-turn in it
+    returns_tools = _returns_tools(message)
+    for part in message.parts:
+        match part:
+            case UserPromptPart(content=content) if returns_tools:
+                items = [content] if isinstance(content, str) else content
+                for text in _steered_messages(items):
+                    yield UserMessageChunk.text(text=text)
+
+            case UserPromptPart(content=str(content)) if is_injected(content):
+                pass
+            case TextPart(content=content):
+                yield AgentMessageChunk.text(text=content)
+
+            case ThinkingPart(content=content):
+                yield AgentThoughtChunk.text(text=content)
+
+            case (
+                ToolCallPart(tool_call_id=tool_call_id, tool_name=tool_name)
+                | NativeToolCallPart(tool_call_id=tool_call_id, tool_name=tool_name)
+            ):
+                tool_input = safe_args_as_dict(part)
+                tool_call_inputs[tool_call_id] = tool_input
+                title = generate_tool_title(tool_name, tool_input)
+                yield ToolCallStart(
+                    tool_call_id=tool_call_id,
+                    status="pending",
+                    title=title,
+                    kind=infer_tool_kind(tool_name),
+                    raw_input=tool_input,
+                )
+
+            case FilePart(content=content) if content.is_image:
+                yield AgentMessageChunk.image(
+                    data=content.data,
+                    mime_type=content.media_type,
+                )
+            case FilePart(content=content) if content.is_audio:
+                yield AgentMessageChunk.audio(
+                    data=content.data,
+                    mime_type=content.media_type,
+                )
+            case FilePart():
+                pass
+
+            case UserPromptPart(content=str(content)):
+                yield UserMessageChunk.text(text=content)
+
+            case UserPromptPart(content=content):
+                # Without the context agentpool added (rules, staged content)
+                user_items = [c for c in content if not is_injected(c)]
+                yield from _user_content_to_updates(user_items)
+
+            case (
+                ToolReturnPart(content=content, tool_name=tool_name, tool_call_id=tool_call_id)
+                | NativeToolReturnPart(
+                    content=content, tool_name=tool_name, tool_call_id=tool_call_id
+                )
+            ):
+                converted = to_acp_content_blocks(content)
+                tool_input = tool_call_inputs.get(tool_call_id, {})
+                acp_content = [ContentToolCallContent(content=block) for block in converted]
+                locations = [
+                    ToolCallLocation(path=value)
+                    for key, value in tool_input.items()
+                    if key in {"path", "file_path", "filepath"} and isinstance(value, str)
+                ]
+                title = generate_tool_title(tool_name, tool_input)
+                yield ToolCallProgress(
+                    tool_call_id=tool_call_id,
+                    title=title,
+                    status="completed",
+                    locations=locations or None,
+                    content=acp_content or None,
+                    raw_output=converted,
+                )
+                tool_call_inputs.pop(tool_call_id, None)
+
+            case (
+                SystemPromptPart()
+                | RetryFeedbackPart()
+                | CompactionPart()
+                | SpeechPart()
+                | ToolAvailabilityDeltaPart()
+                | CapabilityLoadDeltaPart()
+                | ModelSettingsDeltaPart()
+                | InstructionDeltaPart()
+                | InstructionBaselinePart()
+                | CapabilityPart()  # What a capability tells the model
+                # deprecated; only kept in the union for typing
+                | RetryPromptPart()  # ty: ignore[deprecated]
+            ):
+                pass
+            case _ as unreachable:
+                assert_never(unreachable)
 
 
 _STEERED = re.compile(r"<injected-context>\n(.*?)\n</injected-context>", re.DOTALL)

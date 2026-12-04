@@ -268,6 +268,11 @@ class ACPSessionManager:
         """Async context manager entry."""
         return self
 
+    @property
+    def active_sessions(self) -> list[ACPSession]:
+        """The sessions open on this connection."""
+        return list(self._active.values())
+
     async def __aexit__(self, *args: object) -> None:
         """Async context manager exit - close all active sessions."""
         # The sessions are closed now: a pending command-list update has nothing to update
