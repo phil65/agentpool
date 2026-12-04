@@ -42,8 +42,10 @@ from opencode_v2_sdk.models import (
     SessionExecutionSucceededData,
     SessionForked,
     SessionForkedData,
+    SessionInboxCancelled,
     SessionInboxDelivered,
     SessionInboxDeliveredData,
+    SessionInboxDeliveryChanged,
     SessionInboxEnqueued,
     SessionInboxEnqueuedData,
     SessionInboxItemSynthetic,
@@ -81,7 +83,6 @@ from opencode_v2_sdk.models import (
     SessionReasoningStarted,
     SessionReasoningStartedData,
     SessionRevertCleared,
-    SessionRevertCommitted,
     SessionRevertStaged,
     SessionShellEnded,
     SessionShellEndedData,
@@ -151,8 +152,11 @@ NOT_COPIED_ON_FORK = (
     SessionViewed,
     SessionRevertStaged,
     SessionRevertCleared,
-    SessionRevertCommitted,
 )
+"""Events a fork leaves out. A committed revert is copied: it truncates the copied turns."""
+
+_EXECUTION_ENDS = (SessionExecutionSucceeded, SessionExecutionFailed, SessionExecutionInterrupted)
+_INBOX_EVENTS = (SessionInboxEnqueued, SessionInboxDeliveryChanged, SessionInboxCancelled)
 
 
 # --- fork ----------------------------------------------------------------------------------
@@ -192,7 +196,29 @@ def fork_events(
             if boundary == "through" and index is not None and index < len(probe.messages) - 1:
                 break
         copied.append(event)
-    return copied
+    return _without_open_turn(copied)
+
+
+def _without_open_turn(events: list[DurableSessionEvent]) -> list[DurableSessionEvent]:
+    """``events`` without a turn they leave underway.
+
+    A boundary cuts the log where a turn starts or runs: the prompts not delivered by then
+    (the boundary's own among them) and an execution that didn't end would leave the fork
+    busy, running those prompts with its next one.
+    """
+    delivered = {e.data.inbox_id for e in events if isinstance(e, SessionInboxDelivered)}
+    open_start: int | None = None
+    for index, event in enumerate(events):
+        if isinstance(event, SessionExecutionStarted):
+            open_start = index
+        elif isinstance(event, _EXECUTION_ENDS):
+            open_start = None
+    return [
+        event
+        for index, event in enumerate(events)
+        if index != open_start
+        and not (isinstance(event, _INBOX_EVENTS) and event.data.inbox_id not in delivered)
+    ]
 
 
 def prompt_ids(messages: Sequence[SessionMessageInfo]) -> list[str]:

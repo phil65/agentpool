@@ -6,7 +6,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from agentpool import Agent
 
-from .conftest import create_session, prompt_and_wait
+from .conftest import create_session, messages, prompt_and_wait
 
 
 if TYPE_CHECKING:
@@ -44,3 +44,43 @@ async def test_generate_sees_the_sessions_history(
     session = pool.sessions.get(sid)
     assert session is not None
     assert len(session.history.get_history()) == 2  # Generating doesn't change the history
+
+
+def _user_texts(items: list[dict[str, Any]]) -> list[str]:
+    return [m["text"] for m in items if m["type"] == "user"]
+
+
+async def test_a_fork_before_a_prompt_leaves_that_prompt_behind(
+    client: AsyncClient, state: ServerState
+) -> None:
+    """#70.2: the excluded prompt neither waits in the fork's inbox nor keeps it busy."""
+    sid = await create_session(client)
+    await prompt_and_wait(client, sid, "first")
+    await prompt_and_wait(client, sid, "second")
+    second = [m for m in await messages(client, sid) if m["type"] == "user"][1]
+    response = await client.post(f"/api/session/{sid}/fork", json={"before": second["id"]})
+    fork = response.json()["data"]
+    child = state.sessions[fork["id"]]
+    assert not child.projection.inbox
+    assert (child.info.time.busy or 0) <= (child.info.time.idle or 0)
+
+    await prompt_and_wait(client, fork["id"], "third")
+
+    assert _user_texts(await messages(client, fork["id"])) == ["first", "third"]
+
+
+async def test_a_fork_of_a_reverted_session_keeps_the_revert(client: AsyncClient) -> None:
+    """#70.3: the turns a revert dropped don't come back in a fork."""
+    sid = await create_session(client)
+    await prompt_and_wait(client, sid, "first")
+    await prompt_and_wait(client, sid, "second")
+    target = [m for m in await messages(client, sid) if m["type"] == "user"][1]
+    await client.post(f"/api/session/{sid}/revert/stage", json={"messageID": target["id"]})
+    assert (await client.post(f"/api/session/{sid}/revert/commit")).status_code == 204
+
+    response = await client.post(f"/api/session/{sid}/fork", json={})
+
+    fork = response.json()["data"]
+    source_types = [m["type"] for m in await messages(client, sid)]
+    assert [m["type"] for m in await messages(client, fork["id"])] == source_types
+    assert _user_texts(await messages(client, fork["id"])) == ["first"]
