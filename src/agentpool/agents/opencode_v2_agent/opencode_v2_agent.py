@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import deque
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 import os
 from pathlib import Path
 import secrets
@@ -35,6 +35,7 @@ from agentpool.agents.opencode_v2_agent.converters import (
     v2_messages_to_chat_messages,
 )
 from agentpool.agents.opencode_v2_agent.events import V2EventTracker
+from agentpool.agents.runtime import activate
 from agentpool.log import get_logger
 from agentpool.messaging import ChatMessage
 from agentpool.messaging.messages import TokenCost
@@ -331,7 +332,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         probe = OpenCodeV2Client(url, password=password, directory=self._directory(), timeout=2.0)
         try:
             await self._wait_for_server(probe, url, deadline)
-        except Exception:
+        except BaseException:  # Cancelled too: the process doesn't outlive the start
             await self._stop_process()
             raise
         return url, password
@@ -432,6 +433,14 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
 
     async def __aenter__(self) -> Self:
         await super().__aenter__()
+        try:
+            await self._connect_backend()
+        except BaseException as exc:  # Stop what was started: server process, client, bridge
+            await self.__aexit__(type(exc), exc, exc.__traceback__)
+            raise
+        return self
+
+    async def _connect_backend(self) -> None:
         if self._owns_client:
             if self._url is None:
                 base_url, password = await self._spawn_server()
@@ -461,7 +470,6 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         if self._sdk_session_id is not None:
             await self.load_session(self._sdk_session_id)
         await self._ensure_sse_loop()
-        return self
 
     async def __aexit__(
         self,
@@ -493,6 +501,15 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         return self._client
 
     # --- Session helpers --------------------------------------------------------------
+
+    @property
+    def _answer_mode(self) -> OpenCodePermissionMode:
+        """How permission requests are answered.
+
+        With explicit rules the server asks only where a rule says ``ask``: those go to the
+        input provider, whatever the mode (it applies without explicit rules).
+        """
+        return self._permission_mode if self._explicit_permissions is None else "ask"
 
     def _permission_rules(self) -> list[PermissionRule]:
         if self._explicit_permissions is not None:
@@ -539,12 +556,18 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         return parse_model_ref(self._model, variant=self._variant, available_models=models)
 
     async def _sync_session_model(self) -> None:
-        if self._client is None or self._sdk_session_id is None or self._model is None:
+        """Set the configured model (with the variant) on the session.
+
+        Without a configured model, the session's active one (the server's default) gets
+        the variant.
+        """
+        target = self._model or self._active_model_name
+        if self._client is None or self._sdk_session_id is None or target is None:
             return
-        ref = await self._resolve_configured_model_ref()
-        if ref is not None:
-            await self._client.switch_model(self._sdk_session_id, ref)
-            self._active_model_name = format_model_ref(ref)
+        models = self._cached_models or await self._fetch_models_raw()
+        ref = parse_model_ref(target, variant=self._variant, available_models=models)
+        await self._client.switch_model(self._sdk_session_id, ref)
+        self._active_model_name = format_model_ref(ref)
 
     async def _sync_session_permissions(self) -> None:
         if self._client is None or self._sdk_session_id is None:
@@ -582,9 +605,10 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
     ) -> None:
         decision: PermissionDecision
         message: str | None = None
-        if self._permission_mode == "allow":
+        mode = self._answer_mode
+        if mode == "allow":
             decision = "once"
-        elif self._permission_mode == "deny" or provider is None:
+        elif mode == "deny" or provider is None:
             decision = "reject"
         else:
             call_id = data.source.id if data.source else data.id
@@ -676,7 +700,12 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                         self._sse_error = None
                         if isinstance(event, V2EventServerConnected):
                             continue
-                        await self._dispatch_sse_event(client, event)
+                        try:
+                            await self._dispatch_sse_event(client, event)
+                        except Exception:  # One event's failure doesn't end the subscription
+                            self.log.exception(
+                                "Failed to handle OpenCode V2 event", event_type=event.type
+                            )
                 except asyncio.CancelledError:
                     raise
                 except (httpx2.HTTPError, OpenCodeV2Error) as exc:
@@ -797,17 +826,20 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         message to run immediately next; otherwise enqueues the message with
         ``delivery="steer"`` directly into the running V2 execution.
         """
-        if (
-            self._client is not None
-            and self._sdk_session_id is not None
-            and self._turn_queue is not None
-        ):
+        running = self._turn_v2_session_id  # The V2 session of the turn in progress
+        if session_id is not None:  # Only if that turn is this session's
+            runtimes = self._runtimes_of(session_id)
+            with activate(self, runtimes[0]) if runtimes else nullcontext():
+                target = self._sdk_session_id
+            if target != running:
+                running = None
+        if self._client is not None and running is not None and self._turn_queue is not None:
             if interrupt:
                 self.queue_prompt(message, session_id=session_id)
-                await self._client.interrupt_session(self._sdk_session_id, resume=False)
+                await self._client.interrupt_session(running, resume=False)
             else:
                 body = SessionPromptBody(text=message, delivery="steer")
-                await self._client.send_prompt(self._sdk_session_id, body)
+                await self._client.send_prompt(running, body)
             return
         await super().steer(message, interrupt=interrupt, session_id=session_id)
 

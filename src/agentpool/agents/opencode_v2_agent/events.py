@@ -131,7 +131,9 @@ def tool_metadata_events(
         case {"filediff": dict(filediff)}:  # edit
             diffs = _file_diffs([filediff])
         case {"results": list(results)}:  # multiedit: per file, first before to last after
-            diffs = _file_diffs([r["filediff"] for r in results if isinstance(r, dict)])
+            # Other tools' results (grep, ...) have no filediff
+            filediffs = [r.get("filediff") for r in results if isinstance(r, dict)]
+            diffs = _file_diffs([f for f in filediffs if isinstance(f, dict)])
         case {"files": list(files)}:  # apply_patch
             diffs = [diff for f in files if (diff := _patch_diff(f)) is not None]
         case {"filepath": str(path), "exists": False}:  # write of a new file
