@@ -322,8 +322,13 @@ async def session_generate(
     tokens = usage_to_tokens(None)
     cost = 0.0
     try:
-        async with state.binder.hold(agent, session, session.info.model, has_history=has_history):
-            stream = agent.run_stream(body.prompt, session_id=session.id, store_history=False)
+        async with state.binder.hold(
+            agent, session, session.info.model, has_history=has_history
+        ) as pool_session:
+            # On the session's own pool session (its history, model, turn order), if any
+            stream = agent.run_stream(
+                body.prompt, session=pool_session, session_id=session.id, store_history=False
+            )
             async for event in stream:
                 if isinstance(event, StreamCompleteEvent):
                     text = str(event.message.content)
