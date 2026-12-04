@@ -230,5 +230,46 @@ async def test_a2a_end_to_end_over_asgi():
                 assert pool.sessions.get(context_id) is not None
 
 
+async def test_a2a_cancel_stops_the_running_task():
+    """#69.7: tasks/cancel interrupts the agent run and marks the task canceled."""
+    from fasta2a.client import A2AClient
+    import httpx
+
+    started = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        started.set()
+        try:
+            await asyncio.sleep(30)
+            yield "never"
+        finally:
+            stopped.set()
+
+    async with AgentPool() as pool:
+        await pool.add_agent(Agent(name="slow", model=FunctionModel(stream_function=stream)))
+        server = A2AServer(pool, port=TEST_PORT_BASE + 10)
+        app = await server.create_app()
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+                client = A2AClient("http://test/slow", http_client=http)
+                message = {"role": "user", "parts": [{"text": "hello"}], "message_id": "m1"}
+                sent = await client.send_message(message)  # type: ignore[arg-type]
+                task_id = sent["result"]["task"]["id"]
+                await asyncio.wait_for(started.wait(), 5)
+                payload = {
+                    "jsonrpc": "2.0",
+                    "id": "c1",
+                    "method": "tasks/cancel",
+                    "params": {"id": task_id},
+                }
+                response = await http.post("/", json=payload)  # The client set the base URL
+                assert "error" not in response.json()
+                task = await _wait_done(client, task_id)
+                assert task["status"]["state"] == "canceled"
+                await asyncio.wait_for(stopped.wait(), 5)  # The agent run was interrupted
+
+
 if __name__ == "__main__":
     pytest.main(["-v", __file__])

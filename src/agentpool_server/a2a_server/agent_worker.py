@@ -1,10 +1,12 @@
+import asyncio
 import base64
 from contextlib import AsyncExitStack, asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from typing import TYPE_CHECKING, Any
 import uuid
 
+import anyio
 from fasta2a.applications import FastA2A  # type: ignore[import-untyped]
 from fasta2a.broker import InMemoryBroker  # type: ignore[import-untyped]
 from fasta2a.schema import Artifact, Message, Part  # type: ignore[import-untyped]
@@ -26,6 +28,7 @@ from pydantic_ai import (
     VideoUrl,
 )
 
+from agentpool.log import get_logger
 from agentpool.sessions.session import Session
 
 
@@ -41,6 +44,13 @@ if TYPE_CHECKING:
     from starlette.types import ExceptionHandler, Lifespan
 
     from agentpool.agents.base_agent import BaseAgent
+    from agentpool.messaging import ChatMessage
+
+
+logger = get_logger(__name__)
+
+FINAL_STATES = frozenset({"completed", "canceled", "failed", "rejected"})
+"""Task states a cancel leaves alone."""
 
 
 @asynccontextmanager
@@ -111,21 +121,49 @@ class AgentWorker[WorkerOutputT, AgentDepsT](Worker[Session]):  # type: ignore[m
     """
 
     agent: BaseAgent[AgentDepsT, WorkerOutputT]
+    _runs: dict[str, asyncio.Task[ChatMessage[WorkerOutputT]]] = field(
+        default_factory=dict, init=False, repr=False
+    )
+    """The agent runs of the tasks running now, by task id."""
+    _canceled: set[str] = field(default_factory=set, init=False, repr=False)
+    """Running tasks a cancel was asked for (an agent may end a canceled run with a result)."""
+    _context_locks: dict[str, asyncio.Lock] = field(default_factory=dict, init=False, repr=False)
+    """One lock per context: its tasks are turns of one session, run one after another."""
+
+    async def _loop(self) -> None:
+        """Handle task operations as they come: a cancel reaches a task while it runs.
+
+        (The base worker awaits each operation before taking the next one.)
+        """
+        async with anyio.create_task_group() as tg:
+            async for task_operation in self.broker.receive_task_operations():
+                if task_operation["operation"] == "cancel":
+                    await self._handle_task_operation(task_operation)
+                else:
+                    tg.start_soon(self._handle_task_operation, task_operation)
 
     async def run_task(self, params: TaskSendParams) -> None:
         task = await self.storage.load_task(params["id"])
         if task is None:
             raise ValueError(f"Task {params['id']} not found")  # pragma: no cover
-
-        # TODO(Marcelo): Should we lock `run_task` on the `context_id`?
-        # Ensure this task hasn't been run before
-        if task["status"]["state"] != "submitted":
-            raise ValueError(  # pragma: no cover
-                f"Task {params['id']} has already been processed (state: {task['status']['state']})"
-            )
-
-        await self.storage.update_task(task["id"], state="working")
         context_id = task["context_id"]
+        lock = self._context_locks.setdefault(context_id, asyncio.Lock())
+        async with lock:
+            await self._run_task(params["id"], context_id)
+
+    async def _run_task(self, task_id: str, context_id: str) -> None:
+        task = await self.storage.load_task(task_id)
+        if task is None:
+            raise ValueError(f"Task {task_id} not found")  # pragma: no cover
+        match task["status"]["state"]:
+            case "canceled":  # Canceled while it waited for its turn
+                return
+            case "submitted":
+                pass
+            case state:  # pragma: no cover
+                raise ValueError(f"Task {task_id} has already been processed (state: {state})")
+
+        await self.storage.update_task(task_id, state="working")
         session = await self.storage.load_context(context_id)
         if session is None:
             session = self._create_session(context_id)
@@ -137,8 +175,23 @@ class AgentWorker[WorkerOutputT, AgentDepsT](Worker[Session]):  # type: ignore[m
             for part in _request_parts_from_a2a(message["parts"])
             for content in _prompt_contents(part)
         ]
+        run = asyncio.create_task(self.agent.run(*prompts, session=session), name=f"a2a-{task_id}")
+        self._runs[task_id] = run
         try:
-            result = await self.agent.run(*prompts, session=session)
+            # ``wait`` doesn't raise when ``run`` is cancelled, only when this task is
+            await asyncio.wait({run})
+        except asyncio.CancelledError:
+            run.cancel()
+            raise
+        finally:
+            del self._runs[task_id]
+        if run.cancelled() or task_id in self._canceled:
+            self._canceled.discard(task_id)
+            logger.info("A2A task canceled", task_id=task_id)
+            await self.storage.update_task(task_id, state="canceled")
+            return
+        try:
+            result = run.result()
             # Convert new messages to A2A format for task history
             a2a_messages: list[Message] = []
             for message in result.messages:
@@ -159,11 +212,11 @@ class AgentWorker[WorkerOutputT, AgentDepsT](Worker[Session]):  # type: ignore[m
                 a2a_messages.append(msg)
             artifacts = self.build_artifacts(result.content)
         except Exception:
-            await self.storage.update_task(task["id"], state="failed")
+            await self.storage.update_task(task_id, state="failed")
             raise
         else:
             await self.storage.update_task(
-                task["id"], state="completed", new_artifacts=artifacts, new_messages=a2a_messages
+                task_id, state="completed", new_artifacts=artifacts, new_messages=a2a_messages
             )
 
     def _create_session(self, context_id: str) -> Session:
@@ -172,7 +225,18 @@ class AgentWorker[WorkerOutputT, AgentDepsT](Worker[Session]):  # type: ignore[m
         return Session.create(self.agent.name, session_id=context_id)
 
     async def cancel_task(self, params: TaskIdParams) -> None:
-        pass
+        """Cancel a task: stop its agent run, or keep it from starting.
+
+        A task that already ended keeps its state.
+        """
+        task_id = params["id"]
+        if (run := self._runs.get(task_id)) is not None:
+            self._canceled.add(task_id)
+            run.cancel()  # Its ``run_task`` marks it canceled
+            return
+        task = await self.storage.load_task(task_id)
+        if task is not None and task["status"]["state"] not in FINAL_STATES:
+            await self.storage.update_task(task_id, state="canceled")
 
     def build_artifacts(self, result: WorkerOutputT) -> list[Artifact]:
         """Build artifacts from agent result.
