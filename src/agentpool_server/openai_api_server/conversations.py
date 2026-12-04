@@ -22,6 +22,7 @@ from uuid import uuid4
 
 from pydantic_ai import ModelResponse, TextPart
 
+from agentpool.agents.events import StreamCompleteEvent
 from agentpool.agents.exceptions import UnsupportedOperationError
 from agentpool.agents.native_agent import Agent
 from agentpool.log import get_logger
@@ -113,6 +114,14 @@ class RequestInput:
     """``instructions`` and the system and developer messages of the input."""
 
 
+def as_context(messages: Sequence[ChatMessage[Any]]) -> list[ContextMessage]:
+    """Stored messages as context messages (their text)."""
+    return [
+        ContextMessage(role="user" if m.role == "user" else "assistant", text=str(m.content))
+        for m in messages
+    ]
+
+
 def transcript(context: Sequence[ContextMessage]) -> str:
     """``context`` as text, for agents whose backend keeps its own history."""
     lines = [f"{m.role}: {m.text}" for m in context]
@@ -173,6 +182,17 @@ class Turn:
             store_history=self.store,
             message_id=self.reply_id,
         )
+
+    async def final_message(self, prompts: Sequence[UserContent]) -> ChatMessage[Any]:
+        """Run the turn to its end: its final message."""
+        message: ChatMessage[Any] | None = None
+        async for event in self.run_stream(prompts):
+            if isinstance(event, StreamCompleteEvent):
+                message = event.message
+        if message is None:
+            msg = "The turn ended without a final message"
+            raise RuntimeError(msg)
+        return message
 
 
 class Conversations:
@@ -279,6 +299,27 @@ class Conversations:
             self._busy.discard(session.session_id)
             if created and not store:
                 await self._drop(session.session_id)
+
+    async def messages_until(self, response_id: str) -> list[ChatMessage[Any]]:
+        """The conversation of a response, up to and including it.
+
+        Raises:
+            ResponseNotFoundError: ``response_id`` names no stored response
+        """
+        ref = ResponseRef.decode(response_id)
+        if ref is None:
+            raise ResponseNotFoundError(response_id)
+        if (session := self.pool.sessions.get(ref.session_id)) is not None:
+            messages = session.history.get_history()
+        else:
+            stored = await self.pool.storage.load_session(ref.session_id)
+            if stored is None or stored.agent_name != self.agent.name:
+                raise ResponseNotFoundError(response_id)
+            messages = await self.pool.storage.get_session_messages(ref.session_id)
+        ids = [m.message_id for m in messages]
+        if ref.message_id not in ids:
+            raise ResponseNotFoundError(response_id)
+        return list(messages[: ids.index(ref.message_id) + 1])
 
     @property
     def _keeps_history(self) -> bool:

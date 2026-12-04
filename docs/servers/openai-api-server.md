@@ -11,9 +11,14 @@ clients (Open WebUI, LibreChat, LangChain, ...) can talk to it:
 
 ```
 GET  /v1/models              -> The agent and its model choices
-POST /v1/responses           -> Responses API: conversations kept on the server
+POST /v1/responses           -> Open Responses: conversations kept on the server
+POST /v1/responses/compact   -> A conversation, compacted into a window to continue from
 POST /v1/chat/completions    -> Chat Completions (compatibility: stateless)
 ```
+
+`/v1/responses` implements [Open Responses](https://www.openresponses.org/specification)
+(spec release 2026-04-24) over HTTP and SSE, a superset of OpenAI's Responses API. Errors
+are error objects (`{"error": {"message", "type", "param", "code"}}`) on every endpoint.
 
 The agent is fixed when the server starts: the pool's main agent (`--agent` picks another).
 It runs with all its tools, on the server.
@@ -94,7 +99,44 @@ native session (AG-UI, Antigravity, OpenCode) continue only from the latest resp
 - `store: false` runs the turn without adding it to the conversation; its response id can't be
   continued.
 - `stream: true` streams Responses events; the response id is known from the first event.
-- The agent's own tool calls appear as `mcp_call` items (server label `agentpool`).
+- `stream: true` ends with `response.completed`, or with an `error` event and
+  `response.failed` when the turn fails.
+- Reasoning (the model's thinking) appears as `reasoning` items.
+- Not supported (HTTP 400, rather than silently ignored): `background`, `text.format`
+  other than text (the agent decides its output type), function `tools` of the client,
+  and `item_reference` input items.
+
+### Tool calls
+
+The agent's own tools run on the server. Their calls are items of the response, by
+default Open Responses extension items:
+
+```json
+{
+  "type": "agentpool:tool_call",
+  "id": "call_...",
+  "status": "completed",
+  "name": "read",
+  "arguments": "{\"path\": \"README.md\"}",
+  "output": "...",
+  "error": null
+}
+```
+
+Streamed, each call is a `response.output_item.added` (`in_progress`) and a
+`response.output_item.done` (`completed` or `failed`). Clients built for OpenAI's API
+know `mcp_call` items instead: the OpenAI SDKs get those (recognized by their
+`X-Stainless-*` headers), and the `X-AgentPool-Tool-Items` header (`agentpool` or `openai`)
+picks either explicitly. Compaction of the agent's context streams as an
+`agentpool:compaction` event, which clients may ignore.
+
+### Compaction
+
+`POST /v1/responses/compact` (`model` required) takes a conversation (`input`, and or
+`previous_response_id`) and returns it compacted: one `compaction` item, whose
+`encrypted_content` holds the conversation with all but the last messages summarized by
+`model`. Send the item back as `input` (before the next user message) to continue from it.
+Native agents only (other agents keep the conversation in their backend).
 
 ## Chat Completions
 

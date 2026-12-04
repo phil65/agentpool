@@ -1,25 +1,29 @@
 """OpenAI-compatible API server for AgentPool."""
 
 from contextlib import AsyncExitStack
+from datetime import datetime
 import hmac
 from typing import TYPE_CHECKING, Annotated, Any
+from uuid import uuid4
 
 import anyenv
 
 # FastAPI resolves the endpoint annotations at runtime (``from __future__ import
 # annotations``): Header, the response classes and the request body models must be
 # runtime imports, or FastAPI reads them from the query string.
-from fastapi import Header
-from fastapi.responses import Response, StreamingResponse
+from fastapi import Header, Request
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from openai.pagination import SyncPage
 from openai.types.chat import ChatCompletion, ChatCompletionMessage
 from openai.types.chat.chat_completion import Choice
 from openai.types.completion_usage import CompletionUsage
 from starlette.background import BackgroundTask
 
+from agentpool.agents.native_agent import Agent
 from agentpool.log import get_logger
 from agentpool_server import BaseServer
 from agentpool_server.base import is_loopback_host
+from agentpool_server.openai_api_server.compaction import compact_context
 from agentpool_server.openai_api_server.completions.helpers import stream_response
 from agentpool_server.openai_api_server.completions.models import (
     ChatCompletionRequest,
@@ -27,28 +31,58 @@ from agentpool_server.openai_api_server.completions.models import (
     parse_messages,
 )
 from agentpool_server.openai_api_server.conversations import (
+    ContextMessage,
     ConversationConflictError,
     Conversations,
     ResponseNotFoundError,
+    as_context,
 )
+from agentpool_server.openai_api_server.errors import ApiError, install_error_handlers
 from agentpool_server.openai_api_server.model_choices import ModelChoices, UnknownModelError
-from agentpool_server.openai_api_server.responses.helpers import final_message, handle_request
-from agentpool_server.openai_api_server.responses.models import (
-    ResponseRequest,
+from agentpool_server.openai_api_server.open_responses.models import (
+    CompactionBody,
+    CompactResource,
+    CompactResponseMethodPublicBody,
+    CreateResponseBody,
+    InputTokensDetails,
+    OutputTokensDetails,
+    TextResponseFormat,
+    Usage,
+)
+from agentpool_server.openai_api_server.responses.builder import ResponseBuilder, sse
+from agentpool_server.openai_api_server.responses.inputs import (
+    InputError,
+    encode_compaction,
+    parse_compaction_input,
     parse_input,
 )
+from agentpool_server.openai_api_server.responses.items import dump, tool_item_style
 
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Sequence
-
-    from openai.types.responses import Response as ResponsesResponse
 
     from agentpool import AgentPool
     from agentpool.agents.base_agent import BaseAgent
     from agentpool_server.openai_api_server.conversations import RequestInput, Turn
 
 logger = get_logger(__name__)
+
+
+def _check_supported(body: CreateResponseBody) -> None:
+    """Reject request options the server can't honor (instead of silently ignoring them).
+
+    Raises:
+        ApiError: An unsupported option
+    """
+    if body.background:
+        raise ApiError(400, "background responses are not supported", param="background")
+    if body.text is not None and not isinstance(body.text.format, TextResponseFormat | None):
+        msg = "Only text output is supported: the agent decides its output type"
+        raise ApiError(400, msg, param="text.format")
+    if body.tools:
+        msg = "Function tools are not supported yet: the agent runs its own tools"
+        raise ApiError(400, msg, param="tools")
 
 
 class OpenAIAPIServer(BaseServer):
@@ -133,6 +167,10 @@ class OpenAIAPIServer(BaseServer):
         self.app.post("/v1/responses", dependencies=[dep], response_model=None)(
             self.create_response
         )
+        self.app.post("/v1/responses/compact", dependencies=[dep], response_model=None)(
+            self.compact_response
+        )
+        install_error_handlers(self.app)
 
     @property
     def agent(self) -> BaseAgent[Any, Any]:
@@ -141,17 +179,15 @@ class OpenAIAPIServer(BaseServer):
 
     def verify_api_key(self, authorization: Annotated[str | None, Header()] = None) -> None:
         """Verify the bearer token if an API key is configured (no-op otherwise)."""
-        from fastapi import HTTPException
-
         if self.api_key is None:
             return
         if not authorization:
-            raise HTTPException(401, "Missing API key")
+            raise ApiError(401, "Missing API key", code="invalid_api_key")
         scheme, _, token = authorization.partition(" ")
         if scheme.lower() != "bearer" or not token:
-            raise HTTPException(401, "Invalid authorization format")
+            raise ApiError(401, "Invalid authorization format", code="invalid_api_key")
         if not hmac.compare_digest(token.strip().encode(), self.api_key.encode()):
-            raise HTTPException(401, "Invalid API key")
+            raise ApiError(401, "Invalid API key", code="invalid_api_key")
 
     async def list_models(self) -> SyncPage[OpenAIModelInfo]:
         """The served agent (its configured model), then its model choices."""
@@ -176,9 +212,7 @@ class OpenAIAPIServer(BaseServer):
         previous_response_id: str | None = None,
         store: bool,
     ) -> Turn:
-        """Enter the request's turn on ``stack``; request errors become HTTP errors."""
-        from fastapi import HTTPException
-
+        """Enter the request's turn on ``stack``; request errors become API errors."""
         try:
             target = await self.models.resolve(model)
             turn = self.conversations.turn(
@@ -190,20 +224,18 @@ class OpenAIAPIServer(BaseServer):
             )
             return await stack.enter_async_context(turn)
         except UnknownModelError as e:
-            raise HTTPException(400, str(e)) from e
+            raise ApiError(400, str(e), code="model_not_found", param="model") from e
         except ResponseNotFoundError as e:
-            raise HTTPException(404, str(e)) from e
+            raise ApiError(404, str(e), param="previous_response_id") from e
         except ConversationConflictError as e:
-            raise HTTPException(409, str(e)) from e
+            raise ApiError(409, str(e), param="previous_response_id") from e
 
     async def create_chat_completion(self, request: ChatCompletionRequest) -> Response:
         """Handle chat completion requests (stateless: the client sends the conversation)."""
-        from fastapi import HTTPException
-
         try:
             request_input = parse_messages(request)
         except ValueError as e:
-            raise HTTPException(400, str(e)) from e
+            raise ApiError(400, str(e), param="messages") from e
         stack = AsyncExitStack()
         turn = await self._open_turn(stack, request_input, model=request.model, store=False)
         if request.stream:
@@ -220,10 +252,10 @@ class OpenAIAPIServer(BaseServer):
             )
         try:
             async with stack:
-                response = await final_message(turn, request_input.prompt)
+                response = await turn.final_message(request_input.prompt)
         except Exception as e:
             self.log.exception("Error processing chat completion")
-            raise HTTPException(500, f"Error: {e!s}") from e
+            raise ApiError(500, f"Error: {e!s}", error_type="model_error") from e
         message = ChatCompletionMessage(role="assistant", content=str(response.content))
         usage = CompletionUsage(
             prompt_tokens=response.usage.input_tokens,
@@ -242,42 +274,48 @@ class OpenAIAPIServer(BaseServer):
             content=completion_response.model_dump_json(), media_type="application/json"
         )
 
-    async def create_response(
-        self,
-        req_body: ResponseRequest,
-    ) -> ResponsesResponse | StreamingResponse:
-        """Handle response creation requests.
+    async def create_response(self, body: CreateResponseBody, request: Request) -> Response:
+        """Handle response creation requests (Open Responses).
 
         ``previous_response_id`` continues the conversation of that response: in its
         session if it is the latest, else in a fork of it (see ``conversations``).
         """
-        from fastapi import HTTPException
-
         try:
-            request_input = parse_input(req_body)
-        except ValueError as e:
-            raise HTTPException(400, str(e)) from e
-        model = req_body.model or self.agent.name
+            request_input = parse_input(body)
+        except InputError as e:
+            raise ApiError(400, str(e), param=e.param) from e
+        _check_supported(body)
         stack = AsyncExitStack()
         turn = await self._open_turn(
             stack,
             request_input,
-            model=req_body.model,
-            previous_response_id=req_body.previous_response_id,
-            store=req_body.store,
+            model=body.model,
+            previous_response_id=body.previous_response_id,
+            store=True if body.store is None else body.store,
         )
-        if req_body.stream:
-            from agentpool_server.openai_api_server.responses.stream_adapter import (
-                ResponsesStreamAdapter,
-                stream_responses,
-            )
-
-            adapter = ResponsesStreamAdapter(req_body, model=model, response_id=turn.response_id)
+        builder = ResponseBuilder(
+            body,
+            response_id=turn.response_id,
+            model=body.model or self.agent.name,
+            tool_items=tool_item_style(request.headers),
+        )
+        if body.stream:
 
             async def _stream() -> AsyncGenerator[str]:
                 async with stack:
-                    async for line in stream_responses(turn, request_input.prompt, adapter):
-                        yield line
+                    for event in builder.start():
+                        yield sse(event)
+                    try:
+                        async for agent_event in turn.run_stream(request_input.prompt):
+                            for event in builder.handle(agent_event):
+                                yield sse(event)
+                    except Exception as e:
+                        self.log.exception("Error streaming response")
+                        for event in builder.fail(str(e), code="model_error"):
+                            yield sse(event)
+                        return
+                    for event in builder.complete():
+                        yield sse(event)
 
             return StreamingResponse(
                 _stream(),
@@ -286,10 +324,64 @@ class OpenAIAPIServer(BaseServer):
             )
         try:
             async with stack:
-                return await handle_request(req_body, turn, request_input.prompt, model)
+                async for agent_event in turn.run_stream(request_input.prompt):
+                    builder.handle(agent_event)
         except Exception as e:
             self.log.exception("Error processing response")
-            raise HTTPException(500, str(e)) from e
+            raise ApiError(500, str(e), error_type="model_error") from e
+        builder.complete()
+        return JSONResponse(builder.resource("completed"))
+
+    async def compact_response(self, body: CompactResponseMethodPublicBody) -> Response:
+        """Compact a conversation into a window to continue from (``/responses/compact``).
+
+        The window is one ``compaction`` item; sent back as ``input``, it is the
+        conversation the next response continues.
+        """
+        try:
+            context, _instructions = parse_compaction_input(body)
+        except InputError as e:
+            raise ApiError(400, str(e), param=e.param) from e
+        if not isinstance(self.agent, Agent):
+            msg = f"{self.agent.name} keeps its conversation in its backend: it can't compact here"
+            raise ApiError(400, msg)
+        try:
+            target = await self.models.resolve(body.model)
+        except UnknownModelError as e:
+            raise ApiError(400, str(e), code="model_not_found", param="model") from e
+        earlier: list[ContextMessage] = []
+        if body.previous_response_id is not None:
+            try:
+                messages = await self.conversations.messages_until(body.previous_response_id)
+            except ResponseNotFoundError as e:
+                raise ApiError(404, str(e), param="previous_response_id") from e
+            earlier = as_context(messages)
+        model = target or self.models.configured_model
+        if not model:
+            raise ApiError(400, f"{self.agent.name} has no model to compact with", param="model")
+        try:
+            compacted = await compact_context([*earlier, *context], model)
+        except Exception as e:
+            self.log.exception("Error compacting")
+            raise ApiError(500, str(e), error_type="model_error") from e
+        item = CompactionBody(
+            id=f"cmp_{uuid4().hex}",
+            encrypted_content=encode_compaction(compacted),
+            created_by=self.agent.name,
+        )
+        resource = CompactResource(
+            id=f"resp_{uuid4().hex}",
+            output=[item],
+            created_at=int(datetime.now().timestamp()),
+            usage=Usage(
+                input_tokens=0,
+                output_tokens=0,
+                total_tokens=0,
+                input_tokens_details=InputTokensDetails(cached_tokens=0),
+                output_tokens_details=OutputTokensDetails(reasoning_tokens=0),
+            ),
+        )
+        return JSONResponse(dump(resource))
 
     async def _start_async(self) -> None:
         """Start the server (blocking async - runs until stopped)."""

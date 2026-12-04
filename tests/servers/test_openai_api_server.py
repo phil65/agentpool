@@ -133,7 +133,10 @@ async def test_empty_messages_is_a_validation_error(pool):
     server = OpenAIAPIServer(pool)
     async with client_for(server) as c:
         r = await c.post("/v1/chat/completions", json={"model": "helper", "messages": []})
-    assert r.status_code == 422
+    assert r.status_code == 400
+    error = r.json()["error"]  # The error object of Open Responses and OpenAI's API
+    assert error["type"] == "invalid_request"
+    assert error["param"] == "messages"
 
 
 @pytest.mark.parametrize("stream", [False, True])

@@ -560,8 +560,10 @@ class Summarize(CompactionStep):
         to_summarize = list(messages[: len(messages) - len(to_keep)])
         # Format conversation for summarization
         conversation_text = _format_session(to_summarize)
-        # Get or create summarization agent
-        agent = Agent(model=self.model)
+        # agentpool's model ids (test models, fallbacks, ...), not only pydantic-ai's
+        from agentpool.llm import infer_model
+
+        agent = Agent(model=infer_model(self.model))
         # Generate summary
         prompt = self.summary_prompt.format(conversation=conversation_text)
         result = await agent.run(prompt)
