@@ -7,8 +7,8 @@ instructions), and step 4: responses, items and events built from the spec's typ
 objects, `/v1/responses/compact`, and client function tools (the turn waits for the
 client, across responses; native agents), and step 5: the compliance suite's HTTP tests
 run in CI (`scripts/open_responses_compliance.py`, all passing); its WebSocket tests wait
-for the WebSocket transport. Next: clients (6), client tools for external agents (the
-tool bridge serving a session's own tools).
+for the WebSocket transport. The rest (Open WebUI, client tools for external agents,
+WebSocket transport) is in `BACKLOG.md`.
 
 ## Why
 
