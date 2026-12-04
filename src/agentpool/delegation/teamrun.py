@@ -241,10 +241,10 @@ class TeamRun[TDeps, TResult](BaseTeam[TDeps, TResult]):
                 start = perf_counter()
                 messages = await connection.trigger()
 
-                if target == all_nodes[-1]:
+                if target == all_nodes[-1]:  # The chain's answer, as the last node's talk
                     last_talk = Talk[Any](target, [], connection_type="run")
-                    if response.message:
-                        last_talk.stats.record(response.message)
+                    if messages:
+                        last_talk.stats.record(messages[0])
                     self._team_talk.append(last_talk)
 
                 timing = perf_counter() - start
@@ -254,10 +254,11 @@ class TeamRun[TDeps, TResult](BaseTeam[TDeps, TResult]):
             for connection in connections:
                 connection.disconnect()
 
-    async def run_stream(
+    async def stream_turn(
         self,
         *prompts: PromptCompatible,
-        session: Session | None = None,
+        session: Session | None,
+        results: list[Any],
         require_all: bool = True,
         **kwargs: Any,
     ) -> AsyncIterator[RichAgentStreamEvent[Any]]:
@@ -266,6 +267,7 @@ class TeamRun[TDeps, TResult](BaseTeam[TDeps, TResult]):
         Args:
             prompts: Input prompts to process through the chain
             session: The team session of the turn: members run in child sessions of it
+            results: Gets the chain's results (its last node's)
             require_all: If True, fail if any agent fails. If False,
                          continue with remaining agents.
             kwargs: Additional arguments passed to each agent
@@ -273,13 +275,14 @@ class TeamRun[TDeps, TResult](BaseTeam[TDeps, TResult]):
         Yields:
             RichAgentStreamEvent, with member events wrapped in SubAgentEvent
         """
-        from agentpool.agents.events import StreamCompleteEvent, SubAgentEvent
+        from agentpool.agents.events import SubAgentEvent
         from agentpool.delegation.team import Team
 
         current_message: tuple[PromptCompatible, ...] = prompts
         if self.shared_prompt:
             current_message = (self.shared_prompt, *current_message)
         chain = [*self.nodes, self.validator] if self.validator else list(self.nodes)
+        node_results: list[Any] = []
         for node in chain:
             match node:
                 case Team():
@@ -288,10 +291,11 @@ class TeamRun[TDeps, TResult](BaseTeam[TDeps, TResult]):
                     source_type = "team_sequential"
                 case _:
                     source_type = "agent"
-            # Final contents of a nested team's direct members (depth 1 in its stream)
-            member_results: list[Any] = []
+            # The node's results: an agent's answer, a nested team's (however deep)
+            node_results = []
             try:
-                async for event in self.member_stream(node, current_message, session, **kwargs):
+                stream = self.member_stream(node, current_message, session, node_results, **kwargs)
+                async for event in stream:
                     # Handle already-wrapped SubAgentEvents (nested teams)
                     if isinstance(event, SubAgentEvent):
                         yield SubAgentEvent(
@@ -300,22 +304,15 @@ class TeamRun[TDeps, TResult](BaseTeam[TDeps, TResult]):
                             event=event.event,
                             depth=event.depth + 1,
                         )
-                        if event.depth == 1 and isinstance(event.event, StreamCompleteEvent):
-                            member_results.append(event.event.message.content)
                     else:
                         yield SubAgentEvent(
                             source_name=node.name,
                             source_type=source_type,
                             event=event,
                         )
-
-                        # Extract content for next agent in chain
-                        if isinstance(event, StreamCompleteEvent):
-                            current_message = (event.message.content,)
-                # The next node gets a sequential team's last result, a parallel team's all
-                if member_results:
-                    is_parallel = source_type == "team_parallel"
-                    current_message = tuple(member_results if is_parallel else member_results[-1:])
+                # The next node gets them: a sequential team's last, a parallel team's all
+                if node_results:
+                    current_message = tuple(node_results)
 
             except Exception as e:
                 if require_all:
@@ -323,6 +320,7 @@ class TeamRun[TDeps, TResult](BaseTeam[TDeps, TResult]):
                     logger.exception(msg)
                     raise ValueError(msg) from e
                 logger.warning("Chain handler failed", name=node.name, error=e)
+        results.extend(node_results)
 
 
 if __name__ == "__main__":

@@ -121,8 +121,16 @@ class ConnectionManager:
         return source.router.add(talk, name=name)
 
     async def trigger_all(self) -> dict[AgentName, list[ChatMessage[Any]]]:
-        """Process the queued messages of every queued connection."""
-        return {talk.source.name: await talk.trigger() for talk in self._talks if talk.queued}
+        """Process the queued messages of every queued connection, by target name."""
+        results: dict[AgentName, list[ChatMessage[Any]]] = {}
+        for talk in self._talks:
+            if not talk.queued:
+                continue
+            messages = await talk.trigger()
+            for target in talk.targets:  # A talk to several targets: each its own answers
+                own = [m for m in messages if len(talk.targets) == 1 or m.name == target.name]
+                results.setdefault(target.name, []).extend(own)
+        return results
 
     async def trigger_for(
         self, target: AgentName | MessageNode[Any, Any]

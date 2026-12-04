@@ -166,10 +166,11 @@ class Team[TDeps = None](BaseTeam[TDeps, Any]):
         # Finalize and route message
         return await finalize_message(message, self)
 
-    async def run_stream(
+    async def stream_turn(
         self,
         *prompts: PromptCompatible,
-        session: Session | None = None,
+        session: Session | None,
+        results: list[Any],
         **kwargs: Any,
     ) -> AsyncIterator[RichAgentStreamEvent[Any]]:
         """Stream responses from all team members in parallel.
@@ -177,6 +178,7 @@ class Team[TDeps = None](BaseTeam[TDeps, Any]):
         Args:
             prompts: Input prompts to process in parallel
             session: The team session of the turn: members run in child sessions of it
+            results: Gets the members' results, in member order
             kwargs: Additional arguments passed to each agent
 
         Yields:
@@ -185,10 +187,11 @@ class Team[TDeps = None](BaseTeam[TDeps, Any]):
         if self.shared_prompt:
             prompts = (self.shared_prompt, *prompts)
         all_nodes = list(self.nodes)
+        member_results: list[list[Any]] = [[] for _ in all_nodes]
 
         # Create list of streams
         async def wrap_stream(
-            node: MessageNode[Any, Any],
+            node: MessageNode[Any, Any], node_results: list[Any]
         ) -> AsyncIterator[RichAgentStreamEvent[Any]]:
             """Wrap a node's stream events in SubAgentEvent."""
             match node:
@@ -201,7 +204,8 @@ class Team[TDeps = None](BaseTeam[TDeps, Any]):
                 case _:
                     raise ValueError(f"Unexpected node type: {type(node)}")
 
-            async for event in self.member_stream(node, prompts, session, **kwargs):
+            stream = self.member_stream(node, prompts, session, node_results, **kwargs)
+            async for event in stream:
                 # Handle already-wrapped SubAgentEvents (nested teams)
                 if isinstance(event, SubAgentEvent):
                     yield SubAgentEvent(
@@ -218,10 +222,11 @@ class Team[TDeps = None](BaseTeam[TDeps, Any]):
                         depth=1,
                     )
 
-        streams = [wrap_stream(node) for node in all_nodes]
+        streams = [wrap_stream(n, r) for n, r in zip(all_nodes, member_results, strict=True)]
         # Merge all streams
         async for event in as_generated(streams):
             yield event
+        results.extend(result for node_results in member_results for result in node_results)
 
 
 if __name__ == "__main__":

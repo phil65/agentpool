@@ -113,22 +113,31 @@ class BaseTeam[TDeps, TResult](MessageNode[TDeps, TResult]):
         member: MessageNode[Any, Any],
         prompts: Sequence[PromptCompatible],
         session: Session | None,
+        results: list[Any] | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[RichAgentStreamEvent[Any]]:
         """A member's turn of the team turn of ``session``, in its child session.
 
         Agents that serialize their sessions' turns take their turn lock, as for any
-        caller (``BaseAgent.session_turn``).
+        caller (``BaseAgent.session_turn``). ``results`` gets the member's results (see
+        :meth:`stream_turn`): an agent's final answer, a team's results.
         """
         from agentpool.agents.base_agent import BaseAgent as AgentBase
+        from agentpool.agents.events import StreamCompleteEvent
 
+        results = results if results is not None else []
         child = await self.member_session(member, session)
         if isinstance(member, AgentBase):
+            final: list[Any] = []
             async with member.session_turn():
                 async for event in member.run_stream(*prompts, session=child, **kwargs):
+                    if isinstance(event, StreamCompleteEvent):
+                        final[:] = [event.message.content]  # Of queued prompts: the last
                     yield event
+            results.extend(final)
         elif isinstance(member, BaseTeam):
-            async for event in member.run_stream(*prompts, session=child, **kwargs):
+            stream = member.stream_turn(*prompts, session=child, results=results, **kwargs)
+            async for event in stream:
                 yield event
         else:
             msg = f"Node {member.name} does not support streaming"
@@ -355,7 +364,6 @@ class BaseTeam[TDeps, TResult](MessageNode[TDeps, TResult]):
         **kwargs: Any,
     ) -> TeamResponse: ...
 
-    @abstractmethod
     def run_stream(
         self,
         *prompts: PromptCompatible,
@@ -366,6 +374,22 @@ class BaseTeam[TDeps, TResult](MessageNode[TDeps, TResult]):
 
         With ``session``, a turn of it: members run in child sessions of it (see
         :meth:`member_session`). Without, in their own sessions.
+        """
+        return self.stream_turn(*prompts, session=session, results=[], **kwargs)
+
+    @abstractmethod
+    def stream_turn(
+        self,
+        *prompts: PromptCompatible,
+        session: Session | None,
+        results: list[Any],
+        **kwargs: Any,
+    ) -> AsyncIterator[RichAgentStreamEvent[Any]]:
+        """Like :meth:`run_stream`; ``results`` gets the turn's results once it ended.
+
+        The results are what a chain hands on to its next node: a sequential team's last
+        member's, a parallel team's of all members. A team containing teams gets theirs
+        this way (their streams carry only their members' wrapped events).
         """
         ...
 
