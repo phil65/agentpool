@@ -499,16 +499,25 @@ class AntigravityAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputD
     def _build_policies(self, workspaces: list[str]) -> list[Policy]:
         from google.antigravity.hooks import policy
 
+        # Wrap in a plain function closure instead of passing a bound method:
+        # google.antigravity.Agent.__init__ calls config.model_copy(deep=True), and
+        # copy.deepcopy recurses into bound methods' __self__ (failing on _thread.lock),
+        # whereas plain functions are copied atomically.
+        agent = self
+
+        async def _approve_tool(tool_call: ToolCall, reason: str = "") -> bool:
+            return await agent._handle_tool_approval(tool_call, reason)
+
         policies: list[Policy] = []
         match self._policy_mode:
             case "allow_all":
                 policies.append(policy.allow_all())
             case "confirm_run_command":
-                policies.extend(policy.confirm_run_command(handler=self._handle_tool_approval))
+                policies.extend(policy.confirm_run_command(handler=_approve_tool))
             case "safe_defaults":
-                policies.extend(policy.safe_defaults(handler=self._handle_tool_approval))
+                policies.extend(policy.safe_defaults(handler=_approve_tool))
             case "auto":
-                policies.append(policy.auto(handler=self._handle_tool_approval))
+                policies.append(policy.auto(handler=_approve_tool))
             case "deny_all":
                 policies.append(policy.deny_all())
             case _ as unreachable:
