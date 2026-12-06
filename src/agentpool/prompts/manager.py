@@ -40,11 +40,7 @@ def parse_prompt_reference(reference: str) -> tuple[str, str, str | None, dict[s
     else:
         identifier = reference
 
-    # Handle version
-    if "@" in identifier:
-        identifier, version = identifier.split("@", 1)
-
-    # Handle query parameters
+    # Query parameters first: they come after the version (name@v2?style=detailed)
     if "?" in identifier:
         identifier, query = identifier.split("?", 1)
         for pair in query.split(","):
@@ -52,6 +48,10 @@ def parse_prompt_reference(reference: str) -> tuple[str, str, str | None, dict[s
                 continue
             key, value = pair.split("=", 1)
             variables[key.strip()] = value.strip()
+
+    # Handle version
+    if "@" in identifier:
+        identifier, version = identifier.split("@", 1)
 
     return provider, identifier.strip(), version, variables
 
@@ -203,15 +203,13 @@ class PromptManager:
             kwargs: dict[str, str],
         ) -> None:
             """Execute the prompt hub prompt with parsed arguments."""
-            # Build reference string
-            reference = f"{provider}:{name}" if provider != "builtin" else name
-            # Add variables as query parameters if provided
-            if kwargs:
-                params = "&".join(f"{k}={v}" for k, v in kwargs.items())
-                reference = f"{reference}?{params}"
             try:
-                # Get the rendered prompt
-                result = await self.get(reference)
+                # The arguments as they are (a reference string would have to escape them)
+                result = await self.get_from(
+                    name,
+                    provider=provider if provider != "builtin" else None,
+                    variables=dict(kwargs),
+                )
                 staged_content.add([UserPromptPart(content=result)])
                 # Send confirmation
                 staged_count = len(staged_content)

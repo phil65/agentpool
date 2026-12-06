@@ -70,3 +70,40 @@ async def test_builtin_provider():
 
 if __name__ == "__main__":
     pytest.main([__file__, "-vv"])
+
+
+def test_a_reference_with_version_and_variables() -> None:
+    """#76.3: the query after a version is variables, not part of the version."""
+    from agentpool.prompts.manager import parse_prompt_reference
+
+    assert parse_prompt_reference("langfuse:code_review@v2?style=detailed") == (
+        "langfuse",
+        "code_review",
+        "v2",
+        {"style": "detailed"},
+    )
+
+
+async def test_a_prompt_command_passes_all_its_arguments() -> None:
+    """#76.3: a slash command with several keyword arguments renders with all of them."""
+    from slashed import CommandContext, CommandStore
+
+    from agentpool.agents.staged_content import StagedContent
+
+    manifest = AgentsManifest.model_validate(yaml.safe_load(TEST_CONFIG))
+    prompt_manager = PromptManager(manifest.prompts)
+    staged = StagedContent()
+    store = CommandStore()
+    store.register_command(
+        prompt_manager.create_prompt_hub_command("builtin", "template_prompt", staged)
+    )
+    printed: list[str] = []
+
+    class Output:
+        async def print(self, message: str) -> None:
+            printed.append(message)
+
+    ctx = CommandContext(output=Output(), data=None, command_store=store)
+    await store.execute_command("template_prompt --name Alice --place Wonderland", ctx)
+
+    assert "Hello Alice, welcome to Wonderland!" in (await staged.consume_as_text() or "")
