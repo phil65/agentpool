@@ -103,7 +103,11 @@ native session (AG-UI, Antigravity, OpenCode) continue only from the latest resp
   `response.failed` when the turn fails.
 - Reasoning (the model's thinking) appears as `reasoning` items.
 - Not supported (HTTP 400, rather than silently ignored): `background`, `text.format`
-  other than text (the agent decides its output type), and `item_reference` input items.
+  other than text (the agent decides its output type), `tool_choice` other than `auto` (the
+  agent decides which tools it calls), and `item_reference` input items.
+- Sampling settings (`temperature`, `top_p`, `max_output_tokens`, `max_tool_calls`, ...)
+  are accepted and ignored: clients send them by default, and the agent's own model
+  settings apply. The response echoes them as sent.
 
 ### Client function tools
 
@@ -168,6 +172,13 @@ whole conversation every time, and nothing is stored. System messages are the tu
 instructions, earlier messages its context (as for `input` above), the last message, which
 must be a user message, its prompt. The agent's tool calls stream as text. Use
 `/v1/responses` for anything beyond that: server-side conversations, tool call items.
+
+System and developer messages are instructions. The last message may carry images
+(`image_url`, also as `data:` URLs) and files (`file` with `file_data`); earlier messages
+count with their text. Fields the agent doesn't use (`temperature`, `top_p`, `user`,
+`seed`, ...) are ignored; `n` other than 1, a `response_format` other than text and client
+`tools` (use `/v1/responses`) are rejected. Streamed, a failing turn ends with an error
+object, and `stream_options.include_usage` adds a final usage chunk.
 
 ```json
 {

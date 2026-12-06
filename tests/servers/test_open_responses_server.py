@@ -172,6 +172,9 @@ async def test_errors_are_error_objects(tools_server: OpenAIAPIServer) -> None:
         ({"background": True}, "background"),
         ({"text": {"format": {"type": "json_object"}}}, "text.format"),
         ({"input": [{"type": "item_reference", "id": "msg_1"}]}, "input[0]"),
+        ({"tool_choice": "required"}, "tool_choice"),
+        ({"tool_choice": "none"}, "tool_choice"),
+        ({"tool_choice": {"type": "function", "name": "lookup"}}, "tool_choice"),
     ],
 )
 async def test_unsupported_options_are_rejected(

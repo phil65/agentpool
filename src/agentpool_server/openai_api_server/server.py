@@ -98,7 +98,11 @@ def _check_chat_supported(request: ChatCompletionRequest) -> None:
 
 
 def _check_supported(body: CreateResponseBody) -> None:
-    """Reject request options the server can't honor (instead of silently ignoring them).
+    """Reject request options the server can't honor that would change the answer.
+
+    Sampling settings (``temperature``, ``top_p``, ``max_output_tokens``, ...) are
+    accepted and ignored: clients send them by default, and the agent's model settings
+    apply.
 
     Raises:
         ApiError: An unsupported option
@@ -108,6 +112,9 @@ def _check_supported(body: CreateResponseBody) -> None:
     if body.text is not None and not isinstance(body.text.format, TextResponseFormat | None):
         msg = "Only text output is supported: the agent decides its output type"
         raise ApiError(400, msg, param="text.format")
+    if body.tool_choice not in (None, "auto"):
+        msg = "Only tool_choice 'auto' is supported: the agent decides which tools it calls"
+        raise ApiError(400, msg, param="tool_choice")
 
 
 class OpenAIAPIServer(BaseServer):
