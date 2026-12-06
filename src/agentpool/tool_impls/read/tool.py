@@ -122,22 +122,24 @@ class ReadTool(Tool[ToolResult]):
         self,
         ctx: AgentContext,
         path: str,
+        data: bytes,
+        mime_type: str | None,
         line: int | None,
         limit: int | None,
         max_file_size: int,
     ) -> ToolResult | None:
         """The document converted to markdown, or None to read the file as it is.
 
-        The converter reads the path itself, so it only runs without a custom filesystem
-        (it would read the host's file). `line` / `limit` select lines of the markdown, as
-        for text files; without them a document above `large_file_tokens` is cut off with
-        a note on its size and how to read on.
+        Converts ``data``, read through the tool's filesystem (the agent's environment:
+        a sandbox's file, never the host's of the same path). `line` / `limit` select
+        lines of the markdown, as for text files; without them a document above
+        `large_file_tokens` is cut off with a note on its size and how to read on.
         """
-        if self.converter is None or self.fs is not None:
+        if self.converter is None or mime_type is None:
             return None
         try:
-            markdown = await self.converter.convert_file(path)
-        except (ValueError, OSError) as e:
+            markdown = await self.converter.convert_content(data, mime_type)
+        except ValueError as e:
             # Not a type the converter handles, or the conversion failed: the raw file
             logger.debug("Reading the file without conversion", path=path, reason=str(e))
             return None
@@ -150,33 +152,35 @@ class ReadTool(Tool[ToolResult]):
         """`markdown` within the size limits: the requested lines, or the start of a large one."""
         from agentpool_toolsets.fsspec_toolset.helpers import truncate_lines
 
-        tokens_approx = len(markdown) // 4
-        if line is None and limit is None and tokens_approx <= self.large_file_tokens:
+        if line is not None or limit is not None:
+            offset = (line if line < 0 else line - 1) if line else 0
+            shown, was_truncated = truncate_lines(
+                markdown.splitlines(), offset, limit, max_file_size
+            )
+            content = "\n".join(shown)
+            if was_truncated:
+                content += f"\n\n[Content truncated at {max_file_size} bytes]"
+            return content
+        budget = min(max_file_size, self.large_file_tokens * 4)  # Bytes
+        if len(markdown.encode()) <= budget:
             return markdown
         lines = markdown.splitlines()
-        if line is None and limit is None:
-            budget = min(max_file_size, self.large_file_tokens * 4)
-            shown, _ = truncate_lines(lines, 0, None, budget)
-            if not shown:
-                # The first line alone is over the limit (e.g. a long table row): cut it
-                return (
-                    lines[0][:budget]
-                    + f"\n\n[Converted document: {len(lines)} lines, ~{tokens_approx} tokens. "
-                    "Showing the start of line 1, which alone is over the limit; read on "
-                    "with line=2 and limit.]"
-                )
+        tokens_approx = len(markdown) // 4
+        shown, _ = truncate_lines(lines, 0, None, budget)
+        if not shown:
+            # The first line alone is over the limit (e.g. a long table row): cut it
+            start = lines[0].encode()[:budget].decode(errors="ignore")
             return (
-                "\n".join(shown)
-                + f"\n\n[Converted document: {len(lines)} lines, ~{tokens_approx} tokens. "
-                f"Showing lines 1-{len(shown)}; read on with line={len(shown) + 1} and limit. "
-                "Page markers (<!-- docler:page_break ... -->) show where pages start.]"
+                start + f"\n\n[Converted document: {len(lines)} lines, ~{tokens_approx} tokens. "
+                "Showing the start of line 1, which alone is over the limit; read on "
+                "with line=2 and limit.]"
             )
-        offset = (line if line < 0 else line - 1) if line else 0
-        shown, was_truncated = truncate_lines(lines, offset, limit, max_file_size)
-        content = "\n".join(shown)
-        if was_truncated:
-            content += f"\n\n[Content truncated at {max_file_size} bytes]"
-        return content
+        return (
+            "\n".join(shown)
+            + f"\n\n[Converted document: {len(lines)} lines, ~{tokens_approx} tokens. "
+            f"Showing lines 1-{len(shown)}; read on with line={len(shown) + 1} and limit. "
+            "Page markers (<!-- docler:page_break ... -->) show where pages start.]"
+        )
 
     async def _read(  # noqa: PLR0911, PLR0915
         self,
@@ -218,11 +222,14 @@ class ReadTool(Tool[ToolResult]):
             mime_type = guess_type(path)
             # Fast path: known binary MIME types (images, audio, video, etc.)
             if is_binary_mime(mime_type):
-                if converted := await self._convert(ctx, path, line, limit, max_file_size):
+                data = await self._get_fs(ctx)._cat_file(path)
+                converted = await self._convert(
+                    ctx, path, data, mime_type, line, limit, max_file_size
+                )
+                if converted:
                     return converted
 
                 # Fall back to native binary handling
-                data = await self._get_fs(ctx)._cat_file(path)
                 await ctx.events.file_operation("read", path=path, success=True)
                 mime = mime_type or "application/octet-stream"
                 # Resize images if needed
@@ -240,7 +247,10 @@ class ReadTool(Tool[ToolResult]):
             # Read content and probe for binary (git-style null byte detection)
             data = await self._get_fs(ctx)._cat_file(path)
             if is_binary_content(data):
-                if converted := await self._convert(ctx, path, line, limit, max_file_size):
+                converted = await self._convert(
+                    ctx, path, data, mime_type, line, limit, max_file_size
+                )
+                if converted:
                     return converted
 
                 # Fall back to native binary handling

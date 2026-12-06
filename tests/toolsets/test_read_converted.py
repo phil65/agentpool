@@ -67,3 +67,65 @@ async def test_files_the_converter_cannot_read_stay_binary(tmp_path: Path) -> No
     result = await _read(path=str(path))
     assert isinstance(result, list)
     assert isinstance(result[0], BinaryContent)
+
+
+class _Sandbox(LocalExecutionEnvironment):
+    """An environment whose files are elsewhere (a memory filesystem)."""
+
+    def __init__(self, fs: Any) -> None:
+        super().__init__()
+        self._fs = fs
+
+    def get_fs(self) -> Any:
+        return self._fs
+
+
+async def _read_in(env: LocalExecutionEnvironment, path: str) -> Any:
+    tool = create_read_tool(env=env, converter=ConversionManager(ConversionConfig()))
+    return await tool.execute_and_unwrap(ctx=_ctx(), path=path)
+
+
+async def test_documents_are_read_from_the_agents_environment() -> None:
+    """#75.4: a sandbox's document is converted; the host file of that path is not read."""
+    from fsspec.implementations.asyn_wrapper import AsyncFileSystemWrapper
+    from fsspec.implementations.memory import MemoryFileSystem
+
+    memory = MemoryFileSystem(skip_instance_cache=True)
+    memory.store, memory.pseudo_dirs = {}, [""]
+    memory.pipe("/sandbox_only.pdf", PDF.read_bytes())
+    sandbox = _Sandbox(AsyncFileSystemWrapper(memory))
+
+    assert await _read_in(sandbox, "/sandbox_only.pdf") == FULL
+    host_only = await _read_in(sandbox, str(PDF))
+    assert "First page text" not in str(host_only)  # Not in the sandbox: an error
+
+
+def _limited(markdown: str, max_file_size_kb: int) -> str:
+    tool = create_read_tool(env=LocalExecutionEnvironment(), max_file_size_kb=max_file_size_kb)
+    return tool._limit_markdown(markdown, None, None, max_file_size_kb * 1024)
+
+
+def test_converted_documents_keep_the_byte_limit() -> None:
+    """#75.5: under the token threshold the byte limit still holds (multibyte text too)."""
+    for markdown in ("漢" * 35_000, "a" * 40_000, "漢\n" * 30_000):
+        limited = _limited(markdown, 16)
+        body = limited.split("\n\n[Converted document")[0]
+        assert len(body.encode()) <= 16 * 1024
+        assert "[Converted document" in limited
+
+
+def test_a_document_that_fits_gets_no_note() -> None:
+    """#75.5: no "read on" hint pointing past the end of the document."""
+    markdown = "abc\n" * 3_000  # 12 KB, ~3000 tokens
+    assert _limited(markdown, 64) == markdown
+
+
+def test_the_read_on_hint_points_into_the_document() -> None:
+    """#75.5: lines whose newlines push it over the limit: the hint names a next line."""
+    import re
+
+    markdown = "abc\n" * 15_000  # Line bodies fit 48 KB, with the newlines they don't
+    limited = _limited(markdown, 64)
+    match = re.search(r"read on with line=(\d+)", limited)
+    assert match is not None
+    assert int(match.group(1)) <= 15_000

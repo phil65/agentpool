@@ -308,7 +308,8 @@ def truncate_lines(
     result_lines: list[str] = []
     total_bytes = 0
     for line in lines[start_idx:end_idx]:
-        line_bytes = len(line.encode("utf-8"))
+        # With the newline joining it to the line before: the joined text stays in budget
+        line_bytes = len(line.encode("utf-8")) + (1 if result_lines else 0)
         if total_bytes + line_bytes > max_bytes:
             # Would exceed limit - this is actual truncation
             return result_lines, True
