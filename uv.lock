@@ -21,7 +21,7 @@ wheels = [
 
 [[package]]
 name = "aclientp"
-version = "0.9.0"
+version = "0.10.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyenv", extra = ["httpx2"] },
@@ -31,9 +31,9 @@ dependencies = [
     { name = "structlog" },
     { name = "upathtools" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d3/84/444bc25b83bdc25fcdfb3093cbcb27a471675fe1b7aa13f01aae81d6d802/aclientp-0.9.0.tar.gz", hash = "sha256:071b7aa87df032ff396e60ab0e41b8b661a55eafb21b0c0b58933cb37224388e", size = 222593, upload-time = "2026-12-06T19:21:10.242Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b3/42/142ba8a8586ee4d3fc67265ff825694cd594e6ea6a5be7062edb85e79682/aclientp-0.10.0.tar.gz", hash = "sha256:5c54aa2ccc709e5b7559ef21e691c07e7506be38139987559b5c2249d2d82563", size = 227275, upload-time = "2026-12-06T20:08:34.03Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/18/8a/a27fcc293f4f1f52b1ac82d3ec0f7564e9ddb9d0741174a2fa57cf6fa843/aclientp-0.9.0-py3-none-any.whl", hash = "sha256:59f5f4dd06fbe9268be99ee0b41004c0d5b1ed35fc9dfc463c11eeeae05b9bab", size = 268667, upload-time = "2026-12-06T19:21:09.039Z" },
+    { url = "https://files.pythonhosted.org/packages/09/08/7da77969dcd1d4932702296762e9040673c319d337407751ef84101c91ef/aclientp-0.10.0-py3-none-any.whl", hash = "sha256:63322a92f9c161fb9ee094952d3fb04443c19268b595ee07ea108c56fec0a38f", size = 273669, upload-time = "2026-12-06T20:08:32.516Z" },
 ]
 
 [package.optional-dependencies]
@@ -41,6 +41,10 @@ bridge = [
     { name = "starlette" },
     { name = "uvicorn" },
     { name = "websockets" },
+]
+fastmcp = [
+    { name = "fastmcp" },
+    { name = "mcp" },
 ]
 http2 = [
     { name = "httpx2", extra = ["http2"] },
@@ -70,7 +74,7 @@ version = "2.23.0"
 source = { editable = "." }
 default-groups = ["dev", "docs", "lint"]
 dependencies = [
-    { name = "aclientp", extra = ["bridge", "http2", "tracing", "websocket"] },
+    { name = "aclientp", extra = ["bridge", "fastmcp", "http2", "tracing", "websocket"] },
     { name = "alembic" },
     { name = "anyenv", extra = ["httpx2"] },
     { name = "bashkit" },
@@ -226,7 +230,7 @@ lint = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aclientp", extras = ["bridge", "http2", "tracing", "websocket"], specifier = ">=0.9.0" },
+    { name = "aclientp", extras = ["bridge", "fastmcp", "http2", "tracing", "websocket"], specifier = ">=0.10.0" },
     { name = "ag-ui-protocol", marker = "extra == 'ag-ui'", specifier = ">=0.1.10" },
     { name = "alembic", specifier = ">=1.16.5" },
     { name = "anyenv", extras = ["httpx2"], specifier = ">=3.0.0" },

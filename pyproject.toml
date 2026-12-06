@@ -30,7 +30,7 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
-  "aclientp[bridge,http2,tracing,websocket]>=0.9.0",  # 0.9.0: MCP-over-ACP runtime, tool names in tool_call starts
+  "aclientp[bridge,fastmcp,http2,tracing,websocket]>=0.10.0",  # 0.10.0: MCP-over-ACP runtime + FastMCP adapter
   "alembic>=1.16.5",
   "anyenv[httpx2]>=3.0.0",
   "bashkit>=0.1.11",
