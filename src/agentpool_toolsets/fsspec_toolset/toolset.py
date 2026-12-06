@@ -303,8 +303,14 @@ class FSSpecTools(ResourceProvider):
             if file_exists:
                 try:
                     previous = await self._read(agent_ctx, path)
-                except Exception:  # noqa: BLE001
-                    previous = None  # Unreadable: shown as new, appended content as written
+                except Exception as e:  # noqa: BLE001  # Any backend's error
+                    if mode == "a":  # Appending needs what is there: never replace it
+                        msg = f"Cannot append to {path}: reading it failed: {e}"
+                        await agent_ctx.events.file_operation(
+                            "write", path=path, success=False, error=msg
+                        )
+                        return f"Error: {msg}"
+                    previous = None  # Unreadable: shown as new
             if mode == "a" and previous is not None:
                 content = previous + content
 
@@ -656,10 +662,9 @@ class FSSpecTools(ResourceProvider):
         raise ValueError(msg)
 
     async def _read(self, agent_ctx: AgentContext, path: str, encoding: str = "utf-8") -> str:
-        # with self.fs.open(path, "r", encoding="utf-8") as f:
-        #     return f.read()
-        val = await self._get_fs(agent_ctx)._cat(path)
-        return val.decode() if isinstance(val, bytes) else val
+        # _cat_file, not _cat: _cat expands glob characters ([id] in route file names)
+        data = await self._get_fs(agent_ctx)._cat_file(path)
+        return data.decode(encoding)
 
     async def _write(self, agent_ctx: AgentContext, path: str, content: str | bytes) -> None:
         if isinstance(content, str):

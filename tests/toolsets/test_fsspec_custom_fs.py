@@ -108,3 +108,40 @@ async def test_download_dotdot_name_and_instant_download(memfs, agent_ctx, fake_
     )
     assert "error" not in result, result
     assert result["filename"] == "downloaded_file"
+
+
+ROUTE = "/app/users/[id]/page.tsx"
+"""A web route file: its name has glob characters."""
+
+
+@pytest.mark.parametrize("sibling", [False, True])
+async def test_bracketed_paths_are_files_not_patterns(
+    memfs: MemoryFileSystem, agent_ctx: AgentContext, sibling: bool
+) -> None:
+    """#75.2: edit, grep and append on ``[id]`` paths act on that file (no glob)."""
+    memfs.pipe(ROUTE, b"original content\n")
+    if sibling:  # A file the pattern [id] would match
+        memfs.pipe("/app/users/i/page.tsx", b"WRONG\n")
+    tools = await _tools(memfs)
+
+    edited = await tools["edit"].execute_and_unwrap(
+        agent_ctx=agent_ctx,
+        path=ROUTE,
+        old_string="original",
+        new_string="edited",
+        description="edit",
+    )
+    assert "Error" not in str(edited)
+    assert memfs.cat_file(ROUTE) == b"edited content\n"
+
+    grep = await tools["grep"].execute_and_unwrap(
+        ctx=agent_ctx, pattern="edited", path="/app/users/[id]"
+    )
+    assert "page.tsx" in str(grep)
+
+    await tools["write"].execute_and_unwrap(
+        agent_ctx=agent_ctx, path=ROUTE, content="appended\n", mode="a"
+    )
+    assert memfs.cat_file(ROUTE) == b"edited content\nappended\n"
+    if sibling:
+        assert memfs.cat_file("/app/users/i/page.tsx") == b"WRONG\n"

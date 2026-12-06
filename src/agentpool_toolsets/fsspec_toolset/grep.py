@@ -1,5 +1,6 @@
 """Grep functionality for filesystem search operations."""
 
+import glob
 import re
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -494,7 +495,8 @@ async def grep_with_fsspec(
     except re.error as e:
         return {"error": f"Invalid regex pattern: {e}"}
 
-    glob_path = f"{path.rstrip('/')}/{file_pattern}"
+    # The base is a path, not a pattern ([id] directories of web routes)
+    glob_path = f"{glob.escape(path.rstrip('/'))}/{file_pattern}"
     matches: list[dict[str, Any]] = []
     match_count = 0
     total_bytes = 0
@@ -511,7 +513,7 @@ async def grep_with_fsspec(
                 continue
 
             try:
-                file_content = await fs._cat(file_path)
+                file_content = await fs._cat_file(file_path)  # Not _cat: no glob expansion
                 # Skip binary files
                 if b"\x00" in file_content[:8192]:
                     continue
