@@ -2,12 +2,40 @@ name: Build
 
 on: [push, pull_request]
 
+concurrency:  # A newer push to the same branch replaces the run in progress
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 env:
   FORCE_COLOR: 1
   RUFF_OUTPUT_FORMAT: github
   COLUMNS: 120
 
 jobs:
+  lint:
+    # Once, not per test job: the results don't depend on the platform
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          python-version: "3.14"
+      - name: Install dependencies (uv sync)
+        run: uv sync --all-extras --no-group lint
+      - name: Check for code issues (ruff check)
+        uses: astral-sh/ruff-action@v3
+      - name: Check code format (ruff format)
+        uses: astral-sh/ruff-action@v3
+        with:
+          args: "format --check"
+      - name: Static type checking (ty)
+        run: uv run --no-group docs ty check
+
   test:
     runs-on: ${{ matrix.os }}
     # Only the newest entry (a CPython pre-release, now 3.16) and the live model job
@@ -28,6 +56,7 @@ jobs:
           - python_version: "3.14"
             os: "ubuntu-latest"
             live_model: true
+            coverage: true
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
@@ -51,17 +80,6 @@ jobs:
       - name: Install dependencies (uv sync)
         run: uv sync --all-extras --no-group lint
 
-      - name: Check for code issues (ruff check)
-        uses: astral-sh/ruff-action@v3
-
-      - name: Check code format (ruff format)
-        uses: astral-sh/ruff-action@v3
-        with:
-          args: "format --check"
-
-      - name: Static type checking (ty)
-        run: uv run --no-group docs ty check
-
       - name: Run tests
         env:
           # Model API keys only where the paid live_model tests run
@@ -69,9 +87,11 @@ jobs:
           OPENAI_API_KEY: ${{ matrix.live_model && secrets.OPENAI_API_KEY || '' }}
         # -m includes the integration tests that local runs leave out (see pyproject.toml);
         # the live_model tests run only in the live_model job
-        run: uv run --no-group docs pytest -m "not slow and not acp_snapshot${{ !matrix.live_model && ' and not live_model' || '' }}" --cov-report=xml --cov=src/agentpool/ --cov-report=term-missing
+        # In parallel (xdist); coverage in one job only (it slows the tests down)
+        run: uv run --no-group docs pytest -n auto -m "not slow and not acp_snapshot${{ !matrix.live_model && ' and not live_model' || '' }}" ${{ matrix.coverage && '--cov-report=xml --cov=src/agentpool/ --cov-report=term-missing' || '' }}
 
       - name: Upload test results to Codecov
+        if: matrix.coverage
         uses: codecov/codecov-action@v5
         with:
           fail_ci_if_error: false
@@ -101,7 +121,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: [test, open-responses]
+    needs: [lint, test, open-responses]
     if: startsWith(github.ref, 'refs/tags/')
     permissions:
       # this permission is mandatory for trusted publishing
