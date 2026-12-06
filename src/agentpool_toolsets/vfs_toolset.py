@@ -34,19 +34,15 @@ async def vfs_list(  # noqa: D417
         Formatted list of matching files and directories
     """
     fs = ctx.overlay_fs
-    norm_path = path.strip("/") if path not in ("/", "") else fs.root_marker
+    # Patterns below the root are relative ("**/*"): "//**/*" would match nothing
+    base = f"{path.strip('/')}/" if path.strip("/") else ""
     try:
         # List using filesystem directly (not via UPath helpers that lose fs context)
-        if norm_path == fs.root_marker:
-            items = await fs._ls(fs.root_marker, detail=True)
-        else:
-            # Use glob for pattern matching
-            if recursive and pattern != "*":
-                glob_pattern = f"{norm_path}/{pattern}"
-            else:
-                glob_pattern = f"{norm_path}/{pattern}" if pattern != "**/*" else f"{norm_path}/*"
-            glob_result = await fs._glob(glob_pattern, maxdepth=max_depth, detail=True)
-            items = list(glob_result.values())
+        # Not recursive: the default pattern's top level only
+        one_level = not recursive and pattern == "**/*"
+        glob_pattern = f"{base}*" if one_level else f"{base}{pattern}"
+        glob_result = await fs._glob(glob_pattern, maxdepth=max_depth, detail=True)
+        items = list(glob_result.values())
 
         # Filter results
         results: list[str] = []
@@ -110,11 +106,10 @@ async def vfs_read(  # noqa: D417
             # Read directory contents
             sections: list[str] = []
 
-            # Get files via glob
+            # Get files via glob (relative below the root: "//**/*" matches nothing)
             glob_pattern = "**/*" if recursive else "*"
-            glob_result = await fs._glob(
-                f"{norm_path}/{glob_pattern}", maxdepth=max_depth, detail=True
-            )
+            base = "" if norm_path == fs.root_marker else f"{norm_path}/"
+            glob_result = await fs._glob(f"{base}{glob_pattern}", maxdepth=max_depth, detail=True)
 
             if isinstance(glob_result, dict):
                 files = list(glob_result.items())

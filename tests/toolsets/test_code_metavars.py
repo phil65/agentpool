@@ -31,3 +31,15 @@ def test_unknown_metavar_is_left_as_is() -> None:
     source = "foo(x)\n"
     match = _match(source, "foo($A)")
     assert _substitute_metavars(match, "bar($A, $MISSING)", source) == "bar(x, $MISSING)"
+
+
+def test_an_empty_multi_metavar_becomes_nothing() -> None:
+    """#75.7: ``$$$ARGS`` that matched no node is substituted with nothing."""
+    from agentpool_toolsets.builtin.code import _rule_metavars
+
+    source = "foo()\n"
+    match = _match(source, "foo($$$ARGS)")
+    defined = _rule_metavars({"pattern": "foo($$$ARGS)"})
+    assert defined == {"ARGS"}
+    assert _substitute_metavars(match, "bar($$$ARGS)", source, defined) == "bar()"
+    assert _substitute_metavars(match, "bar($$$OTHER)", source, defined) == "bar($$$OTHER)"

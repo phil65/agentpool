@@ -19,7 +19,7 @@ from agentpool_toolsets.fsspec_toolset.diagnostics import (
 
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
 
     from exxec.base import ExecutionEnvironment
     from fsspec.asyn import AsyncFileSystem
@@ -56,12 +56,28 @@ EXTENSION_TO_LANGUAGE: dict[str, str] = {
 _METAVAR_RE = re.compile(r"\$\$\$([A-Z_][A-Z0-9_]*)|\$([A-Z_][A-Z0-9_]*)")
 
 
-def _substitute_metavars(match: Any, fix_pattern: str, source_code: str) -> str:
+def _rule_metavars(rule: Any) -> set[str]:
+    """Names of the metavariables a rule (its patterns, at any depth) defines."""
+    match rule:
+        case str():
+            return {multi or single for multi, single in _METAVAR_RE.findall(rule)}
+        case dict():
+            return {name for value in rule.values() for name in _rule_metavars(value)}
+        case list():
+            return {name for value in rule for name in _rule_metavars(value)}
+        case _:
+            return set()
+
+
+def _substitute_metavars(
+    match: Any, fix_pattern: str, source_code: str, defined: Collection[str] = ()
+) -> str:
     """Substitute $METAVARS and $$$METAVARS in fix pattern with captured values.
 
     One pass over the pattern, each metavariable matched with its whole name: replacing
     them one after another with `str.replace` would turn the `$A` inside `$AB` into the
-    capture of `$A`. Unknown metavariables are left as they are. Offsets from ast-grep
+    capture of `$A`. A `$$$` metavariable of the rule (``defined``) that matched no node
+    becomes empty; unknown metavariables are left as they are. Offsets from ast-grep
     are character offsets, so they index `source_code` directly.
     """
 
@@ -71,7 +87,7 @@ def _substitute_metavars(match: Any, fix_pattern: str, source_code: str) -> str:
                 start_idx = captured_list[0].range().start.index
                 end_idx = captured_list[-1].range().end.index
                 return source_code[start_idx:end_idx]
-            return m.group(0)
+            return "" if multi in defined else m.group(0)
         if captured := match.get_match(m.group(2)):
             return captured.text()
         return m.group(0)
@@ -317,7 +333,8 @@ class CodeTools(ResourceProvider):
         }
 
         if fix and matches:
-            edits = [m.replace(_substitute_metavars(m, fix, code)) for m in matches]
+            defined = _rule_metavars(rule)
+            edits = [m.replace(_substitute_metavars(m, fix, code, defined)) for m in matches]
             fixed_code = node.commit_edits(edits)
             result["fixed_code"] = fixed_code
             result["dry_run"] = dry_run
