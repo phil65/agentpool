@@ -366,11 +366,30 @@ class ZedAgentMessage(ZedBaseModel):
     reasoning_details: Any | None = None
 
 
+class ZedProviderNativeCompaction(ZedBaseModel):
+    """A compaction the model provider made: its own items (opaque to Zed)."""
+
+    provider: str
+    items: list[Any] = Field(default_factory=list)
+
+
+class ZedCompaction(ZedBaseModel):
+    """A compaction of the conversation before it (Zed's ``CompactionInfo``).
+
+    Zed's requests start at the latest compaction; a summary goes to the model as a
+    user message, a provider-native compaction as nothing.
+    """
+
+    Summary: str | None = None
+    ProviderNative: ZedProviderNativeCompaction | None = None
+
+
 class ZedNestedMessage(ZedBaseModel):
-    """A message in Zed thread v0.2.0+ - nested under User or Agent key."""
+    """A message in Zed thread v0.2.0+: nested under its kind (User, Agent, Compaction)."""
 
     User: ZedUserMessage | None = Field(default=None)
     Agent: ZedAgentMessage | None = Field(default=None)
+    Compaction: ZedCompaction | None = Field(default=None)
 
 
 # Flat message format (v0.1.0, v0.2.0)

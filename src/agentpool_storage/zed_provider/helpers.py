@@ -25,6 +25,7 @@ from agentpool.mime_utils import detect_image_media_type
 from agentpool.utils.time_utils import parse_iso_timestamp
 from agentpool_storage.zed_provider.models import (
     ZedAgentMessage,
+    ZedCompaction,
     ZedFlatMessage,
     ZedImage,
     ZedImageContent,
@@ -54,6 +55,9 @@ if TYPE_CHECKING:
 
 
 logger = get_logger(__name__)
+
+COMPACTION_PREAMBLE = "The previous conversation was compacted. Use this summary as context:\n\n"
+"""What Zed sends before a compaction's summary (``CompactionInfo::to_request``)."""
 
 
 # Module-level reusable decompressor (stateless, thread-safe for decompression)
@@ -229,8 +233,8 @@ def _convert_nested_message(
     idx: int,
     model_name: str | None,
     updated_at: datetime,
-) -> ChatMessage[str]:
-    """Convert a v0.2.0+ nested message to ChatMessage."""
+) -> ChatMessage[str] | None:
+    """Convert a v0.2.0+ nested message to ChatMessage (None: nothing to show or send)."""
     msg_id = f"{thread_id}_{idx}"
     match msg:
         case ZedNestedMessage(User=ZedUserMessage(content=content, id=user_msg_id)):
@@ -262,7 +266,25 @@ def _convert_nested_message(
                 messages=pydantic_messages,
             )
 
-    raise ValueError("Unexpected message type")
+        case ZedNestedMessage(Compaction=ZedCompaction(Summary=str(summary))):
+            text = f"{COMPACTION_PREAMBLE}{summary}"
+            return ChatMessage[str](
+                content=text,
+                session_id=thread_id,
+                role="user",
+                message_id=msg_id,
+                timestamp=updated_at,
+                messages=[ModelRequest(parts=[UserPromptPart(content=text)])],
+            )
+
+        case ZedNestedMessage(Compaction=ZedCompaction()):
+            return None  # Provider-native: the provider's own items, nothing to send
+
+        case _:  # A kind of message this version doesn't know (its fields were ignored)
+            logger.warning(
+                "Skipping a Zed message of an unknown kind", thread_id=thread_id, idx=idx
+            )
+            return None
 
 
 def thread_to_chat_messages(thread: ZedThread, thread_id: str) -> list[ChatMessage[str]]:

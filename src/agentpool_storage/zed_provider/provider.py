@@ -133,6 +133,14 @@ class ZedStorageProvider(StorageProvider):
             logger.warning("Failed to load Zed thread", thread_id=thread_id, error=str(e))
             return None
 
+    def _messages(self, thread: ZedThread, thread_id: str) -> list[ChatMessage[str]]:
+        """A thread's messages; none if it can't be converted (one never hides the others)."""
+        try:
+            return helpers.thread_to_chat_messages(thread, thread_id)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Failed to convert Zed thread", thread_id=thread_id, error=str(e))
+            return []
+
     async def filter_messages(self, query: SessionQuery) -> list[ChatMessage[str]]:
         """Filter messages based on query."""
         messages: list[ChatMessage[str]] = []
@@ -144,7 +152,7 @@ class ZedStorageProvider(StorageProvider):
             thread = self._load_thread(thread_id)
             if thread is None:
                 continue
-            for msg in helpers.thread_to_chat_messages(thread, thread_id):
+            for msg in self._messages(thread, thread_id):
                 # Apply filters
                 if query.agents and msg.name not in query.agents:
                     continue
@@ -193,7 +201,7 @@ class ZedStorageProvider(StorageProvider):
             thread = self._load_thread(thread_id)
             if thread is None:
                 continue
-            messages = helpers.thread_to_chat_messages(thread, thread_id)
+            messages = self._messages(thread, thread_id)
             if not messages:
                 continue
             if filters.agent_name and not any(m.name == filters.agent_name for m in messages):
@@ -297,7 +305,7 @@ class ZedStorageProvider(StorageProvider):
             Zed threads don't have parent_id chain, so include_ancestors has no effect.
         """
         if thread := self._load_thread(session_id):
-            messages = helpers.thread_to_chat_messages(thread, session_id)
+            messages = self._messages(thread, session_id)
             # Sort by timestamp (though they should already be in order)
             now = get_now()
             messages.sort(key=lambda m: m.timestamp or now)
@@ -325,7 +333,7 @@ class ZedStorageProvider(StorageProvider):
         threads = [(session_id,)] if session_id else self._list_threads()
         for thread_id, *_rest in threads:
             if thread := self._load_thread(thread_id):
-                for msg in helpers.thread_to_chat_messages(thread, thread_id):
+                for msg in self._messages(thread, thread_id):
                     if msg.message_id == message_id:
                         return msg
         return None
