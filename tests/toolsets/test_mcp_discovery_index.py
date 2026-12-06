@@ -1,5 +1,8 @@
 """Search over the MCP registry index (`agentpool_toolsets.mcp_discovery.index`)."""
 
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import threading
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock
 
@@ -7,7 +10,7 @@ import numpy as np
 import pytest
 
 from agentpool.agents.context import AgentContext
-from agentpool_toolsets.mcp_discovery.index import INDEX_PATH, IndexedServer, ServerIndex
+from agentpool_toolsets.mcp_discovery.index import IndexedServer, ServerIndex
 from agentpool_toolsets.mcp_discovery.toolset import MCPDiscoveryToolset
 
 
@@ -107,8 +110,122 @@ def test_mismatched_rows_are_rejected() -> None:
 
 
 def test_missing_index_file(tmp_path: Path) -> None:
-    with pytest.raises(FileNotFoundError, match="build_mcp_registry_index"):
+    with pytest.raises(FileNotFoundError, match="not found"):
         ServerIndex.load(tmp_path / "missing.npz", embedder=TopicEmbedder())
+
+
+def test_remote_cdn_load_with_int8_vectors_and_etag_cache(tmp_path: Path) -> None:
+    """`ServerIndex.load()` fetches `mcp-registry-index` JSON + int8 vectors and caches via ETag."""
+    entries = [
+        {
+            "name": "com.notion/mcp",
+            "title": "Notion",
+            "description": "Pages and a database for notes",
+            "hasRemote": True,
+            "remoteTypes": ["streamable-http"],
+            "quality": 3.5,
+            "server": {"version": "1.0.0"},
+        },
+        {
+            "name": "io.example/local-only",
+            "title": "Local",
+            "description": "Stdio only",
+            "hasRemote": False,
+            "remoteTypes": [],
+            "quality": 1.0,
+            "server": {"version": "1.0.0"},
+        },
+        {
+            "name": "io.example/gcal",
+            "title": "Calendar",
+            "description": "Manage calendar events",
+            "hasRemote": True,
+            "remoteTypes": ["sse"],
+            "quality": 1.5,
+            "server": {"version": "2.0.0"},
+        },
+    ]
+    # 3 rows x 4 dims matching TopicEmbedder's TOPICS = ["calendar", "database", "chat", "notes"]
+    vecs = np.array(
+        [
+            [0, 90, 0, 90],  # notion: database + notes
+            [0, 0, 0, 0],  # local-only (filtered out)
+            [127, 0, 0, 0],  # gcal: calendar
+        ],
+        dtype=np.int8,
+    ).tobytes()
+    meta = {
+        "version": 1,
+        "builtAt": "2026-12-06T16:00:00Z",
+        "serversFile": "servers.json",
+        "vectors": {
+            "potion-256": {
+                "file": "vectors-potion-256.i8.bin",
+                "dimensions": 4,
+                "dtype": "int8",
+                "byteLength": len(vecs),
+            }
+        },
+    }
+    meta_bytes = json.dumps(meta).encode()
+    servers_bytes = json.dumps({"version": 1, "entries": entries}).encode()
+    hits = {"meta": 0, "servers": 0}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            return
+
+        def do_GET(self) -> None:
+            if self.path == "/meta.json":
+                hits["meta"] += 1
+                if self.headers.get("If-None-Match") == '"v1"':
+                    self.send_response(304)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("ETag", '"v1"')
+                self.end_headers()
+                self.wfile.write(meta_bytes)
+            elif self.path == "/servers.json":
+                hits["servers"] += 1
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(servers_bytes)
+            elif self.path == "/vectors-potion-256.i8.bin":
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(vecs)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+    httpd = HTTPServer(("127.0.0.1", 0), Handler)
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        cache_dir = tmp_path / "cache"
+        idx = ServerIndex.load(
+            embedder=TopicEmbedder(),
+            base_url=f"http://127.0.0.1:{port}",
+            cache_dir=cache_dir,
+        )
+        results = list(idx.search("calendar"))
+        assert len(results) == 2  # local-only filtered out
+        assert results[0].name == "io.example/gcal"
+        assert hits == {"meta": 1, "servers": 1}
+
+        # Second load uses local cache without hitting the server
+        idx2 = ServerIndex.load(
+            embedder=TopicEmbedder(),
+            base_url=f"http://127.0.0.1:{port}",
+            cache_dir=cache_dir,
+        )
+        assert next(idx2.search("notion")).name == "com.notion/mcp"
+        assert hits == {"meta": 1, "servers": 1}
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
 
 
 async def test_toolset_search_formats_and_filters(tmp_path: Path) -> None:
@@ -130,11 +247,11 @@ async def test_toolset_search_without_matches(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
-def test_shipped_index_with_its_model() -> None:
-    """The packaged index loads with its model (downloaded from Hugging Face) and finds things."""
-    index = ServerIndex.load(INDEX_PATH)
+def test_remote_index_with_its_model() -> None:
+    """The remote daily index loads with its model and finds things."""
+    index = ServerIndex.load()
     top = [
         server.name
-        for _, server in zip(range(3), index.search("send slack messages"), strict=False)
+        for _, server in zip(range(5), index.search("send slack messages"), strict=False)
     ]
     assert any("slack" in name for name in top)
