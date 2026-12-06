@@ -1,4 +1,4 @@
-"""OpenCode V2 HTTP API models (generated from opencode v2.4.3, do not edit)."""
+"""OpenCode V2 HTTP API models (generated from opencode v2.4.4, do not edit)."""
 
 from __future__ import annotations
 from typing import Annotated, Any, Literal
@@ -144,12 +144,28 @@ class AutomationTriggerEvery(BaseModel):
     tz: str | None = None
 
 
-class BlobInfo(BaseModel):
+class BlobAudioTime(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
-    id: Annotated[str, Field(pattern="^blob_[0-9a-f]{12}[0-9A-Za-z]{14}$")]
-    "\n    A stored blob, such as a generated video, which outlives the job that made it\n    "
-    mime: str
-    bytes: float
+    created: float
+    updated: float
+
+
+class BlobFileTime(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    created: float
+    updated: float
+
+
+class BlobImageTime(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    created: float
+    updated: float
+
+
+class BlobListResponseCursor(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    previous: str | None = None
+    next: str | None = None
 
 
 class BlobNotFoundErrorEncoded(BaseModel):
@@ -157,6 +173,29 @@ class BlobNotFoundErrorEncoded(BaseModel):
     field_tag: Annotated[Literal["BlobNotFoundError"], Field(alias="_tag")] = "BlobNotFoundError"
     blob_id: Annotated[str, Field(alias="blobID")]
     message: str
+
+
+class BlobSize(BaseModel):
+    """
+    Display size in pixels, rotation applied, read from the bytes when stored
+    """
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    width: float
+    height: float
+
+
+class BlobUpdatePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    name: str | None = None
+    metadata: dict[str, Any] | None = None
+    "\n    Replaces the blob's metadata. At most 100 KB as JSON.\n    "
+
+
+class BlobVideoTime(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    created: float
+    updated: float
 
 
 class CommandExecutionErrorEncoded(BaseModel):
@@ -239,6 +278,8 @@ class ConfigInfoEncodedExperimentalPoliciesItem(BaseModel):
     action: Literal[
         "provider.use",
         "tool.use",
+        "experimental.tool.auto",
+        "experimental.permission.save",
         "integration.connect",
         "integration.use",
         "mcp.use",
@@ -289,6 +330,8 @@ class ConfigInfoEncodedPoliciesItem(BaseModel):
     action: Literal[
         "provider.use",
         "tool.use",
+        "experimental.tool.auto",
+        "experimental.permission.save",
         "integration.connect",
         "integration.use",
         "mcp.use",
@@ -350,9 +393,9 @@ class ConfigModelReasoningVariant1Budget(BaseModel):
     max: Annotated[int | None, Field(ge=-9007199254740991, le=9007199254740991)] = None
 
 
-class ConfigPatch(BaseModel):
+class ConfigPatchAgentsTitle(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
-    shell: str | None = None
+    model: str | None = None
 
 
 class ConfigPluginEntryEncoded(BaseModel):
@@ -796,14 +839,6 @@ class GenerateUsage(BaseModel):
     output: float | None = None
 
 
-class GenerateVideoCompleted(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-    id: Annotated[str, Field(pattern="^video_[0-9a-f]{12}[0-9A-Za-z]{14}$")]
-    status: Literal["completed"] = "completed"
-    blobs: list[BlobInfo]
-    "\n    The finished videos, usually one. Read each with GET /api/experimental/blob/:id\n    "
-
-
 class GenerateVideoError(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     id: Annotated[str, Field(pattern="^video_[0-9a-f]{12}[0-9A-Za-z]{14}$")]
@@ -1021,7 +1056,9 @@ class LocationPublicRef(BaseModel):
 class LocationRef(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     directory: str
-    workspace_id: Annotated[str | None, Field(alias="workspaceID", pattern="^wrk")] = None
+    workspace_id: Annotated[
+        str | None, Field(alias="workspaceID", pattern="^wrk_[A-Za-z0-9_-]+$")
+    ] = None
 
 
 class LocationShutdown(BaseModel):
@@ -1085,6 +1122,25 @@ class MachineTransportIrohRoute(BaseModel):
 class MachineTransportWebsocket(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     type: Literal["websocket"] = "websocket"
+
+
+class MachineUpdatePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    version: str | None = None
+    mode: Literal["drain", "force"] | None = None
+
+
+class MachineUpdateResult(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    machine: str
+    version: str
+    state: Literal["downloading", "draining", "restarting", "up-to-date"]
+    running_processes: Annotated[
+        int | None, Field(alias="runningProcesses", ge=-9007199254740991, le=9007199254740991)
+    ] = None
+    active_forwards: Annotated[
+        int | None, Field(alias="activeForwards", ge=-9007199254740991, le=9007199254740991)
+    ] = None
 
 
 class McpLocalConfigEncodedTimeout(BaseModel):
@@ -3353,6 +3409,70 @@ class ArtifactUpdated(BaseModel):
     data: Any
 
 
+class BlobAudio(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    type: Literal["audio"] = "audio"
+    id: Annotated[str, Field(pattern="^blob_[0-9a-f]{12}[0-9A-Za-z]{14}$")]
+    "\n    A stored blob, such as a generated video or an uploaded image\n    "
+    session_id: Annotated[str | None, Field(alias="sessionID")] = None
+    "\n    The session the blob was made in. A label only: deleting the session keeps the blob.\n    "
+    mime: str
+    bytes: float
+    name: str | None = None
+    metadata: dict[str, Any] | None = None
+    time: BlobAudioTime
+    duration_ms: Annotated[float | None, Field(alias="durationMs")] = None
+    "\n    Length in milliseconds, read from the bytes when stored. Missing when the headers don't say.\n    "
+
+
+class BlobFile(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    type: Literal["file"] = "file"
+    id: Annotated[str, Field(pattern="^blob_[0-9a-f]{12}[0-9A-Za-z]{14}$")]
+    "\n    A stored blob, such as a generated video or an uploaded image\n    "
+    session_id: Annotated[str | None, Field(alias="sessionID")] = None
+    "\n    The session the blob was made in. A label only: deleting the session keeps the blob.\n    "
+    mime: str
+    bytes: float
+    name: str | None = None
+    metadata: dict[str, Any] | None = None
+    time: BlobFileTime
+
+
+class BlobImage(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    type: Literal["image"] = "image"
+    id: Annotated[str, Field(pattern="^blob_[0-9a-f]{12}[0-9A-Za-z]{14}$")]
+    "\n    A stored blob, such as a generated video or an uploaded image\n    "
+    session_id: Annotated[str | None, Field(alias="sessionID")] = None
+    "\n    The session the blob was made in. A label only: deleting the session keeps the blob.\n    "
+    mime: str
+    bytes: float
+    name: str | None = None
+    metadata: dict[str, Any] | None = None
+    time: BlobImageTime
+    size: BlobSize | None = None
+    "\n    Missing when the headers don't say.\n    "
+
+
+class BlobVideo(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    type: Literal["video"] = "video"
+    id: Annotated[str, Field(pattern="^blob_[0-9a-f]{12}[0-9A-Za-z]{14}$")]
+    "\n    A stored blob, such as a generated video or an uploaded image\n    "
+    session_id: Annotated[str | None, Field(alias="sessionID")] = None
+    "\n    The session the blob was made in. A label only: deleting the session keeps the blob.\n    "
+    mime: str
+    bytes: float
+    name: str | None = None
+    metadata: dict[str, Any] | None = None
+    time: BlobVideoTime
+    size: BlobSize | None = None
+    "\n    Missing when the headers don't say.\n    "
+    duration_ms: Annotated[float | None, Field(alias="durationMs")] = None
+    "\n    Length in milliseconds, read from the bytes when stored. Missing when the headers don't say.\n    "
+
+
 class CommandListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     location: LocationPublicRef
@@ -3431,6 +3551,11 @@ class ConfigModelReasoningVariant1(BaseModel):
     toggle: bool | None = None
     effort: list[str] | None = None
     budget: ConfigModelReasoningVariant1Budget | None = None
+
+
+class ConfigPatchAgents(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    title: ConfigPatchAgentsTitle | None = None
 
 
 class ConfigUpdated(BaseModel):
@@ -3559,6 +3684,11 @@ class ExperimentalGenerateTextLegacyBody(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     prompt: str
     model: ModelRef | None = None
+
+
+class ExperimentalMachineUpdateResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    data: MachineUpdateResult
 
 
 class ExperimentalMcpClientTokenResponse(BaseModel):
@@ -5491,6 +5621,12 @@ class AutomationPromptActionInput(BaseModel):
     to: AutomationTargetVariant0 | AutomationTargetVariant1 | None = None
 
 
+class BlobListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    data: list[Annotated[BlobImage | BlobVideo | BlobAudio | BlobFile, Field(discriminator="type")]]
+    cursor: BlobListResponseCursor
+
+
 class ConfigInfoEncodedExperimental(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     portable_shell_scanner: bool | None = None
@@ -5500,7 +5636,6 @@ class ConfigInfoEncodedExperimental(BaseModel):
     media_blob: bool | None = None
     artifacts: bool | None = None
     console_watches: bool | None = None
-    recommended_api: bool | None = None
     model_speeds: bool | None = None
     full_codemode: bool | None = None
     codemode_agents: bool | None = None
@@ -5508,9 +5643,11 @@ class ConfigInfoEncodedExperimental(BaseModel):
     home_memory: bool | None = None
     project_overlay: bool | None = None
     opencode_api: bool | None = None
+    mcp_resilience: bool | None = None
     mcp_skills: bool | None = None
     compaction_jobs: bool | None = None
     sqlite_fts: bool | None = None
+    google_ai_plan: bool | None = None
     browser_stream_tunnel: bool | None = None
     video_generate: bool | ConfigInfoEncodedExperimentalVideoGenerateVariant1 | None = None
     part_rows: bool | None = None
@@ -5534,6 +5671,12 @@ class ConfigModelVariantSettings(BaseModel):
     encoding: Literal["zstd", "gzip", "none"] | None = None
 
 
+class ConfigPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    shell: str | None = None
+    agents: ConfigPatchAgents | None = None
+
+
 class CredentialCreateResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     data: CredentialEntry
@@ -5543,6 +5686,21 @@ class ExperimentalArtifactsGetResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     location: LocationPublicRef
     data: ArtifactContent
+
+
+class ExperimentalBlobCreateResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    data: Annotated[BlobImage | BlobVideo | BlobAudio | BlobFile, Field(discriminator="type")]
+
+
+class ExperimentalBlobGetResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    data: Annotated[BlobImage | BlobVideo | BlobAudio | BlobFile, Field(discriminator="type")]
+
+
+class ExperimentalBlobUpdateResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    data: Annotated[BlobImage | BlobVideo | BlobAudio | BlobFile, Field(discriminator="type")]
 
 
 class ExperimentalMachineAddResponse(BaseModel):
@@ -5742,9 +5900,14 @@ class GenerateImageResponse(BaseModel):
     data: GenerateImageResult
 
 
-class GenerateVideoGetResponse(BaseModel):
+class GenerateVideoCompleted(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
-    data: GenerateVideoRunning | GenerateVideoCompleted | GenerateVideoError
+    id: Annotated[str, Field(pattern="^video_[0-9a-f]{12}[0-9A-Za-z]{14}$")]
+    status: Literal["completed"] = "completed"
+    blobs: list[
+        Annotated[BlobImage | BlobVideo | BlobAudio | BlobFile, Field(discriminator="type")]
+    ]
+    "\n    The finished videos, usually one. Read each with GET /api/experimental/blob/:blobID/content\n    "
 
 
 class IntegrationCommandStatusResponse(BaseModel):
@@ -6494,11 +6657,17 @@ class FormDetail(BaseModel):
     state: FormStateVariant0 | FormStateVariant1 | FormStateVariant2
 
 
+class GenerateVideoGetResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    data: GenerateVideoRunning | GenerateVideoCompleted | GenerateVideoError
+
+
 class MachineStatusOnline(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     type: Literal["online"] = "online"
     os: str
     arch: str
+    version: str | None = None
     connection: Annotated[
         MachineTransportWebsocket | MachineTransportIroh | None, Field(discriminator="type")
     ] = None
@@ -7669,6 +7838,7 @@ type AutomationTrigger1 = Annotated[
     AutomationTriggerAt | AutomationTriggerEvery | AutomationTriggerCron | AutomationTriggerEvent,
     Field(discriminator="type"),
 ]
+type BlobInfo = Annotated[BlobImage | BlobVideo | BlobAudio | BlobFile, Field(discriminator="type")]
 type ConfigModelReasoning = ConfigModelReasoningVariant0 | ConfigModelReasoningVariant1
 type ConnectionInfo = Annotated[
     ConnectionCredentialInfo | ConnectionEnvInfo, Field(discriminator="type")
@@ -7824,7 +7994,9 @@ type AutomationID = str
 type AutomationOutcome = Literal["fired", "late", "skipped", "disabled", "failed", "expired"]
 type AutomationStatus = Literal["active", "paused", "done"]
 type BlobID = str
+type BlobListCursor = str
 type ConfigCompactionPercent = str
+type ConfigModelShort = str
 type CredentialID = str
 type EventID = str
 type EventSeq = int
@@ -7842,6 +8014,9 @@ type IntegrationID = str
 type IntegrationMethodID = str
 type JobKind = Literal["shell", "subagent", "image", "video", "codemode"]
 type JobStatus = Literal["running", "completed", "error", "cancelled"]
+type MachineUpdateMode = Literal["drain", "force"]
+type MachineUpdateState = Literal["downloading", "draining", "restarting", "up-to-date"]
+type MachineVersion = str
 type McpProtocol = Literal["legacy", "auto", "2026-07-28"]
 type MediaHash = str
 type ModelCacheFormat = Literal["anthropic", "alibaba"]

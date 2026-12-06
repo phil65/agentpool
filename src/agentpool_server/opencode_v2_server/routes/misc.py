@@ -19,6 +19,8 @@ from agentpool_server.opencode_v2_server.errors import ApiError, unavailable
 from agentpool_server.opencode_v2_server.events import dump_model
 from agentpool_server.opencode_v2_server.location import public_ref
 from opencode_v2_sdk.models import (
+    BlobListResponse,
+    BlobListResponseCursor,
     BlobNotFoundErrorEncoded,
     CredentialListResponse,
     ExperimentalArtifactsListResponse,
@@ -152,9 +154,18 @@ async def media_get(media_hash: str) -> Response:
     raise ApiError(404, BlobNotFoundErrorEncoded(blob_id=media_hash, message=message))
 
 
+@router.get("/api/experimental/blob")
+async def blob_list() -> Response:
+    """Stored blobs: none (attachments are inline)."""
+    return ok(BlobListResponse(data=[], cursor=BlobListResponseCursor()))
+
+
 @router.get("/api/experimental/blob/{blob_id}")
+@router.patch("/api/experimental/blob/{blob_id}")
+@router.delete("/api/experimental/blob/{blob_id}")
+@router.get("/api/experimental/blob/{blob_id}/content")
 async def blob_get(blob_id: str) -> Response:
-    """Blobs are not stored separately (attachments are inline)."""
+    """Blobs are not stored separately (attachments are inline), so none is found."""
     raise ApiError(
         404, BlobNotFoundErrorEncoded(blob_id=blob_id, message=f"Blob not found: {blob_id}")
     )
@@ -176,6 +187,7 @@ MACHINES_DISABLED = "Machines are not supported by AgentPool (OpenCode's machine
 @router.post("/api/experimental/machine")
 @router.get("/api/experimental/machine/link")
 @router.delete("/api/experimental/machine/{name}")
+@router.post("/api/experimental/machine/{name}/update")
 async def machines() -> Response:
     """Machines (linking other OpenCode servers): refused like a server with the flag off."""
     raise ApiError(403, ForbiddenErrorEncoded(message=MACHINES_DISABLED))
@@ -187,6 +199,7 @@ UNSUPPORTED: list[tuple[str, str, str]] = [
     ("GET", "/api/plugin/gui", "plugins"),
     ("POST", "/api/plugin/check", "plugins"),
     ("POST", "/api/plugin/update", "plugins"),
+    ("POST", "/api/experimental/blob", "blobs"),
     ("POST", "/api/experimental/generate/text", "generation"),
     ("POST", "/api/experimental/generate", "generation"),
     ("POST", "/api/experimental/generate/image", "image generation"),
