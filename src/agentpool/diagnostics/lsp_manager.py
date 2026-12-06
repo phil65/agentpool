@@ -412,7 +412,7 @@ class LSPManager:
 
     async def stop_all(self) -> None:
         """Stop all running LSP servers."""
-        for server_id in self._servers:
+        for server_id in list(self._servers):  # Stopping one removes it
             await self.stop_server(server_id)
 
     async def get_diagnostics(

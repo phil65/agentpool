@@ -189,7 +189,9 @@ def extract_file_tags(  # noqa: PLR0915
         tags.append(tag_obj)
 
     module_doc = doc_summary(_docstring(tree.root_node))
-    if "ref" in saw or "def" in saw:
+    # References from the lexer only for definitions without any (queries that capture
+    # no references: C, C++, Swift, Haskell, ...)
+    if "ref" in saw or "def" not in saw:
         return FileTags(tags, module_doc)
 
     # Fallback to pygments lexer for references
