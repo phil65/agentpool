@@ -16,7 +16,6 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from openai.pagination import SyncPage
 from openai.types.chat import ChatCompletion, ChatCompletionMessage
 from openai.types.chat.chat_completion import Choice
-from openai.types.completion_usage import CompletionUsage
 from pydantic_ai import RunUsage
 from starlette.background import BackgroundTask
 
@@ -31,7 +30,10 @@ from agentpool_server.openai_api_server.client_tools import (
     ClientToolSchemaError,
 )
 from agentpool_server.openai_api_server.compaction import compact_context
-from agentpool_server.openai_api_server.completions.helpers import stream_response
+from agentpool_server.openai_api_server.completions.helpers import (
+    completion_usage,
+    stream_response,
+)
 from agentpool_server.openai_api_server.completions.models import (
     ChatCompletionRequest,
     OpenAIModelInfo,
@@ -79,6 +81,22 @@ if TYPE_CHECKING:
     from agentpool_server.openai_api_server.responses.builder import Event
 
 logger = get_logger(__name__)
+
+
+def _check_chat_supported(request: ChatCompletionRequest) -> None:
+    """Reject chat completion options that would change the answer but can't be honored.
+
+    Raises:
+        ApiError: An unsupported option
+    """
+    if request.n is not None and request.n != 1:
+        raise ApiError(400, "Only one choice per request is supported (n=1)", param="n")
+    if request.response_format is not None and request.response_format.get("type") != "text":
+        msg = "Only text output is supported: the agent decides its output type"
+        raise ApiError(400, msg, param="response_format")
+    if request.tools:
+        msg = "Chat Completions runs the agent's own tools only: send client tools to /v1/responses"
+        raise ApiError(400, msg, param="tools")
 
 
 def _check_supported(body: CreateResponseBody) -> None:
@@ -248,6 +266,7 @@ class OpenAIAPIServer(BaseServer):
 
     async def create_chat_completion(self, request: ChatCompletionRequest) -> Response:
         """Handle chat completion requests (stateless: the client sends the conversation)."""
+        _check_chat_supported(request)
         try:
             request_input = parse_messages(request)
         except ValueError as e:
@@ -258,7 +277,12 @@ class OpenAIAPIServer(BaseServer):
 
             async def _stream() -> AsyncGenerator[str]:
                 async with stack:
-                    async for line in stream_response(turn, request_input.prompt, request.model):
+                    async for line in stream_response(
+                        turn,
+                        request_input.prompt,
+                        request.model,
+                        include_usage=request.include_usage,
+                    ):
                         yield line
 
             return StreamingResponse(
@@ -273,18 +297,13 @@ class OpenAIAPIServer(BaseServer):
             self.log.exception("Error processing chat completion")
             raise ApiError(500, f"Error: {e!s}", error_type="model_error") from e
         message = ChatCompletionMessage(role="assistant", content=str(response.content))
-        usage = CompletionUsage(
-            prompt_tokens=response.usage.input_tokens,
-            completion_tokens=response.usage.output_tokens,
-            total_tokens=response.usage.total_tokens,
-        )
         completion_response = ChatCompletion(
             id=f"chatcmpl-{response.message_id}",
             object="chat.completion",
             created=int(response.timestamp.timestamp()),
             model=request.model,
             choices=[Choice(index=0, message=message, finish_reason="stop")],
-            usage=usage,
+            usage=completion_usage(response.usage),
         )
         return Response(
             content=completion_response.model_dump_json(), media_type="application/json"
