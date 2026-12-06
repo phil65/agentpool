@@ -228,13 +228,18 @@ async def test_a_turn_without_results_is_cancelled_after_the_timeout() -> None:
                 "/v1/responses",
                 json={"previous_response_id": first["id"], "input": [_result("call_1", "x")]},
             )
+            assert live.turn.session is not None
+            history = live.turn.session.history.get_history()
+            assert not any("It is" in str(message.content) for message in history)
+            # The conversation goes on after the interrupted turn
+            again = await client.post(
+                "/v1/responses", json={"previous_response_id": first["id"], "input": "Hi again"}
+            )
     finally:
         await pool.__aexit__(None, None, None)
     assert late.status_code == 400, late.text
     assert "No turn waits" in late.json()["error"]["message"]
-    assert live.turn.session is not None
-    history = live.turn.session.history.get_history()
-    assert not any("It is" in str(message.content) for message in history)
+    assert again.status_code == 200, again.text
 
 
 async def test_stopping_the_server_cancels_the_turns_waiting_for_their_clients(

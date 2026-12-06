@@ -142,6 +142,8 @@ class LiveTurns:
         self._by_response[response_id] = live
         for call_id in call_ids:
             self._by_call[call_id] = live
+        if (earlier := self._timers.pop(live, None)) is not None:
+            earlier.cancel()
         loop = asyncio.get_running_loop()
         self._timers[live] = loop.call_later(self.timeout, self._expire, live)
         if live not in self._watched:
