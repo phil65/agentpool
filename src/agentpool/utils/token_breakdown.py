@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from dataclasses import dataclass
+from importlib.util import find_spec
 from typing import TYPE_CHECKING, Any
 
 import anyenv
@@ -98,19 +99,12 @@ def count_tokens(text: str, model_name: str | None = None) -> int:
     Returns:
         The number of tokens in the text.
     """
-    try:
-        import tiktoken
-    except ImportError:
+    from agentpool.utils.count_tokens import encoded_length
+
+    if find_spec("tiktoken") is None:
         # Rough approximation: ~4 chars per token
         return len(text) // 4
-
-    try:
-        encoding = tiktoken.encoding_for_model(model_name or DEFAULT_ENCODING_MODEL)
-    except KeyError:
-        # Fall back to cl100k_base for unknown models
-        encoding = tiktoken.get_encoding("cl100k_base")
-
-    return len(encoding.encode(text))
+    return encoded_length(text, model_name or DEFAULT_ENCODING_MODEL)
 
 
 async def calculate_usage_from_parts(
