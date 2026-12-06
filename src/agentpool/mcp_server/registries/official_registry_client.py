@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import logging
 import time
 from typing import Any, Literal, Self
+from urllib.parse import quote
 
 import anyio
 import httpx2
@@ -18,6 +19,8 @@ from schemez import Schema
 # Constants
 HTTP_NOT_FOUND = 404
 CACHE_TTL = 3600  # 1 hour
+PAGE_SIZE = 100
+"""Servers per registry page (the most it allows)."""
 NAME = "io.modelcontextprotocol.registry/official"
 
 ServiceName = str
@@ -245,86 +248,72 @@ class MCPRegistryClient:
     async def list_servers(
         self, search: str | None = None, status: str = "active"
     ) -> list[RegistryServer]:
-        """List servers from registry with optional filtering."""
+        """List the latest version of the registry's servers, all pages.
+
+        Args:
+            search: Only servers whose name contains this (the registry's search)
+            status: Only servers of this status (empty: any)
+        """
         cache_key = f"list_servers:{search}:{status}"
-
-        # Check cache first
-        if cache_key in self._cache_lists:
-            cached_entry = self._cache_lists[cache_key]
-            if time.time() - cached_entry.timestamp < CACHE_TTL:
-                log.debug("Using cached server list")
-                return cached_entry.servers
-
+        cached = self._cache_lists.get(cache_key)
+        if cached is not None and time.time() - cached.timestamp < CACHE_TTL:
+            log.debug("Using cached server list")
+            return cached.servers
+        log.info("Fetching server list from registry (search: %s)", search)
+        wrappers: list[RegistryServerWrapper] = []
+        cursor: str | None = None
         try:
-            log.info("Fetching server list from registry")
-            response = await self.client.get(f"{self.base_url}/v0/servers")
-            response.raise_for_status()
-            data = response.json()
-        except httpx2.HTTPError as e:
+            while True:
+                params = {"limit": str(PAGE_SIZE), "version": "latest"}
+                if search:
+                    params["search"] = search
+                if cursor:
+                    params["cursor"] = cursor
+                response = await self.client.get(f"{self.base_url}/v0/servers", params=params)
+                response.raise_for_status()
+                page = RegistryListResponse.model_validate(response.json())
+                wrappers.extend(page.servers)
+                cursor = page.metadata.get("nextCursor")
+                if not cursor or not page.servers:
+                    break
+        except (httpx2.HTTPError, ValueError) as e:
             raise MCPRegistryError(f"Failed to list servers: {e}") from e
-        else:
-            data = RegistryListResponse(**data)
-            if status:  # Filter by status from metadata
-                wrappers = [w for w in data.servers if w.meta.get(NAME, {}).get("status") == status]
-            else:
-                wrappers = data.servers
-            servers = [wrapper.server for wrapper in wrappers]
-            if search:  # Filter by search term
-                lower = search.lower()
-                servers = [s for s in servers if lower in s.name.lower() + s.description.lower()]
-            # Cache the result
-            ts = time.time()
-            self._cache_lists[cache_key] = ListServersCacheEntry(servers=servers, timestamp=ts)
-            log.info("Successfully fetched %d servers", len(servers))
-            return servers
+        if status:  # Filter by status from metadata
+            wrappers = [w for w in wrappers if w.meta.get(NAME, {}).get("status") == status]
+        servers = [wrapper.server for wrapper in wrappers]
+        ts = time.time()
+        self._cache_lists[cache_key] = ListServersCacheEntry(servers=servers, timestamp=ts)
+        log.info("Successfully fetched %d servers", len(servers))
+        return servers
 
     async def get_server(self, server_id: str) -> RegistryServer:
-        """Get full server details including packages."""
+        """Get the latest version of a server by its name (e.g. ``com.stripe/mcp``).
+
+        Raises:
+            MCPRegistryError: The registry has no such server, or could not be reached
+        """
         cache_key = f"server:{server_id}"
-        # Check cache first
-        if cache_key in self._cache_servers:
-            cached_entry = self._cache_servers[cache_key]
-            if time.time() - cached_entry.timestamp < CACHE_TTL:
-                log.debug("Using cached server details for %s", server_id)
-                return cached_entry.server
-
+        cached_server = self._cache_servers.get(cache_key)
+        if cached_server is not None and time.time() - cached_server.timestamp < CACHE_TTL:
+            log.debug("Using cached server details for %s", server_id)
+            return cached_server.server
         log.info("Fetching server details for %s", server_id)
+        name = quote(server_id, safe="")
+        url = f"{self.base_url}/v0/servers/{name}/versions/latest"
         try:
-            # Get all wrappers to access metadata
-            response = await self.client.get(f"{self.base_url}/v0/servers")
+            response = await self.client.get(url)
             response.raise_for_status()
-            data = response.json()
-            response_data = RegistryListResponse.model_validate(data)
-            # Find server by name
-            target_wrapper = None
-            for wrapper in response_data.servers:
-                if wrapper.server.name == server_id:
-                    target_wrapper = wrapper
-                    break
-
-            if not target_wrapper:
-                raise MCPRegistryError(f"Server {server_id!r} not found in registry")
-            # Get the UUID from metadata
-            server_uuid = target_wrapper.meta.get(NAME, {}).get("id")
-            if not server_uuid:
-                raise MCPRegistryError(f"No UUID found for server {server_id!r}")
-            # Now fetch the full server details using UUID
-            response = await self.client.get(f"{self.base_url}/v0/servers/{server_uuid}")
-            response.raise_for_status()
-            server_data = response.json()
+            server = RegistryServerWrapper.model_validate(response.json()).server
         except httpx2.HTTPStatusError as e:
             if e.response.status_code == HTTP_NOT_FOUND:
                 raise MCPRegistryError(f"Server {server_id!r} not found in registry") from e
-
             raise MCPRegistryError(f"Failed to get server details: {e}") from e
-        except (httpx2.HTTPError, ValueError, KeyError) as e:
+        except (httpx2.HTTPError, ValueError) as e:
             raise MCPRegistryError(f"Failed to get server details: {e}") from e
-        else:
-            server = RegistryServer.model_validate(server_data)
-            ts = time.time()
-            self._cache_servers[cache_key] = GetServerCacheEntry(server=server, timestamp=ts)
-            log.info("Successfully fetched server details for %s", server_id)
-            return server
+        ts = time.time()
+        self._cache_servers[cache_key] = GetServerCacheEntry(server=server, timestamp=ts)
+        log.info("Successfully fetched server details for %s", server_id)
+        return server
 
     def clear_cache(self) -> None:
         """Clear the metadata cache."""

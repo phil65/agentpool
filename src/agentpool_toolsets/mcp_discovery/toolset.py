@@ -71,7 +71,8 @@ class MCPDiscoveryToolset(ResourceProvider):
         self._connections: dict[str, MCPClient] = {}
         self._server_cache: dict[str, RegistryServer] = {}
         self._tools_cache: dict[str, list[dict[str, Any]]] = {}
-        self._allowed_servers = set(allowed_servers) if allowed_servers else None
+        # An empty allowlist allows none (None: no allowlist)
+        self._allowed_servers = set(allowed_servers) if allowed_servers is not None else None
         self._blocked_servers = set(blocked_servers) if blocked_servers else set()
         self._tools: list[Tool] | None = None
         self._index: ServerIndex | None = None  # Loaded on the first search
@@ -108,18 +109,8 @@ class MCPDiscoveryToolset(ResourceProvider):
         if server_name in self._server_cache:
             server = self._server_cache[server_name]
         else:
-            # Use list_servers and find by name - more reliable than get_server
-            registry = self._get_registry()
-            all_servers = await registry.list_servers()
-            found_server: RegistryServer | None = None
-            for s in all_servers:
-                if s.name == server_name:
-                    found_server = s
-                    break
-            if found_server is None:
-                msg = f"Server {server_name!r} not found in registry"
-                raise MCPRegistryError(msg)
-            server = found_server
+            # By name: the index holds every server, any page of the registry
+            server = await self._get_registry().get_server(server_name)
             self._server_cache[server_name] = server
 
         # Find a usable remote endpoint
