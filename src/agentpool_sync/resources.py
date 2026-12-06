@@ -25,6 +25,9 @@ class ResourceState:
     last_checked: datetime
     """When this resource was last fetched/checked."""
 
+    last_changed: datetime | None = None
+    """When its content last changed (None: since it was first seen, ``last_checked``)."""
+
     etag: str | None = None
     """HTTP ETag for conditional requests."""
 
@@ -35,6 +38,8 @@ class ResourceState:
         """Serialize to dict for YAML storage."""
         last_checked = self.last_checked.isoformat()
         result: dict[str, Any] = {"content_hash": self.content_hash, "last_checked": last_checked}
+        if self.last_changed:
+            result["last_changed"] = self.last_changed.isoformat()
         if self.etag:
             result["etag"] = self.etag
         if self.last_modified:
@@ -47,6 +52,9 @@ class ResourceState:
         return cls(
             content_hash=data["content_hash"],
             last_checked=datetime.fromisoformat(data["last_checked"]),
+            last_changed=(
+                datetime.fromisoformat(changed) if (changed := data.get("last_changed")) else None
+            ),
             etag=data.get("etag"),
             last_modified=data.get("last_modified"),
         )
@@ -118,13 +126,12 @@ class ResourceRegistry:
             since: Timestamp to compare against
 
         Returns:
-            True if resource was checked after 'since' and hash changed,
-            or if resource is not tracked.
+            True if its content changed after 'since', or if resource is not tracked.
         """
         state = self.resources.get(url)
         if not state:
             return True  # Unknown = assume changed
-        return state.last_checked > since
+        return (state.last_changed or state.last_checked) > since
 
     def _get_cache_path(self, url: str) -> Path:
         """Get cache file path for a URL."""
@@ -185,10 +192,18 @@ class ResourceRegistry:
                 continue
 
             new_hash = self.hash_content(content)
-            new_state = ResourceState(content_hash=new_hash, last_checked=now)
+            changed = old_state is None or old_state.content_hash != new_hash
+            # Unchanged content keeps when it last changed (checking it is no change)
+            last_changed = (
+                now
+                if changed or old_state is None
+                else (old_state.last_changed or old_state.last_checked)
+            )
+            new_state = ResourceState(
+                content_hash=new_hash, last_checked=now, last_changed=last_changed
+            )
             self._cache_content(url, content)  # Always cache content
-            # Check if changed
-            if old_state is None or old_state.content_hash != new_hash:
+            if changed:
                 change = ResourceChange(
                     url=url,
                     old_state=old_state,

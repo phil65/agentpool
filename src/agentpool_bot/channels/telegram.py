@@ -313,6 +313,10 @@ class TelegramChannel(BaseChannel):
         user = update.effective_user
         chat_id = message.chat_id
         sender_id = self._sender_id(user)
+        # Before anything is downloaded, transcribed or shown as typing for the sender
+        if not self.is_allowed(sender_id):
+            logger.warning("Access denied for sender on channel", sender_id=sender_id)
+            return
 
         self._chat_ids[sender_id] = chat_id
 

@@ -7,6 +7,7 @@ from slashed.completers import CallbackCompleter
 
 from agentpool.agents.context import AgentContext  # noqa: TC001
 from agentpool.log import get_logger
+from agentpool.tools.manager import ToolError
 from agentpool.utils.importing import import_callable
 from agentpool_commands.base import NodeCommand
 from agentpool_commands.markdown_utils import format_table
@@ -112,7 +113,7 @@ class ShowToolCommand(NodeCommand):
                 sections.extend(extra_info)
 
             await ctx.print("\n".join(sections))
-        except KeyError:
+        except ToolError:  # Unknown tool
             await ctx.print(f"❌ **Tool** `{name}` **not found**")
 
     def get_completer(self) -> CallbackCompleter:
@@ -147,7 +148,7 @@ class EnableToolCommand(NodeCommand):
         try:
             await ctx.context.agent.tools.enable_tool(name)
             await ctx.print(f"✅ **Tool** `{name}` **enabled**")
-        except ValueError as e:
+        except (ToolError, ValueError) as e:
             raise CommandError(f"Failed to enable tool: {e}") from e
 
     def get_completer(self) -> CallbackCompleter:
@@ -182,7 +183,7 @@ class DisableToolCommand(NodeCommand):
         try:
             await ctx.context.agent.tools.disable_tool(name)
             await ctx.print(f"❌ **Tool** `{name}` **disabled**")
-        except ValueError as e:
+        except (ToolError, ValueError) as e:
             raise CommandError(f"Failed to disable tool: {e}") from e
 
     def get_completer(self) -> CallbackCompleter:
