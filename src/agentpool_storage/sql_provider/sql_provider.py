@@ -147,7 +147,7 @@ class SQLModelProvider(StorageProvider):
                 provider_response_id=message.provider_response_id,
                 messages=serialize_messages(message.messages),
                 finish_reason=message.finish_reason,
-                timestamp=get_now(),
+                timestamp=message.timestamp,
                 metadata_json=dict(message.metadata) or None,
             )
             session.add(msg)
