@@ -43,7 +43,6 @@ from agentpool.agents.acp_agent.session_state import ACPSessionState
 from agentpool.agents.base_agent import BaseAgent
 from agentpool.agents.capabilities import AgentCapabilities as RuntimeCapabilities
 from agentpool.agents.events import RunStartedEvent, StreamCompleteEvent
-from agentpool.agents.events.ordering import ToolEventOrder
 from agentpool.agents.events.reconstructor import MessageReconstructor
 from agentpool.agents.exceptions import (
     AgentNotInitializedError,
@@ -275,8 +274,6 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         self._states: dict[str, ACPSessionState] = {}
         """State of each session of the ACP server we use, by its ID."""
         self._extra_mcp_servers: list[McpServer] = []
-        self._tool_event_order = ToolEventOrder()
-        """Holds a bridge tool's progress until the remote agent announced its call."""
         self._sessions_cache: list[SessionData] | None = None
         # Create bridge (not started yet) - pass injection_manager for mid-run injection support
         self._tool_bridge = ToolManagerBridge(node=self)
@@ -649,10 +646,10 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
                 # and ends the turn with stopReason "cancelled" (see _interrupt).
                 async for merged in merged_events:
                     # Bridge tools report progress on their own channel: after the start
-                    for event in self._tool_event_order.feed(merged):
+                    for event in state.tool_event_order.feed(merged):
                         reconstructor.observe(event)
                         yield event
-                for event in self._tool_event_order.flush():
+                for event in state.tool_event_order.flush():
                     reconstructor.observe(event)
                     yield event
         except asyncio.CancelledError:
@@ -904,13 +901,18 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             raise AgentNotInitializedError
         mcp_servers = self._session_mcp_servers()
         cwd = self._cwd or str(Path.cwd())
+        previous_id, previous_state = self._sdk_session_id, self._states.get(acp_session_id)
         state = self._open_state(acp_session_id)
         state.start_load()
         try:
             response = await self._api.load_session(acp_session_id, cwd, mcp_servers or None)
-        except BaseException:
+        except BaseException:  # The session acting keeps the ACP session it had
             state.finish_load()
-            self._states.pop(acp_session_id, None)
+            if previous_state is not None:
+                self._states[acp_session_id] = previous_state
+            else:
+                self._states.pop(acp_session_id, None)
+            self._sdk_session_id = previous_id
             raise
         raw_updates = state.finish_load()
         state.clear()  # Replayed, not the next turn's

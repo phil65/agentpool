@@ -105,6 +105,9 @@ async def execute_tool_call(
 async def parse_sse_stream(response: httpx2.Response) -> AsyncIterator[Event]:
     """Parse Server-Sent Events stream.
 
+    Lines may end in LF, CRLF or CR (as the SSE spec allows); an event is its ``data``
+    lines up to a blank line (or the end of the stream).
+
     Args:
         response: HTTP response with SSE stream
 
@@ -114,18 +117,48 @@ async def parse_sse_stream(response: httpx2.Response) -> AsyncIterator[Event]:
     from ag_ui.core import Event
 
     event_adapter = TypeAdapter[Event](Event)
+    data: list[str] = []
+
+    def dispatch() -> Event | None:
+        json_str = "\n".join(data)
+        data.clear()
+        try:
+            return event_adapter.validate_json(json_str)
+        except (ValueError, TypeError) as e:
+            logger.warning("Failed to parse AG-UI event", json=json_str[:100], error=str(e))
+            return None
+
+    async for line in _sse_lines(response.aiter_text()):
+        if not line:  # Blank line: the event is complete
+            if data and (event := dispatch()) is not None:
+                yield event
+            continue
+        field, _, value = line.partition(":")
+        if field == "data":
+            data.append(value.removeprefix(" "))
+    if data and (event := dispatch()) is not None:  # A last event without a blank line
+        yield event
+
+
+async def _sse_lines(chunks: AsyncIterator[str]) -> AsyncIterator[str]:
+    """The lines of an SSE stream, ended by LF, CRLF or CR (also across chunks)."""
     buffer = ""
-    async for chunk in response.aiter_text():
+    async for chunk in chunks:
         buffer += chunk
-        # Process complete SSE events
-        while "\n\n" in buffer:
-            event_text, buffer = buffer.split("\n\n", 1)
-            # Parse SSE format: "data: {json}\n"
-            for line in event_text.split("\n"):
-                if not line.startswith("data: "):
-                    continue
-                json_str = line.removeprefix("data: ")
-                try:
-                    yield event_adapter.validate_json(json_str)
-                except (ValueError, TypeError) as e:
-                    logger.warning("Failed to parse AG-UI event", json=json_str[:100], error=str(e))
+        while (end := _line_end(buffer)) is not None:
+            line, buffer = buffer[:end], buffer[end:]
+            buffer = buffer[2:] if buffer.startswith("\r\n") else buffer[1:]
+            yield line
+    if buffer:
+        yield buffer.removesuffix("\r")
+
+
+def _line_end(buffer: str) -> int | None:
+    """Where the first complete line of ``buffer`` ends (None: no complete line yet).
+
+    A CR at the very end may be the first half of a CRLF: it waits for the next chunk.
+    """
+    for index, char in enumerate(buffer):
+        if char == "\n" or (char == "\r" and index + 1 < len(buffer)):
+            return index
+    return None

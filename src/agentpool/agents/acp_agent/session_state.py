@@ -5,6 +5,7 @@ from collections import deque
 from dataclasses import dataclass, field as dataclass_field
 from typing import TYPE_CHECKING, Any
 
+from agentpool.agents.events.ordering import ToolEventOrder
 from agentpool.log import get_logger
 
 
@@ -59,6 +60,10 @@ class ACPSessionState:
     environment: SessionEnvironment | None = None
     """Environment of the pool session acting when this ACP session last ran (or loaded):
     where the agent's file and terminal requests run."""
+
+    tool_event_order: ToolEventOrder = dataclass_field(default_factory=ToolEventOrder)
+    """Holds a bridge tool's progress until the remote agent announced its call (per
+    session: a turn ending flushes its own held events only)."""
 
     updates: deque[SessionUpdate] = dataclass_field(default_factory=deque)
     """Raw ACP session updates - single source of truth for stream data."""

@@ -14,13 +14,14 @@ from codexed.models import (
     TurnCompletedEvent,
     TurnStartedEvent,
 )
-from pydantic_ai import PartEndEvent, TextPart, ThinkingPart
+from pydantic_ai import PartEndEvent, RunUsage, TextPart, ThinkingPart
 
 from agentpool.agents.codex_agent.codex_converters import (
     _format_tool_result,
     _thread_item_to_tool_call_part,
     item_error,
     to_request_usage,
+    to_run_usage,
 )
 from agentpool.agents.events import (
     CompactionEvent,
@@ -42,7 +43,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator
     from datetime import datetime
 
-    from codexed.models import CodexEvent, TokenUsageBreakdown, TurnStatus
+    from codexed.models import CodexEvent, TurnStatus
 
     from agentpool.agents.events import RichAgentStreamEvent
 
@@ -54,7 +55,8 @@ class CodexStreamedResponse(StreamedResponse):
     stream: AsyncIterator[CodexEvent]
     _timestamp: datetime = field(default_factory=get_now)
     _model_name: str | None = None
-    _token_usage_data: TokenUsageBreakdown | None = None
+    turn_usage: RunUsage | None = None
+    """Usage of the turn's model requests, summed (None until Codex reported one)."""
     _turn_status: TurnStatus | None = None
     _current_turn_id: str | None = None
 
@@ -87,12 +89,13 @@ class CodexStreamedResponse(StreamedResponse):
                 case TurnCompletedEvent(params=data):
                     self._turn_status = data.turn.status
                 case ThreadTokenUsageUpdatedEvent(params=data):
-                    self._token_usage_data = data.token_usage.last
                     # One update per model request (``last``); a repeated one (same
                     # thread total) reports no new request
                     total = data.token_usage.total.total_tokens
                     if total != reported_total:
                         reported_total = total
+                        self.turn_usage = self.turn_usage or RunUsage()
+                        self.turn_usage.incr(to_run_usage(data.token_usage.last))
                         yield StepCompletedEvent(
                             step_id=str(uuid4()),
                             usage=to_request_usage(data.token_usage.last),

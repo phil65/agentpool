@@ -914,10 +914,11 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         runtimes = self._runtimes_of(session_id)
         with activate(self, runtimes[0]) if runtimes else nullcontext():  # That session's
             steering = self._steering
+            open_user_inputs = self._open_user_inputs
         if steering is None or steering.closed:
             await super().steer(message, interrupt=interrupt, session_id=session_id)
             return
-        cut_in = interrupt and not self._open_user_inputs
+        cut_in = interrupt and not open_user_inputs
         await steering.send(message, priority="now" if cut_in else "next")
 
     def _process_mcp_servers(self) -> dict[str, McpServerConfig]:
@@ -1597,8 +1598,14 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         forked = await self._fork_history(None, session)
         with self.use_session(forked):
             self._sdk_session_id = result.session_id  # The fork's turns resume the copy
-        if self.storage is not None:
-            await self.storage.update_sdk_session_id(forked.session_id, result.session_id)
+        if (store := self._session_store) is not None:  # The pool's: load_session reads it
+            await store.log_session(  # Idempotent; the fork's record links its CLI session
+                session_id=forked.session_id,
+                node_name=self.name,
+                model=forked.overrides.model or self.model_name,
+                agent_type=self.AGENT_TYPE,
+            )
+            await store.update_sdk_session_id(forked.session_id, result.session_id)
         return forked
 
     async def _compact_idle(self) -> None:

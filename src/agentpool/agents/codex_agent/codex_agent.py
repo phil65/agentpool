@@ -28,7 +28,6 @@ from agentpool.agents.codex_agent.codex_converters import (
     to_auth_status,
     to_finish_reason,
     to_model_info,
-    to_run_usage,
     to_session_data,
     turns_to_chat_messages,
     user_content_to_codex,
@@ -773,8 +772,8 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         cost_info: TokenCost | None = None
         run_usage = RunUsage()
 
-        if usage := adapter._token_usage_data:
-            run_usage = to_run_usage(usage)
+        if (usage := adapter.turn_usage) is not None:  # All of the turn's model requests
+            run_usage = usage
             # TODO: Calculate actual cost - for now set to 0
             cost_info = TokenCost(total_cost=Decimal(0))
         # Parse structured output if output_type is not str
@@ -1029,8 +1028,10 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             self.log.exception("Failed to list Codex threads")
             return []
         else:
-            cwd = self.env.cwd or str(Path.cwd())
-            result = [to_session_data(i, agent_name=self.name, cwd=cwd) for i in response.data]
+            default_cwd = self.env.cwd or str(Path.cwd())  # For threads without one
+            result = [
+                to_session_data(i, agent_name=self.name, cwd=default_cwd) for i in response.data
+            ]
             # Apply cwd filter (Codex doesn't support cwd filter in request)
             if cwd is not None:
                 result = [s for s in result if s.cwd == cwd]
