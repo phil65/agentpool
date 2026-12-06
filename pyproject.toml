@@ -30,7 +30,7 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
-  "aclientp[bridge,http2,tracing,websocket]>=0.8.1",  # 0.8.1: tool_call starts carry the tool name
+  "aclientp[bridge,http2,tracing,websocket]>=0.8.2",  # 0.8.2: filesystem command timeouts raise
   "alembic>=1.16.5",
   "anyenv[httpx2]>=3.0.0",
   "bashkit>=0.1.11",

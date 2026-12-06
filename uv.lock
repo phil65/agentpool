@@ -21,7 +21,7 @@ wheels = [
 
 [[package]]
 name = "aclientp"
-version = "0.8.1"
+version = "0.8.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyenv", extra = ["httpx2"] },
@@ -31,9 +31,9 @@ dependencies = [
     { name = "structlog" },
     { name = "upathtools" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0a/5c/151635629ba74c07103bce68eb1bf53239bb0f4cec0939d61bef7c992617/aclientp-0.8.1.tar.gz", hash = "sha256:aedeaf731c96b96e49f9cdda41de81c914468957a9a006c2f48ad4859f732ae9", size = 209871, upload-time = "2026-12-06T18:38:15.343Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/73/c7/d20e3647b563766a77a65f5486cc78fc841a6297d6b202c258c748150724/aclientp-0.8.2.tar.gz", hash = "sha256:ec167a060de64a971ee8a183ca83d005c3b95b9f297d7d520a86176cc0904ad5", size = 210215, upload-time = "2026-12-06T18:41:42.358Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c1/7f/1200e4b60e03075dec442981b373b0fcd63649b64bd41e28096659c8835d/aclientp-0.8.1-py3-none-any.whl", hash = "sha256:cd623139b7bdda3382feca9aba2976768c0ba810e5475e5feac9afd38d86c42f", size = 256343, upload-time = "2026-12-06T18:38:14.086Z" },
+    { url = "https://files.pythonhosted.org/packages/14/82/f05223d5e80608286159786403463a6214e8268223ee92c75b56bfc0fbc4/aclientp-0.8.2-py3-none-any.whl", hash = "sha256:a658605af6d98a4cc62d9e58b972066002a14a6cee07f5775d972020df9b865e", size = 256633, upload-time = "2026-12-06T18:41:40.775Z" },
 ]
 
 [package.optional-dependencies]
@@ -226,7 +226,7 @@ lint = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aclientp", extras = ["bridge", "http2", "tracing", "websocket"], specifier = ">=0.8.1" },
+    { name = "aclientp", extras = ["bridge", "http2", "tracing", "websocket"], specifier = ">=0.8.2" },
     { name = "ag-ui-protocol", marker = "extra == 'ag-ui'", specifier = ">=0.1.10" },
     { name = "alembic", specifier = ">=1.16.5" },
     { name = "anyenv", extras = ["httpx2"], specifier = ">=3.0.0" },
