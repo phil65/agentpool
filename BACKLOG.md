@@ -39,12 +39,6 @@ Open work, roughly in order. Design documents are linked where one exists.
 - **Intel Mac binary**: blocked by cryptography (51+) and tree-sitter-language-pack shipping
   no darwin-x86_64 wheels.
 
-## Tests
-
-- **Flaky** `tests/servers/opencode_v2_server/test_sessions.py::test_interrupt_while_waiting_for_permission`:
-  failed once in a full run under load (2026-12-06), passed in every rerun since; the
-  hook's short summary had no traceback.
-
 ## Housekeeping
 
 - Delete the `docler` / `docler-api` container images once docler is archived.
