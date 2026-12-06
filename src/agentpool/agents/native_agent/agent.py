@@ -837,6 +837,10 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
                     content=partial_content,
                     role="assistant",
                     name=self.name,
+                    # The exchange so far, starting with the prompt's request: storage keeps
+                    # the prompt from it, and the next run closes out its unanswered tool
+                    # calls (pydantic-ai marks a cut-off run's messages interrupted)
+                    messages=msgs,
                     message_id=message_id,
                     usage=agent_run.usage,
                     session_id=effective_session_id,
