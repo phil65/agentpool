@@ -406,7 +406,10 @@ class ClaudeStorageProvider(StorageProvider):
         Returns:
             List of (session_id, file_path) tuples
         """
-        if project_path and (project_dir := self._get_project_dir(project_path)).exists():
+        if project_path:  # A project without sessions yet has no directory: none
+            project_dir = self._get_project_dir(project_path)
+            if not project_dir.exists():
+                return []
             return [(f.stem, f) for f in project_dir.glob("*.jsonl")]
         sessions = []
         for project_dir in self.projects_path.iterdir():

@@ -152,3 +152,9 @@ async def test_session_files_are_parsed_off_the_event_loop(
     assert await provider.get_sessions(QueryFilters())
     assert threads
     assert threading.get_ident() not in threads
+
+
+def test_listing_a_project_without_sessions_lists_none(provider: ClaudeStorageProvider) -> None:
+    """#76.4: a project with no directory yet has no sessions, not everyone's."""
+    assert {sid for sid, _ in provider._list_sessions("/tmp/project")} >= {"session-a"}
+    assert provider._list_sessions("/other/nonexistent") == []
