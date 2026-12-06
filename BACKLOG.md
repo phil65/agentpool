@@ -2,6 +2,12 @@
 
 Open work, roughly in order. Design documents are linked where one exists.
 
+## Core
+
+- **`Turn` as the unit of results and storage**: `ChatMessage` a plain conversation entry,
+  the run's exchange and usage on `Turn`, `AgentResponse` / `TeamResponse` replaced by
+  `Turn`, storage keeping turns. Plan in four steps: `docs/proposals/turn-as-unit.md`.
+
 ## Servers
 
 - **Open WebUI against `serve-api`.** The OpenAI Python SDK works end to end (responses,
