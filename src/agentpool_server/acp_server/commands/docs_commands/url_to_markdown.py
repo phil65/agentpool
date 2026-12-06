@@ -60,6 +60,7 @@ class UrlToMarkdownCommand(NodeCommand):
                 call_id=tool_call_id,
                 title=f"Converting to markdown: {url}",
                 kind="fetch",
+                name=self.name,
             )
             response = await anyenv.get(api_url, params=params, timeout=30.0)
             markdown_content = response.text

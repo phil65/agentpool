@@ -63,8 +63,10 @@ class SessionOutput(Protocol):
         """Show text to the user as agent output (e.g. a slash command's)."""
         ...
 
-    async def command_started(self, call_id: str, title: str, kind: CommandToolKind) -> None:
-        """Show the start of a slash command's work as a tool call."""
+    async def command_started(
+        self, call_id: str, title: str, kind: CommandToolKind, *, name: str
+    ) -> None:
+        """Show the start of a slash command's work as a tool call named ``name``."""
         ...
 
     async def command_updated(

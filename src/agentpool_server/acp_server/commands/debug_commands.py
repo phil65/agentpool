@@ -105,7 +105,7 @@ class DebugSendToolCallCommand(NodeCommand):
         assert session
         try:
             id_ = f"debug-{hash(title)}"
-            await session.notifications.tool_call_start(id_, title=title, kind=kind)
+            await session.notifications.tool_call_start(id_, title=title, kind=kind, name=self.name)
             await ctx.print(f"✅ **Sent tool call:** {title}")
         except Exception as e:
             logger.exception("Failed to send debug tool call")

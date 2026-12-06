@@ -67,6 +67,7 @@ async def test_url_to_markdown_stages_page_with_title(monkeypatch: pytest.Monkey
     await UrlToMarkdownCommand().execute_command(ctx, "https://example.com")  # type: ignore[arg-type]
     [part] = staged
     assert part.content == "Webpage content from https://example.com - Example Page:\n\n# Example"
+    assert output.command_started.await_args.kwargs["name"] == "url-to-markdown"
     assert output.command_updated.await_args.kwargs["status"] == "completed"
 
 

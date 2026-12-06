@@ -113,6 +113,7 @@ class FetchRepoCommand(NodeCommand):
                 call_id=tc_id,
                 title=f"Fetching repository: {display_path}",
                 kind="fetch",
+                name=self.name,
             )
 
             # Make async HTTP request

@@ -123,3 +123,30 @@ async def test_swap_pool_rebinds_the_title_signal_and_new_connections_get_the_ne
         connection = factories["v1"](object())
         assert connection.default_agent is new_agent
         await asyncio.wait_for(connection.aclose(), TIMEOUT)
+
+
+async def test_command_tool_calls_carry_the_command_name() -> None:
+    """A slash command's tool call names the command, so clients learn the tool name."""
+    from types import SimpleNamespace
+
+    from aclientp.agent.notifications import ACPNotifications
+    from aclientp.schema import SessionNotification, ToolCallStart
+
+    from agentpool_server.acp_server.v1_output import V1SessionOutput
+
+    updates: list[Any] = []
+
+    class _Client:
+        async def session_update(self, params: SessionNotification) -> None:
+            updates.append(params.update)
+
+    session = SimpleNamespace(notifications=ACPNotifications(_Client(), "s"))  # ty: ignore[invalid-argument-type]
+    output = V1SessionOutput(session)  # ty: ignore[invalid-argument-type]
+    await output.command_started("c1", "Fetching repository: x", "fetch", name="fetch-repo")
+    [start] = updates
+    assert isinstance(start, ToolCallStart)
+    assert (start.name, start.title, start.kind) == (
+        "fetch-repo",
+        "Fetching repository: x",
+        "fetch",
+    )

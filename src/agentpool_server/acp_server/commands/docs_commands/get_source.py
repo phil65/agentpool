@@ -52,6 +52,7 @@ class GetSourceCommand(NodeCommand):
                 call_id=tool_call_id,
                 title=f"Getting source: {dot_path}",
                 kind="read",
+                name=self.name,
             )
             # Run importing.py as script
             output, exit_code = await session.run_command(

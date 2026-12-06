@@ -144,9 +144,11 @@ class V1SessionOutput:
     async def text(self, text: str) -> None:
         await self._session.notifications.send_agent_text(text)
 
-    async def command_started(self, call_id: str, title: str, kind: CommandToolKind) -> None:
+    async def command_started(
+        self, call_id: str, title: str, kind: CommandToolKind, *, name: str
+    ) -> None:
         await self._session.notifications.tool_call_start(
-            tool_call_id=call_id, title=title, kind=kind
+            tool_call_id=call_id, title=title, kind=kind, name=name
         )
 
     async def command_updated(

@@ -64,6 +64,7 @@ class GetSchemaCommand(NodeCommand):
                 call_id=tool_call_id,
                 title=display_title,
                 kind="read",
+                name=self.name,
             )
 
             if is_url:

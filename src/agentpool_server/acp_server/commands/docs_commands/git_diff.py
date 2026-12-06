@@ -57,6 +57,7 @@ class GitDiffCommand(NodeCommand):
                 call_id=tool_call_id,
                 title=display_title,
                 kind="execute",
+                name=self.name,
             )
 
             # Run git diff command
