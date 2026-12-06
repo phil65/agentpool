@@ -11,6 +11,8 @@ from agentpool_config.events import TimeTriggerConfig
 
 
 if TYPE_CHECKING:
+    from types import TracebackType
+
     import pytest
 
     from agentpool.agents.base_agent import BaseAgent
@@ -127,7 +129,12 @@ async def test_stopping_while_a_triggered_run_runs_ends_the_trigger(
         async def __aenter__(self) -> Self:
             return self
 
-        async def __aexit__(self, *exc: object) -> None:
+        async def __aexit__(
+            self,
+            exc_type: type[BaseException] | None,
+            exc_val: BaseException | None,
+            exc_tb: TracebackType | None,
+        ) -> None:
             return None
 
         async def events(self) -> Any:
@@ -147,3 +154,48 @@ async def test_stopping_while_a_triggered_run_runs_ends_the_trigger(
     async with agent:
         await asyncio.wait_for(running.wait(), timeout=10)
     # Leaving the context stopped the trigger even though the run swallowed the cancel
+
+
+async def test_a_removed_trigger_runs_no_more(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#76.2: removing a trigger stops its pump, also when its source keeps emitting."""
+    from evented.base import EventSource
+    from evented.event_data import EventData
+
+    class Tick(EventData):
+        def to_prompt(self) -> str:
+            return "tick"
+
+    class Ticker(EventSource):
+        """Emits until its iteration is cancelled (exiting it doesn't stop it)."""
+
+        def __init__(self, config: Any) -> None:
+            self.name = config.name
+
+        async def __aenter__(self) -> Self:
+            return self
+
+        async def __aexit__(
+            self,
+            exc_type: type[BaseException] | None,
+            exc_val: BaseException | None,
+            exc_tb: TracebackType | None,
+        ) -> None:
+            return None
+
+        async def events(self) -> Any:
+            while True:
+                yield Tick(source=self.name)
+                await asyncio.sleep(0.01)
+
+    monkeypatch.setattr(EventSource, "from_config", classmethod(lambda cls, c: Ticker(c)))
+    manifest = AgentsManifest.model_validate({
+        "agents": {"a": {"type": "native", "model": "test", "triggers": [_timer("tick")]}}
+    })
+    async with AgentPool(manifest) as pool:
+        agent = pool.get_agent("a")
+        await _received(agent, 2)
+        await agent.router.triggers.remove(agent, "tick")
+        count = len(agent.conversation.chat_messages)
+        await asyncio.sleep(0.1)
+        assert len(agent.conversation.chat_messages) == count
+        assert not agent.router.triggers._pumps

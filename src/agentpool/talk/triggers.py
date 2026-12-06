@@ -45,6 +45,8 @@ class Triggers:
         self._configs: list[tuple[MessageNode[Any, Any], EventConfig]] = []
         self._sources: dict[tuple[MessageNode[Any, Any], str], EventSource] = {}
         self._pumps: set[asyncio.Task[None]] = set()
+        self._pump_of: dict[tuple[MessageNode[Any, Any], str], asyncio.Task[None]] = {}
+        """The task feeding each running source's events to its node."""
         self._callbacks: list[ConnectionEventCallback] = []
         self._running = 0
 
@@ -124,10 +126,11 @@ class Triggers:
     def _has_source(config: EventConfig) -> bool:
         return config.enabled and not isinstance(config, ConnectionTriggerConfig)
 
-    def _spawn(self, coro: Coroutine[Any, Any, None], *, name: str) -> None:
+    def _spawn(self, coro: Coroutine[Any, Any, None], *, name: str) -> asyncio.Task[None]:
         task = asyncio.create_task(coro, name=name)
         self._pumps.add(task)
         task.add_done_callback(self._pumps.discard)
+        return task
 
     async def _start(self, node: MessageNode[Any, Any], config: EventConfig) -> None:
         from evented.base import EventSource
@@ -145,10 +148,17 @@ class Triggers:
             logger.exception("Failed to start trigger", node=node.name, trigger=config.name)
             return
         self._sources[key] = source
-        self._spawn(self._pump(node, config, source), name=f"trigger-{node.name}-{config.name}")
+        pump = self._pump(node, config, source)
+        self._pump_of[key] = self._spawn(pump, name=f"trigger-{node.name}-{config.name}")
 
     async def _stop(self, node: MessageNode[Any, Any], name: str) -> None:
-        if (source := self._sources.pop((node, name), None)) is not None:
+        """Stop the trigger's pump (no more runs from it), then its source."""
+        key = (node, name)
+        pump = self._pump_of.pop(key, None)
+        if pump is not None and pump is not asyncio.current_task():  # Not a run removing it
+            pump.cancel()
+            await asyncio.gather(pump, return_exceptions=True)
+        if (source := self._sources.pop(key, None)) is not None:
             await source.__aexit__(None, None, None)
 
     async def _pump(
@@ -157,6 +167,8 @@ class Triggers:
         try:
             async for event in source.events():
                 await self._run(node, config, event)
+                if self._pump_of.get((node, config.name)) is not asyncio.current_task():
+                    return  # The trigger was stopped (by its own run, say)
                 # Stopped during the run, whose node may have swallowed the cancel (a native
                 # agent ends its turn with what it has): stop now, not with the next event
                 if (task := asyncio.current_task()) is not None and task.cancelling():
