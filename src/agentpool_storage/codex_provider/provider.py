@@ -3,8 +3,6 @@
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from codexed.models import CodexBaseModel, ThreadTurnsListParams, Turn
-
 from agentpool.log import get_logger
 from agentpool_config.storage import CodexStorageConfig
 from agentpool_storage.base import StorageProvider
@@ -13,6 +11,7 @@ from agentpool_storage.models import ConversationData
 
 if TYPE_CHECKING:
     from codexed.client import CodexClient
+    from codexed.models import Turn
 
     from agentpool.messaging import ChatMessage
     from agentpool_storage.models import QueryFilters
@@ -22,17 +21,6 @@ logger = get_logger(__name__)
 
 PAGE_SIZE = 100
 """Threads or turns per request to the app-server."""
-
-
-class TurnsPage(CodexBaseModel):
-    """A page of ``thread/turns/list``, its turns as the converters take them.
-
-    codexed's ``ThreadTurnsListResponse`` holds the generated protocol's turns, not the
-    ``Turn`` the rest of codexed (and ``turns_to_chat_messages``) uses.
-    """
-
-    data: list[Turn]
-    next_cursor: str | None = None
 
 
 class CodexStorageProvider(StorageProvider):
@@ -143,15 +131,13 @@ class CodexStorageProvider(StorageProvider):
         cursor: str | None = None
         try:
             while True:
-                params = ThreadTurnsListParams(
-                    thread_id=session_id,
+                page = await self._client.thread_turns_list(
+                    session_id,
                     cursor=cursor,
                     limit=PAGE_SIZE,
                     items_view="full",
                     sort_direction="asc",
                 )
-                raw = await self._client.dispatch.send_request("thread/turns/list", params)
-                page = TurnsPage.model_validate(raw)
                 turns.extend(page.data)
                 cursor = page.next_cursor
                 if not cursor:

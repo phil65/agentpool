@@ -36,7 +36,7 @@ dependencies = [
   "bashkit>=0.1.11",
   "clawd-code-sdk>=1.7.0",  # 1.7.0: CLI 2.1.337 (keep_alive lines), --flag=value args
   # "clawd-code-sdk@git+https://github.com/phil65/claude-agent-sdk-python.git@efbaa798",
-  "codexed>=1.7.0",  # 1.7.0: snake_case and _meta wire names fixed, guardian review
+  "codexed>=1.8.0",  # 1.8.0: thread_turns_list (stored threads, full items)
   "docler-rs>=0.5.2",  # 0.5.2: PDF images referenced only on the pages that paint them
   "docstring-parser>=0.17.0",
   "evented>=1.0.5",
