@@ -20,6 +20,10 @@ if TYPE_CHECKING:
 logger = log.get_logger(__name__)
 
 
+EXIT_GRACE = 2.0
+"""Seconds a failed operation waits for the process to finish exiting."""
+
+
 @dataclass
 class SubprocessError(RuntimeError):
     """Error raised when a subprocess exits unexpectedly."""
@@ -171,7 +175,15 @@ async def run_with_process_monitor[T](
         # Process exited before operation completed
         stderr_output = await read_stream(process.stderr)
         raise SubprocessError(returncode=process.returncode, stderr=stderr_output)
-    # Operation completed successfully
+    if (error := operation_task.exception()) is not None:
+        # The process exiting can reach the operation first (EOF on its pipes) and
+        # wait() only a moment later: then the exit is the error, with its stderr
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(process.wait(), EXIT_GRACE)
+        if process.returncode is not None:
+            stderr_output = await read_stream(process.stderr)
+            raise SubprocessError(returncode=process.returncode, stderr=stderr_output) from error
+    # Operation completed (its result, or its error)
     return operation_task.result()
 
 
