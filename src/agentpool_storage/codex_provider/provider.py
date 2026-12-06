@@ -3,6 +3,8 @@
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from codexed.models import CodexBaseModel, ThreadTurnsListParams, Turn
+
 from agentpool.log import get_logger
 from agentpool_config.storage import CodexStorageConfig
 from agentpool_storage.base import StorageProvider
@@ -17,6 +19,20 @@ if TYPE_CHECKING:
 
 
 logger = get_logger(__name__)
+
+PAGE_SIZE = 100
+"""Threads or turns per request to the app-server."""
+
+
+class TurnsPage(CodexBaseModel):
+    """A page of ``thread/turns/list``, its turns as the converters take them.
+
+    codexed's ``ThreadTurnsListResponse`` holds the generated protocol's turns, not the
+    ``Turn`` the rest of codexed (and ``turns_to_chat_messages``) uses.
+    """
+
+    data: list[Turn]
+    next_cursor: str | None = None
 
 
 class CodexStorageProvider(StorageProvider):
@@ -65,7 +81,7 @@ class CodexStorageProvider(StorageProvider):
         return self._client is not None
 
     async def get_sessions(self, filters: QueryFilters) -> list[ConversationData]:
-        """Get sessions from the Codex server.
+        """Get sessions from the Codex server: its threads, every page of them.
 
         Args:
             filters: Query filters to apply
@@ -73,32 +89,34 @@ class CodexStorageProvider(StorageProvider):
         if not self._client:
             return []
 
+        result: list[ConversationData] = []
+        cursor: str | None = None
         try:
-            response = await self._client.thread_list(limit=filters.limit)
+            while True:
+                response = await self._client.thread_list(cursor=cursor, limit=PAGE_SIZE)
+                for thread_data in response.data:
+                    thread_cwd = thread_data.cwd or self._cwd or ""
+                    if filters.cwd is not None and thread_cwd != filters.cwd:
+                        continue
+                    created_at = datetime.fromtimestamp(thread_data.created_at, tz=UTC)
+                    result.append(
+                        ConversationData(
+                            id=thread_data.id,
+                            agent=self._agent_name or "codex",
+                            title=thread_data.preview or None,
+                            start_time=created_at.isoformat(),
+                            messages=[],
+                            token_usage=None,
+                        )
+                    )
+                    if filters.limit is not None and len(result) >= filters.limit:
+                        return result
+                cursor = response.next_cursor
+                if not cursor:
+                    return result
         except Exception:
             logger.exception("Failed to list Codex threads")
-            return []
-
-        result: list[ConversationData] = []
-        for thread_data in response.data:
-            created_at = datetime.fromtimestamp(thread_data.created_at, tz=UTC)
-
-            # Apply cwd filter
-            thread_cwd = thread_data.cwd or self._cwd or ""
-            if filters.cwd is not None and thread_cwd != filters.cwd:
-                continue
-
-            conv_data = ConversationData(
-                id=thread_data.id,
-                agent=self._agent_name or "codex",
-                title=thread_data.preview or None,
-                start_time=created_at.isoformat(),
-                messages=[],
-                token_usage=None,
-            )
-            result.append(conv_data)
-
-        return result
+            return result
 
     async def get_session_messages(
         self,
@@ -106,9 +124,11 @@ class CodexStorageProvider(StorageProvider):
         *,
         include_ancestors: bool = False,
     ) -> list[ChatMessage[Any]]:
-        """Load session messages from the Codex server.
+        """Load session messages from the Codex server, without resuming the thread.
 
-        Resumes the thread to get the full conversation history.
+        Reads every page of the thread's turns with their full items
+        (``thread/turns/list``: Codex's paginated threads deprecate reading the whole
+        history at once, and the default view holds summaries only).
 
         Args:
             session_id: Thread ID to load messages for
@@ -119,13 +139,25 @@ class CodexStorageProvider(StorageProvider):
         if not self._client:
             return []
 
+        turns: list[Turn] = []
+        cursor: str | None = None
         try:
-            session = await self._client.thread_resume(session_id)
+            while True:
+                params = ThreadTurnsListParams(
+                    thread_id=session_id,
+                    cursor=cursor,
+                    limit=PAGE_SIZE,
+                    items_view="full",
+                    sort_direction="asc",
+                )
+                raw = await self._client.dispatch.send_request("thread/turns/list", params)
+                page = TurnsPage.model_validate(raw)
+                turns.extend(page.data)
+                cursor = page.next_cursor
+                if not cursor:
+                    break
         except Exception:
             logger.exception("Failed to load Codex thread", session_id=session_id)
             return []
 
-        if not session.response.thread.turns:
-            return []
-
-        return turns_to_chat_messages(session.response.thread.turns)
+        return turns_to_chat_messages(turns)
