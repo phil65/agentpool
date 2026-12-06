@@ -44,6 +44,9 @@ Open work, roughly in order. Design documents are linked where one exists.
 - **Flaky** `tests/agents/acp_agent/test_set_mode_and_startup.py::test_a_failed_start_stops_the_process`
   under load: a race between `initialize` and the process exiting
   (`ConnectionError: Connection closed: remote end sent EOF`).
+- **Flaky** `tests/servers/opencode_v2_server/test_sessions.py::test_interrupt_while_waiting_for_permission`:
+  failed once in a full run under load (2026-12-06), passed in every rerun since; the
+  hook's short summary had no traceback.
 
 ## Housekeeping
 
