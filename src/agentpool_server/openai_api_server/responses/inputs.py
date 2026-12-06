@@ -5,9 +5,13 @@ import binascii
 import json
 from typing import TYPE_CHECKING, assert_never
 
-from pydantic_ai import BinaryContent, DocumentUrl, ImageUrl
-
 from agentpool_server.openai_api_server.conversations import ContextMessage, RequestInput
+from agentpool_server.openai_api_server.media import (
+    MediaError,
+    file_content,
+    file_url_content,
+    image_content,
+)
 from agentpool_server.openai_api_server.open_responses.models import (
     AssistantMessageItemParam,
     CompactionSummaryItemParam,
@@ -95,34 +99,36 @@ def decode_compaction(content: str) -> list[ContextMessage]:
 
 def _user_part(
     part: InputTextContentParam | InputImageContentParamAutoParam | InputFileContentParam,
-) -> UserContent | None:
-    match part:
-        case InputTextContentParam(text=text):
-            return text
-        case InputImageContentParamAutoParam(image_url=str(url), detail=detail):
-            metadata = {"detail": detail} if detail else None
-            return ImageUrl(url=url, vendor_metadata=metadata)
-        case InputImageContentParamAutoParam():
-            raise InputError("An input_image needs an image_url")
-        case InputFileContentParam(file_url=str(url)):
-            return DocumentUrl(url=url)
-        case InputFileContentParam(file_data=str(data), filename=filename):
-            try:
-                content = base64.b64decode(data, validate=True)
-            except binascii.Error as e:
-                raise InputError("An input_file's file_data is not base64") from e
-            pdf = (filename or "").endswith(".pdf")
-            return BinaryContent(content, media_type="application/pdf" if pdf else "text/plain")
-        case InputFileContentParam():
-            raise InputError("An input_file needs a file_url or file_data")
-        case _ as unreachable:
-            assert_never(unreachable)
+) -> UserContent:
+    """A part of the prompt; images and files may be inline (see ``media``).
+
+    Raises:
+        InputError: A part without its content, or inline content that can't be read
+    """
+    try:
+        match part:
+            case InputTextContentParam(text=text):
+                return text
+            case InputImageContentParamAutoParam(image_url=str(url), detail=detail):
+                return image_content(url, detail)
+            case InputImageContentParamAutoParam():
+                raise InputError("An input_image needs an image_url")
+            case InputFileContentParam(file_data=str(data), filename=filename):
+                return file_content(data, filename)
+            case InputFileContentParam(file_url=str(url)):
+                return file_url_content(url)
+            case InputFileContentParam():
+                raise InputError("An input_file needs a file_url or file_data")
+            case _ as unreachable:
+                assert_never(unreachable)
+    except MediaError as e:
+        raise InputError(str(e)) from e
 
 
 def _user_prompt(message: UserMessageItemParam) -> list[UserContent]:
     if isinstance(message.content, str):
         return [message.content]
-    return [c for part in message.content if (c := _user_part(part)) is not None] or [""]
+    return [_user_part(part) for part in message.content] or [""]
 
 
 def _text(message: UserMessageItemParam | AssistantMessageItemParam) -> str:

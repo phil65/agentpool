@@ -1,10 +1,18 @@
 """`/v1/responses` as Open Responses: items, tool calls, errors, compaction."""
 
+import base64
 import json
 from typing import TYPE_CHECKING, Any
 
 from httpx2 import ASGITransport, AsyncClient
-from pydantic_ai import ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
+from pydantic_ai import (
+    BinaryContent,
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    TextPart,
+    UserPromptPart,
+)
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 import pytest
 from tokonomics.model_discovery.model_info import ModelInfo
@@ -249,3 +257,67 @@ async def test_compaction_needs_a_model(tools_server: OpenAIAPIServer) -> None:
         response = await client.post("/v1/responses/compact", json={"input": "x"})
     assert response.status_code == 400
     assert response.json()["error"]["param"] == "model"
+
+
+# --- images and files ---------------------------------------------------------------------
+
+
+async def test_inline_images_and_files_reach_the_model_as_binary_content() -> None:
+    """``data:`` URLs and base64 file data are content, not URLs a provider must fetch."""
+    seen: list[object] = []
+
+    def record(messages: list[ModelMessage]) -> None:
+        last = messages[-1]
+        assert isinstance(last, ModelRequest)
+        for part in last.parts:
+            if isinstance(part, UserPromptPart) and not isinstance(part.content, str):
+                seen.extend(part.content)
+
+    def reply(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        record(messages)
+        return ModelResponse(parts=[TextPart("ok")])
+
+    async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        record(messages)
+        yield "ok"
+
+    png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0" * 16).decode()
+    pdf = base64.b64encode(b"%PDF-1.4 test").decode()
+    content = [
+        {"type": "input_text", "text": "what is this?"},
+        {"type": "input_image", "image_url": f"data:image/png;base64,{png}"},
+        {"type": "input_file", "file_data": f"data:application/pdf;base64,{pdf}"},
+        {"type": "input_file", "file_data": pdf},
+        {"type": "input_file", "file_data": base64.b64encode(b"notes").decode()},
+    ]
+    pool, server = await _server(
+        Agent(name="files", model=FunctionModel(reply, stream_function=stream))
+    )
+    try:
+        async with client_for(server) as client:
+            ok = await client.post(
+                "/v1/responses", json={"input": [{"role": "user", "content": content}]}
+            )
+            bad = await client.post(
+                "/v1/responses",
+                json={
+                    "input": [
+                        {
+                            "role": "user",
+                            "content": [{"type": "input_image", "image_url": "data:image/png,x"}],
+                        }
+                    ]
+                },
+            )
+    finally:
+        await pool.__aexit__(None, None, None)
+    assert ok.status_code == 200, ok.text
+    binaries = [c for c in seen if isinstance(c, BinaryContent)]
+    assert [b.media_type for b in binaries] == [
+        "image/png",
+        "application/pdf",
+        "application/pdf",
+        "text/plain",
+    ]
+    assert bad.status_code == 400, bad.text
+    assert bad.json()["error"]["param"] == "input"
