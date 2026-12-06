@@ -3,8 +3,9 @@
 Run with: uv run python scripts/tts_performance.py
 
 Requires:
+- `uv sync --extra tts` (installs `anyvoice-rs`)
 - For OpenAI TTS: OPENAI_API_KEY environment variable
-- For Edge TTS: No API key needed (install with `uv pip install edge-tts miniaudio`)
+- For Edge TTS: No API key needed
 """
 
 import time
@@ -18,10 +19,9 @@ from agentpool_config.event_handlers import EdgeTTSEventHandlerConfig, TTSEventH
 
 
 if TYPE_CHECKING:
-    from anyvoice import TTSMode
-
     from agentpool.agents.context import AgentContext
     from agentpool.agents.events import RichAgentStreamEvent
+    from agentpool.agents.events.tts_handlers import TTSMode
 
 
 TTSProvider = Literal["openai", "edge"]

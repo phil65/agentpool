@@ -187,7 +187,7 @@ tiktoken = [
     { name = "tiktoken" },
 ]
 tts = [
-    { name = "anyvoice", extra = ["openai", "tts-edge"] },
+    { name = "anyvoice-rs" },
 ]
 zed = [
     { name = "zstandard" },
@@ -234,7 +234,7 @@ requires-dist = [
     { name = "ag-ui-protocol", marker = "extra == 'ag-ui'", specifier = ">=0.1.10" },
     { name = "alembic", specifier = ">=1.16.5" },
     { name = "anyenv", extras = ["httpx2"], specifier = ">=3.0.0" },
-    { name = "anyvoice", extras = ["tts-edge", "openai"], marker = "extra == 'tts'", specifier = ">=0.0.2" },
+    { name = "anyvoice-rs", marker = "extra == 'tts'", specifier = ">=0.2.0" },
     { name = "apprise", marker = "extra == 'notifications'", specifier = ">=1.9.5" },
     { name = "ast-grep-py", marker = "extra == 'coding'", specifier = ">=0.40.0" },
     { name = "autoevals", marker = "extra == 'braintrust'" },
@@ -626,23 +626,16 @@ wheels = [
 ]
 
 [[package]]
-name = "anyvoice"
-version = "0.1.0"
+name = "anyvoice-rs"
+version = "0.2.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/de/4e/586faf72ade1dde0dfae72556a00a2ad622f659bbff4e01843878c69b74c/anyvoice-0.1.0.tar.gz", hash = "sha256:4275bc6ac14f3eb3f09431eebb894e463ff7b5924afed16059330ddb1c3bb3a6", size = 18445, upload-time = "2026-11-26T18:51:02.933Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1d/9d/83884aacac8ec11567bfd2067abd61914b3d8445ad3aca0b5355876763ac/anyvoice_rs-0.2.0.tar.gz", hash = "sha256:c0f1905cfe863c7ec10bb99d37c720d64ec8202e2bd8b9ef8549b30c2c039da7", size = 58300, upload-time = "2026-12-06T21:14:07.54Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/26/f9/9cbc1f6dc3524686bc68d5fb15b30548afdb0f95ceefae5b633baf75d616/anyvoice-0.1.0-py3-none-any.whl", hash = "sha256:62b0939fddf326d47a01e3318c01767ccccbeaa9dd53b0d9c3fd1ec7722e7924", size = 16549, upload-time = "2026-11-26T18:51:01.09Z" },
-]
-
-[package.optional-dependencies]
-openai = [
-    { name = "openai" },
-    { name = "sounddevice" },
-]
-tts-edge = [
-    { name = "edge-tts" },
-    { name = "miniaudio" },
-    { name = "sounddevice" },
+    { url = "https://files.pythonhosted.org/packages/cf/3d/7a622ce8f84919f695bb89a97131542ff8319aea00ab9353933b1ffb38c5/anyvoice_rs-0.2.0-cp314-abi3-macosx_10_12_x86_64.whl", hash = "sha256:6494eebb051af25b1566c569f5fd53f3cc2e83d0730cfe26ae6930756f0c9d81", size = 3510340, upload-time = "2026-12-06T21:13:59.51Z" },
+    { url = "https://files.pythonhosted.org/packages/a0/ec/6a60b22218103881b92937df554b983dd7a7bc91daebccdb74dcc6566b7e/anyvoice_rs-0.2.0-cp314-abi3-macosx_11_0_arm64.whl", hash = "sha256:afe51a7ea77e7b476dc4b035e03fd5d2901619b90965c986b1191350640f98c6", size = 3400526, upload-time = "2026-12-06T21:14:01.427Z" },
+    { url = "https://files.pythonhosted.org/packages/90/30/0c898babc510c6d6ae67ea2dfc4e28c3529bccb3664a9edd99445223bee6/anyvoice_rs-0.2.0-cp314-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:eec85c3b361df3c593de5afe86768f5d12fe70d681ec870be611252dac7f5c02", size = 4201222, upload-time = "2026-12-06T21:14:03.017Z" },
+    { url = "https://files.pythonhosted.org/packages/17/39/45048e771bfe808d4b7db3d887176dbf958a76b9c15adc4763a12c83b4f0/anyvoice_rs-0.2.0-cp314-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:a7491acf3adb64c8ffafc81aab144a95d97aadb9ae18c8431d08e7716cd79200", size = 4215090, upload-time = "2026-12-06T21:14:04.578Z" },
+    { url = "https://files.pythonhosted.org/packages/5b/d7/c9b97c120a186aaac37c716a75f3f0973a3a0e56033071562e8b71226b41/anyvoice_rs-0.2.0-cp314-abi3-win_amd64.whl", hash = "sha256:16b04ae02446ef5f94580a19a6ad7f77ff8480fd345dad615b8483926db3d1ab", size = 3031765, upload-time = "2026-12-06T21:14:06.236Z" },
 ]
 
 [[package]]
@@ -1571,21 +1564,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/e0/4d/f332313098c1de1b2d2ff91cf2674415cc7cddab2ca1b01ae29774bd5fdf/docstring_parser-0.18.0.tar.gz", hash = "sha256:292510982205c12b1248696f44959db3cdd1740237a968ea1e2e7a900eeb2015", size = 29341, upload-time = "2026-04-14T04:09:19.867Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a7/5f/ed01f9a3cdffbd5a008556fc7b2a08ddb1cc6ace7effa7340604b1d16699/docstring_parser-0.18.0-py3-none-any.whl", hash = "sha256:b3fcbed555c47d8479be0796ef7e19c2670d428d72e96da63f3a40122860374b", size = 22484, upload-time = "2026-04-14T04:09:18.638Z" },
-]
-
-[[package]]
-name = "edge-tts"
-version = "7.4.2"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "aiohttp" },
-    { name = "certifi" },
-    { name = "tabulate" },
-    { name = "typing-extensions" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/e1/c9/f1320d79a9f39b80604c561dff171a1cd725d99c89a15b24ab98fec85a49/edge_tts-7.4.2.tar.gz", hash = "sha256:5fbb9f94f1bcde2964776cd62640e652a1f8b437e3d1b853e81af252e1136492", size = 55540, upload-time = "2026-11-30T13:16:25.583Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/99/9c/bb606289e957c132413eaa14e4b35f8a1525c57b9a690abe6c4d871c09c7/edge_tts-7.4.2-py3-none-any.whl", hash = "sha256:af0a696013273e8637d44fa3fc7b261d6a3f00f1a28de6994e053a34037b2953", size = 51420, upload-time = "2026-11-30T13:16:24.488Z" },
 ]
 
 [[package]]
@@ -3032,61 +3010,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/3a/41/580bb4006e3ed0361b8151a01d324fb03f420815446c7def45d02f74c270/mergedeep-1.3.4.tar.gz", hash = "sha256:0096d52e9dad9939c3d975a774666af186eda617e6ca84df4c94dec30004f2a8", size = 4661, upload-time = "2021-02-05T18:55:30.623Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/2c/19/04f9b178c2d8a15b076c8b5140708fa6ffc5601fb6f1e975537072df5b2a/mergedeep-1.3.4-py3-none-any.whl", hash = "sha256:70775750742b25c0d8f36c55aed03d24c3384d17c951b3175d898bd778ef0307", size = 6354, upload-time = "2021-02-05T18:55:29.583Z" },
-]
-
-[[package]]
-name = "miniaudio"
-version = "1.73"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "cffi" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/1b/8b/2da6a5df7be82ff56810bd90fb79ef3574b2ffd121caa168d3cba4498f9d/miniaudio-1.73.tar.gz", hash = "sha256:6652da7e60fabde24d4f3b56c062d4be5f3bfb626818c5a2877f2c782d6e2c4f", size = 1143250, upload-time = "2026-11-10T20:11:18.627Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/08/9e/bb53c977edabfc9da8648eae3ab1940e26da1b163632540ca89fd4343ff2/miniaudio-1.73-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:00f001585afaceec4041f3d892923d618381b5c378f092193821c27dbb733955", size = 410227, upload-time = "2026-11-10T20:10:26.222Z" },
-    { url = "https://files.pythonhosted.org/packages/69/5a/a258df2d69903ecd126e6401f71047f8ebb61cd7ae4f3fcf1db6bfe5e1d3/miniaudio-1.73-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:2a53a82faf51b499db439a8916237b0ad21797395c86b1be73db4006634cd121", size = 386244, upload-time = "2026-11-10T20:10:27.527Z" },
-    { url = "https://files.pythonhosted.org/packages/e6/e8/6121fe4c682eb9e36f0c0002a9b7353d0133063145da884acd10fb7b5c76/miniaudio-1.73-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:2e6648b4575973f487b8ac48356cd0e84efd2dacb75be554e4e0fbf53057ffb7", size = 683305, upload-time = "2026-11-10T20:10:28.731Z" },
-    { url = "https://files.pythonhosted.org/packages/8f/cb/97e76f8d54779e73e9b2fee0467f10be39311104193c8469260f442c2590/miniaudio-1.73-cp314-cp314-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:8af74bbb1e5821ca53ccfb776c224b098b31c0778ab9d8ff3f8dbf91eb9d3809", size = 688282, upload-time = "2026-11-10T20:10:30.088Z" },
-    { url = "https://files.pythonhosted.org/packages/4f/20/067decebb2e42aaaea07d43931d621d09d6ce1f96ecedb1c2c8aa0c13de4/miniaudio-1.73-cp314-cp314-manylinux_2_31_armv7l.whl", hash = "sha256:a13cf3e8b391ee6d281b5ab61e6eff7ea5ed5030023b74071e028203d49b0f4a", size = 607849, upload-time = "2026-11-10T20:10:31.21Z" },
-    { url = "https://files.pythonhosted.org/packages/62/87/f7b8c8bd3af9ea7438d5f43921beeaf1e3ae2fa19c44dc78c7c45c78a4ad/miniaudio-1.73-cp314-cp314-musllinux_1_2_aarch64.whl", hash = "sha256:58d70ae520d57e02ebd587b86b3df51225861fafc8e4b18517b0c6ff8c43e0d6", size = 702801, upload-time = "2026-11-10T20:10:32.362Z" },
-    { url = "https://files.pythonhosted.org/packages/fe/d7/ea5f47fd40c1e5a173ae9817f1b5673b364956984a54240cdb083fa4a57b/miniaudio-1.73-cp314-cp314-musllinux_1_2_armv7l.whl", hash = "sha256:f7b8ee5b7ebb9734f158a34d195a5011a2e8092bf43389ab29334adf9a899b25", size = 611947, upload-time = "2026-11-10T20:10:33.455Z" },
-    { url = "https://files.pythonhosted.org/packages/eb/be/e4acd096747b807ee5c8fac68d490ef374374e91908f70dff1b255c22969/miniaudio-1.73-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:3944f9ae32b5a5f3d88c02209727bbe22b97a300547f0364d5b67fdb674256c8", size = 690610, upload-time = "2026-11-10T20:10:34.584Z" },
-    { url = "https://files.pythonhosted.org/packages/ab/74/8b62732982d97cd32a59c9ca573762a61c05b0d9ca701b4f5eb0cd50f3a7/miniaudio-1.73-cp314-cp314-win32.whl", hash = "sha256:73a40ac573b7bdab41fac02f59b7f1c613205bd6e0707ab45900013e7cbaea3e", size = 257033, upload-time = "2026-11-10T20:10:35.931Z" },
-    { url = "https://files.pythonhosted.org/packages/dc/98/80964b2d7f8b7b1e7733eb344c55df6b4dbd2561de40e9da4a6c2793fc07/miniaudio-1.73-cp314-cp314-win_amd64.whl", hash = "sha256:0ffd4812e3d80a53ff0b0f336ce455bfe0144dfa72161ce535e867b827cc2bcc", size = 297204, upload-time = "2026-11-10T20:10:37.067Z" },
-    { url = "https://files.pythonhosted.org/packages/9e/21/008c2e35715d093a23f6f4429ea4f780dbc110298ed4f5f708c2f902d600/miniaudio-1.73-cp314-cp314-win_arm64.whl", hash = "sha256:91083ab65445d71f49b382b0f7f2dca666aad400c35122200ee6053bec640fe4", size = 268028, upload-time = "2026-11-10T20:10:38.102Z" },
-    { url = "https://files.pythonhosted.org/packages/b6/7a/7af6977e5b7e4d286de669ac978836c8177c3d8a9260de50b43f88e993da/miniaudio-1.73-cp314-cp314t-macosx_10_15_x86_64.whl", hash = "sha256:232432a5049876c59c617c527ae621ddebd4a83798a0ca4f6f8f005cbbe243bc", size = 410815, upload-time = "2026-11-10T20:10:39.243Z" },
-    { url = "https://files.pythonhosted.org/packages/3a/00/8c8bee06d58c3424a1f653c21afc68e893f0cc81aebbc5a9a7c412e24bb5/miniaudio-1.73-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:6b18bfcff330801abacd007b69eb09e59e14e3f8e9c0429b59ecf63f89c867b6", size = 386616, upload-time = "2026-11-10T20:10:40.382Z" },
-    { url = "https://files.pythonhosted.org/packages/ba/d3/c8892842a42e01882bdb6c2c0f0f2bd5b90ec6ccbcd0284f3810365b3d92/miniaudio-1.73-cp314-cp314t-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:d1694cf47d3f6b8c00bdcbaf03208f68de84519b2ca0c41f7d633d8b6cdd27e9", size = 684673, upload-time = "2026-11-10T20:10:41.665Z" },
-    { url = "https://files.pythonhosted.org/packages/2b/f9/ead584f4235d86ba4f7d20cfa16c0481504e108a4ff2057b2327eeb9c7aa/miniaudio-1.73-cp314-cp314t-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:cbe49d51cf9811c0ad243c03b5d01a8422667383835d11cba5fd22ee850c44d7", size = 689501, upload-time = "2026-11-10T20:10:42.873Z" },
-    { url = "https://files.pythonhosted.org/packages/c3/a7/3cf0128b1ac681741c853d12dd5b358105debf60bedf3ca56fc2de88867f/miniaudio-1.73-cp314-cp314t-manylinux_2_31_armv7l.whl", hash = "sha256:64bf88b06482727a0c41cad1104624ef6724fedeb2bbbaaa71f95060b4afd0bc", size = 608859, upload-time = "2026-11-10T20:10:44.182Z" },
-    { url = "https://files.pythonhosted.org/packages/a7/df/020c1827be5e09874ddfd95758f306be5bcdccc8295ddebf03318727ba5f/miniaudio-1.73-cp314-cp314t-musllinux_1_2_aarch64.whl", hash = "sha256:61b21db53fb500ea1448889788eb1196eb94ef1bcc14dda26d0876e268d20b2a", size = 704226, upload-time = "2026-11-10T20:10:45.412Z" },
-    { url = "https://files.pythonhosted.org/packages/1d/a8/d7f870e3bc32c269790e5335b57505472ff48136cf7e1a3e475869cbf63d/miniaudio-1.73-cp314-cp314t-musllinux_1_2_armv7l.whl", hash = "sha256:0b5ba6c5436f3f399b7b6765b0aad0c9d89f2a46cc72561d6b86c8a3e0c11696", size = 613555, upload-time = "2026-11-10T20:10:46.803Z" },
-    { url = "https://files.pythonhosted.org/packages/a4/d8/c3f9985528db467130e895cec242f282c75471f9d06f255ee08c3f155665/miniaudio-1.73-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:31645a8693a703554e04a1dc0e4dc98a46430bcb12c50a506204bc6d911d65a6", size = 692195, upload-time = "2026-11-10T20:10:47.988Z" },
-    { url = "https://files.pythonhosted.org/packages/22/f7/7b21e2b8de781c62776c23986a1c412478dd595d500b0305c931294b78c8/miniaudio-1.73-cp314-cp314t-win32.whl", hash = "sha256:00235c833e7d101409e96e7883ba482649fbe7a4eb5329d1d56e8e5af0d0f98f", size = 257296, upload-time = "2026-11-10T20:10:49.096Z" },
-    { url = "https://files.pythonhosted.org/packages/0e/40/4926f4cb7abd12bba055baf066513080e1bb1177db9f5645cbfc4233b417/miniaudio-1.73-cp314-cp314t-win_amd64.whl", hash = "sha256:bc2e0075e449d0235d088738d26d4093d3447e9fa5766252e5be69754335c138", size = 297417, upload-time = "2026-11-10T20:10:50.213Z" },
-    { url = "https://files.pythonhosted.org/packages/5c/b3/5ba7ada7a2669ee333f37619a41c6f06fbf9e99a593b678b715b86d40b2e/miniaudio-1.73-cp314-cp314t-win_arm64.whl", hash = "sha256:ccb3d80c93dce4a7529eb28f8cf38be4e99b45cec3f2e9f9f1d74c95735e0afc", size = 268351, upload-time = "2026-11-10T20:10:51.498Z" },
-    { url = "https://files.pythonhosted.org/packages/9a/40/2f73a1120a484d284b640891d19ae729ecf95b861a08237048cb988cad41/miniaudio-1.73-cp315-cp315-macosx_10_15_x86_64.whl", hash = "sha256:3f65f11c1d6f10daa45a283f671efb3ebc163becc0759eb5a59c2a161106c980", size = 410247, upload-time = "2026-11-10T20:10:52.752Z" },
-    { url = "https://files.pythonhosted.org/packages/53/60/c621a936553211aa30dee294aa50955e1f6bb65120ee0cc1f871a4b28ce5/miniaudio-1.73-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:31f87f425f5d5449746eeecc66875cf134aa0f04295e38ead526f1cfba4d6523", size = 388029, upload-time = "2026-11-10T20:10:54.187Z" },
-    { url = "https://files.pythonhosted.org/packages/87/1b/e1e7b92591a64425ceca393f35edc0ab72bac1207f85182d9204648bd915/miniaudio-1.73-cp315-cp315-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:4dca812944070079f0b180a5017f39f4b5e574903ad8c30f033997d81b46f0ef", size = 686160, upload-time = "2026-11-10T20:10:55.234Z" },
-    { url = "https://files.pythonhosted.org/packages/67/89/65de7894f7ce54a2ebc8de7ce9e6dd7739cc97c9b98ef7a603f795a9a96d/miniaudio-1.73-cp315-cp315-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:435d5d853df81d8bb81fd3baa4ac6e2054bddcb5fd2e17bd739eb9b57df39f9a", size = 694569, upload-time = "2026-11-10T20:10:56.571Z" },
-    { url = "https://files.pythonhosted.org/packages/9c/e2/137a92f14fa18be216d4c790563ebf0e2144a74eedf4b384c9baaa6a9286/miniaudio-1.73-cp315-cp315-manylinux_2_31_armv7l.whl", hash = "sha256:29fa7500d91fc8fbddd083e3d650e12e4fde1b453379b16fd82dd155d9cf4fe5", size = 631748, upload-time = "2026-11-10T20:10:57.715Z" },
-    { url = "https://files.pythonhosted.org/packages/b4/1c/b46a23c63d8f0418b02d8308d6d24ade9577a2f4508438f5857228852e96/miniaudio-1.73-cp315-cp315-musllinux_1_2_aarch64.whl", hash = "sha256:c6acb1bd1930b99591d97298923fa093c176b1c2ff08d9889b6698cabaf666cb", size = 705540, upload-time = "2026-11-10T20:10:58.99Z" },
-    { url = "https://files.pythonhosted.org/packages/72/8d/a1ea607a6c8175228571c3d93e1064465cbf1939dce11d744477a1f054b0/miniaudio-1.73-cp315-cp315-musllinux_1_2_armv7l.whl", hash = "sha256:89002c634de777b792252cdaca128d4333f433cacc276531cff388cca6f9c151", size = 640875, upload-time = "2026-11-10T20:11:00.177Z" },
-    { url = "https://files.pythonhosted.org/packages/2a/11/be61823a65839062e397d02a5cd29b0ec8780659c371e1ae79baa5b479eb/miniaudio-1.73-cp315-cp315-musllinux_1_2_x86_64.whl", hash = "sha256:c53e8c5418cb17f39cec9a8b194ed5bebdc75e2797f0ca1544ba34bb7b57512d", size = 695443, upload-time = "2026-11-10T20:11:01.271Z" },
-    { url = "https://files.pythonhosted.org/packages/1e/a1/ba0ac7510d14853c2477682cac47f766f7c493d22fd87fd2c42e471d143d/miniaudio-1.73-cp315-cp315-win32.whl", hash = "sha256:dbe7114d664ae49cb62a1e5aef9f64204a0b56e0ab4be3f0f2d641a9d7b56791", size = 257030, upload-time = "2026-11-10T20:11:02.414Z" },
-    { url = "https://files.pythonhosted.org/packages/0b/54/48ae6fc9ece5f83515ac338433c46cf8a8d7013021fc6d753ae7d98c31e8/miniaudio-1.73-cp315-cp315-win_amd64.whl", hash = "sha256:43c5de01825d7b35d515932876fd1de74f14f33637a8097e51dce626ca9836d0", size = 297194, upload-time = "2026-11-10T20:11:03.646Z" },
-    { url = "https://files.pythonhosted.org/packages/25/5c/32ae27c50e2bdcf662db38b606362c3e65407cb50c8a53e18dc328405a76/miniaudio-1.73-cp315-cp315-win_arm64.whl", hash = "sha256:6010358472802c37bf66d318c9b34a471d2c35befa26f029f5d5078bfc7fdf44", size = 268014, upload-time = "2026-11-10T20:11:04.682Z" },
-    { url = "https://files.pythonhosted.org/packages/c8/28/e854f0eb0bec7345f6f658cafd36b02bc2d64be669a2de66512b5ab77272/miniaudio-1.73-cp315-cp315t-macosx_10_15_x86_64.whl", hash = "sha256:d33bbcf4952d9985b9c460eaa084db6775ce4ee19824273215138c1be4b191d0", size = 410276, upload-time = "2026-11-10T20:11:05.639Z" },
-    { url = "https://files.pythonhosted.org/packages/97/76/c30baf3f7c5db1695ba41bf2d845409f58553dd3c2ac8252c476e1c80698/miniaudio-1.73-cp315-cp315t-macosx_11_0_arm64.whl", hash = "sha256:e4df21c109139616d32dacb8e31ee44dd14c47196235c08ca9eb21a3ef57b877", size = 388142, upload-time = "2026-11-10T20:11:06.758Z" },
-    { url = "https://files.pythonhosted.org/packages/aa/99/15a5aadd8a8760d75b9b3780a3ecb64a2f96eb26dc657c2c505ab76e5a29/miniaudio-1.73-cp315-cp315t-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:06d99fb16c15ff4eb22e6d4cbf1ef9dd9e9648ded82282c2d6b3389ae3547fe0", size = 686141, upload-time = "2026-11-10T20:11:07.793Z" },
-    { url = "https://files.pythonhosted.org/packages/d6/0f/75c8615072f0c17b237302744b8ce6e9dcc5dfdcd82650f1cb61f087d35f/miniaudio-1.73-cp315-cp315t-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:489848c982d833fa43691ade026bece1d8101132f9ee8ebe4061e194dc853a30", size = 694668, upload-time = "2026-11-10T20:11:09.167Z" },
-    { url = "https://files.pythonhosted.org/packages/e2/7a/001b332e4fb06fe2753a7888e80bda257308ec7e8c5c28beb31a44eb839d/miniaudio-1.73-cp315-cp315t-manylinux_2_31_armv7l.whl", hash = "sha256:42e20d25f1934e5cb064b2d3de36d15d5db54fe46e8a8516afefb14dd17ef63b", size = 630864, upload-time = "2026-11-10T20:11:10.513Z" },
-    { url = "https://files.pythonhosted.org/packages/b3/bf/970f8e72fbe5051cb19ce936e2c965a9f6be8c392416dc21d64c3a4673ca/miniaudio-1.73-cp315-cp315t-musllinux_1_2_aarch64.whl", hash = "sha256:60bb8315e509a349c974b37cd8eb93f5995cb199dc8ec8899e6e282182d40868", size = 705592, upload-time = "2026-11-10T20:11:11.63Z" },
-    { url = "https://files.pythonhosted.org/packages/82/96/4b2f1b7fc8fbd1fc08befe3a8ba703142c738fd9c2ef7673a1fb6abb29e7/miniaudio-1.73-cp315-cp315t-musllinux_1_2_armv7l.whl", hash = "sha256:f9f9972c0683fd025fa90aa1cde7371ffb9ac60386eaa1d8f987ae4a5a623108", size = 640126, upload-time = "2026-11-10T20:11:13.184Z" },
-    { url = "https://files.pythonhosted.org/packages/b0/6e/2338c01ce19abba9d82700732384ad68d3c0b3335f576e709594a2b73be1/miniaudio-1.73-cp315-cp315t-musllinux_1_2_x86_64.whl", hash = "sha256:998fc8920f0d183334cd1ce73a7a60854ebc7614e5fa2a7f32087bf6fd3cad30", size = 695584, upload-time = "2026-11-10T20:11:14.268Z" },
-    { url = "https://files.pythonhosted.org/packages/e2/96/dff5abb823dcabc07121c9a47b467f77f8858b3718fe09b5af6f76596f30/miniaudio-1.73-cp315-cp315t-win32.whl", hash = "sha256:e693c753d4a020c2fa0a8e20cbdd0f97215db9e23584e6f7f581a591ecf65762", size = 257074, upload-time = "2026-11-10T20:11:15.317Z" },
-    { url = "https://files.pythonhosted.org/packages/b5/75/aa263026d9adca03ba07574f921d4b7617a6121635a4aa55f3fba4770edc/miniaudio-1.73-cp315-cp315t-win_amd64.whl", hash = "sha256:fa2ad12525953ecf1f0b52af67bcf680ede9ab0cc61d130c199da627523cecb1", size = 297246, upload-time = "2026-11-10T20:11:16.513Z" },
-    { url = "https://files.pythonhosted.org/packages/67/c9/d899077f314ac5c8de01159c92f81c03861d57797bc4fe0524e53bbcada7/miniaudio-1.73-cp315-cp315t-win_arm64.whl", hash = "sha256:f28d03746fe9e90f6d9f5c9dc9fe81b58a06e594646beb30f25a60a67e194387", size = 267991, upload-time = "2026-11-10T20:11:17.574Z" },
 ]
 
 [[package]]
@@ -5684,22 +5607,6 @@ wheels = [
 ]
 
 [[package]]
-name = "sounddevice"
-version = "0.5.6"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "cffi" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/ec/db/0c890e2d9aab9ba284021efc02e1d3aebfecab1b611762d7434602209bcf/sounddevice-0.5.6.tar.gz", hash = "sha256:8ec9fbfde2e32f020b167e348f3ab3bac6625a5f15af524d790108ac7147a410", size = 1120094, upload-time = "2026-08-17T07:55:05.048Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/72/1f/62eef605172bddc1017508469a12f75bc7c4194ece35c734f822795f53b1/sounddevice-0.5.6-py3-none-any.whl", hash = "sha256:de099612311ad81e55d31ccbd83f43ea6bf4d87b48f9b6ea55a1fbcde0eee4e0", size = 32793, upload-time = "2026-08-17T07:54:57.507Z" },
-    { url = "https://files.pythonhosted.org/packages/b6/84/85e719d49cf98b2f406d9ac9c338892286c4448eb42ef0b2625ccf159616/sounddevice-0.5.6-py3-none-macosx_10_6_x86_64.macosx_10_6_universal2.whl", hash = "sha256:e3aef00ad8b1d1740eb66d9a7671eab88a4d2b8fa4ab33498d742e63b65c309c", size = 1009647, upload-time = "2026-08-17T07:54:58.814Z" },
-    { url = "https://files.pythonhosted.org/packages/c5/6f/6292145099f72a153a710245f46ae43e5fb6c77bec1b6086cb76c12dc280/sounddevice-0.5.6-py3-none-win32.whl", hash = "sha256:b36b807eb02abd257198bf84b2af05e4fea199a9d2f0019014169c7136d45e9c", size = 1009627, upload-time = "2026-08-17T07:55:00.401Z" },
-    { url = "https://files.pythonhosted.org/packages/8d/3e/cbc593c31a5f0d817b3fe97e64aa8461bd0f55cb07b67ce1b776296ae336/sounddevice-0.5.6-py3-none-win_amd64.whl", hash = "sha256:7f4162f514f007b0bf25a3ccfed3f1705bc2ec311888a90232729eec4f57a4f4", size = 1009630, upload-time = "2026-08-17T07:55:02.088Z" },
-    { url = "https://files.pythonhosted.org/packages/60/a4/b0c21c9f215a6fd9606b8f8748c21212dc098e5d5a2d93068c50edcf19b4/sounddevice-0.5.6-py3-none-win_arm64.whl", hash = "sha256:c8ae19173e5f27f8c12d4b5eee2dbfe542cee125d591e663e0fb4dfb75246d45", size = 1009630, upload-time = "2026-08-17T07:55:03.689Z" },
-]
-
-[[package]]
 name = "sqlalchemy"
 version = "2.1.9"
 source = { registry = "https://pypi.org/simple" }
@@ -5882,15 +5789,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/99/01/37beb5207de6b94d65feadb611b8b52c535d5de3f090e6775c0da5324072/syrupy-7.0.3.tar.gz", hash = "sha256:91f8b02111c3094a9a6a7eb80b6807f35a298f9d3c3d3cbf27d4e2c4c3ff8b1e", size = 123374, upload-time = "2026-11-21T16:07:03.001Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/98/e0/83f27009f6c99a6b61d99c2d311cab080f43917bdad5d0bf974edf754b70/syrupy-7.0.3-py3-none-any.whl", hash = "sha256:020b4688b46887accb7365fdef7983e6a157f1e6984d1e00571d3d40cfebce51", size = 69112, upload-time = "2026-11-21T16:07:01.582Z" },
-]
-
-[[package]]
-name = "tabulate"
-version = "0.10.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/46/58/8c37dea7bbf769b20d58e7ace7e5edfe65b849442b00ffcdd56be88697c6/tabulate-0.10.0.tar.gz", hash = "sha256:e2cfde8f79420f6deeffdeda9aaec3b6bc5abce947655d17ac662b126e48a60d", size = 91754, upload-time = "2026-03-04T18:55:34.402Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/99/55/db07de81b5c630da5cbf5c7df646580ca26dfaefa593667fc6f2fe016d2e/tabulate-0.10.0-py3-none-any.whl", hash = "sha256:f0b0622e567335c8fabaaa659f1b33bcb6ddfe2e496071b743aa113f8774f2d3", size = 39814, upload-time = "2026-03-04T18:55:31.284Z" },
 ]
 
 [[package]]

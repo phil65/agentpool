@@ -1,4 +1,4 @@
-"""The TTS event handlers' modes against anyvoice's TTSStream (a fake stream here)."""
+"""The TTS event handlers' modes against anyvoice-rs's SpeechStream (a fake stream here)."""
 
 from typing import Any, Self
 
@@ -64,3 +64,30 @@ async def test_other_modes_pass_through_and_never_cancel():
     await _run_started(handler)
     assert handler.streams[0].mode == "async_queue"
     assert handler.streams[0].cancelled == 0
+
+
+async def test_anyvoice_rs_handlers_create_speech_stream():
+    from anyvoice_rs import SpeechStream
+
+    from agentpool.agents.events.tts_handlers import EdgeTTSEventHandler, OpenAITTSEventHandler
+
+    edge_handler = EdgeTTSEventHandler(
+        voice="en-US-EmmaMultilingualNeural",
+        speed=1.1,
+        volume=0.9,
+        pitch=5.0,
+        mode="async_cancel",
+    )
+    edge_stream = await edge_handler._create_stream()
+    assert isinstance(edge_stream, SpeechStream)
+    assert edge_stream.mode == "async_queue"
+
+    openai_handler = OpenAITTSEventHandler(
+        api_key="test-key",
+        model="tts-1",
+        voice="nova",
+        mode="sync_run",
+    )
+    openai_stream = await openai_handler._create_stream()
+    assert isinstance(openai_stream, SpeechStream)
+    assert openai_stream.mode == "sync_run"

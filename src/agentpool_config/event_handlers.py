@@ -514,7 +514,7 @@ class TTSEventHandlerConfig(BaseEventHandlerConfig):
 class EdgeTTSEventHandlerConfig(BaseEventHandlerConfig):
     """Configuration for Edge TTS event handler (free, no API key required).
 
-    Uses Microsoft Edge's TTS service via edge-tts library.
+    Uses Microsoft Edge's TTS service via anyvoice-rs.
     Supports many voices and languages without requiring an API key.
     """
 
@@ -595,19 +595,11 @@ class EdgeTTSEventHandlerConfig(BaseEventHandlerConfig):
         """Get the Edge TTS event handler."""
         from agentpool.agents.events.tts_handlers import EdgeTTSEventHandler
 
-        # Convert to Edge TTS string formats
-        # speed: 1.0 -> "+0%", 1.5 -> "+50%", 0.5 -> "-50%"
-        # volume: 1.0 -> "+0%", 1.5 -> "+50%", 0.5 -> "-50%"
-        # pitch: 0.0 -> "+0Hz", 50.0 -> "+50Hz", -25.0 -> "-25Hz"
-        rate = f"{round((self.speed - 1.0) * 100):+d}%"
-        volume = f"{round((self.volume - 1.0) * 100):+d}%"
-        pitch = f"{round(self.pitch):+d}Hz"
-
         return EdgeTTSEventHandler(
             voice=self.voice,
-            rate=rate,
-            volume=volume,
-            pitch=pitch,
+            speed=self.speed,
+            volume=self.volume,
+            pitch=self.pitch,
             sample_rate=self.sample_rate,
             mode=self.mode,
             min_text_length=self.min_text_length,

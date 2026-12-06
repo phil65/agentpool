@@ -31,7 +31,7 @@ graph LR
     sublime_search[sublime-search]
     ripgrep_rs[ripgrep-rs]
     evented[evented]
-    anyvoice[anyvoice]
+    anyvoice_rs[anyvoice-rs]
   end
   subgraph Prompting["Prompting & UI"]
     promptantic[promptantic]
@@ -89,7 +89,7 @@ graph LR
 | [sublime-search](https://github.com/phil65/sublime-search) | Tools & execution | Fast Rust-powered fuzzy matching, fuzzy search-and-replace and locationless diff application for Python | agentpool |
 | [ripgrep-rs](https://github.com/phil65/python-ripgrep) | Tools & execution | Fast regex search and .gitignore-aware file listing for Python, built on ripgrep's Rust crates | agentpool, upathtools |
 | [evented](https://github.com/phil65/evented) | Tools & execution | Async event sources (file watching, webhooks, email, cron) with typed pydantic events and an event manager. | agentpool |
-| [anyvoice](https://github.com/phil65/anyvoice) | Tools & execution | Common async interface for streaming text-to-speech providers (OpenAI, Edge TTS) with pluggable audio sinks | agentpool (`tts` extra) |
+| [anyvoice-rs](https://github.com/phil65/anyvoice-rs) | Tools & execution | Async Rust-backed Text-to-Speech for Python (Edge TTS, OpenAI, ElevenLabs, word timings, disk cache) | agentpool (`tts` extra) |
 | [promptantic](https://github.com/phil65/promptantic) | Prompting & UI | Terminal forms for JSON Schemas and Python types (Textual or prompt-toolkit) | agentpool |
 | [slashed](https://github.com/phil65/slashed) | Prompting & UI | Async slash commands with typed arguments and autocompletion for Textual and prompt_toolkit | agentpool |
 | [toprompt](https://github.com/phil65/toprompt) | Prompting & UI | Convert python objects to LLM-friendly descriptions | agentpool |

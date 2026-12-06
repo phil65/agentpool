@@ -30,7 +30,7 @@ GROUPS: dict[str, list[str]] = {
         "sublime-search",
         "ripgrep-rs",
         "evented",
-        "anyvoice",
+        "anyvoice-rs",
         "githarbor",
     ],
     "Prompting & UI": ["promptantic", "slashed", "toprompt", "jinjarope", "clinspector"],

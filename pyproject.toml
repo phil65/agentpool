@@ -141,7 +141,7 @@ mcp-tasks = ["fastmcp-tasks>=4.2.6"]  # MCP background tasks for serve-mcp (SEP-
 notifications = ["apprise>=1.9.5"]  # Notification Toolset
 promptlayer = ["promptlayer"]  # PromptLayer Prompt Hub
 tiktoken = ["tiktoken"]  # Exact token counting
-tts = ["anyvoice[tts-edge,openai]>=0.0.2"]  # Text-to-Speech using AnyVoice (disabled: cffi doesn't support free-threaded 3.13)
+tts = ["anyvoice-rs>=0.2.0"]  # Rust-backed Text-to-Speech (OpenAI, Edge TTS, ElevenLabs)
 zed = ["zstandard>=0.23.0"]  # Zed IDE storage provider
 
 [dependency-groups]

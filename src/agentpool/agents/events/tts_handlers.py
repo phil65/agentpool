@@ -7,7 +7,7 @@ from pydantic_ai import PartDeltaEvent, PartStartEvent, TextPart, TextPartDelta
 
 
 if TYPE_CHECKING:
-    from anyvoice import TTSStream
+    from anyvoice_rs import SpeechStream, StreamMode
 
     from agentpool.agents.context import AgentContext
     from agentpool.agents.events import RichAgentStreamEvent
@@ -22,7 +22,7 @@ class BaseTTSEventHandler:
 
     This base class handles the common pattern of:
     - Managing TTS stream lifecycle (create, close)
-    - Translating pydantic-ai stream events to TTSStream.feed() calls
+    - Translating pydantic-ai stream events to SpeechStream.feed() calls
     - Handling different synchronization modes
 
     Subclasses only need to implement _create_stream() with their
@@ -39,28 +39,28 @@ class BaseTTSEventHandler:
         self._sample_rate = sample_rate
         self._min_text_length = min_text_length
         self._mode: TTSMode = mode
-        self._tts_stream: TTSStream | None = None
+        self._tts_stream: SpeechStream | None = None
         # async_cancel: the last run's stream, still playing in the background
         # after its context exited; the next run cancels it
-        self._previous_stream: TTSStream | None = None
+        self._previous_stream: SpeechStream | None = None
 
     @property
-    def _stream_mode(self) -> Literal["sync_sentence", "sync_run", "async_queue"]:
-        """The mode for anyvoice: async_cancel is async_queue plus cancel() on the next run."""
+    def _stream_mode(self) -> StreamMode:
+        """The mode for anyvoice-rs: async_cancel is async_queue plus cancel() on the next run."""
         return "async_queue" if self._mode == "async_cancel" else self._mode
 
     @abstractmethod
-    async def _create_stream(self) -> TTSStream:
+    async def _create_stream(self) -> SpeechStream:
         """Create and return a configured TTS stream.
 
         Subclasses implement this to create their provider-specific stream.
 
         Returns:
-            Configured TTSStream instance (not yet entered).
+            Configured SpeechStream instance (not yet entered).
         """
         raise NotImplementedError
 
-    async def _ensure_stream(self) -> TTSStream:
+    async def _ensure_stream(self) -> SpeechStream:
         """Get or create the TTS stream."""
         if self._tts_stream is None:
             self._tts_stream = await self._create_stream()
@@ -102,7 +102,7 @@ class BaseTTSEventHandler:
 class OpenAITTSEventHandler(BaseTTSEventHandler):
     """TTS event handler using OpenAI's Text-to-Speech API.
 
-    Translates pydantic-ai stream events to anyvoice TTSStream.feed() calls
+    Translates pydantic-ai stream events to anyvoice-rs SpeechStream.feed() calls
     using the OpenAI TTS provider.
     """
 
@@ -129,30 +129,28 @@ class OpenAITTSEventHandler(BaseTTSEventHandler):
         self._speed = speed
         self._chunk_size = chunk_size
 
-    async def _create_stream(self) -> TTSStream:
+    async def _create_stream(self) -> SpeechStream:
         """Create OpenAI TTS stream."""
-        from anyvoice import OpenAITTSProvider, SoundDeviceSink, TTSStream
+        from anyvoice_rs import VoiceClient
 
-        provider = OpenAITTSProvider(api_key=self._api_key)
-        session = provider.session(
+        client = VoiceClient.openai(
+            api_key=self._api_key,
             model=self._model,
             voice=self._voice,
-            speed=self._speed,
-            chunk_size=self._chunk_size,
         )
-        sink = SoundDeviceSink(sample_rate=self._sample_rate)
-        return TTSStream(
-            session,
-            sink=sink,
+        return client.stream(
+            sink="speaker",
             mode=self._stream_mode,
-            min_text_length=self._min_text_length,
+            min_sentence_chars=self._min_text_length,
+            speed=self._speed,
+            sample_rate=self._sample_rate,
         )
 
 
 class EdgeTTSEventHandler(BaseTTSEventHandler):
     """TTS event handler using Microsoft Edge's free TTS service.
 
-    Translates pydantic-ai stream events to anyvoice TTSStream.feed() calls
+    Translates pydantic-ai stream events to anyvoice-rs SpeechStream.feed() calls
     using the Edge TTS provider (no API key required).
     """
 
@@ -160,9 +158,9 @@ class EdgeTTSEventHandler(BaseTTSEventHandler):
         self,
         *,
         voice: str = "en-US-AriaNeural",
-        rate: str = "+0%",
-        volume: str = "+0%",
-        pitch: str = "+0Hz",
+        speed: float = 1.0,
+        volume: float = 1.0,
+        pitch: float = 0.0,
         sample_rate: int = 24000,
         min_text_length: int = 20,
         mode: TTSMode = "sync_run",
@@ -173,25 +171,21 @@ class EdgeTTSEventHandler(BaseTTSEventHandler):
             mode=mode,
         )
         self._voice = voice
-        self._rate = rate
+        self._speed = speed
         self._volume = volume
         self._pitch = pitch
 
-    async def _create_stream(self) -> TTSStream:
+    async def _create_stream(self) -> SpeechStream:
         """Create Edge TTS stream."""
-        from anyvoice import EdgeTTSProvider, SoundDeviceSink, TTSStream
+        from anyvoice_rs import VoiceClient
 
-        provider = EdgeTTSProvider(sample_rate=self._sample_rate)
-        session = provider.session(
-            voice=self._voice,
-            rate=self._rate,
+        client = VoiceClient.edge(voice=self._voice)
+        return client.stream(
+            sink="speaker",
+            mode=self._stream_mode,
+            min_sentence_chars=self._min_text_length,
+            speed=self._speed,
             volume=self._volume,
             pitch=self._pitch,
-        )
-        sink = SoundDeviceSink(sample_rate=self._sample_rate)
-        return TTSStream(
-            session,
-            sink=sink,
-            mode=self._stream_mode,
-            min_text_length=self._min_text_length,
+            sample_rate=self._sample_rate,
         )
