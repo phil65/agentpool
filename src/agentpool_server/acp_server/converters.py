@@ -37,6 +37,7 @@ from agentpool.utils.pydantic_ai_helpers import (
     uri_to_path_reference,
 )
 from agentpool_config.mcp_server import (
+    AcpMCPServerConfig,
     SSEMCPServerConfig,
     StdioMCPServerConfig,
     StreamableHTTPMCPServerConfig,
@@ -55,7 +56,7 @@ if TYPE_CHECKING:
     from agentpool.common_types import PathReference
     from agentpool.messaging import MessageNode
     from agentpool.sessions import SessionData
-    from agentpool_config.mcp_server import MCPServerConfig
+    from agentpool_config.mcp_server import AnyMCPServerConfig
 
 logger = get_logger(__name__)
 
@@ -79,10 +80,14 @@ def convert_acp_mcp_server_to_config(
 
 
 @overload
-def convert_acp_mcp_server_to_config(acp_server: McpServer) -> MCPServerConfig: ...
+def convert_acp_mcp_server_to_config(acp_server: AcpMcpServer) -> AcpMCPServerConfig: ...
 
 
-def convert_acp_mcp_server_to_config(acp_server: McpServer) -> MCPServerConfig:
+@overload
+def convert_acp_mcp_server_to_config(acp_server: McpServer) -> AnyMCPServerConfig: ...
+
+
+def convert_acp_mcp_server_to_config(acp_server: McpServer) -> AnyMCPServerConfig:
     """Convert ACP McpServer to native MCPServerConfig.
 
     Args:
@@ -101,10 +106,9 @@ def convert_acp_mcp_server_to_config(acp_server: McpServer) -> MCPServerConfig:
         case HttpMcpServer(name=name, url=url):
             h = acp_server.get_headers_dict()
             return StreamableHTTPMCPServerConfig(name=name, url=HttpUrl(url), headers=h)
-        case AcpMcpServer(name=name):
-            # Only sent to agents advertising `mcp_capabilities.acp`, which we don't.
-            msg = f"MCP-over-ACP server {name!r} is not supported"
-            raise ValueError(msg)
+        case AcpMcpServer(name=name, server_id=server_id):
+            # Reached over the session's ACP connection (see `mcp_over_acp`)
+            return AcpMCPServerConfig(name=name, server_id=server_id)
         case _ as unreachable:
             assert_never(unreachable)
 

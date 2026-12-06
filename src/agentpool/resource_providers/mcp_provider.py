@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from types import TracebackType
     from typing import Literal
 
+    from fastmcp.client.transports import ClientTransport
     from mcp.types import ResourceTemplate
 
     from agentpool.mcp_server import MCPClient
@@ -22,7 +23,7 @@ if TYPE_CHECKING:
     from agentpool.prompts.prompts import MCPClientPrompt
     from agentpool.skills.skill import Skill
     from agentpool.tools.base import FunctionTool, Tool
-    from agentpool_config.mcp_server import MCPServerConfig
+    from agentpool_config.mcp_server import AnyMCPServerConfig
 
 
 logger = get_logger(__name__)
@@ -35,16 +36,28 @@ class MCPResourceProvider(ResourceProvider):
 
     def __init__(
         self,
-        server: MCPServerConfig | str,
+        server: AnyMCPServerConfig | str,
         name: str = "mcp",
         owner: str | None = None,
         source: Literal["pool", "node"] = "node",
+        transport: ClientTransport | None = None,
     ) -> None:
+        """Create a provider for ``server`` (connected on entering it).
+
+        Args:
+            server: The server's config, or a command / URL
+            name: Name of the provider
+            owner: Who owns it
+            source: Whether the pool or a node configured it
+            transport: The connection, for a server whose config doesn't describe one
+                (an MCP-over-ACP server: the session's ACP connection)
+        """
         from agentpool_config.mcp_server import BaseMCPServerConfig
 
         super().__init__(name, owner=owner)
         self.server = BaseMCPServerConfig.from_string(server) if isinstance(server, str) else server
         self.source = source
+        self.transport = transport
         self.exit_stack = AsyncExitStack()
 
         self._saved_enabled_states: dict[str, bool] = {}
@@ -69,6 +82,7 @@ class MCPResourceProvider(ResourceProvider):
             prompt_change_callback=self._on_prompts_changed,
             resource_change_callback=self._on_resources_changed,
             oauth_fallback=oauth_fallback,
+            transport=self.transport,
         )
 
     async def reconnect(self) -> None:
@@ -123,9 +137,10 @@ class MCPResourceProvider(ResourceProvider):
         return f"MCPResourceProvider({self.server!r}, source={self.source!r})"
 
     @property
-    def transport_type(self) -> Literal["stdio", "http", "sse"]:
+    def transport_type(self) -> Literal["stdio", "http", "sse", "acp"]:
         """Return the type of connection used by the MCP server."""
         from agentpool_config import (
+            AcpMCPServerConfig,
             SSEMCPServerConfig,
             StdioMCPServerConfig,
             StreamableHTTPMCPServerConfig,
@@ -138,6 +153,8 @@ class MCPResourceProvider(ResourceProvider):
                 return "http"
             case SSEMCPServerConfig():
                 return "sse"
+            case AcpMCPServerConfig():
+                return "acp"
             case _ as unreachable:
                 assert_never(unreachable)
 

@@ -11,6 +11,7 @@ from agentpool_config.forward_targets import ForwardingTarget
 from agentpool_config.session import SessionQuery
 from agentpool_config.teams import TeamConfig
 from agentpool_config.mcp_server import (
+    AcpMCPServerConfig,
     BaseMCPServerConfig,
     StdioMCPServerConfig,
     StreamableHTTPMCPServerConfig,
@@ -61,6 +62,7 @@ AnyToolConfig = Annotated[
     Field(discriminator="type"),
 ]
 __all__ = [
+    "AcpMCPServerConfig",
     "AnyToolConfig",
     "BaseEventHandlerConfig",
     "BaseHookConfig",

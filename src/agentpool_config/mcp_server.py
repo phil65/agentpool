@@ -444,6 +444,32 @@ MCPServerConfig = Annotated[
 ]
 
 
+class AcpMCPServerConfig(BaseMCPServerConfig):
+    """MCP server an ACP client provides over the ACP connection (``"type": "acp"``).
+
+    Not configurable in YAML: only an ACP client declares one, for its session. The
+    connection to it is a transport the session hands to the MCP client
+    (``agentpool_server.acp_server.mcp_over_acp.AcpMcpTransport``).
+    """
+
+    model_config = ConfigDict(json_schema_extra={"x-doc-title": "MCP-over-ACP Server"})
+
+    type: Literal["acp"] = Field("acp", init=False)
+    """MCP-over-ACP server configuration."""
+
+    server_id: str = Field(title="Server ID")
+    """The ``serverId`` the ACP client declared."""
+
+    @property
+    def client_id(self) -> str:
+        """Generate a unique client ID for this MCP-over-ACP server."""
+        return f"acp_{self.server_id}"
+
+
+type AnyMCPServerConfig = MCPServerConfig | AcpMCPServerConfig
+"""A configurable MCP server, or one an ACP client provides over its connection."""
+
+
 def parse_mcp_servers_json(data: dict[str, object]) -> list[MCPServerConfig]:
     """Parse MCP servers from JSON format used by clients (e.g., Zed).
 

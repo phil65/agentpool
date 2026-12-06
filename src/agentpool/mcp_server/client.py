@@ -31,6 +31,7 @@ from agentpool.mcp_server.message_handler import MCPMessageHandler
 from agentpool.tools.base import FunctionTool
 from agentpool.utils.signatures import create_modified_signature
 from agentpool_config.mcp_server import (
+    AcpMCPServerConfig,
     SSEMCPServerConfig,
     StdioMCPServerConfig,
     StreamableHTTPMCPServerConfig,
@@ -64,7 +65,7 @@ if TYPE_CHECKING:
     from upathtools.filesystems import MCPFileSystem, MCPToolsFileSystem
 
     from agentpool.ui.base import InputProvider
-    from agentpool_config.mcp_server import MCPServerConfig
+    from agentpool_config.mcp_server import AnyMCPServerConfig
 
 
 logger = get_logger(__name__)
@@ -114,7 +115,7 @@ class MCPClient:
 
     def __init__(
         self,
-        config: MCPServerConfig,
+        config: AnyMCPServerConfig,
         message_handler: MessageHandlerT | MessageHandler | None = None,
         tool_change_callback: Callable[[MetaDict], Awaitable[None]] | None = None,
         prompt_change_callback: Callable[[MetaDict], Awaitable[None]] | None = None,
@@ -124,7 +125,25 @@ class MCPClient:
         client_website_url: str | None = None,
         client_icon_path: str | None = None,
         oauth_fallback: bool = False,
+        transport: ClientTransport | None = None,
     ) -> None:
+        """Create a client (not connected yet).
+
+        Args:
+            config: The server
+            message_handler: Handles the server's messages (one is made if None)
+            tool_change_callback: Called when the server's tools changed
+            prompt_change_callback: Called when the server's prompts changed
+            resource_change_callback: Called when the server's resources changed
+            client_name: Name the client reports to the server
+            client_title: Title the client reports to the server
+            client_website_url: Website the client reports to the server
+            client_icon_path: Icon the client reports to the server
+            oauth_fallback: Retry a HTTP/SSE server refusing the configured auth with OAuth
+            transport: The connection, for servers whose config doesn't describe one
+                (an MCP-over-ACP server: the session's ACP connection)
+        """
+        self._transport = transport
         # Elicitation handlers of the tool calls in flight (one per call)
         self._call_elicitation_handlers: dict[int, ElicitationHandler] = {}
         self._call_counter = 0
@@ -184,7 +203,11 @@ class MCPClient:
         return self
 
     def _can_fall_back_to_oauth(self) -> bool:
-        return not isinstance(self.config, StdioMCPServerConfig) and not self.config.auth.oauth
+        match self.config:
+            case StdioMCPServerConfig() | AcpMCPServerConfig():
+                return False
+            case _:
+                return not self.config.auth.oauth
 
     async def _connect(self, client: fastmcp.Client[Any]) -> None:
         """Enter ``client`` within the init timeout; on failure nothing is left running."""
@@ -245,7 +268,9 @@ class MCPClient:
             self._listen_task = asyncio.create_task(self._listen_for_changes(), name=name)
 
     async def _listen_for_changes(self) -> None:
+        from fastmcp.exceptions import McpError
         from mcp.client.subscriptions import ListenNotSupportedError, SubscriptionLost
+        from mcp_types import METHOD_NOT_FOUND
 
         lost = 0
         while True:
@@ -260,6 +285,12 @@ class MCPClient:
                         await self._on_change(event)
             except ListenNotSupportedError:
                 return  # Handshake-era connection: the message handler gets the changes
+            except McpError as e:
+                if e.error.code != METHOD_NOT_FOUND:
+                    logger.exception("MCP change stream failed", server=self.config.client_id)
+                else:  # e.g. an MCP-over-ACP server without subscriptions
+                    logger.debug("MCP server has no change stream", server=self.config.client_id)
+                return
             except SubscriptionLost:
                 lost += 1
                 if lost > MAX_LISTEN_RECONNECTS:
@@ -363,7 +394,7 @@ class MCPClient:
         return ElicitResult(action="decline")
 
     def _get_client(
-        self, config: MCPServerConfig, force_oauth: bool = False
+        self, config: AnyMCPServerConfig, force_oauth: bool = False
     ) -> fastmcp.Client[Any]:
         """Create FastMCP client based on config."""
         import fastmcp
@@ -372,6 +403,7 @@ class MCPClient:
         from mcp.types import Icon, Implementation
 
         transport: ClientTransport
+        mode = "auto"
         # Create transport based on config type
         match config:
             case StdioMCPServerConfig(command=command, args=args):
@@ -389,6 +421,15 @@ class MCPClient:
             case StreamableHTTPMCPServerConfig(url=url, headers=headers, auth=auth):
                 transport = StreamableHttpTransport(url=url, headers=headers)
                 auth_settings = auth if (force_oauth or auth.oauth) else None
+
+            case AcpMCPServerConfig():
+                if self._transport is None:
+                    raise ValueError("An MCP-over-ACP server needs its ACP connection")
+                from aclientp.mcp_over_acp import MCP_PROTOCOL_VERSION
+
+                transport = self._transport
+                auth_settings = None
+                mode = MCP_PROTOCOL_VERSION  # The binding has no handshake
             case _ as unreachable:
                 assert_never(unreachable)
 
@@ -435,6 +476,7 @@ class MCPClient:
             message_handler=msg_handler,
             auth=auth_settings.to_fastmcp_auth() if auth_settings else None,
             client_info=client_info,
+            mode=mode,
         )
 
     async def list_tools(self) -> list[MCPTool]:

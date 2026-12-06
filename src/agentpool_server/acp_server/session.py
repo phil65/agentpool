@@ -44,11 +44,13 @@ from agentpool.turns import (
 )
 from agentpool.utils.streams import closing
 from agentpool_commands.base import NodeCommand
+from agentpool_config.mcp_server import AcpMCPServerConfig
 from agentpool_server.acp_server.converters import (
     convert_acp_mcp_server_to_config,
     from_acp_content,
 )
 from agentpool_server.acp_server.input_provider import ACPInputProvider
+from agentpool_server.acp_server.mcp_over_acp import AcpMcpTransport
 from agentpool_server.acp_server.v1_output import V1SessionOutput
 
 
@@ -76,7 +78,7 @@ if TYPE_CHECKING:
     from agentpool.resource_providers.mcp_provider import MCPResourceProvider
     from agentpool.sessions import Session as PoolSession
     from agentpool.turns import TurnOutcome
-    from agentpool_config.mcp_server import MCPServerConfig
+    from agentpool_config.mcp_server import AnyMCPServerConfig
     from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
     from agentpool_server.acp_server.output import AgentStateChange, SessionOutput
     from agentpool_server.acp_server.session_manager import ACPSessionManager
@@ -274,6 +276,9 @@ class ACPSession:
 
     _own_mcp_connections: SharedMCPConnections | None = field(default=None, init=False, repr=False)
 
+    _acp_mcp_transports: list[AcpMcpTransport] = field(default_factory=list, init=False, repr=False)
+    """Connections to the client's MCP-over-ACP servers (``"type": "acp"``)."""
+
     def __post_init__(self) -> None:
         """Initialize session state and set up providers."""
         self.mcp_servers = self.mcp_servers or []
@@ -469,10 +474,13 @@ class ACPSession:
         self.log.info("Initializing MCP servers", server_count=len(self.mcp_servers))
         configs = [convert_acp_mcp_server_to_config(server) for server in self.mcp_servers]
 
-        async def connect(cfg: MCPServerConfig) -> None:
+        async def connect(cfg: AnyMCPServerConfig) -> None:
             name = cfg.name or cfg.client_id
             try:
-                provider = await self.mcp_connections.acquire(cfg)
+                if isinstance(cfg, AcpMCPServerConfig):
+                    provider = await self._connect_acp_mcp_server(cfg)
+                else:
+                    provider = await self.mcp_connections.acquire(cfg)
             except Exception as e:
                 self.mcp_errors[name] = str(e.__cause__ or e)
                 self.log.exception("Failed to set up MCP server", server_name=name)
@@ -485,11 +493,42 @@ class ACPSession:
             for cfg in unique.values():
                 group.create_task(connect(cfg))
 
+    async def _connect_acp_mcp_server(self, config: AcpMCPServerConfig) -> MCPResourceProvider:
+        """Connect an MCP server the client provides over this session's ACP connection.
+
+        It belongs to this session (its requests name it), so it is not shared. Its
+        requests wait until ``open_acp_mcp_servers``.
+
+        Raises:
+            RuntimeError: The client is no ACP connection, or the server failed
+        """
+        from agentpool.resource_providers.mcp_provider import MCPResourceProvider
+
+        connection = getattr(self.client, "connection", None)
+        if connection is None:
+            raise RuntimeError("MCP-over-ACP servers need the client's ACP connection")
+        caller = self.acp_agent.mcp_caller
+        transport = AcpMcpTransport(caller, connection, config.server_id, self.session_id)
+        name = f"session_mcp_{config.name or config.client_id}"
+        provider = MCPResourceProvider(server=config, name=name, transport=transport)
+        await provider.__aenter__()
+        self._acp_mcp_transports.append(transport)
+        return provider
+
+    def open_acp_mcp_servers(self) -> None:
+        """Let requests to the client's MCP-over-ACP servers go out: it knows the session."""
+        for transport in self._acp_mcp_transports:
+            transport.open()
+
     async def _release_mcp_servers(self) -> None:
         providers, self.mcp_providers = self.mcp_providers, []
+        self._acp_mcp_transports.clear()
         for provider in providers:
             try:
-                await self.mcp_connections.release(provider)
+                if isinstance(provider.server, AcpMCPServerConfig):
+                    await provider.__aexit__(None, None, None)  # Its own, not shared
+                else:
+                    await self.mcp_connections.release(provider)
             except Exception:
                 self.log.exception("Failed to release MCP server", server=provider.name)
         if self._own_mcp_connections is not None:

@@ -161,6 +161,12 @@ queue, steer and background design than v1's request-scoped turn.
   Codex take the instructions themselves (`capabilities.session_instructions`); for the
   others the client's prompt is staged into the first prompt. Rules and slash-command
   staging are per ACP session.
+- **MCP-over-ACP (2026-12-06):** both paths accept `"type": "acp"` MCP servers in the
+  session requests and advertise them (v1 `mcpCapabilities.acp`, v2 `session.mcp.acp`). The
+  v2 requests reach the shared v1 session code as v1 `AcpMcpServer`s; `mcp/message`
+  notifications go to the connection's `McpOverAcpCaller` (`AgentPoolACPAgent.mcp_caller`).
+  Design: `docs/mcp_architecture.md` (Session-level). Open: a subagent's (v2 child
+  session's) requests still name the parent session.
 
 ## Notes
 

@@ -9,7 +9,7 @@ from agentpool.resource_providers.mcp_provider import MCPResourceProvider
 
 
 if TYPE_CHECKING:
-    from agentpool_config.mcp_server import MCPServerConfig
+    from agentpool_config.mcp_server import AnyMCPServerConfig, MCPServerConfig
 
 
 logger = get_logger(__name__)
@@ -38,7 +38,7 @@ class SharedMCPConnections:
         return len(self._connections)
 
     @staticmethod
-    def key(config: MCPServerConfig) -> str:
+    def key(config: AnyMCPServerConfig) -> str:
         """Identity of a server: its full configuration."""
         return config.model_dump_json()
 

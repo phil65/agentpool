@@ -3,10 +3,11 @@
 import contextlib
 from dataclasses import KW_ONLY, dataclass, field
 from importlib.metadata import version as _version
-from typing import TYPE_CHECKING, Any, ClassVar, assert_never
+from typing import TYPE_CHECKING, Any, ClassVar, assert_never, cast
 
 from aclientp import Agent as ACPAgent
 from aclientp.exceptions import RequestError
+from aclientp.mcp_over_acp import McpOverAcpCaller
 from aclientp.schema import (
     AuthStatusCapabilities,
     CloseSessionResponse,
@@ -54,6 +55,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from aclientp import Client
+    from aclientp.connection import Connection
     from aclientp.schema import (
         AuthenticateRequest,
         AuthStatusRequest,
@@ -68,6 +70,7 @@ if TYPE_CHECKING:
         ListSessionsRequest,
         LoadSessionRequest,
         LogoutRequest,
+        MessageMcpNotification,
         NewSessionRequest,
         PromptRequest,
         ResumeSessionRequest,
@@ -209,6 +212,10 @@ class AgentPoolACPAgent(ACPAgent):
         self._metadata_pool = self.agent_pool
         self._metadata_pool.storage.metadata_generated.connect(self._on_metadata_generated)
         self._watching_connection = False
+        self.mcp_caller = McpOverAcpCaller(
+            client_info={"name": "agentpool", "version": _version("agentpool")}
+        )
+        """Sends the requests to the client's MCP-over-ACP servers (``"type": "acp"``)."""
 
     def _can_disconnect(self) -> bool:
         """Whether the client is a connection that tells when it closed (v1 or v2)."""
@@ -300,6 +307,9 @@ class AgentPoolACPAgent(ACPAgent):
             image_prompts=True,
         )
         assert response.agent_capabilities
+        mcp_caps = response.agent_capabilities.mcp_capabilities
+        assert mcp_caps
+        mcp_caps.acp = True  # MCP servers over this connection (see `mcp_over_acp`)
         session_caps = response.agent_capabilities.session_capabilities
         assert session_caps
         session_caps.delete = SessionDeleteCapabilities()
@@ -426,6 +436,7 @@ class AgentPoolACPAgent(ACPAgent):
 
     def _start_session_tasks(self, session: ACPSession, *, new: bool) -> None:
         """Start the setup tasks of ``session`` (see ``_schedule_session_setup``)."""
+        session.open_acp_mcp_servers()  # The client knows the session from here on
         self.tasks.create_task(session.send_available_commands_update())
         # The prompts of the pool's, the agent's and the session's MCP servers
         self.tasks.create_task(session.register_mcp_prompts_as_commands())
@@ -691,6 +702,17 @@ class AgentPoolACPAgent(ACPAgent):
     async def ext_method(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         """No extension methods are implemented."""
         raise RequestError.method_not_found(f"_{method}")
+
+    async def mcp_notification(self, params: MessageMcpNotification) -> None:
+        """Pass a notification of a client's MCP-over-ACP server to its request."""
+        await self.mcp_caller.handle_notification(self._connection(), params)
+
+    def _connection(self) -> Connection:
+        """The ACP connection to the client (v1, or v2 through the adapter)."""
+        connection = getattr(self.client, "connection", None)
+        if connection is None:
+            raise RequestError.method_not_found("mcp/message")
+        return cast("Connection", connection)
 
     async def ext_notification(self, method: str, params: dict[str, Any]) -> None:
         """Unknown extension notifications are ignored, as the protocol requires."""

@@ -34,6 +34,7 @@ from agentpool_server.acp_server.v2_translate import UpdateTranslator, tool_call
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
+    from aclientp.connection import Connection
     from aclientp.schema import (
         CreateTerminalRequest,
         CreateTerminalResponse,
@@ -117,6 +118,11 @@ class V2ClientAdapter:
         """The connection's child sessions (subagent runs)."""
         self._waiting: dict[str, int] = {}
         """Requests waiting for the user, per session."""
+
+    @property
+    def connection(self) -> Connection:
+        """The JSON-RPC connection to the client (MCP-over-ACP requests use it)."""
+        return self.conn.connection
 
     @asynccontextmanager
     async def _awaiting_user(self, session_id: str | None) -> AsyncGenerator[None]:
@@ -227,7 +233,7 @@ class V2ClientAdapter:
     async def kill_terminal(self, params: KillTerminalRequest) -> KillTerminalResponse | None:
         raise RequestError.method_not_found("terminal/kill")
 
-    # MCP over ACP (``acp`` MCP servers) is not advertised
+    # Requests to the client's ``acp`` MCP servers use `connection` (see `mcp_over_acp`)
 
     async def mcp_message(self, params: MessageMcpRequest) -> MessageMcpResponse:
         raise RequestError.method_not_found("mcp/message")

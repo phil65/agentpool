@@ -242,7 +242,9 @@ class AgentPoolV2Agent(V2Agent):
                         embedded_context=v2.PromptEmbeddedContextCapabilities(),
                     ),
                     mcp=v2.McpCapabilities(
-                        stdio=v2.McpStdioCapabilities(), http=v2.McpHttpCapabilities()
+                        stdio=v2.McpStdioCapabilities(),
+                        http=v2.McpHttpCapabilities(),
+                        acp=v2.McpAcpCapabilities(),  # MCP over this connection
                     ),
                     delete=v2.SessionDeleteCapabilities(),
                     additional_directories=v2.SessionAdditionalDirectoriesCapabilities(),
@@ -254,6 +256,10 @@ class AgentPoolV2Agent(V2Agent):
                 )
             ),
         )
+
+    async def mcp_notification(self, params: v2.MessageMcpNotification) -> None:
+        """Pass a notification of a client's MCP-over-ACP server to its request."""
+        await self.v1.mcp_caller.handle_notification(self.conn, params)
 
     async def auth_status(self, params: v2.AuthStatusRequest) -> v2.AuthStatusResponse:
         from aclientp.schema import AuthStatusRequest as V1AuthStatusRequest

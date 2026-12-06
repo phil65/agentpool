@@ -50,6 +50,24 @@ provider to Native Agents' ToolManagers (`base_team.py:102`).
 - Only wired for `Agent` instances (isinstance check).
 - Wrapped agents in teams don't get team MCP tools.
 
+### Session-level (ACP clients' MCP servers)
+An ACP client's `mcpServers` (session/new, load, resume, fork) become the session's
+providers (`ACPSession.mcp_providers`), added to the agent's tools while that session acts
+(`SessionEnvironment.providers`). stdio / http / sse servers are shared by sessions asking
+for the same one (`SharedMCPConnections`).
+
+`"type": "acp"` servers (MCP-over-ACP, unstable RFD; capability `mcpCapabilities.acp`,
+v2 `session.mcp.acp`) live on the client's end of the ACP connection. Each session gets its
+own `MCPResourceProvider` with an `AcpMCPServerConfig` (not YAML-configurable) and an
+`AcpMcpTransport` (`agentpool_server/acp_server/mcp_over_acp.py`): a FastMCP client
+transport whose dispatcher sends every MCP request as `mcp/message` through aclientp's
+`McpOverAcpCaller`, naming the session and, for `tools/call`, the tool call (the id the
+client sees in `session/update`). MCP 2026-07-28 only, no handshake (the client adopts the
+version without `server/discover`). Progress comes back as `mcp/message` notifications,
+cancelling a call sends `$/cancel_request`, list changes need the client to serve
+`subscriptions/listen`. Requests wait until the session response is out
+(`open_acp_mcp_servers`), so the client's admit check knows the session.
+
 ---
 
 ## Per-Agent Breakdown
