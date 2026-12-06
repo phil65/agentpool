@@ -21,7 +21,7 @@ wheels = [
 
 [[package]]
 name = "aclientp"
-version = "0.8.2"
+version = "0.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyenv", extra = ["httpx2"] },
@@ -31,9 +31,9 @@ dependencies = [
     { name = "structlog" },
     { name = "upathtools" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/73/c7/d20e3647b563766a77a65f5486cc78fc841a6297d6b202c258c748150724/aclientp-0.8.2.tar.gz", hash = "sha256:ec167a060de64a971ee8a183ca83d005c3b95b9f297d7d520a86176cc0904ad5", size = 210215, upload-time = "2026-12-06T18:41:42.358Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d3/84/444bc25b83bdc25fcdfb3093cbcb27a471675fe1b7aa13f01aae81d6d802/aclientp-0.9.0.tar.gz", hash = "sha256:071b7aa87df032ff396e60ab0e41b8b661a55eafb21b0c0b58933cb37224388e", size = 222593, upload-time = "2026-12-06T19:21:10.242Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/14/82/f05223d5e80608286159786403463a6214e8268223ee92c75b56bfc0fbc4/aclientp-0.8.2-py3-none-any.whl", hash = "sha256:a658605af6d98a4cc62d9e58b972066002a14a6cee07f5775d972020df9b865e", size = 256633, upload-time = "2026-12-06T18:41:40.775Z" },
+    { url = "https://files.pythonhosted.org/packages/18/8a/a27fcc293f4f1f52b1ac82d3ec0f7564e9ddb9d0741174a2fa57cf6fa843/aclientp-0.9.0-py3-none-any.whl", hash = "sha256:59f5f4dd06fbe9268be99ee0b41004c0d5b1ed35fc9dfc463c11eeeae05b9bab", size = 268667, upload-time = "2026-12-06T19:21:09.039Z" },
 ]
 
 [package.optional-dependencies]
@@ -226,7 +226,7 @@ lint = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aclientp", extras = ["bridge", "http2", "tracing", "websocket"], specifier = ">=0.8.2" },
+    { name = "aclientp", extras = ["bridge", "http2", "tracing", "websocket"], specifier = ">=0.9.0" },
     { name = "ag-ui-protocol", marker = "extra == 'ag-ui'", specifier = ">=0.1.10" },
     { name = "alembic", specifier = ">=1.16.5" },
     { name = "anyenv", extras = ["httpx2"], specifier = ">=3.0.0" },
@@ -237,7 +237,7 @@ requires-dist = [
     { name = "bashkit", specifier = ">=0.1.11" },
     { name = "braintrust", marker = "extra == 'braintrust'" },
     { name = "clawd-code-sdk", specifier = ">=1.7.0" },
-    { name = "codexed", specifier = ">=1.6.0" },
+    { name = "codexed", specifier = ">=1.7.0" },
     { name = "composio", marker = "extra == 'composio'" },
     { name = "copykitten", marker = "extra == 'clipboard'" },
     { name = "croniter", marker = "extra == 'bot'", specifier = ">=2.0.0" },
@@ -1217,16 +1217,16 @@ wheels = [
 
 [[package]]
 name = "codexed"
-version = "1.6.0"
+version = "1.7.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyenv" },
     { name = "mcp" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b6/c9/68215a833d891585a199a6f6d6d5139439e92441ff42b77d64e51ff10630/codexed-1.6.0.tar.gz", hash = "sha256:58449fe0e230329c2b2074774ba4079d6bdf0c20ad96407bd1ed2589907ddea4", size = 134452, upload-time = "2026-12-06T18:09:03.603Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/fb/3e/dd323a1bc733548687d7b7c927d8a06b23e7b52c5078cfd1041985fe2219/codexed-1.7.0.tar.gz", hash = "sha256:84d843549a82ed703d8ac30bb99be8866a5c5e84d5521e8abd2b711b67109df6", size = 138935, upload-time = "2026-12-06T19:16:18.425Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d3/4f/d6c2f2d0df2bea769cb17237ba099cdedebaf3a46211134b5eb6cb908b10/codexed-1.6.0-py3-none-any.whl", hash = "sha256:ab6132b7ffe703aa4b53da05c74e0887e27eae5fedac34250a98c30c14b551e7", size = 142647, upload-time = "2026-12-06T18:09:02.376Z" },
+    { url = "https://files.pythonhosted.org/packages/bf/6d/fcc5767463be0013595bd472b3c5437e823072a30f07ed9b2b5e2c1433ec/codexed-1.7.0-py3-none-any.whl", hash = "sha256:4cb6c038dacd32ea69943bf57a8d1e8f6e838a897eb5da8e00b91937029126e6", size = 144921, upload-time = "2026-12-06T19:16:16.745Z" },
 ]
 
 [[package]]

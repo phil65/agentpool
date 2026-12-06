@@ -30,13 +30,13 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
-  "aclientp[bridge,http2,tracing,websocket]>=0.8.2",  # 0.8.2: filesystem command timeouts raise
+  "aclientp[bridge,http2,tracing,websocket]>=0.9.0",  # 0.9.0: MCP-over-ACP runtime, tool names in tool_call starts
   "alembic>=1.16.5",
   "anyenv[httpx2]>=3.0.0",
   "bashkit>=0.1.11",
   "clawd-code-sdk>=1.7.0",  # 1.7.0: CLI 2.1.337 (keep_alive lines), --flag=value args
   # "clawd-code-sdk@git+https://github.com/phil65/claude-agent-sdk-python.git@efbaa798",
-  "codexed>=1.6.0",  # 1.6.0: codex-cli 0.174.0 app-server protocol
+  "codexed>=1.7.0",  # 1.7.0: snake_case and _meta wire names fixed, guardian review
   "docler-rs>=0.5.2",  # 0.5.2: PDF images referenced only on the pages that paint them
   "docstring-parser>=0.17.0",
   "evented>=1.0.5",
