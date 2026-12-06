@@ -22,7 +22,11 @@ from agentpool_config.commands import CommandConfig, StaticCommandConfig
 from agentpool_config.compaction import CompactionConfig
 from agentpool_config.converters import ConversionConfig
 from agentpool_config.mcp_server import BaseMCPServerConfig, MCPServerConfig
-from agentpool_config.model_configs import AnyModelConfig, StringModelConfig
+from agentpool_config.model_configs import (
+    AnyModelConfig,
+    BaseSettingsModelConfig,
+    StringModelConfig,
+)
 from agentpool_config.observability import ObservabilityConfig
 from agentpool_config.output_types import StructuredResponseConfig
 from agentpool_config.pool_server import MCPPoolServerConfig
@@ -414,8 +418,10 @@ class AgentsManifest(Schema):
     def resolve_model(self, model: AnyModelConfig | str) -> AnyModelConfig:
         """Resolve a model specification to a model config.
 
-        If model is a string, checks model_variants first, then wraps in StringModelConfig.
-        If model is already an AnyModelConfig, returns it unchanged.
+        A variant name (plain, or as a string model config: agent configs wrap their
+        model strings) resolves to the variant; settings the string config sets apply on
+        top of the variant's, if the variant takes settings. Other strings become a
+        StringModelConfig; other configs are returned unchanged.
 
         Args:
             model: Model identifier, variant name, or config
@@ -423,12 +429,19 @@ class AgentsManifest(Schema):
         Returns:
             AnyModelConfig
         """
-        if isinstance(model, str):
-            if model in self.model_variants:
+        match model:
+            case str() if model in self.model_variants:
                 return self.model_variants[model]
-            return StringModelConfig(identifier=model)
-        # Already a config
-        return model
+            case str():
+                return StringModelConfig(identifier=model)
+            case StringModelConfig(identifier=name) if name in self.model_variants:
+                variant = self.model_variants[name]
+                settings = model.model_dump(exclude={"type", "identifier"}, exclude_unset=True)
+                if settings and isinstance(variant, BaseSettingsModelConfig):
+                    return variant.model_copy(update=settings)
+                return variant
+            case _:
+                return model
 
     def clone_agent_config(
         self,

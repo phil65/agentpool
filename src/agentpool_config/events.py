@@ -201,7 +201,8 @@ class ConnectionContentCondition(ConnectionEventCondition):
         if not event.message:
             return False
         text = str(event.message.content)
-        return any(word in text for word in self.words)
+        match_words = all if self.mode == "all" else any
+        return match_words(word in text for word in self.words)
 
 
 class ConnectionJinja2Condition(ConnectionEventCondition):

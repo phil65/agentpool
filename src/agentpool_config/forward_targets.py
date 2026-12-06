@@ -35,9 +35,10 @@ Other than ``target`` only for agent targets: a team runs its members in session
 """
 
 
-DEFAULT_MESSAGE_TEMPLATE = """
-[{{ message.timestamp.strftime('%Y-%m-%d %H:%M:%S') }}] {{ message.name }}: {{ message.content }}
-"""
+DEFAULT_MESSAGE_TEMPLATE = (
+    "[{{ message.timestamp.strftime('%Y-%m-%d %H:%M:%S') }}] "
+    "{{ message.name }}: {{ message.content }}"
+)
 
 
 class ConnectionConfig(Schema):
@@ -119,7 +120,7 @@ class ConnectionConfig(Schema):
         agents: Sequence[MessageNode[Any, Any]],
     ) -> None:
         """Connect ``source`` to this config's target (named after both, made unique)."""
-        target = self.get_node(agents)
+        target = self.get_node(agents, source)
         source.connect_to(
             target,
             connection_type=self.connection_type,
@@ -136,7 +137,11 @@ class ConnectionConfig(Schema):
         )
         source.connections.set_wait_state(target, wait=self.wait_for_completion)
 
-    def get_node(self, nodes: Sequence[MessageNode[Any, Any]]) -> MessageNode[Any, Any]:
+    def get_node(
+        self,
+        nodes: Sequence[MessageNode[Any, Any]],
+        source: MessageNode[Any, Any] | None = None,
+    ) -> MessageNode[Any, Any]:
         raise NotImplementedError
 
 
@@ -173,7 +178,11 @@ class NodeConnectionConfig(ConnectionConfig):
     - forward: Forward message to agent's outbox
     """
 
-    def get_node(self, nodes: Sequence[MessageNode[Any, Any]]) -> MessageNode[Any, Any]:
+    def get_node(
+        self,
+        nodes: Sequence[MessageNode[Any, Any]],
+        source: MessageNode[Any, Any] | None = None,
+    ) -> MessageNode[Any, Any]:
         node_dict = {i.name: i for i in nodes}
         if self.name not in node_dict:
             raise ValueError(f"Forward target {self.name} not found")
@@ -226,11 +235,16 @@ class FileConnectionConfig(ConnectionConfig):
     )
     """File encoding to use."""
 
-    def get_node(self, nodes: Sequence[MessageNode[Any, Any]]) -> MessageNode[Any, Any]:
+    def get_node(
+        self,
+        nodes: Sequence[MessageNode[Any, Any]],
+        source: MessageNode[Any, Any] | None = None,
+    ) -> MessageNode[Any, Any]:
         from agentpool import Agent
 
         agent_name = f"file_writer_{Path(self.path).stem}"
-        return Agent(model=self.get_model(), name=agent_name)
+        source_name = source.name if source is not None else agent_name
+        return Agent(model=self.get_model(source_name), name=agent_name)
 
     def format_message(self, message: ChatMessage[Any]) -> str:
         """Format a message using the template."""
@@ -249,19 +263,23 @@ class FileConnectionConfig(ConnectionConfig):
         variables = {"date": date, "time": time_, **context}
         return to_upath(self.path.format(**variables))
 
-    def get_model(self) -> FunctionModel:
-        """Get provider for file writing."""
-        from jinja2 import Template
+    def get_model(self, source_name: str = "agent") -> FunctionModel:
+        """A model writing each message it gets to the file (appended, one entry each).
 
+        Args:
+            source_name: The node whose messages these are (``{agent}`` in the path, the
+                message's name in the template)
+        """
         from agentpool.llm import function_to_model
+        from agentpool.messaging import ChatMessage
 
-        path_obj = to_upath(self.path)
-        template_obj = Template(self.template)
-
-        async def write_message(message: str) -> str:
-            formatted = template_obj.render(message=message)
-            path_obj.write_text(formatted + "\n", encoding=self.encoding)
-            return ""
+        async def write_message(text: str) -> str:
+            message = ChatMessage[str](content=text, role="assistant", name=source_name)
+            path = self.resolve_path({"agent": source_name})
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding=self.encoding) as file:
+                file.write(self.format_message(message) + "\n")
+            return f"Written to {path}"  # A model answer must not be empty
 
         return function_to_model(write_message)
 
@@ -292,7 +310,11 @@ class CallableConnectionConfig(ConnectionConfig):
     kw_args: dict[str, Any] = Field(default_factory=dict, title="Additional arguments")
     """Additional kwargs to pass to the callable."""
 
-    def get_node(self, nodes: Sequence[MessageNode[Any, Any]]) -> MessageNode[Any, Any]:
+    def get_node(
+        self,
+        nodes: Sequence[MessageNode[Any, Any]],
+        source: MessageNode[Any, Any] | None = None,
+    ) -> MessageNode[Any, Any]:
         from agentpool import Agent
         from agentpool.utils.inspection import get_fn_name
 

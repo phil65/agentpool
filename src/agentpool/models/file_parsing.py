@@ -343,6 +343,7 @@ def parse_agent_file(
     *,
     file_format: AgentFileFormat | Literal["auto"] = "auto",
     skills_registry: Any | None = None,
+    default_model: str | None = None,
 ) -> NativeAgentConfig:
     """Parse agent markdown file to NativeAgentConfig.
 
@@ -353,12 +354,13 @@ def parse_agent_file(
         file_path: Path to .md file with YAML frontmatter (local or remote)
         file_format: File format to use ("auto" for detection, or explicit format)
         skills_registry: Optional skills registry for loading skills
+        default_model: The model of a file that inherits its model or names none
 
     Returns:
         Parsed NativeAgentConfig
 
     Raises:
-        ValueError: If file cannot be parsed
+        ValueError: If file cannot be parsed, or names no model and there is no default
     """
     from agentpool.models.agents import NativeAgentConfig
 
@@ -382,6 +384,14 @@ def parse_agent_file(
         case _ as unreachable:
             assert_never(unreachable)
 
+    if "model" not in config_kwargs:  # `model: inherit`, or none: the reference's
+        if default_model is None:
+            msg = (
+                f"{file_path} inherits its model or names none: set `model` in its "
+                "file_agents entry"
+            )
+            raise ValueError(msg)
+        config_kwargs["model"] = default_model
     return NativeAgentConfig(**config_kwargs)
 
 
@@ -409,4 +419,5 @@ def parse_file_agent_reference(
         reference.path,
         file_format=reference.type,
         skills_registry=skills_registry,
+        default_model=reference.model,
     )

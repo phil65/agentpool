@@ -58,7 +58,8 @@ class Jinja2Condition(ConnectionCondition):
         env = Environment(trim_blocks=True, lstrip_blocks=True, enable_async=True)
         template = env.from_string(self.template)
         result = await template.render_async(ctx=context, now=get_now())
-        return result.strip().lower() == "true" or bool(result)
+        # "False" is a non-empty string: only a rendered "true" passes
+        return result.strip().lower() == "true"
 
 
 class WordMatchCondition(ConnectionCondition):
@@ -255,7 +256,7 @@ class AndCondition(ConnectionCondition):
     type: Literal["and"] = Field("and", init=False)
     """Condition to AND-combine multiple conditions."""
 
-    conditions: list[ConnectionCondition] = Field(title="AND conditions")
+    conditions: list[Condition] = Field(title="AND conditions")
     """List of conditions to check."""
 
     async def check(self, context: EventContext[Any]) -> bool:
@@ -272,7 +273,7 @@ class OrCondition(ConnectionCondition):
     type: Literal["or"] = Field("or", init=False)
     """Condition to OR-combine multiple conditions."""
 
-    conditions: list[ConnectionCondition] = Field(title="OR conditions")
+    conditions: list[Condition] = Field(title="OR conditions")
     """List of conditions to check."""
 
     async def check(self, context: EventContext[Any]) -> bool:
@@ -287,6 +288,7 @@ Condition = Annotated[
     | MessageCountCondition
     | TimeCondition
     | TokenThresholdCondition
+    | CostCondition
     | CostLimitCondition
     | CallableCondition
     | Jinja2Condition
@@ -294,3 +296,7 @@ Condition = Annotated[
     | OrCondition,
     Field(discriminator="type"),
 ]
+
+# The combinators hold any condition (defined only now)
+AndCondition.model_rebuild()
+OrCondition.model_rebuild()

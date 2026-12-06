@@ -4,7 +4,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 import webbrowser
 
-from pydantic import ConfigDict, Field, ImportString
+from pydantic import ConfigDict, Field, ImportString, field_validator
 from schemez import Schema
 
 from agentpool.prompts.prompts import BasePrompt
@@ -98,6 +98,14 @@ class Job[TDeps, TResult = str](Schema):
 
     model_config = ConfigDict(frozen=True)
 
+    @field_validator("required_output_type", mode="before")
+    @classmethod
+    def _builtin_type_names(cls, value: Any) -> Any:
+        """Bare names ("str", "dict") are builtins: an import path needs a module."""
+        if isinstance(value, str) and value.isidentifier():
+            return f"builtins:{value}"
+        return value
+
     async def can_be_executed_by(self, agent: Agent[Any, Any]) -> bool:
         """Check if agent meets all requirements for this task."""
         # Check dependencies
@@ -143,6 +151,8 @@ class Job[TDeps, TResult = str](Schema):
                     tools.append(config.get_tool())
                 case Tool():
                     tools.append(tool)
+                case _ if callable(tool):  # An import path, resolved when validated
+                    tools.append(FunctionTool.from_callable(tool))
                 case _:
                     raise ValueError(f"Invalid tool type: {type(tool)}")
         return tools

@@ -2155,7 +2155,53 @@
         "conditions": {
           "description": "List of conditions to check.",
           "items": {
-            "$ref": "#/$defs/ConnectionCondition"
+            "discriminator": {
+              "mapping": {
+                "and": "#/$defs/AndCondition",
+                "callable": "#/$defs/CallableCondition",
+                "cost": "#/$defs/CostCondition",
+                "cost_limit": "#/$defs/CostLimitCondition",
+                "jinja2": "#/$defs/Jinja2Condition",
+                "message_count": "#/$defs/MessageCountCondition",
+                "or": "#/$defs/OrCondition",
+                "time": "#/$defs/TimeCondition",
+                "token_threshold": "#/$defs/TokenThresholdCondition",
+                "word_match": "#/$defs/WordMatchCondition"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/WordMatchCondition"
+              },
+              {
+                "$ref": "#/$defs/MessageCountCondition"
+              },
+              {
+                "$ref": "#/$defs/TimeCondition"
+              },
+              {
+                "$ref": "#/$defs/TokenThresholdCondition"
+              },
+              {
+                "$ref": "#/$defs/CostCondition"
+              },
+              {
+                "$ref": "#/$defs/CostLimitCondition"
+              },
+              {
+                "$ref": "#/$defs/CallableCondition"
+              },
+              {
+                "$ref": "#/$defs/Jinja2Condition"
+              },
+              {
+                "$ref": "#/$defs/AndCondition"
+              },
+              {
+                "$ref": "#/$defs/OrCondition"
+              }
+            ]
           },
           "title": "AND conditions",
           "type": "array"
@@ -4884,23 +4930,6 @@
       "title": "AzureConfig",
       "type": "object"
     },
-    "BaseModelConfig": {
-      "additionalProperties": false,
-      "description": "Base for model configurations.",
-      "properties": {
-        "type": {
-          "description": "Type discriminator for model configs.",
-          "title": "Type",
-          "type": "string"
-        }
-      },
-      "required": [
-        "type"
-      ],
-      "title": "BaseModelConfig",
-      "type": "object",
-      "x-doc-title": "Base model"
-    },
     "BaseModelFilesystemConfig": {
       "additionalProperties": true,
       "description": "Configuration for Pydantic BaseModel schema filesystem.",
@@ -5830,6 +5859,7 @@
                 "mapping": {
                   "and": "#/$defs/AndCondition",
                   "callable": "#/$defs/CallableCondition",
+                  "cost": "#/$defs/CostCondition",
                   "cost_limit": "#/$defs/CostLimitCondition",
                   "jinja2": "#/$defs/Jinja2Condition",
                   "message_count": "#/$defs/MessageCountCondition",
@@ -5852,6 +5882,9 @@
                 },
                 {
                   "$ref": "#/$defs/TokenThresholdCondition"
+                },
+                {
+                  "$ref": "#/$defs/CostCondition"
                 },
                 {
                   "$ref": "#/$defs/CostLimitCondition"
@@ -5893,6 +5926,7 @@
                 "mapping": {
                   "and": "#/$defs/AndCondition",
                   "callable": "#/$defs/CallableCondition",
+                  "cost": "#/$defs/CostCondition",
                   "cost_limit": "#/$defs/CostLimitCondition",
                   "jinja2": "#/$defs/Jinja2Condition",
                   "message_count": "#/$defs/MessageCountCondition",
@@ -5915,6 +5949,9 @@
                 },
                 {
                   "$ref": "#/$defs/TokenThresholdCondition"
+                },
+                {
+                  "$ref": "#/$defs/CostCondition"
                 },
                 {
                   "$ref": "#/$defs/CostLimitCondition"
@@ -5954,6 +5991,7 @@
                 "mapping": {
                   "and": "#/$defs/AndCondition",
                   "callable": "#/$defs/CallableCondition",
+                  "cost": "#/$defs/CostCondition",
                   "cost_limit": "#/$defs/CostLimitCondition",
                   "jinja2": "#/$defs/Jinja2Condition",
                   "message_count": "#/$defs/MessageCountCondition",
@@ -5976,6 +6014,9 @@
                 },
                 {
                   "$ref": "#/$defs/TokenThresholdCondition"
+                },
+                {
+                  "$ref": "#/$defs/CostCondition"
                 },
                 {
                   "$ref": "#/$defs/CostLimitCondition"
@@ -7373,6 +7414,18 @@
           ],
           "title": "Path",
           "type": "string"
+        },
+        "model": {
+          "default": null,
+          "description": "Model for a file that inherits its model (`model: inherit`) or names none",
+          "examples": [
+            "anthropic:claude-sonnet-4-5"
+          ],
+          "title": "Model",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -9268,36 +9321,6 @@
       "x-doc-title": "Config Creation Toolset",
       "x-icon": "octicon:file-code-16"
     },
-    "ConnectionCondition": {
-      "additionalProperties": false,
-      "description": "Base class for connection control conditions.",
-      "properties": {
-        "type": {
-          "description": "Discriminator for condition types.",
-          "title": "Condition type",
-          "type": "string"
-        },
-        "name": {
-          "default": null,
-          "description": "Optional name for the condition for referencing.",
-          "examples": [
-            "exit_condition",
-            "message_filter",
-            "cost_check"
-          ],
-          "title": "Condition name",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "type"
-      ],
-      "title": "ConnectionCondition",
-      "type": "object"
-    },
     "ConnectionContentCondition": {
       "additionalProperties": false,
       "description": "Simple content matching for connection events.",
@@ -9647,6 +9670,49 @@
         }
       },
       "title": "ConversionConfig",
+      "type": "object"
+    },
+    "CostCondition": {
+      "additionalProperties": false,
+      "description": "Triggers when cost threshold is reached.",
+      "properties": {
+        "type": {
+          "const": "cost",
+          "default": "cost",
+          "description": "Cost-based condition.",
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "default": null,
+          "description": "Optional name for the condition for referencing.",
+          "examples": [
+            "exit_condition",
+            "message_filter",
+            "cost_check"
+          ],
+          "title": "Condition name",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max_cost": {
+          "description": "Maximum cost in USD.",
+          "examples": [
+            1.0,
+            5.0,
+            10.0
+          ],
+          "exclusiveMinimum": 0.0,
+          "title": "Maximum cost threshold",
+          "type": "number"
+        }
+      },
+      "required": [
+        "max_cost"
+      ],
+      "title": "Cost Condition",
       "type": "object"
     },
     "CostLimitCondition": {
@@ -16183,7 +16249,53 @@
                 "type": "string"
               },
               {
-                "$ref": "#/$defs/BaseModelConfig"
+                "discriminator": {
+                  "mapping": {
+                    "anthropic": "#/$defs/AnthropicModelConfig",
+                    "fallback": "#/$defs/FallbackModelConfig",
+                    "function": "#/$defs/FunctionModelConfig",
+                    "gemini": "#/$defs/GeminiModelConfig",
+                    "import": "#/$defs/ImportModelConfig",
+                    "openai": "#/$defs/OpenAIModelConfig",
+                    "openai-compatible": "#/$defs/OpenAICompatibleModelConfig",
+                    "openrouter": "#/$defs/OpenRouterModelConfig",
+                    "string": "#/$defs/StringModelConfig",
+                    "test": "#/$defs/TestModelConfig"
+                  },
+                  "propertyName": "type"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/FallbackModelConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/FunctionModelConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/ImportModelConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/OpenRouterModelConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/StringModelConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/TestModelConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/OpenAIModelConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/OpenAICompatibleModelConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/AnthropicModelConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/GeminiModelConfig"
+                  }
+                ]
               }
             ]
           },
@@ -16350,6 +16462,7 @@
                 "mapping": {
                   "and": "#/$defs/AndCondition",
                   "callable": "#/$defs/CallableCondition",
+                  "cost": "#/$defs/CostCondition",
                   "cost_limit": "#/$defs/CostLimitCondition",
                   "jinja2": "#/$defs/Jinja2Condition",
                   "message_count": "#/$defs/MessageCountCondition",
@@ -16372,6 +16485,9 @@
                 },
                 {
                   "$ref": "#/$defs/TokenThresholdCondition"
+                },
+                {
+                  "$ref": "#/$defs/CostCondition"
                 },
                 {
                   "$ref": "#/$defs/CostLimitCondition"
@@ -16413,6 +16529,7 @@
                 "mapping": {
                   "and": "#/$defs/AndCondition",
                   "callable": "#/$defs/CallableCondition",
+                  "cost": "#/$defs/CostCondition",
                   "cost_limit": "#/$defs/CostLimitCondition",
                   "jinja2": "#/$defs/Jinja2Condition",
                   "message_count": "#/$defs/MessageCountCondition",
@@ -16435,6 +16552,9 @@
                 },
                 {
                   "$ref": "#/$defs/TokenThresholdCondition"
+                },
+                {
+                  "$ref": "#/$defs/CostCondition"
                 },
                 {
                   "$ref": "#/$defs/CostLimitCondition"
@@ -16474,6 +16594,7 @@
                 "mapping": {
                   "and": "#/$defs/AndCondition",
                   "callable": "#/$defs/CallableCondition",
+                  "cost": "#/$defs/CostCondition",
                   "cost_limit": "#/$defs/CostLimitCondition",
                   "jinja2": "#/$defs/Jinja2Condition",
                   "message_count": "#/$defs/MessageCountCondition",
@@ -16496,6 +16617,9 @@
                 },
                 {
                   "$ref": "#/$defs/TokenThresholdCondition"
+                },
+                {
+                  "$ref": "#/$defs/CostCondition"
                 },
                 {
                   "$ref": "#/$defs/CostLimitCondition"
@@ -16575,10 +16699,10 @@
           "type": "string"
         },
         "template": {
-          "default": "\n[{{ message.timestamp.strftime('%Y-%m-%d %H:%M:%S') }}] {{ message.name }}: {{ message.content }}\n",
+          "default": "[{{ message.timestamp.strftime('%Y-%m-%d %H:%M:%S') }}] {{ message.name }}: {{ message.content }}",
           "description": "Jinja2 template for message formatting.",
           "examples": [
-            "\n[{{ message.timestamp.strftime('%Y-%m-%d %H:%M:%S') }}] {{ message.name }}: {{ message.content }}\n",
+            "[{{ message.timestamp.strftime('%Y-%m-%d %H:%M:%S') }}] {{ message.name }}: {{ message.content }}",
             "{{ message.content }}",
             "[{{ message.name }}]: {{ message.content }}"
           ],
@@ -26982,6 +27106,18 @@
           ],
           "title": "Path",
           "type": "string"
+        },
+        "model": {
+          "default": null,
+          "description": "Model for a file that inherits its model (`model: inherit`) or names none",
+          "examples": [
+            "anthropic:claude-sonnet-4-5"
+          ],
+          "title": "Model",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -27084,6 +27220,7 @@
                 "mapping": {
                   "and": "#/$defs/AndCondition",
                   "callable": "#/$defs/CallableCondition",
+                  "cost": "#/$defs/CostCondition",
                   "cost_limit": "#/$defs/CostLimitCondition",
                   "jinja2": "#/$defs/Jinja2Condition",
                   "message_count": "#/$defs/MessageCountCondition",
@@ -27106,6 +27243,9 @@
                 },
                 {
                   "$ref": "#/$defs/TokenThresholdCondition"
+                },
+                {
+                  "$ref": "#/$defs/CostCondition"
                 },
                 {
                   "$ref": "#/$defs/CostLimitCondition"
@@ -27147,6 +27287,7 @@
                 "mapping": {
                   "and": "#/$defs/AndCondition",
                   "callable": "#/$defs/CallableCondition",
+                  "cost": "#/$defs/CostCondition",
                   "cost_limit": "#/$defs/CostLimitCondition",
                   "jinja2": "#/$defs/Jinja2Condition",
                   "message_count": "#/$defs/MessageCountCondition",
@@ -27169,6 +27310,9 @@
                 },
                 {
                   "$ref": "#/$defs/TokenThresholdCondition"
+                },
+                {
+                  "$ref": "#/$defs/CostCondition"
                 },
                 {
                   "$ref": "#/$defs/CostLimitCondition"
@@ -27208,6 +27352,7 @@
                 "mapping": {
                   "and": "#/$defs/AndCondition",
                   "callable": "#/$defs/CallableCondition",
+                  "cost": "#/$defs/CostCondition",
                   "cost_limit": "#/$defs/CostLimitCondition",
                   "jinja2": "#/$defs/Jinja2Condition",
                   "message_count": "#/$defs/MessageCountCondition",
@@ -27230,6 +27375,9 @@
                 },
                 {
                   "$ref": "#/$defs/TokenThresholdCondition"
+                },
+                {
+                  "$ref": "#/$defs/CostCondition"
                 },
                 {
                   "$ref": "#/$defs/CostLimitCondition"
@@ -29193,6 +29341,18 @@
           ],
           "title": "Path",
           "type": "string"
+        },
+        "model": {
+          "default": null,
+          "description": "Model for a file that inherits its model (`model: inherit`) or names none",
+          "examples": [
+            "anthropic:claude-sonnet-4-5"
+          ],
+          "title": "Model",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -30961,7 +31121,53 @@
         "conditions": {
           "description": "List of conditions to check.",
           "items": {
-            "$ref": "#/$defs/ConnectionCondition"
+            "discriminator": {
+              "mapping": {
+                "and": "#/$defs/AndCondition",
+                "callable": "#/$defs/CallableCondition",
+                "cost": "#/$defs/CostCondition",
+                "cost_limit": "#/$defs/CostLimitCondition",
+                "jinja2": "#/$defs/Jinja2Condition",
+                "message_count": "#/$defs/MessageCountCondition",
+                "or": "#/$defs/OrCondition",
+                "time": "#/$defs/TimeCondition",
+                "token_threshold": "#/$defs/TokenThresholdCondition",
+                "word_match": "#/$defs/WordMatchCondition"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/WordMatchCondition"
+              },
+              {
+                "$ref": "#/$defs/MessageCountCondition"
+              },
+              {
+                "$ref": "#/$defs/TimeCondition"
+              },
+              {
+                "$ref": "#/$defs/TokenThresholdCondition"
+              },
+              {
+                "$ref": "#/$defs/CostCondition"
+              },
+              {
+                "$ref": "#/$defs/CostLimitCondition"
+              },
+              {
+                "$ref": "#/$defs/CallableCondition"
+              },
+              {
+                "$ref": "#/$defs/Jinja2Condition"
+              },
+              {
+                "$ref": "#/$defs/AndCondition"
+              },
+              {
+                "$ref": "#/$defs/OrCondition"
+              }
+            ]
           },
           "title": "OR conditions",
           "type": "array"

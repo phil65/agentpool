@@ -65,7 +65,7 @@ class FallbackModelConfig(BaseModelConfig):
     type: Literal["fallback"] = Field(default="fallback", init=False)
     """Type identifier for fallback model."""
 
-    models: list[ModelId | str | BaseModelConfig] = Field(
+    models: list[ModelId | str | AnyModelConfig] = Field(
         min_length=1,
         title="Fallback models",
         examples=[["openai:gpt-5-nano", "anthropic:claude-sonnet-4-5"]],
@@ -1033,3 +1033,5 @@ AnyModelConfig = Annotated[
     | GeminiModelConfig,
     Field(discriminator="type"),
 ]
+
+FallbackModelConfig.model_rebuild()  # Its models are any model config (defined only now)

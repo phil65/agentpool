@@ -38,6 +38,12 @@ class ClaudeFileAgentConfig(Schema):
         examples=[".claude/agents/reviewer.md"],
     )
 
+    model: str | None = Field(
+        default=None,
+        description="Model for a file that inherits its model (`model: inherit`) or names none",
+        examples=["anthropic:claude-sonnet-4-5"],
+    )
+
 
 class OpenCodeFileAgentConfig(Schema):
     """Configuration for an OpenCode format agent file.
@@ -65,6 +71,12 @@ class OpenCodeFileAgentConfig(Schema):
         examples=["./agents/debugger.md"],
     )
 
+    model: str | None = Field(
+        default=None,
+        description="Model for a file that inherits its model (`model: inherit`) or names none",
+        examples=["anthropic:claude-sonnet-4-5"],
+    )
+
 
 class NativeFileAgentConfig(Schema):
     """Configuration for a native format agent file.
@@ -90,6 +102,12 @@ class NativeFileAgentConfig(Schema):
         ...,
         description="Path to the agent markdown file",
         examples=["./agents/assistant.md"],
+    )
+
+    model: str | None = Field(
+        default=None,
+        description="Model for a file that inherits its model (`model: inherit`) or names none",
+        examples=["anthropic:claude-sonnet-4-5"],
     )
 
 

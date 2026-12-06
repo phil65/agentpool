@@ -34,6 +34,17 @@ You are a file processing worker.
 The same file can be used for several agents (`worker_1: agents/worker.md`,
 `worker_2: agents/worker.md`).
 
+A file that inherits its model (`model: inherit`, as Claude Code subagents do) or names none
+takes the `model` of its entry; without one, loading it fails:
+
+```yaml
+file_agents:
+  reviewer:
+    type: claude
+    path: .claude/agents/reviewer.md   # model: inherit
+    model: anthropic:claude-sonnet-4-5
+```
+
 ## OpenCode permissions
 
 The `permission` block of an OpenCode agent file becomes `pre_tool_use` hooks

@@ -633,8 +633,8 @@ def resolve_handler_configs(
         configs: List of event handler configurations.
 
     Returns:
-        List of resolved event handler callables.
+        List of resolved event handler callables (of the enabled configs).
     """
     if not configs:
         return []
-    return [cfg.get_handler() for cfg in configs]
+    return [cfg.get_handler() for cfg in configs if cfg.enabled]
