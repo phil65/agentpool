@@ -68,6 +68,15 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+MESSAGE_TYPES = frozenset({"user", "assistant"})
+"""The entries that become messages (most lines of a transcript are other entries)."""
+
+_METADATA_LINE = re.compile(rb'"type"\s*:\s*"(?:user|assistant|summary)"')
+"""Lines the metadata may come from (a byte check: the others aren't parsed)."""
+
+_ASSISTANT_LINE = re.compile(rb'"type"\s*:\s*"assistant"')
+"""Lines that may be assistant entries (a byte check before parsing)."""
+
 _SAFE_SESSION_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
 """Session ids that are safe as a file stem (Claude Code uses UUIDs)."""
 
@@ -205,13 +214,12 @@ def _read_session_metadata(
     title: str | None = None
     message_count = 0
 
-    with session_path.open("r", encoding="utf-8") as f:
+    with session_path.open("rb") as f:
         for line in f:
-            stripped = line.strip()
-            if not stripped:
+            if not _METADATA_LINE.search(line):
                 continue
             try:
-                data = anyenv.load_json(stripped, return_type=dict)
+                data = anyenv.load_json(line, return_type=dict)
                 entry_type = data.get("type")
 
                 # Summary entries provide the best title
@@ -241,7 +249,7 @@ def _read_session_metadata(
 
                     # Always update last_timestamp for user/assistant messages
                     last_timestamp = timestamp
-            except anyenv.JsonLoadError:
+            except anyenv.JsonLoadError, TypeError:  # TypeError: not an object
                 continue
 
     if message_count == 0:
@@ -275,7 +283,7 @@ def _parse_session_full(session_id: str, session_path: Path) -> ParsedSession | 
     Returns:
         ParsedSession with all data, or None if session is empty
     """
-    entries = read_session(session_path)
+    entries = read_session(session_path, types=MESSAGE_TYPES)
     if not entries:
         return None
 
@@ -315,6 +323,57 @@ async def _parse_sessions(sessions: list[tuple[str, Path]]) -> list[ParsedSessio
     return await asyncio.to_thread(
         parallel_map, lambda item: _parse_session_full(item[0], item[1]), sessions
     )
+
+
+def _session_stats(paths: list[Path], filters: StatsFilters) -> dict[str, dict[str, Any]]:
+    """Usage statistics of the assistant entries of ``paths`` (other lines aren't parsed)."""
+    stats: dict[str, dict[str, Any]] = defaultdict(
+        lambda: {"usage": RunUsage(), "messages": 0, "models": set()}
+    )
+    for session_path in paths:
+        with session_path.open("rb") as f:
+            for line in f:
+                if not _ASSISTANT_LINE.search(line):
+                    continue
+                try:
+                    data = anyenv.load_json(line, return_type=dict)
+                except anyenv.JsonLoadError, TypeError:  # TypeError: not an object
+                    continue
+                if data.get("type") != "assistant":
+                    continue
+                msg = data.get("message")
+                if not isinstance(msg, dict) or msg.get("type") != "message":
+                    continue
+                model = normalize_model_name(msg.get("model", "unknown"))
+                raw_usage = msg.get("usage", {})
+                run_usage = RunUsage(
+                    input_tokens=raw_usage.get("input_tokens", 0) or 0,
+                    output_tokens=raw_usage.get("output_tokens", 0) or 0,
+                    cache_read_tokens=raw_usage.get("cache_read_input_tokens", 0) or 0,
+                    cache_write_tokens=raw_usage.get("cache_creation_input_tokens", 0) or 0,
+                )
+                timestamp_str = data.get("timestamp", "")
+                if not timestamp_str:
+                    continue
+                timestamp = parse_iso_timestamp(timestamp_str)
+                if timestamp < filters.cutoff:
+                    continue
+                match filters.group_by:
+                    case "model":
+                        key = model or "unknown"
+                    case "hour":
+                        key = timestamp.strftime("%Y-%m-%d %H:00")
+                    case "day":
+                        key = timestamp.strftime("%Y-%m-%d")
+                    case _:
+                        key = "claude"  # Default agent grouping
+                stats[key]["messages"] += 1
+                stats[key]["usage"] += run_usage
+                stats[key]["models"].add(model)
+    # Sets to lists, for JSON
+    for value in stats.values():
+        value["models"] = list(value["models"])
+    return dict(stats)
 
 
 class ClaudeStorageProvider(StorageProvider):
@@ -442,11 +501,6 @@ class ClaudeStorageProvider(StorageProvider):
         Returns:
             List of SessionMetadata objects with timestamps and counts
         """
-        # return [
-        #     m
-        #     for _, session_path in self._list_sessions(project_path=project_path)
-        #     if (m := _read_session_metadata(session_path))
-        # ]
         result: list[SessionMetadata] = []
         for _, session_path in self._list_sessions(project_path=project_path):
             if metadata := _read_session_metadata(session_path):
@@ -468,7 +522,7 @@ class ClaudeStorageProvider(StorageProvider):
         session_path = self._find_session_path(session_id)
         if not session_path:
             return None
-        meta = _read_session_metadata(session_path)
+        meta = await asyncio.to_thread(_read_session_metadata, session_path)  # Can be 100s of MB
         if not meta:
             return None
         now = get_now()
@@ -624,59 +678,9 @@ class ClaudeStorageProvider(StorageProvider):
         return result
 
     async def get_session_stats(self, filters: StatsFilters) -> dict[str, dict[str, Any]]:
-        """Get conversation statistics."""
-        stats: dict[str, dict[str, Any]] = defaultdict(
-            lambda: {"usage": RunUsage(), "messages": 0, "models": set()}
-        )
-        for _session_id, session_path in self._list_sessions():
-            with session_path.open("r", encoding="utf-8") as f:
-                for line in f:
-                    stripped = line.strip()
-                    if not stripped:
-                        continue
-                    try:
-                        data = anyenv.load_json(stripped, return_type=dict)
-                    except anyenv.JsonLoadError:
-                        continue
-                    if data.get("type") != "assistant":
-                        continue
-                    msg = data.get("message")
-                    if not isinstance(msg, dict) or msg.get("type") != "message":
-                        continue
-                    model = normalize_model_name(msg.get("model", "unknown"))
-                    raw_usage = msg.get("usage", {})
-                    run_usage = RunUsage(
-                        input_tokens=raw_usage.get("input_tokens", 0) or 0,
-                        output_tokens=raw_usage.get("output_tokens", 0) or 0,
-                        cache_read_tokens=raw_usage.get("cache_read_input_tokens", 0) or 0,
-                        cache_write_tokens=raw_usage.get("cache_creation_input_tokens", 0) or 0,
-                    )
-                    timestamp_str = data.get("timestamp", "")
-                    if not timestamp_str:
-                        continue
-                    timestamp = parse_iso_timestamp(timestamp_str)
-                    if timestamp < filters.cutoff:
-                        continue
-                    # Group by specified criterion
-                    match filters.group_by:
-                        case "model":
-                            key = model or "unknown"
-                        case "hour":
-                            key = timestamp.strftime("%Y-%m-%d %H:00")
-                        case "day":
-                            key = timestamp.strftime("%Y-%m-%d")
-                        case _:
-                            key = "claude"  # Default agent grouping
-
-                    stats[key]["messages"] += 1
-                    stats[key]["usage"] += run_usage
-                    stats[key]["models"].add(model)
-
-        # Convert sets to lists for JSON serialization
-        for value in stats.values():
-            value["models"] = list(value["models"])
-
-        return dict(stats)
+        """Get conversation statistics (read in a worker thread: every transcript)."""
+        paths = [path for _session_id, path in self._list_sessions()]
+        return await asyncio.to_thread(_session_stats, paths, filters)
 
     async def reset(self, *, agent_name: str | None = None, hard: bool = False) -> tuple[int, int]:
         """Reset storage - NOT SUPPORTED, nothing is deleted.
@@ -720,7 +724,7 @@ class ClaudeStorageProvider(StorageProvider):
             return []
 
         # Read entries and convert to messages
-        entries = read_session(session_path)
+        entries = read_session(session_path, types=MESSAGE_TYPES)
         tool_mapping = _build_tool_id_mapping(entries)
         messages = [
             m for entry in entries if (m := entry_to_chat_message(entry, session_id, tool_mapping))
@@ -761,7 +765,7 @@ class ClaudeStorageProvider(StorageProvider):
             else self._sessions_containing(message_id)
         )
         for sid, session_path in sessions:
-            entries = read_session(session_path)
+            entries = read_session(session_path, types=MESSAGE_TYPES)
             tool_mapping = _build_tool_id_mapping(entries)
             for entry in entries:
                 if isinstance(entry, ClaudeEntry) and entry.uuid == message_id:

@@ -240,7 +240,7 @@ requires-dist = [
     { name = "autoevals", marker = "extra == 'braintrust'" },
     { name = "bashkit", specifier = ">=0.1.11" },
     { name = "braintrust", marker = "extra == 'braintrust'" },
-    { name = "clawd-code-sdk", specifier = ">=1.7.0" },
+    { name = "clawd-code-sdk", specifier = ">=1.8.0" },
     { name = "codexed", specifier = ">=1.8.0" },
     { name = "composio", marker = "extra == 'composio'" },
     { name = "copykitten", marker = "extra == 'clipboard'" },
@@ -1170,7 +1170,7 @@ wheels = [
 
 [[package]]
 name = "clawd-code-sdk"
-version = "1.7.0"
+version = "1.8.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anthropic" },
@@ -1180,9 +1180,9 @@ dependencies = [
     { name = "logfire" },
     { name = "mcp" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0b/66/0ab6992e0da4f3e9e392b342739f32ea696643135ffeff440575edb19f24/clawd_code_sdk-1.7.0.tar.gz", hash = "sha256:acfb384b49de01d44ee1aa6ec36022908f653461b44b9370db7ffd7f48821f44", size = 250594, upload-time = "2026-12-06T18:07:39.43Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d3/5c/b0c8944be2512c5dcff345d680be658070d80314dbf156c70a2276251f2f/clawd_code_sdk-1.8.0.tar.gz", hash = "sha256:e71abb7416eb9b97d94da2c65b7f1de09110be0f68838cefec047505da8c5f7a", size = 251083, upload-time = "2026-12-06T22:56:04.422Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/27/cd/e64992262f018479f6ec58caa946d0ebf8055e3b3e5492c3a2b112f9acda/clawd_code_sdk-1.7.0-py3-none-any.whl", hash = "sha256:d1ee20ca41cdd5b887948ea3106d85c3f59518131bf813c7d16601b1339b8b05", size = 262914, upload-time = "2026-12-06T18:07:37.753Z" },
+    { url = "https://files.pythonhosted.org/packages/a6/f4/cc922538412b3a24df80b08cc5c577515c23af12d92f2bd078e473ab72db/clawd_code_sdk-1.8.0-py3-none-any.whl", hash = "sha256:abf71d34472c34193c639d363abe97d5c4b420556992947e5ff2353e52aff678", size = 263372, upload-time = "2026-12-06T22:56:02.658Z" },
 ]
 
 [[package]]

@@ -34,7 +34,7 @@ dependencies = [
   "alembic>=1.16.5",
   "anyenv[httpx2]>=3.0.0",
   "bashkit>=0.1.11",
-  "clawd-code-sdk>=1.7.0",  # 1.7.0: CLI 2.1.337 (keep_alive lines), --flag=value args
+  "clawd-code-sdk>=1.8.0",  # 1.8.0: read_session(types=...)
   # "clawd-code-sdk@git+https://github.com/phil65/claude-agent-sdk-python.git@efbaa798",
   "codexed>=1.8.0",  # 1.8.0: thread_turns_list (stored threads, full items)
   "docler-rs>=0.5.2",  # 0.5.2: PDF images referenced only on the pages that paint them
