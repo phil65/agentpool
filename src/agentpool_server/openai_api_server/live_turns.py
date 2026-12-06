@@ -66,6 +66,8 @@ class LiveTurn:
         """
         self.turn = turn
         self.client_tools = client_tools
+        self.owner: object | None = None
+        """The connection the turn belongs to, if only it may continue the turn."""
         self._stack = stack
         self._prompts = list(prompts)
         self._queue: asyncio.Queue[TurnItem] = asyncio.Queue()
@@ -91,6 +93,11 @@ class LiveTurn:
             yield item
             if isinstance(item, TurnEnded):
                 return
+
+    @property
+    def done(self) -> bool:
+        """Whether the turn has ended."""
+        return self._task is not None and self._task.done()
 
     def cancel(self) -> None:
         """Stop the turn (its response was cut off, or nobody waits for it anymore)."""
@@ -172,6 +179,11 @@ class LiveTurns:
             timer.cancel()
         self._by_response = {k: v for k, v in self._by_response.items() if v is not live}
         self._by_call = {k: v for k, v in self._by_call.items() if v is not live}
+
+    async def cancel(self, live: LiveTurn) -> None:
+        """Stop waiting for ``live``'s results: cancel it (its connection closed)."""
+        self.resumed(live)
+        await live.stop()
 
     async def close(self) -> None:
         """Cancel the turns waiting for the client (the server stops)."""

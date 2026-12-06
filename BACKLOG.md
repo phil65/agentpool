@@ -14,10 +14,6 @@ Open work, roughly in order. Design documents are linked where one exists.
   session's own tools on its route, so external agents (Claude Code, Codex, ACP) see them:
   then `serve-api` client function tools work for them (now HTTP 400), and so do an ACP
   client's MCP servers in Claude Code / Codex sessions.
-- **Open Responses WebSocket transport** (`response.create` at `/v1/responses`, same events).
-  The compliance suite's 7 WebSocket tests (`scripts/open_responses_compliance.py` runs only
-  the HTTP ones). Turns already outlive requests (`live_turns`), so a connection can stream
-  several. Design: `docs/proposals/open-responses-server.md`.
 - **`agentpool serve`**: several servers (OpenCode, ACP over WebSocket, Open Responses) from
   one process and pool, on `AggregatingServer`; one secret for all; then the Docker image's
   default command. Check first whether ACP's network transport (aclientp) fits its

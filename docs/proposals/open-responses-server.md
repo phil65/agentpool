@@ -6,9 +6,9 @@ instructions), and step 4: responses, items and events built from the spec's typ
 `agentpool:tool_call` items (`mcp_call` for OpenAI clients), reasoning items, error
 objects, `/v1/responses/compact`, and client function tools (the turn waits for the
 client, across responses; native agents), and step 5: the compliance suite's HTTP tests
-run in CI (`scripts/open_responses_compliance.py`, all passing); its WebSocket tests wait
-for the WebSocket transport. The rest (Open WebUI, client tools for external agents,
-WebSocket transport) is in `BACKLOG.md`.
+run in CI (`scripts/open_responses_compliance.py`, all passing), and step 7's WebSocket
+transport (all 17 compliance tests, HTTP and WebSocket, pass). The rest (Open WebUI, client
+tools for external agents) is in `BACKLOG.md`.
 
 ## Why
 
@@ -129,8 +129,11 @@ tool calls and results, reasoning, compaction) is not round-tripped; clients tha
 
 ### Transport and auth
 
-HTTP + SSE first. The WebSocket transport (`response.create` at `/v1/responses`, same events)
-later. Auth as now: `AGENTPOOL_API_KEY`, required on a non-loopback host.
+HTTP + SSE, and the WebSocket transport (`response.create` at `/v1/responses`, same events;
+`websocket.py`): one response at a time per connection, the latest `store: false` response
+kept on the connection to continue it there, error envelopes, the 60-minute limit, and an
+`Origin` check (browsers don't apply CORS to WebSockets). Auth as now:
+`AGENTPOOL_API_KEY`, required on a non-loopback host.
 
 ## Plan
 

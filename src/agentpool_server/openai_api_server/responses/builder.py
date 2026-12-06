@@ -139,6 +139,8 @@ class ResponseBuilder:
     completed_at: int | None = None
     output: list[OutputItem] = field(default_factory=list)
     usage: Usage | None = None
+    final_text: str | None = None
+    """The turn's final message, if it ended in this response."""
     _sequence: int = 0
     _message: _OpenMessage | None = None
     _reasoning: _OpenReasoning | None = None
@@ -236,6 +238,7 @@ class ResponseBuilder:
                 return [self._event("agentpool:compaction", phase=phase)]
             case StreamCompleteEvent(message=message):
                 self.usage = usage_of(message.usage)
+                self.final_text = str(message.content)
                 return []
             case _:
                 return []

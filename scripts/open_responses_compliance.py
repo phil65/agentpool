@@ -28,7 +28,7 @@ SUITE_REPO = "https://github.com/openresponses/openresponses"
 SUITE_COMMIT = "dce9ddb91921427c2ba06901c7dfaf0cc7056799"
 """The suite's commit (the repo has no tags): bump it with the pinned spec release."""
 
-HTTP_TESTS = [
+TESTS = [
     "basic-response",
     "assistant-phase",
     "response-output-phase-schema",
@@ -39,8 +39,15 @@ HTTP_TESTS = [
     "multi-turn",
     "compact-response",
     "compact-missing-model",
+    "websocket-response",
+    "websocket-sequential-responses",
+    "websocket-continuation",
+    "websocket-reconnect-store-false-recovery",
+    "websocket-previous-response-not-found",
+    "websocket-failed-continuation-evicts-cache",
+    "websocket-compact-new-chain",
 ]
-"""The suite's tests over HTTP (its WebSocket tests need the WebSocket transport)."""
+"""The suite's tests: all of them, over HTTP and WebSocket."""
 
 CONFIG = """\
 agents:
@@ -88,7 +95,7 @@ def _wait_ready(url: str, process: subprocess.Popen[bytes], log: Path) -> None:
 
 
 def main() -> int:
-    """Start serve-api, run the suite's HTTP tests against it, return its exit code."""
+    """Start serve-api, run the suite's tests against it, return its exit code."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", type=Path, help="A checkout of openresponses/openresponses")
     args = parser.parse_args()
@@ -121,7 +128,7 @@ def main() -> int:
                 "--model",
                 "assistant",
                 "--filter",
-                ",".join(HTTP_TESTS),
+                ",".join(TESTS),
             ]
             result = subprocess.run(suite_cmd, cwd=suite, check=False)
         finally:

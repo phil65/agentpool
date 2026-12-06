@@ -1,6 +1,7 @@
 """OpenAI-compatible API server for AgentPool."""
 
 from contextlib import AsyncExitStack, aclosing
+from dataclasses import dataclass, replace
 from datetime import datetime
 import hmac
 from typing import TYPE_CHECKING, Annotated, Any
@@ -9,7 +10,7 @@ from uuid import uuid4
 # FastAPI resolves the endpoint annotations at runtime (``from __future__ import
 # annotations``): Header, the response classes and the request body models must be
 # runtime imports, or FastAPI reads them from the query string.
-from fastapi import Header, Request
+from fastapi import Header, Request, WebSocket
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from openai.pagination import SyncPage
 from openai.types.chat import ChatCompletion, ChatCompletionMessage
@@ -67,10 +68,15 @@ from agentpool_server.openai_api_server.responses.inputs import (
     parse_input,
 )
 from agentpool_server.openai_api_server.responses.items import dump, tool_item_style
+from agentpool_server.openai_api_server.websocket import (
+    CONNECTION_LIMIT as WEBSOCKET_LIMIT,
+    POLICY_VIOLATION,
+    ResponsesSocket,
+)
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Sequence
+    from collections.abc import AsyncGenerator, Mapping, Sequence
 
     from agentpool import AgentPool
     from agentpool.agents.base_agent import BaseAgent
@@ -79,6 +85,31 @@ if TYPE_CHECKING:
     from agentpool_server.openai_api_server.responses.builder import Event
 
 logger = get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class PreparedResponse:
+    """A response ready to stream: its turn (running) and its builder."""
+
+    live: LiveTurn
+    builder: ResponseBuilder
+    request_input: RequestInput
+    """The request's input (with the conversation the transport held, if it held one)."""
+    resumed: bool
+    """Whether the response continues a turn that waited for client tool results."""
+
+
+def _check_owner(
+    live: LiveTurn, connection: ResponsesSocket | None, response_id: str | None
+) -> None:
+    """Refuse to continue a turn that belongs to another connection.
+
+    Raises:
+        ApiError: ``live`` is a ``store: false`` turn of another WebSocket connection
+    """
+    if live.owner is not None and live.owner is not connection:
+        msg = f"Response {response_id!r} not found (it belongs to another connection)"
+        raise ApiError(404, msg, code="previous_response_not_found", param="previous_response_id")
 
 
 def _check_chat_supported(request: ChatCompletionRequest) -> None:
@@ -138,6 +169,7 @@ class OpenAIAPIServer(BaseServer):
         raise_exceptions: bool = False,
         log_level: str = "info",
         client_tool_timeout: float = DEFAULT_CLIENT_TOOL_TIMEOUT,
+        websocket_limit: float = WEBSOCKET_LIMIT,
     ) -> None:
         """Initialize OpenAI-compatible server.
 
@@ -155,6 +187,7 @@ class OpenAIAPIServer(BaseServer):
             log_level: uvicorn's log level
             client_tool_timeout: Seconds a turn waits for the results of its client tool
                 calls before it is cancelled
+            websocket_limit: Seconds a WebSocket connection lasts (the spec's 60 minutes)
 
         Raises:
             ValueError: A non-loopback host or ``"*"`` origin without an API key
@@ -181,6 +214,8 @@ class OpenAIAPIServer(BaseServer):
         """The sessions requests run in."""
         self.live_turns = LiveTurns(timeout=client_tool_timeout)
         """Turns waiting for the results of client tool calls."""
+        self.cors_origins = tuple(cors_origins)
+        self.websocket_limit = websocket_limit
         logfire.instrument_fastapi(self.app)
 
         if cors_origins:
@@ -207,6 +242,8 @@ class OpenAIAPIServer(BaseServer):
         self.app.post("/v1/responses/compact", dependencies=[dep], response_model=None)(
             self.compact_response
         )
+        # Authenticated in the handler: a refused WebSocket gets an error envelope
+        self.app.websocket("/v1/responses")(self.responses_socket)
         install_error_handlers(self.app)
 
     @property
@@ -215,7 +252,11 @@ class OpenAIAPIServer(BaseServer):
         return self._agent
 
     def verify_api_key(self, authorization: Annotated[str | None, Header()] = None) -> None:
-        """Verify the bearer token if an API key is configured (no-op otherwise)."""
+        """Verify the bearer token if an API key is configured (no-op otherwise).
+
+        Raises:
+            ApiError: A missing, malformed or wrong key
+        """
         if self.api_key is None:
             return
         if not authorization:
@@ -225,6 +266,21 @@ class OpenAIAPIServer(BaseServer):
             raise ApiError(401, "Invalid authorization format", code="invalid_api_key")
         if not hmac.compare_digest(token.strip().encode(), self.api_key.encode()):
             raise ApiError(401, "Invalid API key", code="invalid_api_key")
+
+    def origin_allowed(self, origin: str | None) -> bool:
+        """Whether a WebSocket from ``origin`` may connect.
+
+        Browsers don't apply CORS to WebSockets: without this, any page could drive a
+        server without an API key. Clients that are no browser send no ``Origin``.
+        """
+        return origin is None or "*" in self.cors_origins or origin in self.cors_origins
+
+    async def responses_socket(self, websocket: WebSocket) -> None:
+        """Open Responses over a WebSocket (``response.create`` messages)."""
+        if not self.origin_allowed(websocket.headers.get("origin")):
+            await websocket.close(code=POLICY_VIOLATION)
+            return
+        await ResponsesSocket(self, websocket, limit=self.websocket_limit).run()
 
     async def list_models(self) -> SyncPage[OpenAIModelInfo]:
         """The served agent (its configured model), then its model choices."""
@@ -265,7 +321,9 @@ class OpenAIAPIServer(BaseServer):
         except UnknownModelError as e:
             raise ApiError(400, str(e), code="model_not_found", param="model") from e
         except ResponseNotFoundError as e:
-            raise ApiError(404, str(e), param="previous_response_id") from e
+            raise ApiError(
+                404, str(e), code="previous_response_not_found", param="previous_response_id"
+            ) from e
         except ConversationConflictError as e:
             raise ApiError(409, str(e), param="previous_response_id") from e
 
@@ -315,29 +373,57 @@ class OpenAIAPIServer(BaseServer):
         )
 
     async def create_response(self, body: CreateResponseBody, request: Request) -> Response:
-        """Handle response creation requests (Open Responses).
+        """Handle response creation requests (Open Responses over HTTP)."""
+        prepared = await self.prepare_response(body, request.headers)
+        return await self._serve(prepared.live, prepared.builder, stream=bool(body.stream))
+
+    async def prepare_response(
+        self,
+        body: CreateResponseBody,
+        headers: Mapping[str, str],
+        *,
+        earlier: Sequence[ContextMessage] | None = None,
+        connection: ResponsesSocket | None = None,
+    ) -> PreparedResponse:
+        """The turn and builder of a response, for any transport.
 
         ``previous_response_id`` continues the conversation of that response: in its
         session if it is the latest, else in a fork of it (see ``conversations``). With
         the results of client tool calls a turn waits for (``function_call_output``), the
-        response streams the rest of that turn.
+        response is the rest of that turn.
+
+        Args:
+            body: The request
+            headers: The request's headers (which tool items the client gets)
+            earlier: The conversation before ``input``, held by the transport (a
+                WebSocket's ``store: false`` responses); ``previous_response_id`` then
+                names it and is not looked up.
+            connection: The WebSocket connection of the request, if it came over one: its
+                ``store: false`` turns belong to it (no other request continues them).
+
+        Raises:
+            ApiError: The request can't start or continue a response
         """
         try:
             request_input = parse_input(body)
         except InputError as e:
             raise ApiError(400, str(e), param=e.param) from e
         _check_supported(body)
-        if (live := self._waiting_turn(body, request_input)) is not None:
-            return await self._resume(live, body, request_input, request)
-        if body.previous_response_id is not None and self.live_turns.for_response(
-            body.previous_response_id
-        ):
+        if (live := self._waiting_turn(body, request_input, connection)) is not None:
+            self._resume(live, request_input)
+            builder = self._builder(body, live.turn, headers, live.client_tools)
+            return PreparedResponse(live, builder, request_input, resumed=True)
+        previous = body.previous_response_id
+        if previous is not None and (waiting := self.live_turns.for_response(previous)):
+            _check_owner(waiting, connection, previous)
             msg = "The response waits for the results of its function calls (function_call_output)"
             raise ApiError(409, msg, param="input")
         if not request_input.prompt:
             calls = ", ".join(sorted(request_input.tool_outputs))
             msg = f"No turn waits for the results of these calls: {calls}"
             raise ApiError(400, msg, param="input")
+        if earlier is not None:
+            request_input = replace(request_input, context=[*earlier, *request_input.context])
         client_tools = None
         if body.tools:
             if not isinstance(self.agent, Agent):
@@ -352,21 +438,26 @@ class OpenAIAPIServer(BaseServer):
             stack,
             request_input,
             model=body.model,
-            previous_response_id=body.previous_response_id,
+            previous_response_id=body.previous_response_id if earlier is None else None,
             store=True if body.store is None else body.store,
             providers=[client_tools.provider] if client_tools else [],
         )
         if client_tools is not None:
             turn.part = 1  # It may span responses: one per wait for the client
         live = LiveTurn(turn, stack, request_input.prompt, client_tools)
+        if connection is not None and not turn.store:
+            live.owner = connection  # Its conversation is the connection's only
         if client_tools is not None:
             client_tools.bind(live.calls_waiting)
         live.start()
-        builder = self._builder(body, turn, request, client_tools)
-        return await self._serve(live, builder, stream=bool(body.stream))
+        builder = self._builder(body, turn, headers, client_tools)
+        return PreparedResponse(live, builder, request_input, resumed=False)
 
     def _waiting_turn(
-        self, body: CreateResponseBody, request_input: RequestInput
+        self,
+        body: CreateResponseBody,
+        request_input: RequestInput,
+        connection: ResponsesSocket | None,
     ) -> LiveTurn | None:
         """The live turn the request's function call results are for, if any.
 
@@ -383,19 +474,18 @@ class OpenAIAPIServer(BaseServer):
         if live is None or (previous is not None and waiting_since is not live):
             msg = "These function call results are not the ones the response waits for"
             raise ApiError(400, msg, param="input")
+        _check_owner(live, connection, previous)
         if request_input.prompt:
             msg = "Send the function call results alone: the turn goes on with them"
             raise ApiError(400, msg, param="input")
         return live
 
-    async def _resume(
-        self,
-        live: LiveTurn,
-        body: CreateResponseBody,
-        request_input: RequestInput,
-        request: Request,
-    ) -> Response:
-        """Hand the client's results to the waiting turn and stream the rest of it."""
+    def _resume(self, live: LiveTurn, request_input: RequestInput) -> None:
+        """Hand the client's results to the waiting turn (its next response streams on).
+
+        Raises:
+            ApiError: The results don't answer every waiting call
+        """
         assert live.client_tools is not None
         try:
             live.client_tools.resolve(request_input.tool_outputs)
@@ -403,14 +493,12 @@ class OpenAIAPIServer(BaseServer):
             raise ApiError(400, str(e), param="input") from e
         self.live_turns.resumed(live)
         live.turn.part = (live.turn.part or 1) + 1
-        builder = self._builder(body, live.turn, request, live.client_tools)
-        return await self._serve(live, builder, stream=bool(body.stream))
 
     def _builder(
         self,
         body: CreateResponseBody,
         turn: Turn,
-        request: Request,
+        headers: Mapping[str, str],
         client_tools: ClientTools | None,
     ) -> ResponseBuilder:
         """The builder of a response of ``turn``.
@@ -421,7 +509,7 @@ class OpenAIAPIServer(BaseServer):
             body,
             response_id=turn.response_id,
             model=body.model or self.agent.name,
-            tool_items=tool_item_style(request.headers),
+            tool_items=tool_item_style(headers),
             client_tools=client_tools.names if client_tools else frozenset(),
         )
 
@@ -431,12 +519,12 @@ class OpenAIAPIServer(BaseServer):
             async def _sse() -> AsyncGenerator[str]:
                 # Closed with the stream (a client gone stops the turn now, not once the
                 # generator is collected)
-                async with aclosing(self._events(live, builder)) as events:
+                async with aclosing(self.response_events(live, builder)) as events:
                     async for event in events:
                         yield sse(event)
 
             return StreamingResponse(_sse(), media_type="text/event-stream")
-        events = [event async for event in self._events(live, builder)]
+        events = [event async for event in self.response_events(live, builder)]
         if (
             failed := next((e for e in events if e["type"] == "response.failed"), None)
         ) is not None:
@@ -444,7 +532,9 @@ class OpenAIAPIServer(BaseServer):
             raise ApiError(500, message, error_type="model_error")
         return JSONResponse(builder.resource("completed"))
 
-    async def _events(self, live: LiveTurn, builder: ResponseBuilder) -> AsyncGenerator[Event]:
+    async def response_events(
+        self, live: LiveTurn, builder: ResponseBuilder
+    ) -> AsyncGenerator[Event]:
         """The response's events: until its turn ends, or waits for the client.
 
         A response cut off before (the client went away) stops the turn.
@@ -504,7 +594,9 @@ class OpenAIAPIServer(BaseServer):
             try:
                 messages = await self.conversations.messages_until(body.previous_response_id)
             except ResponseNotFoundError as e:
-                raise ApiError(404, str(e), param="previous_response_id") from e
+                raise ApiError(
+                    404, str(e), code="previous_response_not_found", param="previous_response_id"
+                ) from e
             earlier = as_context(messages)
         model = target or self.models.configured_model
         if not model:

@@ -12,12 +12,14 @@ clients (Open WebUI, LibreChat, LangChain, ...) can talk to it:
 ```
 GET  /v1/models              -> The agent and its model choices
 POST /v1/responses           -> Open Responses: conversations kept on the server
+WS   /v1/responses           -> Open Responses over a WebSocket (response.create messages)
 POST /v1/responses/compact   -> A conversation, compacted into a window to continue from
 POST /v1/chat/completions    -> Chat Completions (compatibility: stateless)
 ```
 
 `/v1/responses` implements [Open Responses](https://www.openresponses.org/specification)
-(spec release 2026-04-24) over HTTP and SSE, a superset of OpenAI's Responses API. Errors
+(spec release 2026-04-24) over HTTP and SSE and over a WebSocket, a superset of OpenAI's
+Responses API. Errors
 are error objects (`{"error": {"message", "type", "param", "code"}}`) on every endpoint.
 
 The agent is fixed when the server starts: the pool's main agent (`--agent` picks another).
@@ -162,6 +164,32 @@ picks either explicitly. Compaction of the agent's context streams as an
 `model`. Send the item back as `input` (before the next user message) to continue from it.
 Native agents only (other agents keep the conversation in their backend).
 
+### WebSocket
+
+The same API over a WebSocket at `/v1/responses` (`ws://localhost:8000/v1/responses`). Each
+message `{"type": "response.create", ...}` takes the body of a `POST /v1/responses`
+(without `stream`, `stream_options` and `background`) and is answered with the events of a
+streamed response, one JSON message each. A connection runs one response at a time, in the
+order its messages arrive; open several connections to run responses in parallel.
+
+```json
+{"type": "response.create", "model": "assistant", "input": "Hello!"}
+```
+
+- `previous_response_id` continues a conversation as over HTTP, and the results of client
+  tool calls go on with the waiting turn.
+- The connection's most recent response, if it was `store: false`, can be continued on
+  that connection, and only there: the connection keeps its conversation (as text, with
+  client tool calls and results), nothing is stored. A continuation of it that fails, a
+  later response, or another connection gets `previous_response_not_found`. A `store:
+  false` turn waiting for client tool results belongs to its connection too, and closing
+  the connection cancels it.
+- Closing the connection cancels the response running on it.
+- Errors before a response starts are error envelopes, after which the connection stays
+  open: `{"type": "error", "status": 400, "error": {"code", "message", "param"}}`.
+- A connection lasts 60 minutes, then ends with `websocket_connection_limit_reached`
+  (after the response running then); open a new one.
+
 ## Chat Completions
 
 ```
@@ -213,6 +241,10 @@ The server runs the agent with all its tools, so it is locked down by default:
   local key-less server would otherwise let any website drive the agent). Allow specific
   origins with `cors_origins` / `--cors-origin`; `"*"` requires an API key. Credentials
   mode is never enabled (the key is a header, not a cookie).
+- **WebSockets**: browsers don't apply CORS to them, so the server checks the `Origin`
+  header itself: a page may connect only from an origin allowed for CORS. Clients that
+  aren't browsers send no origin. The API key goes in the `Authorization` header of the
+  handshake; a connection without it gets an error envelope and is closed.
 
 ## Programmatic Usage
 
