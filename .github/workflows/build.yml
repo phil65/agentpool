@@ -156,7 +156,7 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: pyproject.toml
-          cache-suffix: py${{ matrix.python_version }}
+          cache-suffix: py3.14
 
       - name: Build package
         run: uv build
