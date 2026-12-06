@@ -1,13 +1,21 @@
 """Claude storage converters."""
 
+import base64
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, assert_never, cast
 
 from clawd_code_sdk.models import (
+    Base64PDFSource,
+    ContentDocumentSource,
+    DocumentBlock as ClaudeDocumentBlock,
+    FileDocumentSource,
+    ImageBlock as ClaudeImageBlock,
+    PlainTextSource,
     TextBlock as ClaudeTextBlock,
     ThinkingBlock as ClaudeThinkingBlock,
     ToolResultBlock as ClaudeToolResultBlock,
     ToolUseBlock as ClaudeToolUseBlock,
+    URLPDFSource,
 )
 from clawd_code_sdk.storage.models import (
     ClaudeApiMessage,
@@ -16,7 +24,10 @@ from clawd_code_sdk.storage.models import (
     ClaudeUserEntry,
     ClaudeUserMessage,
 )
+from pydantic import ValidationError
 from pydantic_ai import (
+    BinaryContent,
+    DocumentUrl,
     ModelRequest,
     ModelResponse,
     RequestUsage,
@@ -28,14 +39,20 @@ from pydantic_ai import (
     UserPromptPart,
 )
 
+from agentpool.log import get_logger
 from agentpool.messaging import ChatMessage, TokenCost
 from agentpool.utils.time_utils import parse_iso_timestamp
 
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from datetime import datetime
 
     from clawd_code_sdk.storage.models import ClaudeJSONLEntry
+    from pydantic_ai import UserContent
+
+
+logger = get_logger(__name__)
 
 
 def chat_message_to_entry(
@@ -188,6 +205,65 @@ def entry_to_chat_message(
     )
 
 
+def _image(block: ClaudeImageBlock) -> BinaryContent:
+    """An image block (base64) as content."""
+    data = base64.b64decode(block.source.data)
+    return BinaryContent(data, media_type=block.source.media_type)
+
+
+def _content_items(items: Sequence[dict[str, Any]]) -> list[str | BinaryContent]:
+    """The text and images of a tool result or document (other kinds of items left out).
+
+    Claude Code stores ``tool_reference`` items too (tools a tool search loaded): they
+    are no content.
+    """
+    contents: list[str | BinaryContent] = []
+    for item in items:
+        match item.get("type"):
+            case "text":
+                if isinstance(text := item.get("text"), str) and text:
+                    contents.append(text)
+            case "image":
+                try:
+                    contents.append(_image(ClaudeImageBlock.model_validate(item)))
+                except ValidationError:  # An image source this model doesn't know (a URL)
+                    logger.debug("Skipping an image item", item_type=item.get("source"))
+            case _:
+                pass
+    return contents
+
+
+def _tool_result_content(block: ClaudeToolResultBlock) -> str | list[str | BinaryContent]:
+    """A tool result's content: its text, and its images if it has any."""
+    match block.content:
+        case list(items):
+            contents = _content_items(items)
+            if any(isinstance(c, BinaryContent) for c in contents):
+                return contents
+            return block.extract_text()
+        case _:
+            return block.extract_text()
+
+
+def _document(block: ClaudeDocumentBlock) -> list[UserContent]:
+    """A document block as content."""
+    match block.source:
+        case Base64PDFSource(data=data):
+            return [BinaryContent(base64.b64decode(data), media_type="application/pdf")]
+        case PlainTextSource(data=text):
+            return [text]
+        case URLPDFSource(url=url):
+            return [DocumentUrl(url=url)]
+        case FileDocumentSource(file_id=file_id):
+            # Only its id is stored: the file is in Anthropic's Files API
+            name = block.title or file_id
+            return [f"[Document {name!r}, uploaded to Anthropic's Files API]"]
+        case ContentDocumentSource(content=content):
+            return [content] if isinstance(content, str) else list(_content_items(content))
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
 def build_pydantic_message(
     entry: ClaudeUserEntry | ClaudeAssistantEntry,
     message: ClaudeApiMessage | ClaudeUserMessage,
@@ -214,14 +290,19 @@ def build_pydantic_message(
                 match block:
                     case ClaudeTextBlock(text=text) if text:
                         parts.append(UserPromptPart(content=block.text, timestamp=timestamp))
+                    case ClaudeImageBlock():
+                        part = UserPromptPart(content=[_image(block)], timestamp=timestamp)
+                        parts.append(part)
+                    case ClaudeDocumentBlock():
+                        if document := _document(block):
+                            parts.append(UserPromptPart(content=document, timestamp=timestamp))
                     case ClaudeToolResultBlock(tool_use_id=tool_use_id) if tool_use_id:
                         # Reconstruct tool return - look up tool name from mapping
-                        tool_content = block.extract_text()
                         tool_name = tool_id_mapping.get(block.tool_use_id, "")
                         parts.append(
                             ToolReturnPart(
                                 tool_name=tool_name,
-                                content=tool_content,
+                                content=_tool_result_content(block),
                                 tool_call_id=block.tool_use_id,
                                 timestamp=timestamp,
                             )
