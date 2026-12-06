@@ -1,6 +1,7 @@
 """Command and prompt hook fixes (issue #59.4)."""
 
 import asyncio
+import shlex
 import sys
 from typing import TYPE_CHECKING, Any
 
@@ -57,3 +58,19 @@ async def test_prompt_hook_enforces_its_timeout(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(hook, "_query_llm", slow)
     result = await asyncio.wait_for(hook.execute({"event": "pre_run"}), 10)
     assert result["decision"] == "allow"  # Fails open, like other hook errors
+
+
+@pytest.mark.parametrize("code", ["echo hi\necho bye", "a\tb", r"C:\new\path"])
+async def test_hook_input_reaches_the_command_unchanged(code: str) -> None:
+    """#76.1: escapes in the JSON (newlines, tabs, backslashes) aren't expanded on the way."""
+    script = (
+        "import json, sys; data = json.load(sys.stdin); "
+        "print(json.dumps({'decision': 'deny', 'reason': data['tool_input']['code']}))"
+    )
+    hook = CommandHook("pre_tool_use", f"{sys.executable} -c {shlex.quote(script)}")
+    hook_input: Any = {"event": "pre_tool_use", "tool_input": {"code": code}}
+
+    result = await hook.execute(hook_input)
+
+    assert result["decision"] == "deny"
+    assert result.get("reason") == code
