@@ -1,6 +1,5 @@
 """Zed IDE storage format models."""
 
-import io
 import sys
 from typing import Annotated, Any, Literal
 
@@ -571,14 +570,9 @@ class ZedThread(ZedBaseModel):
         Returns:
             Parsed ZedThread object
         """
-        import zstandard
+        from agentpool_storage.zed_provider.helpers import decompress
 
-        if data_type == "zstd":
-            dctx = zstandard.ZstdDecompressor()
-            reader = dctx.stream_reader(io.BytesIO(data))
-            json_data = reader.read()
-        else:
-            json_data = data
+        json_data = decompress(data, data_type)
 
         thread_dict = anyenv.load_json(json_data)
         return cls.model_validate(thread_dict)

@@ -142,7 +142,7 @@ notifications = ["apprise>=1.9.5"]  # Notification Toolset
 promptlayer = ["promptlayer"]  # PromptLayer Prompt Hub
 tiktoken = ["tiktoken"]  # Exact token counting
 tts = ["anyvoice-rs>=0.2.0"]  # Rust-backed Text-to-Speech (OpenAI, Edge TTS, ElevenLabs)
-zed = ["zstandard>=0.23.0"]  # Zed IDE storage provider
+zed = []  # Zed IDE storage provider (zstd from the standard library since Python 3.14; kept for compatibility)
 
 [dependency-groups]
 dev = [

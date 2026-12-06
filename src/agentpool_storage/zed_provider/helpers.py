@@ -4,7 +4,7 @@ Stateless conversion and utility functions for working with Zed format.
 """
 
 import base64
-import io
+from compression import zstd
 from typing import TYPE_CHECKING, Literal
 
 from pydantic_ai import (
@@ -17,7 +17,6 @@ from pydantic_ai import (
     ToolReturnPart,
     UserPromptPart,
 )
-import zstandard
 
 from agentpool.log import get_logger
 from agentpool.messaging import ChatMessage
@@ -60,12 +59,8 @@ COMPACTION_PREAMBLE = "The previous conversation was compacted. Use this summary
 """What Zed sends before a compaction's summary (``CompactionInfo::to_request``)."""
 
 
-# Module-level reusable decompressor (stateless, thread-safe for decompression)
-_ZSTD_DECOMPRESSOR = zstandard.ZstdDecompressor()
-
-
 def decompress(data: bytes, data_type: Literal["zstd", "plain"]) -> bytes:
-    """Decompress thread data.
+    """Decompress thread data (zstd from the standard library, Python 3.14+).
 
     Args:
         data: Compressed thread data
@@ -75,8 +70,7 @@ def decompress(data: bytes, data_type: Literal["zstd", "plain"]) -> bytes:
         Decompressed bytes
     """
     if data_type == "zstd":
-        reader = _ZSTD_DECOMPRESSOR.stream_reader(io.BytesIO(data))
-        return reader.read()
+        return zstd.decompress(data)
     return data
 
 
