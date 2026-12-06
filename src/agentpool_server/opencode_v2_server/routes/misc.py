@@ -188,6 +188,9 @@ MACHINES_DISABLED = "Machines are not supported by AgentPool (OpenCode's machine
 @router.get("/api/experimental/machine/link")
 @router.delete("/api/experimental/machine/{name}")
 @router.post("/api/experimental/machine/{name}/update")
+@router.post("/api/experimental/machine/file/ticket")
+@router.get("/api/experimental/machine/file/read")
+@router.get("/api/experimental/machine/file/list")
 async def machines() -> Response:
     """Machines (linking other OpenCode servers): refused like a server with the flag off."""
     raise ApiError(403, ForbiddenErrorEncoded(message=MACHINES_DISABLED))
@@ -246,6 +249,7 @@ UNSUPPORTED: list[tuple[str, str, str]] = [
     ("DELETE", "/api/experimental/automation/{automation_id}", "automations"),
     ("POST", "/api/experimental/automation/{automation_id}/pause", "automations"),
     ("POST", "/api/experimental/automation/{automation_id}/resume", "automations"),
+    ("POST", "/api/experimental/automation/{automation_id}/run", "automations"),
     ("POST", "/api/experimental/artifacts", "artifacts"),
     ("GET", "/api/experimental/artifacts/{artifact_id}", "artifacts"),
     ("PATCH", "/api/experimental/artifacts/{artifact_id}", "artifacts"),

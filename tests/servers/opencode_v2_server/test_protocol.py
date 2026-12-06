@@ -57,7 +57,7 @@ def test_every_spec_operation_has_a_route(app: FastAPI) -> None:
 
 
 def test_pinned_version_matches_spec() -> None:
-    assert OPENCODE_VERSION == "2.4.4"
+    assert OPENCODE_VERSION == "2.4.5"
     assert len(json.loads(SPEC.read_text())["paths"]) > 100
 
 
@@ -143,6 +143,29 @@ def test_projection_builds_assistant_message() -> None:
     assert isinstance(tool, models.SessionMessageAssistantTool)
     assert isinstance(tool.state, models.SessionMessageToolStateError)
     assert tool.state.error.message == "boom"
+
+
+def test_durable_tool_data_is_kept_on_the_running_tool() -> None:
+    sid = new_session_id()
+    projection = SessionProjection(session_id=sid)
+    model = {"id": "m", "providerID": "p"}
+    base = {"sessionID": sid, "assistantMessageID": "msg_a"}
+    for seq, (event_cls, data) in enumerate(
+        [
+            (models.SessionStepStarted, {**base, "agent": "x", "model": model, "started": 1}),
+            (models.SessionToolInputStarted, {**base, "id": "call_1", "name": "shell"}),
+            (models.SessionToolCalled, {**base, "id": "call_1", "input": {}, "executed": True}),
+            (models.SessionToolDurable, {**base, "id": "call_1", "data": {"job": "j1"}}),
+        ],
+        start=1,
+    ):
+        projection.apply(_event(event_cls, data, seq, sid))
+    (assistant,) = projection.messages
+    assert isinstance(assistant, models.SessionMessageAssistant)
+    (tool,) = assistant.content
+    assert isinstance(tool, models.SessionMessageAssistantTool)
+    assert isinstance(tool.state, models.SessionMessageToolStateRunning)
+    assert tool.state.data == {"job": "j1"}
 
 
 def test_retry_is_shown_on_the_retried_step() -> None:

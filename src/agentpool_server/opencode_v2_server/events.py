@@ -46,6 +46,7 @@ from opencode_v2_sdk.models import (
     SessionTextEnded,
     SessionTextStarted,
     SessionToolCalled,
+    SessionToolDurable,
     SessionToolFailed,
     SessionToolInputEnded,
     SessionToolInputStarted,
@@ -98,6 +99,7 @@ type DurableSessionEvent = (
     | SessionToolInputStarted
     | SessionToolInputEnded
     | SessionToolCalled
+    | SessionToolDurable
     | SessionToolSuccess
     | SessionToolFailed
     | SessionRetryScheduled

@@ -1,4 +1,4 @@
-"""OpenCode V2 HTTP API models (generated from opencode v2.4.4, do not edit)."""
+"""OpenCode V2 HTTP API models (generated from opencode v2.4.5, do not edit)."""
 
 from __future__ import annotations
 from typing import Annotated, Any, Literal
@@ -1071,6 +1071,21 @@ class LocationShutdown(BaseModel):
     data: Any
 
 
+class MachineFileEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    path: str
+    "\n    The entry's machine path; Windows drive paths use forward slashes.\n    "
+    type: Literal["file", "directory"]
+
+
+class MachineFileTicket(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    url: str
+    "\n    The server-relative read URL, carrying the ticket when the server has a password.\n    "
+    expires: int | None = None
+    "\n    When the ticket expires, in milliseconds.\n    "
+
+
 class MachineInviteReachItemIroh(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     type: Literal["iroh"] = "iroh"
@@ -1626,6 +1641,7 @@ class ProviderCompatibility(BaseModel):
     cache_format: Annotated[Literal["anthropic", "alibaba"] | None, Field(alias="cacheFormat")] = (
         None
     )
+    require_signature: Annotated[bool | None, Field(alias="requireSignature")] = None
     media_input: Annotated[Literal["assets", "state", "root"] | None, Field(alias="mediaInput")] = (
         None
     )
@@ -2326,6 +2342,7 @@ class SessionMessageToolStateRunning(BaseModel):
     status: Literal["running"] = "running"
     input: dict[str, Any]
     metadata: dict[str, Any]
+    data: Any | None = None
 
 
 class SessionMessageToolStateStreaming(BaseModel):
@@ -2804,6 +2821,21 @@ class SessionToolCalledData(BaseModel):
 
 
 class SessionToolCalledDurable(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    aggregate_id: Annotated[str, Field(alias="aggregateID")]
+    seq: Annotated[int, Field(ge=0, le=9007199254740991)]
+    version: Literal[1] = 1
+
+
+class SessionToolDurableData(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
+    assistant_message_id: Annotated[str, Field(alias="assistantMessageID", pattern="^msg_")]
+    id: str
+    data: Any
+
+
+class SessionToolDurableDurable(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
@@ -3686,6 +3718,16 @@ class ExperimentalGenerateTextLegacyBody(BaseModel):
     model: ModelRef | None = None
 
 
+class ExperimentalMachineFileListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    data: list[MachineFileEntry]
+
+
+class ExperimentalMachineFileTicketResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    data: MachineFileTicket
+
+
 class ExperimentalMachineUpdateResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     data: MachineUpdateResult
@@ -4427,6 +4469,7 @@ class ModelCompatibility(BaseModel):
     cache_format: Annotated[Literal["anthropic", "alibaba"] | None, Field(alias="cacheFormat")] = (
         None
     )
+    require_signature: Annotated[bool | None, Field(alias="requireSignature")] = None
     supports_thinking_block_binding: Annotated[
         bool | None, Field(alias="supportsThinkingBlockBinding")
     ] = None
@@ -5330,6 +5373,17 @@ class SessionToolCalled(BaseModel):
     data: SessionToolCalledData
 
 
+class SessionToolDurable(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    id: Annotated[str, Field(pattern="^evt_")]
+    created: float
+    metadata: dict[str, Any] | None = None
+    type: Literal["session.tool.durable"] = "session.tool.durable"
+    durable: SessionToolDurableDurable
+    location: LocationRef | None = None
+    data: SessionToolDurableData
+
+
 class SessionToolInputDelta(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
@@ -5643,7 +5697,6 @@ class ConfigInfoEncodedExperimental(BaseModel):
     home_memory: bool | None = None
     project_overlay: bool | None = None
     opencode_api: bool | None = None
-    mcp_resilience: bool | None = None
     mcp_skills: bool | None = None
     compaction_jobs: bool | None = None
     sqlite_fts: bool | None = None
@@ -6581,6 +6634,11 @@ class ExperimentalAutomationResumeResponse(BaseModel):
     data: AutomationInfo
 
 
+class ExperimentalAutomationRunResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    data: AutomationInfo
+
+
 class ExperimentalJobListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     data: list[JobShell | JobSubagent | JobImage | JobVideo | JobCodeMode]
@@ -7427,6 +7485,7 @@ class SessionLogItem(
         | SessionToolInputStarted
         | SessionToolInputEnded
         | SessionToolCalled
+        | SessionToolDurable
         | SessionToolSuccess
         | SessionToolFailed
         | SessionRetryScheduled
@@ -7480,6 +7539,7 @@ class SessionLogItem(
         | SessionToolInputStarted
         | SessionToolInputEnded
         | SessionToolCalled
+        | SessionToolDurable
         | SessionToolSuccess
         | SessionToolFailed
         | SessionRetryScheduled
@@ -7547,6 +7607,7 @@ class V2Event(
         | SessionToolInputDelta
         | SessionToolInputEnded
         | SessionToolCalled
+        | SessionToolDurable
         | SessionToolProgress
         | SessionToolSuccess
         | SessionToolFailed
@@ -7656,6 +7717,7 @@ class V2Event(
         | SessionToolInputDelta
         | SessionToolInputEnded
         | SessionToolCalled
+        | SessionToolDurable
         | SessionToolProgress
         | SessionToolSuccess
         | SessionToolFailed
@@ -7754,6 +7816,7 @@ class SessionEventDurable(
         | SessionToolInputStarted
         | SessionToolInputEnded
         | SessionToolCalled
+        | SessionToolDurable
         | SessionToolSuccess
         | SessionToolFailed
         | SessionRetryScheduled
@@ -7806,6 +7869,7 @@ class SessionEventDurable(
         | SessionToolInputStarted
         | SessionToolInputEnded
         | SessionToolCalled
+        | SessionToolDurable
         | SessionToolSuccess
         | SessionToolFailed
         | SessionRetryScheduled

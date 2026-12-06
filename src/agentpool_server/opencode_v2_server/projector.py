@@ -105,6 +105,7 @@ from opencode_v2_sdk.models import (
     SessionTextEnded,
     SessionTextStarted,
     SessionToolCalled,
+    SessionToolDurable,
     SessionToolFailed,
     SessionToolInputEnded,
     SessionToolInputStarted,
@@ -476,6 +477,8 @@ class SessionProjection:
                 self._on_tool_input_ended(event)
             case SessionToolCalled():
                 self._on_tool_called(event)
+            case SessionToolDurable():
+                self._on_tool_durable(event)
             case SessionToolSuccess():
                 self._on_tool_success(event)
             case SessionToolFailed():
@@ -642,6 +645,19 @@ class SessionProjection:
             )
 
         self._update_tool(data.assistant_message_id, data.id, recipe)
+
+    def _on_tool_durable(self, event: SessionToolDurable) -> None:
+        """Data of an OpenCode durable tool call (AgentPool's own tools don't emit it)."""
+        data = event.data.data
+
+        def recipe(part: SessionMessageAssistantTool) -> SessionMessageAssistantTool:
+            if isinstance(part.state, SessionMessageToolStateRunning):
+                return part.model_copy(
+                    update={"state": part.state.model_copy(update={"data": data})}
+                )
+            return part
+
+        self._update_tool(event.data.assistant_message_id, event.data.id, recipe)
 
     def _on_tool_success(self, event: SessionToolSuccess) -> None:
         data = event.data
