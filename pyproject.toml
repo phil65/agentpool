@@ -30,13 +30,13 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
-  "aclientp[bridge,http2,tracing,websocket]>=0.8.0",  # 0.8.0: acp-tck conformance fixes, lazy modules
+  "aclientp[bridge,http2,tracing,websocket]>=0.8.1",  # 0.8.1: tool_call starts carry the tool name
   "alembic>=1.16.5",
   "anyenv[httpx2]>=3.0.0",
   "bashkit>=0.1.11",
-  "clawd-code-sdk>=1.6.5",  # 1.6.5: current settings models (effort max kept for flag settings)
+  "clawd-code-sdk>=1.7.0",  # 1.7.0: CLI 2.1.337 (keep_alive lines), --flag=value args
   # "clawd-code-sdk@git+https://github.com/phil65/claude-agent-sdk-python.git@efbaa798",
-  "codexed>=1.4.3",  # 1.4.3: codex-cli 0.172.0 app-server protocol
+  "codexed>=1.6.0",  # 1.6.0: codex-cli 0.174.0 app-server protocol
   "docler-rs>=0.5.2",  # 0.5.2: PDF images referenced only on the pages that paint them
   "docstring-parser>=0.17.0",
   "evented>=1.0.5",
@@ -59,7 +59,7 @@ dependencies = [
   # Only add below (Copier)
   "pydantic-monty>=0.0.11",
   "pydocket>=0.16.1",
-  "pyt3client[native]>=0.4.1",  # type: t3 agents (native: live updates, approvals)
+  "pyt3client[native]>=0.6.1",  # type: t3 agents (native: live updates, approvals)
   "python-dotenv>=1.0.1",
   "rich",
   "ripgrep-rs>=0.4.3",  # First release with Python 3.15 wheels
