@@ -3,7 +3,8 @@
 A turn with client tools can span several responses: one until its calls wait for the
 client, the next once the client sent their results. So it runs in its own task; its events
 go into a queue, which each response streams from. A response ending while the turn waits
-leaves it running; one cut off (the client went away) cancels it.
+leaves it running; one cut off (the client went away) cancels it, and so does a wait for the
+client's results longer than the timeout (nobody reads the rest of the turn).
 """
 
 import asyncio
@@ -25,6 +26,9 @@ if TYPE_CHECKING:
 
 
 logger = get_logger(__name__)
+
+DEFAULT_TIMEOUT = 600.0
+"""Seconds a turn waits for the client's results before it is cancelled."""
 
 
 @dataclass(frozen=True)
@@ -89,9 +93,15 @@ class LiveTurn:
                 return
 
     def cancel(self) -> None:
-        """Stop the turn (its response was cut off)."""
+        """Stop the turn (its response was cut off, or nobody waits for it anymore)."""
         if self._task is not None and not self._task.done():
             self._task.cancel()
+
+    async def stop(self) -> None:
+        """Cancel the turn and wait until it has ended."""
+        self.cancel()
+        if self._task is not None:
+            await asyncio.gather(self._task, return_exceptions=True)
 
     async def _run(self) -> None:
         error: BaseException | None = None
@@ -114,16 +124,29 @@ class LiveTurn:
 class LiveTurns:
     """The live turns waiting for client tool results, by response id and call id."""
 
-    def __init__(self) -> None:
+    def __init__(self, timeout: float = DEFAULT_TIMEOUT) -> None:
+        """Track turns waiting for the client.
+
+        Args:
+            timeout: Seconds a turn waits for the client's results before it is cancelled
+        """
+        self.timeout = timeout
         self._by_response: dict[str, LiveTurn] = {}
         self._by_call: dict[str, LiveTurn] = {}
+        self._timers: dict[LiveTurn, asyncio.TimerHandle] = {}
+        self._watched: set[LiveTurn] = set()
+        """Turns whose end is watched (to forget them once they are over)."""
 
     def waiting(self, response_id: str, live: LiveTurn, call_ids: Sequence[str]) -> None:
         """``live`` waits for the results of ``call_ids``, asked for by ``response_id``."""
         self._by_response[response_id] = live
         for call_id in call_ids:
             self._by_call[call_id] = live
-        live.on_end(lambda: self.resumed(live))  # Timed out: nothing waits anymore
+        loop = asyncio.get_running_loop()
+        self._timers[live] = loop.call_later(self.timeout, self._expire, live)
+        if live not in self._watched:
+            self._watched.add(live)
+            live.on_end(lambda: self._ended(live))
 
     def for_response(self, response_id: str) -> LiveTurn | None:
         """The turn waiting since ``response_id``, if one is."""
@@ -143,5 +166,28 @@ class LiveTurns:
 
     def resumed(self, live: LiveTurn) -> None:
         """``live`` got its results: it no longer waits."""
+        if (timer := self._timers.pop(live, None)) is not None:
+            timer.cancel()
         self._by_response = {k: v for k, v in self._by_response.items() if v is not live}
         self._by_call = {k: v for k, v in self._by_call.items() if v is not live}
+
+    async def close(self) -> None:
+        """Cancel the turns waiting for the client (the server stops)."""
+        waiting = {*self._by_response.values(), *self._by_call.values()}
+        for live in waiting:
+            self.resumed(live)
+        for live in waiting:
+            await live.stop()
+
+    def _expire(self, live: LiveTurn) -> None:
+        logger.info(
+            "Cancelled a turn: no results from the client",
+            session_id=live.turn.session_id,
+            timeout=self.timeout,
+        )
+        self.resumed(live)
+        live.cancel()
+
+    def _ended(self, live: LiveTurn) -> None:
+        self._watched.discard(live)
+        self.resumed(live)

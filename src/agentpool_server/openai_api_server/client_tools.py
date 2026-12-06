@@ -4,7 +4,7 @@ A call waits in the running turn for the client's result, like a tool confirmati
 for the user: the session is ``requires_action`` meanwhile. The response ends with the
 call as a ``function_call`` item; the client sends the result as ``function_call_output``
 in its next request, which hands it to the waiting call and streams the rest of the turn.
-A result that doesn't come within the timeout fails the call (the model sees an error).
+A turn whose results don't come in time is cancelled (``live_turns``).
 """
 
 import asyncio
@@ -27,10 +27,6 @@ if TYPE_CHECKING:
     from schemez import OpenAIFunctionDefinition
 
     from agentpool_server.openai_api_server.open_responses.models import FunctionToolParam
-
-
-DEFAULT_TIMEOUT = 600.0
-"""Seconds a call waits for the client's result."""
 
 
 AGENT_CTX_PARAM = "_agentpool_agent_ctx"
@@ -83,17 +79,11 @@ def _parameters(tool_name: str, schema: dict[str, Any]) -> ToolParameters:
 class ClientTools:
     """The function tools of a turn's requests, and their calls waiting for the client."""
 
-    def __init__(
-        self,
-        tools: Sequence[FunctionToolParam],
-        *,
-        timeout: float = DEFAULT_TIMEOUT,
-    ) -> None:
+    def __init__(self, tools: Sequence[FunctionToolParam]) -> None:
         """Offer ``tools`` to the turn.
 
         Args:
             tools: The request's function tools
-            timeout: Seconds a call waits for its result
         """
         self.names = frozenset(tool.name for tool in tools)
         self.pending: dict[str, PendingCall] = {}
@@ -101,7 +91,6 @@ class ClientTools:
         self.step_calls: set[str] = set()
         """Ids of all tool calls (client and server) of the model step a call waits in."""
         self._on_waiting: Callable[[], None] | None = None
-        self._timeout = timeout
         self.provider = StaticResourceProvider(
             name="client-tools", tools=[self._tool(tool) for tool in tools]
         )
@@ -194,8 +183,6 @@ class ClientTools:
             self._on_waiting()
         try:
             with agent_ctx.agent.awaiting_user(agent_ctx.turn_session_id):
-                return await asyncio.wait_for(call.result, self._timeout)
-        except TimeoutError:
-            return f"Error: the client returned no result for {name} within {self._timeout:g}s"
+                return await call.result
         finally:
             del self.pending[call_id]

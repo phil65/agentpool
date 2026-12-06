@@ -24,7 +24,6 @@ from agentpool.log import get_logger
 from agentpool_server import BaseServer
 from agentpool_server.base import is_loopback_host
 from agentpool_server.openai_api_server.client_tools import (
-    DEFAULT_TIMEOUT as DEFAULT_CLIENT_TOOL_TIMEOUT,
     ClientToolError,
     ClientTools,
     ClientToolSchemaError,
@@ -48,6 +47,7 @@ from agentpool_server.openai_api_server.conversations import (
 )
 from agentpool_server.openai_api_server.errors import ApiError, install_error_handlers
 from agentpool_server.openai_api_server.live_turns import (
+    DEFAULT_TIMEOUT as DEFAULT_CLIENT_TOOL_TIMEOUT,
     CallsWaiting,
     LiveTurn,
     LiveTurns,
@@ -148,7 +148,8 @@ class OpenAIAPIServer(BaseServer):
                 None: no authentication (only allowed on a loopback host).
             raise_exceptions: Whether to raise exceptions during server start
             log_level: uvicorn's log level
-            client_tool_timeout: Seconds a call of a client tool waits for its result
+            client_tool_timeout: Seconds a turn waits for the results of its client tool
+                calls before it is cancelled
 
         Raises:
             ValueError: A non-loopback host or ``"*"`` origin without an API key
@@ -173,9 +174,8 @@ class OpenAIAPIServer(BaseServer):
         """The agent's model choices (what ``model`` may name)."""
         self.conversations = Conversations(pool, self._agent, self.models.configured_model)
         """The sessions requests run in."""
-        self.live_turns = LiveTurns()
+        self.live_turns = LiveTurns(timeout=client_tool_timeout)
         """Turns waiting for the results of client tool calls."""
-        self.client_tool_timeout = client_tool_timeout
         logfire.instrument_fastapi(self.app)
 
         if cors_origins:
@@ -339,7 +339,7 @@ class OpenAIAPIServer(BaseServer):
                 msg = f"{self.agent.name} can't call the client's tools (native agents only)"
                 raise ApiError(400, msg, param="tools")
             try:
-                client_tools = ClientTools(body.tools, timeout=self.client_tool_timeout)
+                client_tools = ClientTools(body.tools)
             except ClientToolSchemaError as e:
                 raise ApiError(400, str(e), param="tools") from e
         stack = AsyncExitStack()
@@ -518,6 +518,11 @@ class OpenAIAPIServer(BaseServer):
             usage=usage_of(RunUsage()),
         )
         return JSONResponse(dump(resource))
+
+    async def shutdown(self) -> None:
+        """Cancel the turns waiting for their clients, then shut down."""
+        await self.live_turns.close()
+        await super().shutdown()
 
     async def _start_async(self) -> None:
         """Start the server (blocking async - runs until stopped)."""

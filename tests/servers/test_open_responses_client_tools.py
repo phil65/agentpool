@@ -215,12 +215,15 @@ async def test_results_for_other_calls_are_rejected(server: OpenAIAPIServer) -> 
     assert wrong.status_code == 400, wrong.text
 
 
-async def test_a_call_without_a_result_times_out_into_an_error_for_the_model() -> None:
+async def test_a_turn_without_results_is_cancelled_after_the_timeout() -> None:
+    """Nobody reads the rest of the turn: it doesn't go on (and spend tokens) on its own."""
     pool, server = await _server(timeout=0.05)
     try:
         async with client_for(server) as client:
             first = await _ask(client)
-            await asyncio.sleep(0.3)  # The call times out; the turn ends on its own
+            live = server.live_turns.for_response(first["id"])
+            assert live is not None
+            await asyncio.sleep(0.3)
             late = await client.post(
                 "/v1/responses",
                 json={"previous_response_id": first["id"], "input": [_result("call_1", "x")]},
@@ -229,6 +232,23 @@ async def test_a_call_without_a_result_times_out_into_an_error_for_the_model() -
         await pool.__aexit__(None, None, None)
     assert late.status_code == 400, late.text
     assert "No turn waits" in late.json()["error"]["message"]
+    assert live.turn.session is not None
+    history = live.turn.session.history.get_history()
+    assert not any("It is" in str(message.content) for message in history)
+
+
+async def test_stopping_the_server_cancels_the_turns_waiting_for_their_clients(
+    server: OpenAIAPIServer,
+) -> None:
+    async with client_for(server) as client:
+        first = await _ask(client)
+    live = server.live_turns.for_response(first["id"])
+    assert live is not None
+    name = f"turn-{live.turn.session_id}"
+    (task,) = [t for t in asyncio.all_tasks() if t.get_name() == name]
+    await server.shutdown()
+    assert task.done()
+    assert server.live_turns.for_response(first["id"]) is None
 
 
 # --- regressions (issue #68) --------------------------------------------------------------

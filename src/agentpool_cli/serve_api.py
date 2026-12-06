@@ -47,7 +47,10 @@ def api_command(
         float,
         t.Option(
             "--client-tool-timeout",
-            help="Seconds a call of a client's function tool waits for its result",
+            help=(
+                "Seconds a turn waits for the results of the client's function tool calls "
+                "before it is cancelled"
+            ),
         ),
     ] = 600.0,
 ) -> None:

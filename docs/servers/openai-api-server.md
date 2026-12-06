@@ -120,9 +120,9 @@ ends with the calls as `function_call` items, and the client sends their results
 }
 ```
 
-All calls a response asked for are answered at once. A call without a result within
-`--client-tool-timeout` seconds (default 600) fails, the model is told so, and the turn
-goes on without the client. Function calls and results of earlier turns in `input` (a
+All calls a response asked for are answered at once. A turn without the results within
+`--client-tool-timeout` seconds (default 600) is cancelled: nobody reads the rest of it, and
+its response can't be continued. Stopping the server cancels the turns still waiting. Function calls and results of earlier turns in `input` (a
 client replaying its conversation) are context, as text.
 
 ### Tool calls
