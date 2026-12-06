@@ -344,29 +344,17 @@ class ToolManagerBridge:
         if not self._mcp:
             return
 
-        # Get current and new tool sets
-        # Support both old and new FastMCP API
-
-        # New API (git): tools stored in _local_provider._components
-        # Keys are prefixed with 'tool:', e.g., 'tool:bash'
-        current_names = {
-            key.removeprefix("tool:")
-            for key in self._mcp.local_provider._components
-            if key.startswith("tool:")
-        }
+        provider = self._mcp.local_provider
+        current_names = {tool.name for tool in await provider.list_tools()}
         new_tools = await self.node.tools.get_tools(state="enabled")
         new_names = {t.name for t in new_tools}
         # Remove tools that are no longer present
         for name in current_names - new_names:
-            with suppress(Exception):
-                self._mcp.local_provider.remove_tool(name)
-
-        # Add/update tools
+            provider.remove_tool(name)
+        # Add/update tools (removed first: re-adding replaces the schema too)
         for tool in new_tools:
             if tool.name in current_names:
-                # Remove and re-add to update
-                with suppress(Exception):
-                    self._mcp.local_provider.remove_tool(tool.name)
+                provider.remove_tool(tool.name)
             self._register_single_tool(tool)
         await self._mcp.notify_tools_changed()
 

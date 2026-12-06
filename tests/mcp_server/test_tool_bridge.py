@@ -308,3 +308,21 @@ async def test_tool_changes_reach_listening_clients() -> None:
             assert isinstance(event, ToolsListChanged)
             names = {t.name for t in await client.list_tools()}
         assert names == {"simple_add", "list_pool_agents"}
+
+
+async def test_disabled_tools_leave_the_bridge(caplog: pytest.LogCaptureFixture) -> None:
+    """#75.1: a refresh removes disabled tools and replaces kept ones without warnings."""
+    async with AgentPool() as pool:
+        agent = Agent(name="test", model="test", system_prompt="Test")
+        await pool.add_agent(agent)
+        agent.tools.register_tool(simple_add)
+        agent.tools.register_tool(list_pool_agents)
+        async with ToolManagerBridge(node=agent) as bridge:
+            await agent.tools.disable_tool("list_pool_agents")
+            caplog.clear()
+
+            await bridge._refresh_tools()
+
+            names = {t.name for t in await bridge._mcp.list_tools()}
+    assert names == {"simple_add"}
+    assert "already exists" not in caplog.text
