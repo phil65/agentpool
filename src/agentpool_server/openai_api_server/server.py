@@ -1,12 +1,10 @@
 """OpenAI-compatible API server for AgentPool."""
 
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, aclosing
 from datetime import datetime
 import hmac
 from typing import TYPE_CHECKING, Annotated, Any
 from uuid import uuid4
-
-import anyenv
 
 # FastAPI resolves the endpoint annotations at runtime (``from __future__ import
 # annotations``): Header, the response classes and the request body models must be
@@ -424,8 +422,11 @@ class OpenAIAPIServer(BaseServer):
         if stream:
 
             async def _sse() -> AsyncGenerator[str]:
-                async for event in self._events(live, builder):
-                    yield sse(event)
+                # Closed with the stream (a client gone stops the turn now, not once the
+                # generator is collected)
+                async with aclosing(self._events(live, builder)) as events:
+                    async for event in events:
+                        yield sse(event)
 
             return StreamingResponse(_sse(), media_type="text/event-stream")
         events = [event async for event in self._events(live, builder)]
@@ -537,72 +538,3 @@ class OpenAIAPIServer(BaseServer):
         )
         server = uvicorn.Server(config)
         await server.serve()
-
-
-if __name__ == "__main__":
-    import anyio
-    import httpx2
-
-    from agentpool import Agent, AgentPool
-
-    async def test_completions() -> None:
-        """Test the chat completions API."""
-        async with httpx2.AsyncClient() as client:
-            response = await client.post(
-                "http://localhost:8000/v1/chat/completions",
-                headers={"Authorization": "Bearer dummy"},
-                json={
-                    "model": "gpt-5-mini",
-                    "messages": [{"role": "user", "content": "Tell me a joke"}],
-                    "stream": True,
-                },
-                timeout=30.0,
-            )
-
-            if response.is_success:
-                for line in response.iter_lines():
-                    if line.startswith("data: "):
-                        data = line[6:]  # Remove "data: " prefix
-                        if data == "[DONE]":
-                            break
-                        chunk = anyenv.load_json(data, return_type=dict)
-                        delta = chunk["choices"][0]["delta"]
-                        if "content" in delta:
-                            print(delta["content"], end="", flush=True)
-                print("\n")
-            else:
-                print("Completions error:", response.text)
-
-    async def test_responses() -> None:
-        """Test the responses API."""
-        timeout = httpx2.Timeout(30.0, connect=5.0)
-        async with httpx2.AsyncClient(timeout=timeout) as client:
-            response = await client.post(
-                "http://localhost:8000/v1/responses",
-                headers={"Authorization": "Bearer dummy"},
-                json={
-                    "model": "gpt-5-mini",
-                    "input": "Tell me a three sentence bedtime story about a unicorn.",
-                },
-            )
-            print("Responses result:", response.text)
-
-            if not response.is_success:
-                print("Responses error:", response.text)
-
-    async def main() -> None:
-        """Run server and test both endpoints."""
-        pool = AgentPool()
-        agent = Agent(name="gpt-5-mini", model="openai:gpt-5-mini")
-        await pool.add_agent(agent)
-        async with (
-            OpenAIAPIServer(pool, port=8000) as server,
-            server.run_context(),
-        ):
-            await anyio.sleep(1)  # Wait for server to start
-            print("Testing completions endpoint...")
-            await test_completions()
-            print("\nTesting responses endpoint...")
-            await test_responses()
-
-    anyio.run(main)
