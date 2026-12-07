@@ -26,7 +26,11 @@ from agentpool.agents.modes import ConfigOptionChanged
 from agentpool.agents.staged_content import StagedContent
 from agentpool.log import get_logger
 from agentpool.mcp_server.shared import SharedMCPConnections
-from agentpool.sessions.environment import SessionEnvironment, use_session_environment
+from agentpool.sessions.environment import (
+    SessionEnvironment,
+    current_subagent_run,
+    use_session_environment,
+)
 from agentpool.skills.provider import WorkspaceSkillsProvider
 from agentpool.turns import (
     TurnCancelled,
@@ -429,8 +433,22 @@ class ACPSession:
         from agentpool.resource_providers.mcp_provider import MCPResourceProvider
 
         caller = self.acp_agent.mcp_caller
+
+        async def resolve_session(tool_call_id: str | None) -> str:
+            if (subagent := current_subagent_run()) is not None:
+                child_id = await self.acp_agent.subagents.wait_for_child(
+                    self.session_id, subagent.key
+                )
+                if child_id is not None:
+                    return child_id
+            return self.acp_agent.subagents.session_of_tool_call(tool_call_id, self.session_id)
+
         transport = AcpMcpTransport(
-            caller, self.acp_agent.conn.connection, config.server_id, self.session_id
+            caller,
+            self.acp_agent.conn.connection,
+            config.server_id,
+            self.session_id,
+            resolve_session=resolve_session,
         )
         name = f"session_mcp_{config.name or config.client_id}"
         provider = MCPResourceProvider(server=config, name=name, transport=transport)

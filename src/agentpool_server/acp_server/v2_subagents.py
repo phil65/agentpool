@@ -15,12 +15,14 @@ has no removal. Per spec, a child takes ``session/cancel`` only (when it adverti
 which stops its task); other client methods are refused.
 """
 
+import asyncio
 from dataclasses import dataclass, field
 from pathlib import PurePath
 from typing import TYPE_CHECKING, Any, Literal
 import uuid
 
 from aclientp.schema import v2
+from pydantic import MISSING
 
 from agentpool.agents.events import (
     RunErrorEvent,
@@ -61,6 +63,10 @@ class ChildSession:
     """The session that owns it: the root ACP session, or another child."""
     root_id: str
     """The ACP session whose agent runs it (also nested children's)."""
+    key: str
+    """Run key under ``root_id`` (starting tool call ID, or ``source:depth``)."""
+    source_name: str
+    """Name of the agent or team running in this child session."""
     converter: ACPEventConverter
     task_id: str | None = None
     """The task behind it (stopped by ``session/cancel`` when ``stoppable``)."""
@@ -69,6 +75,8 @@ class ChildSession:
     """Its task goes on after the parent's turn (not cancelled with it)."""
     active: bool = True
     """Its work runs (else it is idle or unknown)."""
+    agent_window_checked: bool = False
+    """Whether ``source_name`` was already checked for a model context window."""
 
 
 @dataclass
@@ -89,6 +97,10 @@ class SubagentSessions:
     """The child session a tool call runs in, by tool call ID."""
     _tasks: dict[tuple[str, str], _Task] = field(default_factory=dict)
     """Tasks of subagent runs, by (root session, starting tool call ID)."""
+    _announced: set[str] = field(default_factory=set)
+    """Active child session IDs whose ``subagent_update`` has been sent to the client."""
+    _waiters: dict[tuple[str, str], list[asyncio.Future[str | None]]] = field(default_factory=dict)
+    """Callers awaiting a child session's announcement before naming it on the wire."""
 
     def child(self, session_id: str) -> ChildSession | None:
         """The child session ``session_id``, if it is one."""
@@ -99,6 +111,48 @@ class SubagentSessions:
         if tool_call_id is None:
             return default
         return self._tool_calls.get(tool_call_id, default)
+
+    def background_of(self, session_id: str) -> list[v2.BackgroundSubagent]:
+        """Detached child sessions of ``session_id`` still running in the background."""
+        return [
+            v2.BackgroundSubagent(session_id=child.session_id)
+            for child in self.children.values()
+            if child.parent_id == session_id and child.active and child.background
+        ]
+
+    def mark_announced(self, child_session_id: str) -> None:
+        """Record that ``child_session_id`` has been announced and wake waiters for it."""
+        child = self.children.get(child_session_id)
+        if child is None or not child.active:
+            return
+        self._announced.add(child_session_id)
+        for fut in self._waiters.pop((child.root_id, child.key), ()):
+            if not fut.done():
+                fut.set_result(child.session_id)
+
+    async def wait_for_child(self, root_id: str, key: str, *, timeout: float = 5.0) -> str | None:
+        """Return the announced active child ID for ``(root_id, key)``, waiting if needed.
+
+        Ensures a child's ``subagent_update`` reaches the client before any request
+        (such as ``mcp/message``) names that child session.
+        """
+        if (child_id := self._by_key.get((root_id, key))) is not None:
+            child = self.children[child_id]
+            if child.active and child_id in self._announced:
+                return child_id
+        fut: asyncio.Future[str | None] = asyncio.get_running_loop().create_future()
+        waiters = self._waiters.setdefault((root_id, key), [])
+        waiters.append(fut)
+        try:
+            return await asyncio.wait_for(fut, timeout)
+        except TimeoutError:
+            return None
+        finally:
+            if (current := self._waiters.get((root_id, key))) is not None:
+                if fut in current:
+                    current.remove(fut)
+                if not current:
+                    self._waiters.pop((root_id, key), None)
 
     def observe(
         self,
@@ -118,18 +172,49 @@ class SubagentSessions:
             case TaskStartedEvent(kind="agent", tool_call_id=str(tool_call_id)):
                 task = _Task(event.task_id, event.stoppable, event.background)
                 self._tasks[root_id, tool_call_id] = task
-                if (child := self._child_of(root_id, tool_call_id)) is not None:
+                if (child := self._child_of(root_id, tool_call_id)) is not None and child.active:
+                    was_bg = child.background
                     pending.out += self._adopt(child, task)
+                    if task.background != was_bg:
+                        pending.background_changed.add(child.parent_id)
+                elif event.background:
+                    title = event.agent_type or event.description
+                    desc = (
+                        event.description
+                        if event.agent_type and event.description != event.agent_type
+                        else None
+                    )
+                    child, out = self._create_child(
+                        root_id,
+                        key=tool_call_id,
+                        parent_tool_call_id=tool_call_id,
+                        source_name=title,
+                        title=title,
+                        description=desc,
+                        converter=converter,
+                        cwd=cwd,
+                    )
+                    pending.out += out
+                    pending.announced.append(child.session_id)
             case TaskUpdatedEvent(task_id=task_id, background=bool(background)):
                 for child in self.children.values():
                     if child.task_id == task_id:
+                        if child.active and child.background != background:
+                            pending.background_changed.add(child.parent_id)
                         child.background = background
             case TaskFinishedEvent(task_id=task_id, status=status):
                 for child in [c for c in self.children.values() if c.task_id == task_id]:
+                    was_bg = child.active and child.background
                     pending.out += self._finish(child, _STOP_REASONS[status])
+                    if was_bg:
+                        pending.background_changed.add(child.parent_id)
             case SubAgentEvent():
-                child, announced = self._child_for(root_id, event, converter=converter, cwd=cwd)
+                child, announced, is_new = self._child_for(
+                    root_id, event, converter=converter, cwd=cwd
+                )
                 pending.out += announced
+                if is_new:
+                    pending.announced.append(child.session_id)
                 pending.child = child
                 pending.inner = event.event
                 match event.event:
@@ -155,7 +240,15 @@ class SubagentSessions:
                 out += self._finish(child, "cancelled")
             else:  # Nothing reports its end any more
                 child.active = False
+                self._announced.discard(child.session_id)
                 out += self._state(child, v2.UnknownStateUpdate())
+        for waiter_key in [k for k in self._waiters if k[0] == root_id]:
+            existing = self._child_of(root_id, waiter_key[1])
+            if existing is not None and existing.active and existing.background:
+                continue
+            for fut in self._waiters.pop(waiter_key, ()):
+                if not fut.done():
+                    fut.set_result(None)
         return out
 
     def finish(self, child: ChildSession, stop_reason: StopReason) -> Outgoing:
@@ -166,26 +259,26 @@ class SubagentSessions:
         child_id = self._by_key.get((root_id, tool_call_id))
         return self.children.get(child_id) if child_id is not None else None
 
-    def _child_for(
+    def _create_child(
         self,
         root_id: str,
-        event: SubAgentEvent,
         *,
+        key: str,
+        parent_tool_call_id: str | None,
+        source_name: str,
+        title: str,
+        description: str | None = None,
         converter: Callable[[], ACPEventConverter],
         cwd: str | None,
     ) -> tuple[ChildSession, Outgoing]:
-        """The child an event's run is, announced (with its link) when it is new."""
-        key = event.parent_tool_call_id or f"{event.source_name}:{event.depth}"
-        if (child_id := self._by_key.get((root_id, key))) is not None:
-            child = self.children[child_id]
-            if child.active:
-                return child, []
-            # A finished run's next one is new work: a new child (IDs aren't reused)
-        parent_id = self.session_of_tool_call(event.parent_tool_call_id, root_id)
+        """Create and announce a new child session for ``(root_id, key)``."""
+        parent_id = self.session_of_tool_call(parent_tool_call_id, root_id)
         child = ChildSession(
             session_id=f"{root_id}:subagent:{uuid.uuid4().hex[:12]}",
             parent_id=parent_id,
             root_id=root_id,
+            key=key,
+            source_name=source_name,
             converter=converter(),
         )
         self.children[child.session_id] = child
@@ -196,21 +289,53 @@ class SubagentSessions:
             child.background = task.background
         announce = v2.SubagentUpdate(
             session_id=child.session_id,
-            title=event.source_name,
+            title=title,
+            description=description if description is not None else MISSING,
             state=v2.RunningStateUpdate(),
             capabilities=_capabilities(child),
         )
         if cwd is not None and PurePath(cwd).is_absolute():
             announce.cwd = cwd
         out: Outgoing = [(parent_id, announce)]
-        if event.parent_tool_call_id is not None:  # The tool call that started it shows it
+        if parent_tool_call_id is not None:  # The tool call that started it shows it
             reference = v2.ToolCallContentChunk(
-                tool_call_id=event.parent_tool_call_id,
+                tool_call_id=parent_tool_call_id,
                 content=v2.SessionReference(session_id=child.session_id),
             )
             out.append((parent_id, reference))
         out.append((child.session_id, v2.RunningStateSessionUpdate()))
         return child, out
+
+    def _child_for(
+        self,
+        root_id: str,
+        event: SubAgentEvent,
+        *,
+        converter: Callable[[], ACPEventConverter],
+        cwd: str | None,
+    ) -> tuple[ChildSession, Outgoing, bool]:
+        """The child an event's run is, announced (with its link) when it is new."""
+        key = event.parent_tool_call_id or f"{event.source_name}:{event.depth}"
+        if (child_id := self._by_key.get((root_id, key))) is not None:
+            child = self.children[child_id]
+            if child.active:
+                if child.source_name != event.source_name:
+                    child.source_name = event.source_name
+                    child.agent_window_checked = False
+                    patch = v2.SubagentUpdate(session_id=child.session_id, title=event.source_name)
+                    return child, [(child.parent_id, patch)], False
+                return child, [], False
+            # A finished run's next one is new work: a new child (IDs aren't reused)
+        child, out = self._create_child(
+            root_id,
+            key=key,
+            parent_tool_call_id=event.parent_tool_call_id,
+            source_name=event.source_name,
+            title=event.source_name,
+            converter=converter,
+            cwd=cwd,
+        )
+        return child, out, True
 
     def _adopt(self, child: ChildSession, task: _Task) -> Outgoing:
         """A task reported after its child was announced: offer cancel if it can stop."""
@@ -228,7 +353,13 @@ class SubagentSessions:
         if not child.active:
             return []
         child.active = False
-        out = self._state(child, v2.IdleStateUpdate(stop_reason=stop_reason))
+        self._announced.discard(child.session_id)
+        usage = (
+            child.converter.last_usage
+            if stop_reason == "end_turn" and child.converter.last_usage is not None
+            else MISSING
+        )
+        out = self._state(child, v2.IdleStateUpdate(stop_reason=stop_reason, usage=usage))
         if child.stoppable:  # Nothing left to cancel
             withdraw = v2.SubagentUpdate(session_id=child.session_id, capabilities=None)
             out.append((child.parent_id, withdraw))
@@ -251,6 +382,10 @@ class _Pending:
     inner: RichAgentStreamEvent[Any] | None = None
     ends: StopReason | None = None
     """The inner event ends the child's run."""
+    announced: list[str] = field(default_factory=list)
+    """Child session IDs announced in ``out`` (wake waiters once sent)."""
+    background_changed: set[str] = field(default_factory=set)
+    """Parent session IDs whose background work list changed."""
 
 
 def _capabilities(child: ChildSession) -> v2.SubagentSessionCapabilities | None:
@@ -263,10 +398,14 @@ def state_session_update(state: v2.StateUpdate) -> v2.StateSessionUpdate:
     """``state`` as a ``state_update`` of the session itself."""
     match state:
         case v2.IdleStateUpdate():
-            return v2.IdleStateSessionUpdate(stop_reason=state.stop_reason)
+            return v2.IdleStateSessionUpdate(
+                stop_reason=state.stop_reason,
+                usage=state.usage,
+                background=state.background,
+            )
         case v2.RunningStateUpdate():
-            return v2.RunningStateSessionUpdate()
+            return v2.RunningStateSessionUpdate(background=state.background)
         case v2.RequiresActionStateUpdate():
-            return v2.RequiresActionStateSessionUpdate()
+            return v2.RequiresActionStateSessionUpdate(background=state.background)
         case _:
-            return v2.UnknownStateSessionUpdate()
+            return v2.UnknownStateSessionUpdate(background=state.background)

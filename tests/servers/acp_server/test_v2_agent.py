@@ -1087,6 +1087,305 @@ async def test_a_stoppable_child_is_cancelled_and_refuses_other_methods(tmp_path
         assert states[-1].stop_reason == "cancelled"
 
 
+async def test_idle_background_lists_running_children_and_clears_on_finish(tmp_path: Any) -> None:
+    """``idle.background`` lists detached children and updates without stopReason as they end."""
+    from agentpool_config.toolsets import SubagentToolsetConfig
+
+    release_one = asyncio.Event()
+    release_two = asyncio.Event()
+
+    def _waiting_model(gate: asyncio.Event, answer: str) -> FunctionModel:
+        async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+            await gate.wait()
+            yield answer
+
+        return FunctionModel(stream_function=stream)
+
+    async def lead(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        if len(messages) == 1:
+            args_1 = {
+                "agent_or_team": "worker_1",
+                "prompt": "do one",
+                "description": "Worker one",
+                "async_mode": True,
+            }
+            args_2 = {
+                "agent_or_team": "worker_2",
+                "prompt": "do two",
+                "description": "Worker two",
+                "async_mode": True,
+            }
+            yield {0: DeltaToolCall(name="task", json_args=json.dumps(args_1), tool_call_id="c1")}
+            yield {1: DeltaToolCall(name="task", json_args=json.dumps(args_2), tool_call_id="c2")}
+        else:
+            yield "both running"
+
+    helpers = {
+        "worker_1": _waiting_model(release_one, "one done"),
+        "worker_2": _waiting_model(release_two, "two done"),
+    }
+    toolsets = [SubagentToolsetConfig().get_provider()]
+    storage_url = f"sqlite+aiosqlite:///{tmp_path / 'history.db'}"
+    served = _serve(
+        FunctionModel(stream_function=lead),
+        toolsets=toolsets,
+        helpers=helpers,
+        storage_url=storage_url,
+    )
+    async with served as (conn, recorder, _):
+        session_id = await _new_session(conn, str(tmp_path))
+        await conn.prompt(_prompt(session_id))
+        first_idle = await _parent_idle(recorder, session_id)
+        assert first_idle.stop_reason == "end_turn"
+
+        announced = {
+            u.title: u.session_id
+            for u in _under(recorder, session_id)
+            if isinstance(u, v2.SubagentUpdate) and v2.is_set(u.title)
+        }
+        child_1, child_2 = announced["worker_1"], announced["worker_2"]
+        assert v2.is_set(first_idle.background)
+        assert first_idle.background is not None
+        assert {
+            item.session_id
+            for item in first_idle.background
+            if isinstance(item, v2.BackgroundSubagent)
+        } == {child_1, child_2}
+
+        async def _wait_parent_idles(count: int) -> list[v2.IdleStateSessionUpdate]:
+            async with asyncio.timeout(TIMEOUT):
+                while True:
+                    idles = [
+                        u
+                        for u in _under(recorder, session_id)
+                        if isinstance(u, v2.IdleStateSessionUpdate)
+                    ]
+                    if len(idles) >= count:
+                        return idles
+                    await asyncio.sleep(0.02)
+
+        # Finish child 1 normally while parent is idle: background drops child 1, no stopReason
+        release_one.set()
+        idles = await _wait_parent_idles(2)
+        assert not v2.is_set(idles[1].stop_reason)
+        assert list(idles[1].background or ()) == [v2.BackgroundSubagent(session_id=child_2)]
+        child_1_idles = [
+            u for u in _under(recorder, child_1) if isinstance(u, v2.IdleStateSessionUpdate)
+        ]
+        assert child_1_idles[-1].stop_reason == "end_turn"
+
+        # Cancel child 2: background becomes empty, still no stopReason
+        await conn.cancel(v2.CancelSessionNotification(session_id=child_2))
+        idles = await _wait_parent_idles(3)
+        assert not v2.is_set(idles[2].stop_reason)
+        assert v2.is_set(idles[2].background)
+        assert list(idles[2].background or ()) == []
+        child_2_idles = [
+            u for u in _under(recorder, child_2) if isinstance(u, v2.IdleStateSessionUpdate)
+        ]
+        assert child_2_idles[-1].stop_reason == "cancelled"
+
+
+async def test_background_child_reflected_during_subsequent_turn(tmp_path: Any) -> None:
+    """A new turn inherits background children on ``running`` and clears them when they end."""
+    from agentpool_config.toolsets import SubagentToolsetConfig
+
+    release_bg = asyncio.Event()
+    turn2_started = asyncio.Event()
+    release_turn2 = asyncio.Event()
+
+    async def worker_stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        await release_bg.wait()
+        yield "bg finished"
+
+    async def lead(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        if len(messages) == 1:
+            args = {
+                "agent_or_team": "worker",
+                "prompt": "work",
+                "description": "Bg work",
+                "async_mode": True,
+            }
+            yield {0: DeltaToolCall(name="task", json_args=json.dumps(args), tool_call_id="c1")}
+        elif len(messages) == 3:
+            yield "turn 1 done"
+        else:
+            turn2_started.set()
+            await release_turn2.wait()
+            yield "turn 2 done"
+
+    served = _serve(
+        FunctionModel(stream_function=lead),
+        toolsets=[SubagentToolsetConfig().get_provider()],
+        helpers={"worker": FunctionModel(stream_function=worker_stream)},
+        storage_url=f"sqlite+aiosqlite:///{tmp_path / 'history.db'}",
+    )
+    async with served as (conn, recorder, _):
+        session_id = await _new_session(conn, str(tmp_path))
+        await conn.prompt(_prompt(session_id, "start bg"))
+        idle1 = await _parent_idle(recorder, session_id)
+        child_id = next(
+            u.session_id for u in _under(recorder, session_id) if isinstance(u, v2.SubagentUpdate)
+        )
+        assert list(idle1.background or ()) == [v2.BackgroundSubagent(session_id=child_id)]
+
+        recorder.notifications.clear()
+        await conn.prompt(_prompt(session_id, "second turn"))
+        await asyncio.wait_for(turn2_started.wait(), TIMEOUT)
+        running_updates = [
+            u for u in _under(recorder, session_id) if isinstance(u, v2.RunningStateSessionUpdate)
+        ]
+        assert list(running_updates[0].background or ()) == [
+            v2.BackgroundSubagent(session_id=child_id)
+        ]
+
+        release_bg.set()
+        async with asyncio.timeout(TIMEOUT):
+            while True:
+                running_updates = [
+                    u
+                    for u in _under(recorder, session_id)
+                    if isinstance(u, v2.RunningStateSessionUpdate)
+                ]
+                if len(running_updates) >= 2:
+                    break
+                await asyncio.sleep(0.02)
+        assert v2.is_set(running_updates[-1].background)
+        assert list(running_updates[-1].background or ()) == []
+
+        release_turn2.set()
+        idle2 = await _parent_idle(recorder, session_id)
+        assert idle2.stop_reason == "end_turn"
+        assert not v2.is_set(idle2.background)
+
+
+async def test_child_session_reports_its_own_usage_update(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pool subagents emit ``usage_update`` under their child session ID before ``idle``."""
+    from pydantic_ai.models.test import TestModel
+
+    from agentpool_config.toolsets import SubagentToolsetConfig
+
+    async def lead(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        if len(messages) == 1:
+            args = {"agent_or_team": "helper", "prompt": "say hi", "description": "Greet"}
+            yield {0: DeltaToolCall(name="task", json_args=json.dumps(args), tool_call_id="c1")}
+        else:
+            yield "delegated"
+
+    helpers = {"helper": TestModel(custom_output_text="hi from helper")}
+    toolsets = [SubagentToolsetConfig().get_provider()]
+    storage_url = f"sqlite+aiosqlite:///{tmp_path / 'history.db'}"
+    served = _serve(
+        FunctionModel(stream_function=lead),
+        toolsets=toolsets,
+        helpers=helpers,
+        storage_url=storage_url,
+    )
+    async with served as (conn, recorder, lead_agent):
+        assert lead_agent.agent_pool is not None
+        helper_agent = lead_agent.agent_pool.all_agents["helper"]
+
+        async def lead_window() -> int:
+            return 128_000
+
+        async def helper_window() -> int:
+            return 64_000
+
+        monkeypatch.setattr(lead_agent, "context_window", lead_window)
+        monkeypatch.setattr(helper_agent, "context_window", helper_window)
+
+        session_id = await _new_session(conn, str(tmp_path))
+        await conn.prompt(_prompt(session_id))
+        idle = await _parent_idle(recorder, session_id)
+        assert idle.stop_reason == "end_turn"
+
+        child_id = next(
+            u.session_id for u in _under(recorder, session_id) if isinstance(u, v2.SubagentUpdate)
+        )
+        child_updates = _under(recorder, child_id)
+        child_usages = [u for u in child_updates if isinstance(u, v2.UsageUpdate)]
+        assert len(child_usages) == 1
+        assert child_usages[0].size == 64_000
+        assert child_usages[0].used > 0
+        usage_idx = next(i for i, u in enumerate(child_updates) if isinstance(u, v2.UsageUpdate))
+        idle_idx = next(
+            i for i, u in enumerate(child_updates) if isinstance(u, v2.IdleStateSessionUpdate)
+        )
+        assert usage_idx < idle_idx
+
+        parent_usages = [u for u in _under(recorder, session_id) if isinstance(u, v2.UsageUpdate)]
+        assert len(parent_usages) == 1
+        assert parent_usages[0].size == 128_000
+
+
+async def test_external_child_session_reports_usage_and_cost_from_model_name(
+    tmp_path: Any,
+) -> None:
+    """Non-pool subagents resolve context window from ``model_name`` and report cost."""
+    from decimal import Decimal
+
+    from pydantic_ai import ModelResponse, RequestUsage, RunUsage, TextPart
+
+    from agentpool.agents.events import StreamCompleteEvent, SubAgentEvent
+    from agentpool.messaging import ChatMessage, TokenCost
+
+    async def run_external_subagent(ctx: AgentContext) -> str:
+        """Emit a subagent completion with explicit usage, model_name, and cost."""
+        msg = ChatMessage(
+            content="done",
+            role="assistant",
+            model_name="openai:gpt-4o",
+            messages=[
+                ModelResponse(
+                    parts=[TextPart(content="done")],
+                    usage=RequestUsage(input_tokens=200, output_tokens=50),
+                )
+            ],
+            usage=RunUsage(requests=1, input_tokens=200, output_tokens=50),
+            cost_info=TokenCost(total_cost=Decimal("0.0125")),
+        )
+        await ctx.events.emit_event(
+            SubAgentEvent(
+                source_name="external-helper",
+                source_type="agent",
+                event=StreamCompleteEvent(message=msg),
+                parent_tool_call_id=ctx.tool_call_id,
+            )
+        )
+        return "done"
+
+    async def ext_lead(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        if len(messages) == 1:
+            call = DeltaToolCall(name="run_external_subagent", json_args="{}", tool_call_id="e1")
+            yield {0: call}
+        else:
+            yield "ok"
+
+    async with _serve(FunctionModel(stream_function=ext_lead), [run_external_subagent]) as (
+        conn,
+        recorder,
+        _,
+    ):
+        session_id = await _new_session(conn, str(tmp_path))
+        await conn.prompt(_prompt(session_id))
+        await _parent_idle(recorder, session_id)
+
+        child_id = next(
+            u.session_id for u in _under(recorder, session_id) if isinstance(u, v2.SubagentUpdate)
+        )
+        [child_usage] = [u for u in _under(recorder, child_id) if isinstance(u, v2.UsageUpdate)]
+        assert child_usage.used == 250
+        assert child_usage.size == 128_000
+        assert child_usage.cost == v2.Cost(amount=0.0125, currency="USD")
+        child_idle = next(
+            u for u in _under(recorder, child_id) if isinstance(u, v2.IdleStateSessionUpdate)
+        )
+        assert isinstance(child_idle.usage, v2.Usage)
+        assert child_idle.usage.total_tokens == 250
+
+
 async def test_a_disconnect_cancels_the_running_turn(tmp_path: Any) -> None:
     """The client went away mid-turn: the turn stops, not just its session (#69)."""
     started = asyncio.Event()

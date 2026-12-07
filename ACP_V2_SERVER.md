@@ -107,17 +107,16 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
 
 ## Open
 
-- **Subagent sessions:** Not yet implemented: listing background children in `idle.background`,
-  child `usage_update`, replaying children on `session/resume`, and naming the child session
-  on a subagent's MCP-over-ACP requests (currently named after the parent session).
+- **Subagent sessions:** Replaying child sessions on `session/resume` with `replayFrom` is
+  deferred until storage tracks the parent–child link: `log_session` does not persist
+  `parent_id` (and `Conversation.parent_id` is also used for forks), ACP child IDs and
+  `parent_tool_call_id`/metadata are ephemeral in memory, and non-native subagents
+  (teams, external agents, custom `SubAgentEvent` emitters) do not store separate child
+  histories. The turn tree (`parent` / `children`) in `docs/proposals/turn-as-unit.md` is
+  meant to provide that link.
 - **Tool call cancellation:** Cancelling a tool call that started no stoppable task is not
   yet supported.
 - **Transcript & message IDs:** Stable IDs per model response and a neutral transcript remain
   tracked in `ARCHITECTURE_SESSIONS_AGENTS.md`.
 - **Configurable mid-turn steering:** Text prompts during a running turn currently always
   steer; decide whether queueing instead should be configurable.
-- **v1 adapter enhancements (in `aclientp`):** `aclientp 0.13.0` is expected to improve v1
-  diff reconstruction (rebuilding v1 `oldText`/`newText` from patch hunks), render v2
-  `notice` / `compaction_update` as text for v1 clients, and fold child thinking/tool calls
-  and orphan subagents for v1 clients; tool call snapshots can be refreshed once `aclientp`
-  is bumped.

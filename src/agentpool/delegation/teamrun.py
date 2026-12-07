@@ -14,6 +14,7 @@ from agentpool.delegation.base_team import BaseTeam
 from agentpool.log import get_logger
 from agentpool.messaging import AgentResponse, ChatMessage, TeamResponse, TokenCost
 from agentpool.messaging.processing import finalize_message, prepare_prompts
+from agentpool.sessions.environment import use_subagent_run
 from agentpool.talk.talk import Talk, TeamTalk
 from agentpool.utils.time_utils import get_now
 
@@ -290,21 +291,22 @@ class TeamRun[TDeps, TResult](BaseTeam[TDeps, TResult]):
             node_results = []
             try:
                 stream = self.member_stream(node, current_message, session, node_results, **kwargs)
-                async for event in stream:
-                    # Handle already-wrapped SubAgentEvents (nested teams)
-                    if isinstance(event, SubAgentEvent):
-                        yield SubAgentEvent(
-                            source_name=event.source_name,
-                            source_type=event.source_type,
-                            event=event.event,
-                            depth=event.depth + 1,
-                        )
-                    else:
-                        yield SubAgentEvent(
-                            source_name=node.name,
-                            source_type=source_type,
-                            event=event,
-                        )
+                with use_subagent_run(node.name):
+                    async for event in stream:
+                        # Handle already-wrapped SubAgentEvents (nested teams)
+                        if isinstance(event, SubAgentEvent):
+                            yield SubAgentEvent(
+                                source_name=event.source_name,
+                                source_type=event.source_type,
+                                event=event.event,
+                                depth=event.depth + 1,
+                            )
+                        else:
+                            yield SubAgentEvent(
+                                source_name=node.name,
+                                source_type=source_type,
+                                event=event,
+                            )
                 # The next node gets them: a sequential team's last, a parallel team's all
                 if node_results:
                     current_message = tuple(node_results)

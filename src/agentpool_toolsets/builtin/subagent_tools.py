@@ -20,6 +20,7 @@ from agentpool.agents.events import (
 from agentpool.agents.events.processors import batch_stream_deltas
 from agentpool.log import get_logger
 from agentpool.resource_providers import StaticResourceProvider
+from agentpool.sessions.environment import use_subagent_run
 from agentpool.tools.exceptions import ToolError
 
 
@@ -84,32 +85,33 @@ async def _stream_task(
         stream = batch_stream_deltas(stream)
 
     final_content: str = ""
-    async for event in stream:
-        # Handle nested SubAgentEvents - increment depth
-        if isinstance(event, SubAgentEvent):
-            nested_event = SubAgentEvent(
-                source_name=event.source_name,
-                source_type=event.source_type,
-                event=event.event,
-                depth=event.depth + depth,
-                parent_tool_call_id=event.parent_tool_call_id,
-            )
-            await ctx.events.emit_event(nested_event)
-        else:
-            # Wrap the event in SubAgentEvent
-            subagent_event = SubAgentEvent(
-                source_name=source_name,
-                source_type=source_type,
-                event=event,
-                depth=depth,
-                parent_tool_call_id=parent_tool_call_id,
-            )
-            await ctx.events.emit_event(subagent_event)
+    with use_subagent_run(source_name, parent_tool_call_id=parent_tool_call_id, depth=depth):
+        async for event in stream:
+            # Handle nested SubAgentEvents - increment depth
+            if isinstance(event, SubAgentEvent):
+                nested_event = SubAgentEvent(
+                    source_name=event.source_name,
+                    source_type=event.source_type,
+                    event=event.event,
+                    depth=event.depth + depth,
+                    parent_tool_call_id=event.parent_tool_call_id,
+                )
+                await ctx.events.emit_event(nested_event)
+            else:
+                # Wrap the event in SubAgentEvent
+                subagent_event = SubAgentEvent(
+                    source_name=source_name,
+                    source_type=source_type,
+                    event=event,
+                    depth=depth,
+                    parent_tool_call_id=parent_tool_call_id,
+                )
+                await ctx.events.emit_event(subagent_event)
 
-            # Extract final content from StreamCompleteEvent
-            if isinstance(event, StreamCompleteEvent):
-                content = event.message.content
-                final_content = str(content) if content else ""
+                # Extract final content from StreamCompleteEvent
+                if isinstance(event, StreamCompleteEvent):
+                    content = event.message.content
+                    final_content = str(content) if content else ""
 
     return final_content
 
@@ -120,6 +122,8 @@ async def _stream_task_to_fs(
     task_id: str,
     source_name: str,
     stream: AsyncIterator[RichAgentStreamEvent[Any]],
+    *,
+    parent_tool_call_id: str | None = None,
 ) -> None:
     """Stream a task's output to internal filesystem.
 
@@ -133,27 +137,29 @@ async def _stream_task_to_fs(
         task_id: Unique identifier for this task
         source_name: Name of the agent/team executing the task
         stream: Async iterator of stream events from agent.run_stream()
+        parent_tool_call_id: Tool call ID of the parent task that spawned this subagent
     """
     output_path = f"/tasks/{task_id}/output.md"
     content_parts: list[str] = []
     final_output: str | None = None
 
     try:
-        async for event in stream:
-            # Handle nested SubAgentEvents - unwrap inner event
-            inner_event = event.event if isinstance(event, SubAgentEvent) else event
+        with use_subagent_run(source_name, parent_tool_call_id=parent_tool_call_id):
+            async for event in stream:
+                # Handle nested SubAgentEvents - unwrap inner event
+                inner_event = event.event if isinstance(event, SubAgentEvent) else event
 
-            match inner_event:
-                case (
-                    PartDeltaEvent(delta=TextPartDelta(content_delta=str(text)))
-                    | PartDeltaEvent(delta=ThinkingPartDelta(content_delta=str(text)))
-                ) if text:
-                    content_parts.append(text)
-                    # Write incrementally (overwrite with accumulated content)
-                    await fs._pipe(output_path, "".join(content_parts).encode("utf-8"))
-                case StreamCompleteEvent(message=msg) if msg.content:
-                    final_output = str(msg.content)
-                    await fs._pipe(output_path, final_output.encode("utf-8"))
+                match inner_event:
+                    case (
+                        PartDeltaEvent(delta=TextPartDelta(content_delta=str(text)))
+                        | PartDeltaEvent(delta=ThinkingPartDelta(content_delta=str(text)))
+                    ) if text:
+                        content_parts.append(text)
+                        # Write incrementally (overwrite with accumulated content)
+                        await fs._pipe(output_path, "".join(content_parts).encode("utf-8"))
+                    case StreamCompleteEvent(message=msg) if msg.content:
+                        final_output = str(msg.content)
+                        await fs._pipe(output_path, final_output.encode("utf-8"))
 
         logger.info(
             "Async task completed",
@@ -224,7 +230,14 @@ async def _start_in_background(
         )
     )
     task = asyncio.create_task(
-        _stream_task_to_fs(ctx=ctx, fs=fs, task_id=task_id, source_name=source_name, stream=stream),
+        _stream_task_to_fs(
+            ctx=ctx,
+            fs=fs,
+            task_id=task_id,
+            source_name=source_name,
+            stream=stream,
+            parent_tool_call_id=ctx.tool_call_id,
+        ),
         name=f"async_task_{task_id}",
     )
     _background_tasks.add(task)  # A reference keeps it from being collected

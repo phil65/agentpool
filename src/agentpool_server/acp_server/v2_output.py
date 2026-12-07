@@ -7,7 +7,12 @@ import uuid
 from aclientp.schema import v2
 from pydantic import MISSING
 
-from agentpool.agents.events import ProcessSignal, TextContentItem, ToolCallProgressEvent
+from agentpool.agents.events import (
+    ProcessSignal,
+    StreamCompleteEvent,
+    TextContentItem,
+    ToolCallProgressEvent,
+)
 from agentpool.agents.modes import ConfigOptionChanged, ModeInfo
 from agentpool.turns import (
     TurnCancelled,
@@ -16,6 +21,7 @@ from agentpool.turns import (
     TurnLimitReached,
     TurnRefused,
 )
+from agentpool.utils.model_capabilities import context_window_of
 from agentpool.utils.streams import closing
 from agentpool_server.acp_server.converters import given
 from agentpool_server.acp_server.event_converter import ACPEventConverter
@@ -36,7 +42,7 @@ if TYPE_CHECKING:
         CommandToolStatus,
     )
     from agentpool_server.acp_server.session import ACPSession
-    from agentpool_server.acp_server.v2_subagents import Outgoing
+    from agentpool_server.acp_server.v2_subagents import ChildSession, Outgoing
 
 
 def acp_commands(commands: Sequence[BaseCommand]) -> list[v2.Command]:
@@ -86,6 +92,23 @@ class V2SessionOutput:
         for session_id, update in outgoing:
             await self._session.acp_agent.send_update(session_id, update)
 
+    async def _resolve_child_context_window(
+        self, child: ChildSession, inner: RichAgentStreamEvent[Any]
+    ) -> None:
+        """Populate ``child.converter.context_window`` so child ``usage_update`` can be emitted."""
+        if child.converter.context_window is not None:
+            return
+        if not child.agent_window_checked:
+            child.agent_window_checked = True
+            if (agent := self._session.agent_pool.all_agents.get(child.source_name)) is not None:
+                child.converter.context_window = await agent.context_window()
+        if (
+            child.converter.context_window is None
+            and isinstance(inner, StreamCompleteEvent)
+            and inner.message.model_name
+        ):
+            child.converter.context_window = context_window_of(inner.message.model_name)
+
     async def subagents(
         self, event: RichAgentStreamEvent[Any], turn_converter: ACPEventConverter | None = None
     ) -> bool:
@@ -106,13 +129,21 @@ class V2SessionOutput:
             ):
                 turn_converter.note_content(update.tool_call_id)
         await self.send_to(pending.out)
+        for announced_id in pending.announced:
+            registry.mark_announced(announced_id)
+        for parent_id in pending.background_changed:
+            await self._session.acp_agent.notify_background_changed(parent_id)
         if (child := pending.child) is None or pending.inner is None:
             return False
+        await self._resolve_child_context_window(child, pending.inner)
         async with closing(child.converter.convert(pending.inner)) as updates:
             async for update in updates:
                 await self._session.acp_agent.send_update(child.session_id, update)
         if pending.ends is not None:
+            was_bg = child.active and child.background
             await self.send_to(registry.finish(child, pending.ends))
+            if was_bg:
+                await self._session.acp_agent.notify_background_changed(child.parent_id)
         return True
 
     def turn(self) -> V2TurnOutput:

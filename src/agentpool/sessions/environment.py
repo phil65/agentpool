@@ -98,3 +98,54 @@ def use_session_environment(environment: SessionEnvironment | None) -> Generator
         yield
     finally:
         _CURRENT.set(previous)
+
+
+@dataclass(frozen=True, slots=True)
+class SubagentRunContext:
+    """Identifies the active subagent run in this async context."""
+
+    source_name: str
+    """Name of the subagent or team member currently executing."""
+
+    parent_tool_call_id: str | None = None
+    """Tool call ID in the parent session that launched this subagent, if any."""
+
+    depth: int = 1
+    """Nesting depth (1 = direct child, 2 = grandchild, ...)."""
+
+    @property
+    def key(self) -> str:
+        """Stable run key matching ``SubagentSessions``."""
+        return self.parent_tool_call_id or f"{self.source_name}:{self.depth}"
+
+
+_CURRENT_SUBAGENT: ContextVar[SubagentRunContext | None] = ContextVar(
+    "agentpool_subagent_run", default=None
+)
+
+
+def current_subagent_run() -> SubagentRunContext | None:
+    """The subagent run active in this context, if any."""
+    return _CURRENT_SUBAGENT.get()
+
+
+@contextmanager
+def use_subagent_run(
+    source_name: str,
+    *,
+    parent_tool_call_id: str | None = None,
+    depth: int = 1,
+) -> Generator[SubagentRunContext]:
+    """Mark a subagent run active in this context (restoring by value on exit)."""
+    previous = _CURRENT_SUBAGENT.get()
+    effective_depth = previous.depth + depth if previous is not None else depth
+    run = SubagentRunContext(
+        source_name=source_name,
+        parent_tool_call_id=parent_tool_call_id,
+        depth=effective_depth,
+    )
+    _CURRENT_SUBAGENT.set(run)
+    try:
+        yield run
+    finally:
+        _CURRENT_SUBAGENT.set(previous)

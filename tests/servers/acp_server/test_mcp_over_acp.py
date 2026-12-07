@@ -7,6 +7,7 @@ agent calls the client's tool, and the call goes out as ``mcp/message``.
 import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+import json
 from typing import TYPE_CHECKING, Any
 
 from aclientp.client.connection import ClientSideConnection
@@ -244,10 +245,14 @@ class _V2Client(V2Client):
         self.tools = tools
         self.conn: V2ClientSideConnection | None = None
         self.updates: list[Any] = []
+        self.notifications: list[v2.UpdateSessionNotification] = []
         self.idle = asyncio.Event()
 
     async def session_update(self, params: v2.UpdateSessionNotification) -> None:
         self.updates.append(params.update)
+        self.notifications.append(params)
+        if isinstance(params.update, v2.SubagentUpdate):
+            self.tools.known_sessions.add(params.update.session_id)
         if isinstance(params.update, v2.IdleStateSessionUpdate):
             self.idle.set()
 
@@ -256,6 +261,17 @@ class _V2Client(V2Client):
     ) -> v2.MessageMcpResult | v2.MessageMcpError:
         assert self.conn is not None
         return (await self.tools.provider.handle_request(self.conn, params)).to_v2()
+
+    async def wait_idle(self, session_id: str) -> v2.IdleStateSessionUpdate:
+        """Wait until ``session_id`` itself reports ``idle``."""
+        async with asyncio.timeout(TIMEOUT):
+            while True:
+                for n in self.notifications:
+                    if n.session_id == session_id and isinstance(
+                        n.update, v2.IdleStateSessionUpdate
+                    ):
+                        return n.update
+                await asyncio.sleep(0.01)
 
 
 async def test_v2_agent_calls_the_clients_tool_over_acp() -> None:
@@ -302,3 +318,146 @@ async def test_v2_agent_calls_the_clients_tool_over_acp() -> None:
         finally:
             await conn.close()
             await agent_conn.close()
+
+
+@asynccontextmanager
+async def _v2_with_subagent(
+    tools: ClientTools,
+    lead_model: FunctionModel,
+    helper_model: FunctionModel,
+) -> AsyncGenerator[tuple[V2ClientSideConnection, _V2Client, str]]:
+    """Connected v2 client + parent agent (with ``SubagentTools``) + ``helper`` agent."""
+    from agentpool_config.toolsets import SubagentToolsetConfig
+
+    async with AgentPool() as pool:
+        await pool.add_agent(Agent(name="helper", model=helper_model))
+        agent = Agent(
+            name="a",
+            model=lead_model,
+            toolsets=[SubagentToolsetConfig().get_provider()],
+            agent_pool=pool,
+        )
+        pool.register("a", agent)
+        agent_writer, agent_reader, client_writer, client_reader = _streams()
+        agent_conn = V2AgentSideConnection(
+            lambda conn: AgentPoolACPAgent(conn, default_agent=agent, load_skills=False),
+            agent_writer,
+            agent_reader,
+        )
+        client = _V2Client(tools)
+        conn = V2ClientSideConnection(client, client_writer, client_reader)
+        client.conn = conn
+        try:
+            info = v2.Implementation(name="test-client", version="1")
+            await conn.initialize(v2.InitializeRequest(protocol_version=2, info=info))
+            server = tools.provider.register_server(
+                conn, name="client-tools", handler=tools.handle, admit=tools.admit
+            )
+            request = v2.NewSessionRequest(cwd="/tmp", mcp_servers=[server.v2_declaration])
+            session = await conn.new_session(request)
+            tools.known_sessions.add(session.session_id)
+            try:
+                yield conn, client, session.session_id
+            finally:
+                await server.dispose()
+        finally:
+            await conn.close()
+            await agent_conn.close()
+
+
+async def test_v2_subagent_mcp_requests_name_child_session_and_tool_call() -> None:
+    """MCP-over-ACP calls from a subagent name the child session and its tool call."""
+
+    async def helper_stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        if len(messages) == 1:
+            [name] = [t.name for t in info.function_tools if t.name.endswith("word_count")]
+            args = json.dumps({"text": "one two three"})
+            yield {0: DeltaToolCall(name=name, json_args=args, tool_call_id="child-call-1")}
+        else:
+            yield "counted"
+
+    async def lead_stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        if len(messages) == 1:
+            args = {"agent_or_team": "helper", "prompt": "count words", "description": "Count"}
+            yield {0: DeltaToolCall(name="task", json_args=json.dumps(args), tool_call_id="c-task")}
+        elif len(messages) == 3:
+            [name] = [t.name for t in info.function_tools if t.name.endswith("word_count")]
+            args = json.dumps({"text": "parent call"})
+            yield {0: DeltaToolCall(name=name, json_args=args, tool_call_id="parent-call-1")}
+        else:
+            yield "all done"
+
+    tools = ClientTools()
+    lead_model = FunctionModel(stream_function=lead_stream)
+    helper_model = FunctionModel(stream_function=helper_stream)
+    async with _v2_with_subagent(tools, lead_model, helper_model) as (conn, client, session_id):
+        prompt = [v2.TextContent(text="delegate then count")]
+        await conn.prompt(v2.PromptRequest(session_id=session_id, prompt=prompt))
+        idle = await client.wait_idle(session_id)
+        assert idle.stop_reason == "end_turn"
+
+        child_id = next(
+            n.update.session_id
+            for n in client.notifications
+            if n.session_id == session_id and isinstance(n.update, v2.SubagentUpdate)
+        )
+        [child_call, parent_call] = tools.calls
+        assert child_call.session_id == child_id
+        assert child_call.session_id != session_id
+        assert child_call.tool_call_id == "child-call-1"
+        assert parent_call.session_id == session_id
+        assert parent_call.tool_call_id == "parent-call-1"
+        assert not tools.admitted_unknown  # Child announced before its MCP call went out
+
+
+async def test_v2_background_subagent_mcp_request_names_child_session() -> None:
+    """A background subagent calling MCP-over-ACP after parent idle still names its child ID."""
+    proceed = asyncio.Event()
+
+    async def helper_stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        if len(messages) == 1:
+            await proceed.wait()
+            [name] = [t.name for t in info.function_tools if t.name.endswith("word_count")]
+            args = json.dumps({"text": "in background"})
+            yield {0: DeltaToolCall(name=name, json_args=args, tool_call_id="bg-child-call")}
+        else:
+            yield "bg done"
+
+    async def lead_stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        if len(messages) == 1:
+            args = {
+                "agent_or_team": "helper",
+                "prompt": "count in background",
+                "description": "Count bg",
+                "async_mode": True,
+            }
+            yield {
+                0: DeltaToolCall(name="task", json_args=json.dumps(args), tool_call_id="c-bg-task")
+            }
+        else:
+            yield "started"
+
+    tools = ClientTools()
+    lead_model = FunctionModel(stream_function=lead_stream)
+    helper_model = FunctionModel(stream_function=helper_stream)
+    async with _v2_with_subagent(tools, lead_model, helper_model) as (conn, client, session_id):
+        prompt = [v2.TextContent(text="start background")]
+        await conn.prompt(v2.PromptRequest(session_id=session_id, prompt=prompt))
+        idle = await client.wait_idle(session_id)
+        assert idle.stop_reason == "end_turn"
+        child_id = next(
+            n.update.session_id
+            for n in client.notifications
+            if n.session_id == session_id and isinstance(n.update, v2.SubagentUpdate)
+        )
+        assert v2.is_set(idle.background)
+        assert list(idle.background or ()) == [v2.BackgroundSubagent(session_id=child_id)]
+
+        proceed.set()
+        await asyncio.wait_for(tools.call_started.wait(), TIMEOUT)
+        await client.wait_idle(child_id)
+
+        [bg_call] = tools.calls
+        assert bg_call.session_id == child_id
+        assert bg_call.tool_call_id == "bg-child-call"
+        assert not tools.admitted_unknown

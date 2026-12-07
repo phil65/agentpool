@@ -44,7 +44,7 @@ from agentpool.log import get_logger
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Mapping
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 
     from aclientp.mcp_over_acp import ConnectionLike, McpNotification, McpOverAcpCaller
     from mcp import ClientSession
@@ -148,6 +148,7 @@ class _AcpDispatcher:
             meta["progressToken"] = request_id
             inner["_meta"] = meta
         tool_call_id = meta.get(TOOL_CALL_ID_META) if method == "tools/call" else None
+        tool_call_id_str = str(tool_call_id) if tool_call_id else None
 
         async def on_notification(notification: McpNotification) -> None:
             await self._deliver(request_id, notification, on_progress)
@@ -155,13 +156,18 @@ class _AcpDispatcher:
         try:
             with anyio.fail_after(opts.get("timeout")):
                 await transport.opened.wait()
+                session_id = (
+                    await transport.resolve_session(tool_call_id_str)
+                    if transport.resolve_session is not None
+                    else transport.session_id
+                )
                 outcome = await transport.caller.request(
                     transport.connection,
                     transport.server_id,
                     method,
                     inner,
-                    session_id=transport.session_id,
-                    tool_call_id=str(tool_call_id) if tool_call_id else None,
+                    session_id=session_id,
+                    tool_call_id=tool_call_id_str,
                     request_id=request_id,
                     on_notification=on_notification,
                 )
@@ -209,6 +215,8 @@ class AcpMcpTransport(ClientTransport):
         connection: ConnectionLike,
         server_id: str,
         session_id: str,
+        *,
+        resolve_session: Callable[[str | None], Awaitable[str]] | None = None,
     ) -> None:
         """Create a transport.
 
@@ -217,11 +225,14 @@ class AcpMcpTransport(ClientTransport):
             connection: The ACP connection to the client providing the server
             server_id: The ``serverId`` the client declared
             session_id: The ACP session the server was declared for
+            resolve_session: Optional async resolver mapping the active context (and optional
+                tool call ID) to the session ID that owns the request (e.g. a child session)
         """
         self.caller = caller
         self.connection = connection
         self.server_id = server_id
         self.session_id = session_id
+        self.resolve_session = resolve_session
         self.opened = asyncio.Event()
         """Set once the client knows the session (its requests can go out)."""
 

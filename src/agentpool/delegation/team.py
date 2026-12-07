@@ -17,6 +17,7 @@ from agentpool.delegation.teamrun import TeamRun
 from agentpool.log import get_logger
 from agentpool.messaging import AgentResponse, ChatMessage, TeamResponse, TokenCost
 from agentpool.messaging.processing import finalize_message, prepare_prompts
+from agentpool.sessions.environment import use_subagent_run
 from agentpool.utils.time_utils import get_now
 
 
@@ -198,22 +199,23 @@ class Team[TDeps = None](BaseTeam[TDeps, Any]):
                     raise ValueError(f"Unexpected node type: {type(node)}")
 
             stream = self.member_stream(node, prompts, session, node_results, **kwargs)
-            async for event in stream:
-                # Handle already-wrapped SubAgentEvents (nested teams)
-                if isinstance(event, SubAgentEvent):
-                    yield SubAgentEvent(
-                        source_name=event.source_name,
-                        source_type=event.source_type,
-                        event=event.event,
-                        depth=event.depth + 1,
-                    )
-                else:
-                    yield SubAgentEvent(
-                        source_name=node.name,
-                        source_type=source_type,
-                        event=event,
-                        depth=1,
-                    )
+            with use_subagent_run(node.name):
+                async for event in stream:
+                    # Handle already-wrapped SubAgentEvents (nested teams)
+                    if isinstance(event, SubAgentEvent):
+                        yield SubAgentEvent(
+                            source_name=event.source_name,
+                            source_type=event.source_type,
+                            event=event.event,
+                            depth=event.depth + 1,
+                        )
+                    else:
+                        yield SubAgentEvent(
+                            source_name=node.name,
+                            source_type=source_type,
+                            event=event,
+                            depth=1,
+                        )
 
         streams = [wrap_stream(n, r) for n, r in zip(all_nodes, member_results, strict=True)]
         # Merge all streams

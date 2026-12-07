@@ -125,30 +125,45 @@ def _association_state(state: v2.StateSessionUpdate) -> v2.StateUpdate:
     """A session's ``state_update`` as the state on its parent's ``subagent_update``."""
     match state:
         case v2.RequiresActionStateSessionUpdate():
-            return v2.RequiresActionStateUpdate()
+            return v2.RequiresActionStateUpdate(background=state.background)
         case v2.RunningStateSessionUpdate():
-            return v2.RunningStateUpdate()
+            return v2.RunningStateUpdate(background=state.background)
         case v2.IdleStateSessionUpdate():
-            return v2.IdleStateUpdate(stop_reason=state.stop_reason)
+            return v2.IdleStateUpdate(
+                stop_reason=state.stop_reason,
+                usage=state.usage,
+                background=state.background,
+            )
         case _:
-            return v2.UnknownStateUpdate()
+            return v2.UnknownStateUpdate(background=state.background)
 
 
-def idle_state(outcome: TurnOutcome, session: ACPSession) -> v2.IdleStateSessionUpdate:
+def idle_state(
+    outcome: TurnOutcome,
+    session: ACPSession,
+    *,
+    background: Sequence[v2.BackgroundWork] | Any = MISSING,
+) -> v2.IdleStateSessionUpdate:
     """The ``idle`` state that ends a turn with this outcome."""
     usage = MISSING if session.last_usage is None else session.last_usage
     match outcome:
         case TurnCompleted():
-            return v2.IdleStateSessionUpdate(stop_reason="end_turn", usage=usage)
+            return v2.IdleStateSessionUpdate(
+                stop_reason="end_turn", usage=usage, background=background
+            )
         case TurnCancelled():
-            return v2.IdleStateSessionUpdate(stop_reason="cancelled")
+            return v2.IdleStateSessionUpdate(stop_reason="cancelled", background=background)
         case TurnLimitReached(message=message):
-            return v2.IdleStateSessionUpdate(stop_reason=infer_stop_reason(message))
+            return v2.IdleStateSessionUpdate(
+                stop_reason=infer_stop_reason(message), background=background
+            )
         case TurnFailed(error=error):
             failure = v2.Error(code=INTERNAL_ERROR, message=str(error))
-            return v2.IdleStateSessionUpdate(stop_reason="error", error=failure)
+            return v2.IdleStateSessionUpdate(
+                stop_reason="error", error=failure, background=background
+            )
         case TurnRefused():
-            return v2.IdleStateSessionUpdate(stop_reason="refusal")
+            return v2.IdleStateSessionUpdate(stop_reason="refusal", background=background)
         case _ as unreachable:
             assert_never(unreachable)
 
@@ -274,6 +289,24 @@ class AgentPoolACPAgent(V2Agent):
             mirror = v2.SubagentUpdate(session_id=child.session_id, state=_association_state(state))
             await self.send_update(child.parent_id, mirror)
 
+    def _current_background(self, session_id: str) -> Any:
+        """Current background subagents of ``session_id`` (``MISSING`` when none)."""
+        bg = self.subagents.background_of(session_id)
+        return bg if bg else MISSING
+
+    async def notify_background_changed(self, session_id: str) -> None:
+        """Emit a fresh ``state_update`` reflecting ``session_id``'s updated background work."""
+        if self.session_manager.get_session(session_id) is None:
+            return
+        bg: Sequence[v2.BackgroundWork] = self.subagents.background_of(session_id)
+        if self._waiting.get(session_id):
+            state: v2.StateSessionUpdate = v2.RequiresActionStateSessionUpdate(background=bg)
+        elif session_id in self._turns:
+            state = v2.RunningStateSessionUpdate(background=bg)
+        else:
+            state = v2.IdleStateSessionUpdate(background=bg)
+        await self._send_state(session_id, state)
+
     @asynccontextmanager
     async def _awaiting_user(self, session_id: str | None) -> AsyncGenerator[None]:
         """The session ``requires_action`` while its first to last request waits for the user.
@@ -286,13 +319,21 @@ class AgentPoolACPAgent(V2Agent):
         self._waiting[session_id] = self._waiting.get(session_id, 0) + 1
         try:  # Counted down however it ends (also when sending the state fails)
             if self._waiting[session_id] == 1:
-                await self._send_state(session_id, v2.RequiresActionStateSessionUpdate())
+                await self._send_state(
+                    session_id,
+                    v2.RequiresActionStateSessionUpdate(
+                        background=self._current_background(session_id)
+                    ),
+                )
             yield
         finally:
             self._waiting[session_id] -= 1
             if not self._waiting[session_id]:
                 del self._waiting[session_id]
-                await self._send_state(session_id, v2.RunningStateSessionUpdate())
+                await self._send_state(
+                    session_id,
+                    v2.RunningStateSessionUpdate(background=self._current_background(session_id)),
+                )
 
     async def request_permission(
         self, params: v2.RequestPermissionRequest
@@ -763,7 +804,10 @@ class AgentPoolACPAgent(V2Agent):
         """Run the accepted prompt, then the ones queued onto it; one running .. idle."""
         session_id = session.session_id
         try:
-            await self._send_state(session_id, v2.RunningStateSessionUpdate())
+            await self._send_state(
+                session_id,
+                v2.RunningStateSessionUpdate(background=self._current_background(session_id)),
+            )
             while True:
                 session.output.new_turn()
                 try:
@@ -778,7 +822,10 @@ class AgentPoolACPAgent(V2Agent):
                 queued.clear()
         finally:
             self._turns.pop(session_id, None)  # Before idle: the next prompt is a new turn
-        await self._send_state(session_id, idle_state(outcome, session))
+        await self._send_state(
+            session_id,
+            idle_state(outcome, session, background=self._current_background(session_id)),
+        )
 
     async def cancel_tool_call(self, params: v2.CancelToolCallRequest) -> v2.CancelToolCallResponse:
         """Cancel a tool call that offers it: stop the task it started.

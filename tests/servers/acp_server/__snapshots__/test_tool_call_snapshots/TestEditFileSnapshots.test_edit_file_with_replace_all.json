@@ -36,8 +36,8 @@
     "payload": {
       "content": [
         {
-          "newText": "def renamed():\n    renamed()\n\ndef func2():\n    renamed()",
-          "oldText": "def func1():\n    func1()\n\ndef func2():\n    func1()",
+          "newText": "def renamed():\n    renamed()\n\ndef func2():\n    renamed()\n",
+          "oldText": "def func1():\n    func1()\n\ndef func2():\n    func1()\n",
           "path": "/test/multi.py",
           "type": "diff"
         }
