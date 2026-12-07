@@ -35,6 +35,7 @@ def _git(*args: str, cwd: Path) -> None:
 )
 def test_patch_applies_with_git(tmp_path: Path, old: str, new: str) -> None:
     _git("init", "-q", cwd=tmp_path)
+    _git("config", "core.autocrlf", "false", cwd=tmp_path)  # Windows runners convert
     (tmp_path / "file.txt").write_bytes(old.encode())  # no newline translation
     patch = git_patch("/file.txt", old, new)
     (tmp_path / "change.patch").write_bytes(patch.encode())
@@ -44,6 +45,7 @@ def test_patch_applies_with_git(tmp_path: Path, old: str, new: str) -> None:
 
 def test_new_file_patch_applies_with_git(tmp_path: Path) -> None:
     _git("init", "-q", cwd=tmp_path)
+    _git("config", "core.autocrlf", "false", cwd=tmp_path)  # Windows runners convert
     (tmp_path / "change.patch").write_bytes(git_patch("/new.txt", None, "fresh").encode())
     _git("apply", "change.patch", cwd=tmp_path)
     assert (tmp_path / "new.txt").read_bytes() == b"fresh"
