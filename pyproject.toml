@@ -74,7 +74,7 @@ dependencies = [
   "tokonomics>=1.5.1",
   "toprompt>=0.0.1",
   "typer",
-  "upathtools[httpx2]>=1.25.0",
+  "upathtools[httpx2]>=1.26.2",  # 1.26.2: no brotli (keeps the GIL off on free-threaded Python)
   "uvicorn[standard]",
   "watchfiles>=1.1.1",
   "websockets>=15.0",
