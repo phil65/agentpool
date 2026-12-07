@@ -83,7 +83,6 @@ if TYPE_CHECKING:
     from pydantic_ai import FinishReason, UserContent
     from slashed import BaseCommand
     from tokonomics.model_discovery.model_info import ModelInfo
-    from toprompt import AnyPromptType
 
     from agentpool.agents.agent_tasks import RunningTask, TaskOutput
     from agentpool.agents.auth import AuthStatus
@@ -91,7 +90,12 @@ if TYPE_CHECKING:
     from agentpool.agents.modes import ConfigOption
     from agentpool.agents.runtime import SessionRuntime
     from agentpool.agents.usage_limits import UsageLimits
-    from agentpool.common_types import AnyEventHandlerType, SimpleJsonType, StrPath
+    from agentpool.common_types import (
+        AnyEventHandlerType,
+        SimpleJsonType,
+        StrPath,
+        SystemPromptInput,
+    )
     from agentpool.delegation import AgentPool
     from agentpool.hooks import AgentHooks
     from agentpool.messaging import MessageHistory
@@ -195,7 +199,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         display_name: str | None = None,
         allowed_tools: list[ToolName | str] | None = None,
         disallowed_tools: list[ToolName | str] | None = None,
-        system_prompt: str | Sequence[str | AnyPromptType] | None = None,
+        system_prompt: SystemPromptInput | Sequence[SystemPromptInput] | None = None,
         include_builtin_system_prompt: bool = True,
         model: str | None = "opus",
         max_turns: int | None = None,
@@ -301,14 +305,8 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         self._disallowed_tools = disallowed_tools
         self._include_builtin_system_prompt = include_builtin_system_prompt
         # Initialize SystemPrompts manager
-        all_prompts: list[AnyPromptType] = []
-        if system_prompt is not None:
-            if isinstance(system_prompt, str):
-                all_prompts.append(system_prompt)
-            else:
-                all_prompts.extend(system_prompt)
         prompt_manager = agent_pool.prompt_manager if agent_pool else None
-        self.sys_prompts = SystemPrompts(all_prompts, prompt_manager=prompt_manager)
+        self.sys_prompts = SystemPrompts(system_prompt, prompt_manager=prompt_manager)
         self._own_model = model
         self._max_turns = max_turns
         self._max_budget_usd = max_budget_usd
@@ -569,6 +567,14 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         manifest = agent_pool.manifest if agent_pool is not None else AgentsManifest()
         # Resolve output type from config
         resolved_output_type = to_type(t, manifest.responses) if (t := config.output_type) else None
+        from agentpool.agents.sys_prompts import resolve_system_prompt_configs
+
+        sys_prompts = resolve_system_prompt_configs(
+            config.system_prompt,
+            config_file_path=config.config_file_path,
+            agent_pool=agent_pool,
+            agent_name=config.name,
+        )
         # Merge config-level handlers with provided handlers
         config_handlers = config.get_event_handlers()
         merged_handlers: list[AnyEventHandlerType] = [*config_handlers, *(event_handlers or [])]
@@ -581,7 +587,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
             # Claude Code settings
             allowed_tools=config.allowed_tools,
             disallowed_tools=config.disallowed_tools,
-            system_prompt=config.system_prompt,
+            system_prompt=sys_prompts or None,
             env=config.get_execution_environment(),
             include_builtin_system_prompt=config.include_builtin_system_prompt,
             model=config.model,

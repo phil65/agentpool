@@ -63,12 +63,11 @@ if TYPE_CHECKING:
     from pydantic_ai import UserContent
     from slashed import BaseCommand
     from tokonomics.model_discovery.model_info import ModelInfo
-    from toprompt import AnyPromptType
 
     from agentpool.agents.auth import AuthStatus
     from agentpool.agents.events import RichAgentStreamEvent
     from agentpool.agents.modes import ConfigOption
-    from agentpool.common_types import AnyEventHandlerType, StrPath
+    from agentpool.common_types import AnyEventHandlerType, StrPath, SystemPromptInput
     from agentpool.delegation import AgentPool
     from agentpool.hooks import AgentHooks
     from agentpool.messaging import MessageHistory
@@ -134,7 +133,7 @@ class AntigravityAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputD
         base_url: str | None = None,
         http_headers: dict[str, str] | None = None,
         openai_compatible: bool = False,
-        system_prompt: str | Sequence[str | AnyPromptType] | None = None,
+        system_prompt: SystemPromptInput | Sequence[SystemPromptInput] | None = None,
         include_builtin_system_prompt: bool = True,
         behavior: AntigravityBehavior = "autonomous",
         policy_mode: AntigravityPolicyMode = "allow_all",
@@ -268,14 +267,8 @@ class AntigravityAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputD
 
         # System prompts
         self._include_builtin_system_prompt = include_builtin_system_prompt
-        all_prompts: list[AnyPromptType] = []
-        if system_prompt is not None:
-            if isinstance(system_prompt, str):
-                all_prompts.append(system_prompt)
-            else:
-                all_prompts.extend(system_prompt)
         prompt_manager = agent_pool.prompt_manager if agent_pool else None
-        self.sys_prompts = SystemPrompts(all_prompts, prompt_manager=prompt_manager)
+        self.sys_prompts = SystemPrompts(system_prompt, prompt_manager=prompt_manager)
 
         # Capabilities & policy settings
         self._behavior: AntigravityBehavior = behavior
@@ -332,6 +325,7 @@ class AntigravityAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputD
         deps_type: type[TDeps] | None = None,
     ) -> Self:
         """Create an Antigravity agent from its configuration model."""
+        from agentpool.agents.sys_prompts import resolve_system_prompt_configs
         from agentpool.utils.result_utils import to_type
 
         responses = agent_pool.manifest.responses if agent_pool is not None else None
@@ -356,7 +350,13 @@ class AntigravityAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputD
             base_url=config.base_url,
             http_headers=config.get_http_headers(),
             openai_compatible=config.openai_compatible,
-            system_prompt=config.system_prompt,
+            system_prompt=resolve_system_prompt_configs(
+                config.system_prompt,
+                config_file_path=config.config_file_path,
+                agent_pool=agent_pool,
+                agent_name=config.name,
+            )
+            or None,
             include_builtin_system_prompt=config.include_builtin_system_prompt,
             behavior=config.behavior,
             policy_mode=config.policy_mode,

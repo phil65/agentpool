@@ -434,8 +434,10 @@ class MessageNode[TDeps, TResult](ABC):
         Returns:
             Response ChatMessage with message chain tracked via parent_id
         """
+        content = message.content
+        prompts = content if isinstance(content, list) else [content]
         return await self.run(
-            message.content,
+            *prompts,
             session_id=message.session_id,
             parent_id=message.message_id,
             **kwargs,

@@ -23,7 +23,7 @@ Use them when appropriate to complete your tasks.
 {% endif -%}
 {% endif -%}
 {%- for prompt in prompts %}
-{{ prompt|to_prompt if dynamic else prompt }}
+{{ prompt }}
 {%- if not loop.last %}
 
 {% endif %}

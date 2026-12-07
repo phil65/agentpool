@@ -85,7 +85,7 @@ onnxruntime (via fastembed in `mcp-discovery`), is gone with the switch to model
 Proposed core (needed to load a manifest and run a native agent): `pydantic`,
 `pydantic-ai-slim` (no provider extras), `schemez`, `anyenv`, `upathtools`, `fsspec`,
 `platformdirs`, `structlog`, `yamling`, `jinja2`, `httpx2`, `psygnal`, `evented`, `slashed`,
-`tokonomics`, `toprompt`, `exxec`, `mcp` (MCP client for tools).
+`tokonomics`, `exxec`, `mcp` (MCP client for tools).
 
 Proposed extras (names to settle):
 

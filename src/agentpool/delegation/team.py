@@ -25,8 +25,6 @@ logger = get_logger(__name__)
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
-    from toprompt import AnyPromptType
-
     from agentpool import MessageNode
     from agentpool.agents.events import RichAgentStreamEvent
     from agentpool.agents.events.events import SubAgentType
@@ -75,15 +73,9 @@ class Team[TDeps = None](BaseTeam[TDeps, Any]):
         await asyncio.gather(*[_run(node) for node in all_nodes])
         return TeamResponse(responses=responses, start_time=start_time, errors=errors)
 
-    def __prompt__(self) -> str:
-        """Format team info for prompts."""
-        members = ", ".join(a.name for a in self.nodes)
-        desc = f" - {self.description}" if self.description else ""
-        return f"Parallel Team {self.name!r}{desc}\nMembers: {members}"
-
     async def run_iter(
         self,
-        *prompts: AnyPromptType,
+        *prompts: PromptCompatible,
         **kwargs: Any,
     ) -> AsyncIterator[ChatMessage[Any]]:
         """Yield messages as they arrive from parallel execution."""
@@ -130,7 +122,8 @@ class Team[TDeps = None](BaseTeam[TDeps, Any]):
     ) -> ChatMessage[list[Any]]:
         """Run all agents in parallel and return combined message."""
         # Prepare prompts and create user message
-        user_msg, processed_prompts = await prepare_prompts(*prompts)
+        non_none = [p for p in prompts if p is not None]
+        user_msg, processed_prompts = await prepare_prompts(*non_none)
         await self.message_received.emit(user_msg)
         # Execute team logic
         result = await self.execute(*processed_prompts, **kwargs)

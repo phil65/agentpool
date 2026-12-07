@@ -125,12 +125,6 @@ class TeamRun[TDeps, TResult](BaseTeam[TDeps, TResult]):
         self.validator = validator
         self.result_mode = "last"
 
-    def __prompt__(self) -> str:
-        """Format team info for prompts."""
-        members = " -> ".join(a.name for a in self.nodes)
-        desc = f" - {self.description}" if self.description else ""
-        return f"Sequential Team {self.name!r}{desc}\nPipeline: {members}"
-
     async def run(
         self,
         *prompts: PromptCompatible | None,
@@ -139,7 +133,8 @@ class TeamRun[TDeps, TResult](BaseTeam[TDeps, TResult]):
     ) -> ChatMessage[TResult]:
         """Run agents sequentially and return combined message."""
         # Prepare prompts and create user message
-        user_msg, processed_prompts = await prepare_prompts(*prompts)
+        non_none = [p for p in prompts if p is not None]
+        user_msg, processed_prompts = await prepare_prompts(*non_none)
         await self.message_received.emit(user_msg)
         # Execute sequential logic
         message_id = str(uuid4())  # Always generate unique response ID
@@ -190,7 +185,7 @@ class TeamRun[TDeps, TResult](BaseTeam[TDeps, TResult]):
         """Start execution with optional monitoring."""
         self._team_talk.clear()
         start_time = get_now()
-        prompts_ = list(prompts)
+        prompts_: list[PromptCompatible] = [p for p in prompts if p is not None]
         if self.shared_prompt:
             prompts_.insert(0, self.shared_prompt)
         responses = [

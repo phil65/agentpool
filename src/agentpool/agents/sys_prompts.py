@@ -1,32 +1,92 @@
 """System prompt management."""
 
+from collections.abc import Sequence
 from functools import cache
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from agentpool import text_templates
+from agentpool import log, text_templates
 from agentpool.agents.exceptions import PromptResolutionError
 
 
 if TYPE_CHECKING:
     from jinjarope import Environment
-    from toprompt import AnyPromptType
 
     from agentpool.agents.base_agent import BaseAgent
+    from agentpool.common_types import SystemPromptInput
+    from agentpool.delegation import AgentPool
     from agentpool.prompts.manager import PromptManager
+    from agentpool_config.system_prompts import PromptConfig
 
 
 ToolInjectionMode = Literal["off", "all"]
 ToolUsageStyle = Literal["suggestive", "strict"]
 
+logger = log.get_logger(__name__)
+
 
 @cache
 def get_jinja_env() -> Environment:
     from jinjarope import Environment
-    from toprompt import to_prompt
 
-    env = Environment(enable_async=True)
-    env.filters["to_prompt"] = to_prompt
-    return env
+    return Environment(enable_async=True)
+
+
+def resolve_system_prompt_configs(
+    system_prompt: str | Sequence[str | PromptConfig] | None,
+    *,
+    config_file_path: str | None = None,
+    agent_pool: AgentPool[Any] | None = None,
+    agent_name: str | None = None,
+) -> list[str]:
+    """Resolve config-level system prompt entries into plain strings."""
+    if system_prompt is None:
+        return []
+    from agentpool_config.system_prompts import (
+        FilePromptConfig,
+        FunctionPromptConfig,
+        LibraryPromptConfig,
+        StaticPromptConfig,
+    )
+
+    prompts_to_process = [system_prompt] if isinstance(system_prompt, str) else system_prompt
+    resolved: list[str] = []
+    for prompt in prompts_to_process:
+        match prompt:
+            case (str() as text) | StaticPromptConfig(content=text):
+                resolved.append(text)
+            case FilePromptConfig(path=path, variables=variables):
+                template_path = Path(path)
+                if not template_path.is_absolute() and config_file_path:
+                    template_path = Path(config_file_path).parent / path
+                template_content = template_path.read_text("utf-8")
+                if variables:
+                    from jinja2 import Template
+
+                    content = Template(template_content).render(**variables)
+                else:
+                    content = template_content
+                resolved.append(content)
+            case LibraryPromptConfig(reference=reference):
+                if agent_pool is None:
+                    raise ValueError(f"Cannot resolve library prompt {reference!r}: no agent pool")
+                try:
+                    content = agent_pool.prompt_manager.get.sync(reference)
+                    resolved.append(content)
+                except Exception as e:
+                    msg = f"Failed to load library prompt {reference!r} for {agent_name!r}"
+                    logger.exception(msg)
+                    raise ValueError(msg) from e
+            case FunctionPromptConfig(function=function, arguments=arguments):
+                resolved.append(function(**arguments))
+    return resolved
+
+
+async def _resolve_prompt(prompt: SystemPromptInput) -> str:
+    if isinstance(prompt, str):
+        return prompt
+    result = prompt()
+    return result if isinstance(result, str) else await result
 
 
 class SystemPrompts:
@@ -34,7 +94,7 @@ class SystemPrompts:
 
     def __init__(
         self,
-        prompts: AnyPromptType | list[AnyPromptType] | None = None,
+        prompts: SystemPromptInput | Sequence[SystemPromptInput] | None = None,
         template: str | None = None,
         dynamic: bool = True,
         prompt_manager: PromptManager | None = None,
@@ -43,13 +103,12 @@ class SystemPrompts:
         tool_usage_style: ToolUsageStyle = "suggestive",
     ) -> None:
         """Initialize prompt manager."""
-        match prompts:
-            case list():
-                self.prompts: list[AnyPromptType] = prompts
-            case None:
-                self.prompts = []
-            case _:
-                self.prompts = [prompts]
+        if prompts is None:
+            self.prompts: list[SystemPromptInput] = []
+        elif isinstance(prompts, Sequence) and not isinstance(prompts, str):
+            self.prompts = list(prompts)
+        else:
+            self.prompts = [prompts]
         self.prompt_manager = prompt_manager
         self.template = template
         self.dynamic = dynamic
@@ -68,7 +127,7 @@ class SystemPrompts:
     def __len__(self) -> int:
         return len(self.prompts)
 
-    def __getitem__(self, idx: int | slice) -> AnyPromptType | list[AnyPromptType]:
+    def __getitem__(self, idx: int | slice) -> SystemPromptInput | list[SystemPromptInput]:
         return self.prompts[idx]
 
     async def add_by_reference(self, reference: str) -> None:
@@ -131,20 +190,21 @@ class SystemPrompts:
 
     async def refresh_cache(self) -> None:
         """Force re-evaluation of prompts."""
-        from toprompt import to_prompt
-
-        self.prompts = [await to_prompt(prompt) for prompt in self.prompts]
+        self.prompts = [await _resolve_prompt(prompt) for prompt in self.prompts]
         self._cached = True
 
     async def format_system_prompt(self, agent: BaseAgent[Any, Any]) -> str:
         """Format complete system prompt."""
         if not self.dynamic and not self._cached:
             await self.refresh_cache()
+        resolved = (
+            [await _resolve_prompt(p) for p in self.prompts] if self.dynamic else self.prompts
+        )
         env = get_jinja_env()
         template = env.from_string(self.template or text_templates.get_system_prompt())
         result = await template.render_async(
             agent=agent,
-            prompts=self.prompts,
+            prompts=resolved,
             dynamic=self.dynamic,
             inject_agent_info=self.inject_agent_info,
             inject_tools=self.inject_tools,

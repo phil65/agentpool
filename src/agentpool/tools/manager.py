@@ -90,12 +90,6 @@ class ToolManager:
 
         return [*external, self.worker_provider, self.builtin_provider]
 
-    async def __prompt__(self) -> str:
-        enabled_tools = [t.name for t in await self.get_tools() if t.enabled]
-        if not enabled_tools:
-            return "No tools available"
-        return f"Available tools: {', '.join(enabled_tools)}"
-
     def add_provider(self, provider: ResourceProvider, owner: str | None = None) -> None:
         """Add an external resource provider.
 

@@ -72,7 +72,6 @@ dependencies = [
   "structlog>=25.5.0",
   "sublime-search>=0.5.2",  # First release with Python 3.15 wheels
   "tokonomics>=1.5.1",
-  "toprompt>=0.0.1",
   "typer",
   "upathtools[httpx2]>=1.26.2",  # 1.26.2: no brotli (keeps the GIL off on free-threaded Python)
   "uvicorn[standard]",
@@ -433,7 +432,6 @@ override-dependencies = ["centrifuge-python>=0.6"]
 # exxec = "0 days"
 # mknodes = "0 days"
 # tokonomics = "0 days"
-# toprompt = "0 days"
 # yamling = "0 days"
 # sublime-search = "0 days"
 # ripgrep-rs = "0 days"

@@ -304,8 +304,7 @@ agent.sys_prompts.template = custom_template
 The template has access to:
 
 - `agent` - the agent instance
-- `prompts` - the list of prompts (`AnyPromptType`)
-- `to_prompt` - helper filter to convert prompts to strings
+- `prompts` - the list of resolved system prompt strings (`list[str]`)
 - `inject_agent_info` - whether to include agent name/description
 - `inject_tools` - tool injection mode (`"off"` or `"all"`)
 - `tool_usage_style` - tool usage style (`"suggestive"` or `"strict"`)

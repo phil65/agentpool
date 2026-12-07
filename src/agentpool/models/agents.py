@@ -1,6 +1,7 @@
 """Models for agent configuration."""
 
 from collections.abc import Callable, Sequence  # noqa: TC003
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal, assert_never
 from uuid import UUID
@@ -9,7 +10,6 @@ from pydantic import ConfigDict, Field, model_validator
 from pydantic_ai import EndStrategy, UsageLimits  # noqa: TC002
 from tokonomics.model_discovery import ProviderType  # noqa: TC002
 from tokonomics.model_names import ModelId  # noqa: TC002
-from toprompt import render_prompt
 
 from agentpool import log
 from agentpool.models.fields import OutputTypeField, SystemPromptField  # noqa: TC001
@@ -33,6 +33,8 @@ from agentpool_config.workers import (
 
 
 if TYPE_CHECKING:
+    from jinja2 import Environment as JinjaEnvironment
+
     from agentpool.agents.native_agent import Agent
     from agentpool.common_types import AnyEventHandlerType
     from agentpool.delegation import AgentPool
@@ -48,6 +50,17 @@ ToolMode = Literal["codemode"]
 _MAX_PROCESSOR_PARAMS = 2
 
 logger = log.get_logger(__name__)
+
+
+@cache
+def _jinja_env() -> JinjaEnvironment:
+    from jinja2 import Environment
+
+    return Environment(keep_trailing_newline=True)
+
+
+def _render_prompt(template: str, agent_context: dict[str, Any], **variables: Any) -> str:
+    return _jinja_env().from_string(template).render(agent=agent_context, **variables)
 
 
 def _validate_processor_signature(processor: Callable[..., Any]) -> None:
@@ -457,7 +470,7 @@ class NativeAgentConfig(BaseAgentConfig):
         for prompt in prompt_list:
             match prompt:
                 case (str() as content) | StaticPromptConfig(content=content):
-                    rendered_prompts.append(render_prompt(content, {"agent": context}))
+                    rendered_prompts.append(_render_prompt(content, context))
                 case FilePromptConfig(path=path, variables=variables):
                     # Load and render Jinja template from file
                     template_path = Path(path)
@@ -465,11 +478,8 @@ class NativeAgentConfig(BaseAgentConfig):
                         base_path = Path(self.config_file_path).parent
                         template_path = base_path / path
 
-                    from jinja2 import Environment
-
                     template_content = template_path.read_text("utf-8")
-                    template = Environment(keep_trailing_newline=True).from_string(template_content)
-                    rendered_prompts.append(template.render(agent=context, **variables))
+                    rendered_prompts.append(_render_prompt(template_content, context, **variables))
                 case LibraryPromptConfig(reference=reference):
                     # This will be handled by the manifest's get_agent method
                     # For now, just add a placeholder
@@ -477,7 +487,7 @@ class NativeAgentConfig(BaseAgentConfig):
                 case FunctionPromptConfig(function=function, arguments=arguments):
                     # Import and call the function to get prompt content
                     content = function(**arguments)
-                    rendered_prompts.append(render_prompt(content, {"agent": context}))
+                    rendered_prompts.append(_render_prompt(content, context))
 
         return rendered_prompts
 

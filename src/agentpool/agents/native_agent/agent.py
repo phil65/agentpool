@@ -4,7 +4,6 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import timedelta
-from pathlib import Path
 import time
 from typing import TYPE_CHECKING, Any, ClassVar, Self, TypedDict, TypeVar, cast, overload
 from uuid import uuid4
@@ -72,7 +71,6 @@ if TYPE_CHECKING:
     from slashed import BaseCommand
     from tokonomics.model_discovery import ProviderType
     from tokonomics.model_discovery.model_info import ModelInfo
-    from toprompt import AnyPromptType
     from upathtools import JoinablePathLike
 
     from agentpool.agents.context import AgentContext
@@ -82,8 +80,10 @@ if TYPE_CHECKING:
         AnyEventHandlerType,
         ModelType,
         ProcessorCallback,
+        PromptCompatible,
         SessionIdType,
         StrPath,
+        SystemPromptInput,
         ToolType,
     )
     from agentpool.delegation import AgentPool
@@ -153,7 +153,7 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
         native_steer=True,  # steer(): injected after the running tool call (post-tool hook)
     )
 
-    def __init__(  # noqa: PLR0915
+    def __init__(
         # we dont use AgentKwargs here so that we can work with explicit ones in the ctor
         self,
         name: str = "agentpool",
@@ -163,7 +163,7 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
         output_type: OutputSpec[OutputDataT] = str,  # type: ignore[assignment]  # ty: ignore[invalid-parameter-default]
         # context: AgentContext[TDeps] | None = None,
         session: SessionIdType | SessionQuery | MemoryConfig | bool = None,
-        system_prompt: AnyPromptType | Sequence[AnyPromptType] = (),
+        system_prompt: SystemPromptInput | Sequence[SystemPromptInput] = (),
         description: str | None = None,
         display_name: str | None = None,
         tools: Sequence[ToolType] | None = None,
@@ -313,13 +313,8 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
         self.parallel_init = parallel_init
         self.talk = Interactions(self)
         # Set up system prompts
-        all_prompts: list[AnyPromptType] = []
-        if isinstance(system_prompt, (list, tuple)):
-            all_prompts.extend(system_prompt)
-        elif system_prompt:
-            all_prompts.append(system_prompt)
         prompt_manager = self.agent_pool.prompt_manager if self.agent_pool is not None else None
-        self.sys_prompts = SystemPrompts(all_prompts, prompt_manager=prompt_manager)
+        self.sys_prompts = SystemPrompts(system_prompt, prompt_manager=prompt_manager)
         self._formatted_system_prompt: str | None = None  # Set in __aenter__
         self._hook_manager = NativeAgentHookManager(
             agent_name=self.name,
@@ -357,53 +352,19 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
         """
         from agentpool.models.manifest import AgentsManifest
         from agentpool.utils.result_utils import to_type
-        from agentpool_config.system_prompts import (
-            FilePromptConfig,
-            FunctionPromptConfig,
-            LibraryPromptConfig,
-            StaticPromptConfig,
-        )
         from agentpool_toolsets.builtin.workers import WorkersTools
 
         name = config.name or "native_agent"
         # Get manifest from pool or create empty one
         manifest = agent_pool.manifest if agent_pool is not None else AgentsManifest()
-        # Normalize system_prompt to a list for iteration
-        sys_prompts: list[str] = []
-        if (sys_prompt := config.system_prompt) is not None:
-            prompts_to_process = [sys_prompt] if isinstance(sys_prompt, str) else sys_prompt
-            for prompt in prompts_to_process:
-                match prompt:
-                    case (str() as sys_prompt) | StaticPromptConfig(content=sys_prompt):
-                        sys_prompts.append(sys_prompt)
-                    case FilePromptConfig(path=path, variables=variables):
-                        template_path = Path(path)
-                        if not template_path.is_absolute() and config.config_file_path:
-                            template_path = Path(config.config_file_path).parent / path
-                        template_content = template_path.read_text("utf-8")
-                        if variables:
-                            from jinja2 import Template
+        from agentpool.agents.sys_prompts import resolve_system_prompt_configs
 
-                            template = Template(template_content)
-                            content = template.render(**variables)
-                        else:
-                            content = template_content
-                        sys_prompts.append(content)
-                    case LibraryPromptConfig(reference=reference):
-                        if agent_pool is None:
-                            raise ValueError(
-                                f"Cannot resolve library prompt {reference!r}: no agent pool"
-                            )
-                        try:
-                            content = agent_pool.prompt_manager.get.sync(reference)
-                            sys_prompts.append(content)
-                        except Exception as e:
-                            msg = f"Failed to load library prompt {reference!r} for {name!r}"
-                            logger.exception(msg)
-                            raise ValueError(msg) from e
-                    case FunctionPromptConfig(function=function, arguments=arguments):
-                        content = function(**arguments)
-                        sys_prompts.append(content)
+        sys_prompts = resolve_system_prompt_configs(
+            config.system_prompt,
+            config_file_path=config.config_file_path,
+            agent_pool=agent_pool,
+            agent_name=name,
+        )
 
         # Prepare toolsets list
         toolsets_list = config.get_toolsets()
@@ -944,7 +905,7 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
         output_type: type[T] | None = None,
         tools: list[ToolType] | None = None,
         replace_tools: bool = False,
-        history: list[AnyPromptType] | SessionQuery | None = None,
+        history: Sequence[PromptCompatible] | SessionQuery | None = None,
         replace_history: bool = False,
         pause_routing: bool = False,
         model: ModelType | None = None,

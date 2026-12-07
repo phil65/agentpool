@@ -36,9 +36,7 @@ graph LR
   subgraph Prompting["Prompting & UI"]
     promptantic[promptantic]
     slashed[slashed]
-    toprompt[toprompt]
     jinjarope[jinjarope]
-    clinspector[clinspector]
   end
   subgraph Foundation["Foundation"]
     anyenv[anyenv]
@@ -69,8 +67,6 @@ graph LR
   searchly --> schemez
   tokonomics --> anyenv
   tokonomics --> schemez
-  toprompt --> clinspector
-  toprompt --> schemez
   upathtools --> ripgrep_rs
   yamling --> anyenv
   yamling --> upathtools
@@ -92,12 +88,10 @@ graph LR
 | [anyvoice-rs](https://github.com/phil65/anyvoice-rs) | Tools & execution | Async Rust-backed Text-to-Speech for Python (Edge TTS, OpenAI, ElevenLabs, word timings, disk cache) | agentpool (`tts` extra) |
 | [promptantic](https://github.com/phil65/promptantic) | Prompting & UI | Terminal forms for JSON Schemas and Python types (Textual or prompt-toolkit) | agentpool |
 | [slashed](https://github.com/phil65/slashed) | Prompting & UI | Async slash commands with typed arguments and autocompletion for Textual and prompt_toolkit | agentpool |
-| [toprompt](https://github.com/phil65/toprompt) | Prompting & UI | Convert python objects to LLM-friendly descriptions | agentpool |
 | [jinjarope](https://github.com/phil65/jinjarope) | Prompting & UI | Jinja2 toolkit: enhanced Environment, extra filters / tests, fsspec-based loaders and TOML JinjaFiles. | agentpool, evented |
-| [clinspector](https://github.com/phil65/clinspector) | Prompting & UI | Introspect Python CLI apps (Typer, Click, Cleo, Cappa, Cyclopts, argparse) into structured data. | toprompt |
 | [anyenv](https://github.com/phil65/anyenv) | Foundation | Compatibility layer for some basic operations to allow painless operation in PyOdide and Python pre-releases | aclientp, agentpool, clawd-code-sdk, codexed, evented, exxec, jinjarope, searchly, tokonomics, yamling |
 | [upathtools](https://github.com/phil65/upathtools) | Foundation | Async helpers, typed base classes and many filesystem implementations for fsspec and universal-pathlib | aclientp, agentpool, exxec, jinjarope, yamling |
-| [schemez](https://github.com/phil65/schemez) | Foundation | Pydantic toolkit for function schemas, JSON Schema to model conversion, tool code generation and config models | agentpool, evented, exxec, promptantic, searchly, tokonomics, toprompt |
+| [schemez](https://github.com/phil65/schemez) | Foundation | Pydantic toolkit for function schemas, JSON Schema to model conversion, tool code generation and config models | agentpool, evented, exxec, promptantic, searchly, tokonomics |
 | [epregistry](https://github.com/phil65/epregistry) | Foundation | Cached, generically typed registries for Python entry points, plus package/distribution name mapping | jinjarope |
 | [yamling](https://github.com/phil65/yamling) | Foundation | Enhanced YAML loading and dumping. | agentpool |
 

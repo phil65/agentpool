@@ -1,4 +1,3 @@
-from pydantic import BaseModel
 import pytest
 
 from agentpool import Agent
@@ -30,11 +29,6 @@ def agent():
     agent.tools.register_tool(add)
     agent.tools.register_tool(greet)
     return agent
-
-
-class _TestPersonality(BaseModel):
-    role: str = "I am a test agent"
-    style: str = "I speak formally"
 
 
 async def test_basic_prompt(agent):
@@ -76,14 +70,6 @@ async def test_agent_info_control(agent):
     assert "You are tester" not in result
     assert "A test agent" not in result
     assert "Be helpful" in result  # Other prompts still included
-
-
-async def test_structured_prompt():
-    """Test using a pydantic model as prompt."""
-    agent = Agent(name="structured", model="test", system_prompt=_TestPersonality())
-    result = await agent.sys_prompts.format_system_prompt(agent)
-    assert "I am a test agent" in result
-    assert "I speak formally" in result
 
 
 async def test_custom_template(agent):

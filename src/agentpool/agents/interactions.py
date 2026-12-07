@@ -14,11 +14,9 @@ from agentpool.messaging import ChatMessage
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Sequence
 
-    from toprompt import AnyPromptType
-
     from agentpool import AgentPool, MessageNode
     from agentpool.agents import Agent
-    from agentpool.common_types import SupportsStructuredOutput
+    from agentpool.common_types import PromptCompatible, SupportsStructuredOutput
     from agentpool.delegation.base_team import BaseTeam
 
 
@@ -84,6 +82,44 @@ def get_label(item: Any) -> str:
             return repr(item)
 
 
+async def _describe_option(item: Any) -> str:
+    """Build a concise description of a pick candidate for the LLM."""
+    from pydantic import BaseModel
+
+    from agentpool.agents.base_agent import BaseAgent
+    from agentpool.delegation.team import Team
+    from agentpool.delegation.teamrun import TeamRun
+
+    match item:
+        case str():
+            return item
+        case BaseAgent():
+            typ = item.__class__.__name__
+            model = item.model_name or "default"
+            parts = [f"Agent: {item.name}", f"Type: {typ}", f"Model: {model}"]
+            if item.description:
+                parts.append(f"Description: {item.description}")
+            enabled = [t.name for t in await item.tools.get_tools() if t.enabled]
+            if enabled:
+                parts.append(f"Available tools: {', '.join(enabled)}")
+            desc = "\n".join(parts)
+        case Team():
+            members = ", ".join(a.name for a in item.nodes)
+            info = f" - {item.description}" if item.description else ""
+            desc = f"Parallel Team {item.name!r}{info}\nMembers: {members}"
+        case TeamRun():
+            members = " -> ".join(a.name for a in item.nodes)
+            info = f" - {item.description}" if item.description else ""
+            desc = f"Sequential Team {item.name!r}{info}\nPipeline: {members}"
+        case BaseModel():
+            desc = item.model_dump_json()
+        case list() | tuple():
+            desc = "\n".join([await _describe_option(i) for i in item])
+        case _:
+            desc = str(item)
+    return desc
+
+
 class Interactions:
     """Manages agent communication patterns."""
 
@@ -119,7 +155,7 @@ class Interactions:
     # async def conversation(
     #     self,
     #     other: MessageNode[Any, Any],
-    #     initial_message: AnyPromptType,
+    #     initial_message: PromptCompatible,
     #     *,
     #     max_rounds: int | None = None,
     #     end_condition: Callable[[list[ChatMessage[Any]], ChatMessage[Any]], bool] | None = None,
@@ -163,7 +199,7 @@ class Interactions:
         self,
         selections: AgentPool,
         task: str,
-        prompt: AnyPromptType | None = None,
+        prompt: PromptCompatible | None = None,
     ) -> Pick[Agent[Any, Any]]: ...
 
     @overload
@@ -171,22 +207,22 @@ class Interactions:
         self,
         selections: BaseTeam[Any, Any],
         task: str,
-        prompt: AnyPromptType | None = None,
+        prompt: PromptCompatible | None = None,
     ) -> Pick[MessageNode[Any, Any]]: ...
 
     @overload
-    async def pick[T: AnyPromptType](
+    async def pick[T](
         self,
         selections: Sequence[T] | Mapping[str, T],
         task: str,
-        prompt: AnyPromptType | None = None,
+        prompt: PromptCompatible | None = None,
     ) -> Pick[T]: ...
 
     async def pick[T](
         self,
         selections: Sequence[T] | Mapping[str, T] | AgentPool | BaseTeam[Any, Any],
         task: str,
-        prompt: AnyPromptType | None = None,
+        prompt: PromptCompatible | None = None,
     ) -> Pick[T]:
         """Pick from available options with reasoning.
 
@@ -206,8 +242,6 @@ class Interactions:
             ValueError: If no choices available or invalid selection
         """
         # Get items and create label mapping
-        from toprompt import to_prompt
-
         from agentpool import AgentPool
         from agentpool.delegation.base_team import BaseTeam
 
@@ -231,7 +265,7 @@ class Interactions:
         # Get descriptions for all items
         descriptions = []
         for label, item in label_map.items():
-            item_desc = await to_prompt(item)
+            item_desc = await _describe_option(item)
             descriptions.append(f"{label}:\n{item_desc}")
 
         default_prompt = f"""Task/Decision: {task}
@@ -262,7 +296,7 @@ Select ONE option by its exact label."""
         *,
         min_picks: int = 1,
         max_picks: int | None = None,
-        prompt: AnyPromptType | None = None,
+        prompt: PromptCompatible | None = None,
     ) -> MultiPick[MessageNode[Any, Any]]: ...
 
     @overload
@@ -273,18 +307,18 @@ Select ONE option by its exact label."""
         *,
         min_picks: int = 1,
         max_picks: int | None = None,
-        prompt: AnyPromptType | None = None,
+        prompt: PromptCompatible | None = None,
     ) -> MultiPick[Agent[Any, Any]]: ...
 
     @overload
-    async def pick_multiple[T: AnyPromptType](
+    async def pick_multiple[T](
         self,
         selections: Sequence[T] | Mapping[str, T],
         task: str,
         *,
         min_picks: int = 1,
         max_picks: int | None = None,
-        prompt: AnyPromptType | None = None,
+        prompt: PromptCompatible | None = None,
     ) -> MultiPick[T]: ...
 
     async def pick_multiple[T](
@@ -294,7 +328,7 @@ Select ONE option by its exact label."""
         *,
         min_picks: int = 1,
         max_picks: int | None = None,
-        prompt: AnyPromptType | None = None,
+        prompt: PromptCompatible | None = None,
     ) -> MultiPick[T]:
         """Pick multiple options from available choices.
 
@@ -305,8 +339,6 @@ Select ONE option by its exact label."""
             max_picks: Maximum number of selections (None for unlimited)
             prompt: Optional custom selection prompt
         """
-        from toprompt import to_prompt
-
         from agentpool import AgentPool
         from agentpool.delegation.base_team import BaseTeam
 
@@ -332,7 +364,7 @@ Select ONE option by its exact label."""
 
         descriptions = []
         for label, item in label_map.items():
-            item_desc = await to_prompt(item)
+            item_desc = await _describe_option(item)
             descriptions.append(f"{label}:\n{item_desc}")
 
         picks_info = (
@@ -374,7 +406,7 @@ List your selections, one per line, followed by your reasoning."""
         text: str,
         as_type: type[T],
         *,
-        prompt: AnyPromptType | None = None,
+        prompt: PromptCompatible | None = None,
     ) -> T:
         """Extract single instance of type from text.
 
@@ -398,7 +430,7 @@ List your selections, one per line, followed by your reasoning."""
         *,
         min_items: int = 1,
         max_items: int | None = None,
-        prompt: AnyPromptType | None = None,
+        prompt: PromptCompatible | None = None,
     ) -> list[T]:
         """Extract multiple instances of type from text.
 

@@ -82,7 +82,7 @@ The `pick()` method works by:
 
 1. **Option Processing**
    - Converts inputs to a map of labels to items
-   - Gets descriptions using `to_prompt()` for each option
+   - Formats concise descriptions for each option (agents, teams, models, or strings)
    - Handles different input types (sequences, mappings, teams, pools)
 
 2. **Decision Making**
@@ -103,8 +103,6 @@ The method accepts:
 - `Mapping[str, T]`: Options with explicit labels
 - `Team[TDeps]`: Team of agents
 - `AgentPool`: Pool of agents
-
-Where `T` is any type that can be converted to a prompt (implements `__prompt__` or is convertible by `to_prompt()`).
 
 ## Example: Complex Decision Making
 

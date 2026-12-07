@@ -12,9 +12,9 @@ from typing import (
 )
 
 from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic_ai import UserContent
 from pydantic_ai.models import Model
 from tokonomics.model_names import ModelId
-from toprompt.to_prompt import AnyPromptType
 from upathtools import JoinablePathLike
 
 
@@ -109,7 +109,8 @@ class PathReference:
     """Optional display name (e.g. "@converters.py")."""
 
 
-PromptCompatible = AnyPromptType | JoinablePathLike | PathReference
+PromptCompatible = UserContent | JoinablePathLike | PathReference | BaseModel
+SystemPromptInput = str | Callable[[], str | Awaitable[str]]
 # P = ParamSpec("P")
 # SyncAsync = Callable[P, OptionalAwaitable[T]]
 QueueStrategy = Literal["concat", "latest", "buffer"]

@@ -30,6 +30,7 @@ async def execute_job(
 ) -> str:
     """Execute task with agent."""
     from agentpool import AgentPool
+    from agentpool.prompts.prompts import BasePrompt
 
     async with AgentPool(config) as pool:
         # Get both agent and task
@@ -37,7 +38,12 @@ async def execute_job(
         task = pool.get_job(task_name)
 
         # Create final prompt from task and additional input
-        task_prompt = task.prompt
+        raw_prompt = task.prompt
+        if isinstance(raw_prompt, BasePrompt):
+            msgs = await raw_prompt.format()
+            task_prompt = "\n".join(msg.get_text_content() for msg in msgs)
+        else:
+            task_prompt = raw_prompt
         if prompt:
             task_prompt = f"{task_prompt}\n\nAdditional instructions:\n{prompt}"
 

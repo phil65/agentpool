@@ -679,15 +679,6 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         desc = f", {self.description!r}" if self.description else ""
         return f"{typ}({self.name!r}, model={self.model_name!r}{desc})"
 
-    async def __prompt__(self) -> str:
-        typ = self.__class__.__name__
-        model = self.model_name or "default"
-        parts = [f"Agent: {self.name}", f"Type: {typ}", f"Model: {model}"]
-        if self.description:
-            parts.append(f"Description: {self.description}")
-        parts.extend([await self.tools.__prompt__(), self.conversation.__prompt__()])
-        return "\n".join(parts)
-
     async def update_state(
         self, config_id: str, value_id: str | bool, *, session_id: str | None = None
     ) -> None:
@@ -978,7 +969,7 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
                         for p in prompt
                     ]
                     self.log.debug("Generated prompt", iteration=count)
-                    latest = await self.run(current_prompts, **kwargs)
+                    latest = await self.run(*current_prompts, **kwargs)
                     self.log.debug("Run continuous result", iteration=count)
 
                     count += 1
@@ -1455,7 +1446,7 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
     @method_spawner
     async def run(
         self,
-        *prompts: PromptCompatible | ChatMessage[Any],
+        *prompts: PromptCompatible,
         store_history: bool = True,
         message_id: str | None = None,
         user_message_id: str | None = None,
@@ -1524,7 +1515,7 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
 
     async def run_turn(
         self,
-        *prompts: PromptCompatible | ChatMessage[Any],
+        *prompts: PromptCompatible,
         store_history: bool = True,
         message_id: str | None = None,
         user_message_id: str | None = None,

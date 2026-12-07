@@ -16,9 +16,9 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Coroutine, Sequence
 
     from pydantic_ai import UserContent
-    from toprompt import AnyPromptType
     from upathtools import JoinablePathLike
 
+    from agentpool.common_types import PromptCompatible
     from agentpool.messaging import ChatMessage
     from agentpool.prompts.conversion_manager import ConversionManager
     from agentpool.prompts.prompts import PromptType
@@ -93,15 +93,6 @@ class MessageHistory:
     async def __aexit__(self, *args: object) -> None:
         """Clean up any pending parts."""
         self._pending_parts.clear()
-
-    def __prompt__(self) -> str:
-        if not self.chat_messages:
-            return "No conversation history"
-
-        last_msgs = self.chat_messages[-2:]
-        parts = ["Recent conversation:"]
-        parts.extend(msg.format() for msg in last_msgs)
-        return "\n".join(parts)
 
     def __contains__(self, item: Any) -> bool:
         """Check if item is in history."""
@@ -202,21 +193,19 @@ class MessageHistory:
     @asynccontextmanager
     async def temporary_state(
         self,
-        history: list[AnyPromptType] | SessionQuery | None = None,
+        history: Sequence[PromptCompatible] | SessionQuery | None = None,
         *,
         replace_history: bool = False,
     ) -> AsyncGenerator[Self]:
         """Temporarily set conversation history.
 
         Args:
-            history: Optional list of prompts to use as temporary history.
-                    Can be strings, BasePrompts, or other prompt types.
+            history: Optional sequence of prompts to use as temporary history.
             replace_history: If True, only use provided history. If False, append
                     to existing history.
         """
-        from toprompt import to_prompt
-
         from agentpool.messaging import ChatMessage, ChatMessageList
+        from agentpool.prompts.convert import convert_prompts
 
         old_history = self.chat_messages.copy()
         messages: Sequence[ChatMessage[Any]] = ChatMessageList()
@@ -226,9 +215,11 @@ class MessageHistory:
                     messages = await self.storage.filter_messages(history)
                 else:
                     messages = [
-                        ChatMessage.user_prompt(message=prompt)
-                        for p in history
-                        if (prompt := await to_prompt(p))
+                        ChatMessage.user_prompt(
+                            message=prompt if isinstance(prompt, str) else [prompt]
+                        )
+                        for prompt in await convert_prompts(history)
+                        if prompt
                     ]
 
             if replace_history:

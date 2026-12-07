@@ -33,7 +33,7 @@ GROUPS: dict[str, list[str]] = {
         "anyvoice-rs",
         "githarbor",
     ],
-    "Prompting & UI": ["promptantic", "slashed", "toprompt", "jinjarope", "clinspector"],
+    "Prompting & UI": ["promptantic", "slashed", "jinjarope", "clinspector"],
     "Foundation": ["anyenv", "upathtools", "schemez", "epregistry", "yamling"],
     "Docs toolchain": ["mknodes"],
 }
