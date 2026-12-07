@@ -16,6 +16,10 @@ if TYPE_CHECKING:
     from pydantic_ai import ModelMessage
 
 
+TIMEOUT = 30
+"""Seconds before a run counts as hung (generous: the full suite runs in parallel)."""
+
+
 def _user_texts(messages: list[ModelMessage]) -> list[str]:
     return [
         part.content if isinstance(part.content, str) else "".join(map(str, part.content))
@@ -32,7 +36,7 @@ def _first_prompt(messages: list[ModelMessage]) -> str:
 
 async def test_concurrent_nested_calls_keep_the_turns_message_id() -> None:
     """Two nested calls overlapping (A ends first) don't leave a nested ID on the turn."""
-    a_started, a_done = asyncio.Event(), asyncio.Event()
+    b_started, a_done = asyncio.Event(), asyncio.Event()
     seen: dict[str, str | None] = {}
 
     async def ask_myself(ctx: AgentContext, question: str) -> str:
@@ -53,11 +57,10 @@ async def test_concurrent_nested_calls_keep_the_turns_message_id() -> None:
     async def model(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
         match _first_prompt(messages):
             case "a":
-                a_started.set()
-                await asyncio.sleep(0.05)  # B starts meanwhile
+                await b_started.wait()  # B runs meanwhile
                 yield "answer a"
             case "b":
-                await a_started.wait()
+                b_started.set()
                 await a_done.wait()  # A ends first
                 yield "answer b"
             case _:
@@ -83,7 +86,7 @@ async def test_concurrent_nested_calls_keep_the_turns_message_id() -> None:
                     yield "done"
 
     agent = Agent(name="a", model=FunctionModel(stream_function=model), tools=[ask_myself, check])
-    result = await asyncio.wait_for(agent.run("outer"), 5)
+    result = await asyncio.wait_for(agent.run("outer"), TIMEOUT)
     assert result.content == "done"
     outer = seen["a before"]
     assert outer is not None
@@ -113,7 +116,7 @@ async def test_a_nested_run_turn_returns_the_nested_turn() -> None:
             yield f"answer to {_first_prompt(messages)}"
 
     agent = Agent(name="a", model=FunctionModel(stream_function=model), tools=[ask_myself])
-    turn = await asyncio.wait_for(agent.run_turn("outer"), 5)
+    turn = await asyncio.wait_for(agent.run_turn("outer"), TIMEOUT)
     assert seen == ["answer to inner"]
     assert turn.result is not None
     assert turn.result.content == "answer to outer"
@@ -147,10 +150,10 @@ async def test_steering_during_a_nested_call_reaches_the_outer_turn() -> None:
         name="a", model=FunctionModel(stream_function=model), tools=[ask_myself, wait_a_bit]
     )
     running = asyncio.create_task(agent.run("outer"))
-    await asyncio.wait_for(nested_tool_running.wait(), 5)
+    await asyncio.wait_for(nested_tool_running.wait(), TIMEOUT)
     await agent.steer("also check the tests")
     release.set()
-    await asyncio.wait_for(running, 5)
+    await asyncio.wait_for(running, TIMEOUT)
     inner_texts = [t for r in requests["inner"] for t in _user_texts(r)]
     outer_texts = [t for r in requests["outer"] for t in _user_texts(r)]
     tool_returns = [
@@ -183,7 +186,7 @@ async def test_nested_usage_counts_for_the_turn() -> None:
     async with AgentPool() as pool:
         agent = Agent(name="a", model=FunctionModel(stream_function=model), tools=[ask_myself])
         await pool.add_agent(agent)
-        outer = await asyncio.wait_for(agent.run("outer"), 5)
+        outer = await asyncio.wait_for(agent.run("outer"), TIMEOUT)
         idle = [
             e.data
             for e in pool.activity.since(0).entries
