@@ -1,6 +1,8 @@
 default_language_version:
   python: python3.14
 default_stages: [pre-commit]
+# `pre-commit install` sets up all three (the tests run on push, commit messages are checked).
+default_install_hook_types: [pre-commit, commit-msg, pre-push]
 repos:
   # Phase 1: Fast basic checks (fail early)
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -66,7 +68,8 @@ repos:
         pass_filenames: false
         require_serial: true
 
-  # Phase 4: Tests (most expensive, system command)
+  # Phase 4: Tests (most expensive, system command): on push, not on every commit. Commits
+  # stay fast (no long hook holding the index), and pushing several commits tests once.
   - repo: local
     hooks:
       - id: pytest-check
@@ -76,6 +79,7 @@ repos:
         types: [python]
         pass_filenames: false
         require_serial: true
+        stages: [pre-push]
 
   # Phase 5: Commit message validation (final)
   - repo: https://github.com/commitizen-tools/commitizen
