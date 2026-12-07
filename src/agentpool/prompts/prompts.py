@@ -565,12 +565,10 @@ class FilePrompt(BasePrompt):
         content = to_upath(self.path).read_text("utf-8")
 
         if self.fmt == "jinja2":
-            # Use jinja2 for template formatting
-            import jinja2
+            from jinjarope import Environment
 
-            env = jinja2.Environment(autoescape=True, enable_async=True)
-            template = env.from_string(content)
-            content = await template.render_async(**args)
+            env = Environment(autoescape=True, undefined="silent", trim_blocks=False)
+            content = env.render_string(content, **args)
         else:
             # Use simple string formatting
             try:

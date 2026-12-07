@@ -29,7 +29,7 @@ logger = log.get_logger(__name__)
 def get_jinja_env() -> Environment:
     from jinjarope import Environment
 
-    return Environment(enable_async=True)
+    return Environment()
 
 
 def resolve_system_prompt_configs(
@@ -61,9 +61,10 @@ def resolve_system_prompt_configs(
                     template_path = Path(config_file_path).parent / path
                 template_content = template_path.read_text("utf-8")
                 if variables:
-                    from jinja2 import Template
+                    from jinjarope import Environment
 
-                    content = Template(template_content).render(**variables)
+                    env = Environment(undefined="silent", trim_blocks=False)
+                    content = env.render_string(template_content, **variables)
                 else:
                     content = template_content
                 resolved.append(content)
@@ -200,10 +201,12 @@ class SystemPrompts:
         resolved = (
             [await _resolve_prompt(p) for p in self.prompts] if self.dynamic else self.prompts
         )
+        tools = await agent.tools.get_tools("enabled") if self.inject_tools != "off" else []
         env = get_jinja_env()
         template = env.from_string(self.template or text_templates.get_system_prompt())
-        result = await template.render_async(
+        result = template.render(
             agent=agent,
+            tools=tools,
             prompts=resolved,
             dynamic=self.dynamic,
             inject_agent_info=self.inject_agent_info,

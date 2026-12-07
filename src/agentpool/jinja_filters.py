@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING, Any
 
-import jinja2
+import jinjarope
 
 
 if TYPE_CHECKING:
@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from mknodes.jinja.nodeenvironment import NodeEnvironment
 
 
-@jinja2.pass_environment
+@jinjarope.pass_environment
 def pydantic_playground_url(
     env: NodeEnvironment,
     files: Mapping[str, str] | Sequence[str | os.PathLike[str]],
@@ -34,7 +34,7 @@ def pydantic_playground_url(
     return str(link.target)
 
 
-@jinja2.pass_environment
+@jinjarope.pass_environment
 def pydantic_playground_iframe(
     env: NodeEnvironment,
     files: Mapping[str, str] | Sequence[str | os.PathLike[str]],
@@ -60,7 +60,7 @@ def pydantic_playground_iframe(
     return str(mk.MkIFrame(str(link.target), width=width, height=height, parent=env.node))
 
 
-@jinja2.pass_environment
+@jinjarope.pass_environment
 def pydantic_playground_link(
     env: NodeEnvironment,
     files: Mapping[str, str] | Sequence[str | os.PathLike[str]],
@@ -90,7 +90,7 @@ def pydantic_playground_link(
     return str(link)
 
 
-@jinja2.pass_environment
+@jinjarope.pass_environment
 def pydantic_playground(
     env: NodeEnvironment,
     files: Mapping[str, str] | Sequence[str | os.PathLike[str]],

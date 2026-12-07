@@ -5,7 +5,8 @@ import subprocess
 import sys
 import tomllib
 
-import jinja2
+import jinjarope
+from jinjarope.compat import _PassArg
 
 
 ROOT = Path(__file__).parent.parent
@@ -34,8 +35,8 @@ def test_entry_point_targets_the_light_module():
 
 def test_setup_env_does_not_import_agentpool():
     code = (
-        "import sys, jinja2, agentpool_jinja\n"
-        "env = jinja2.Environment()\n"
+        "import sys, jinjarope, agentpool_jinja\n"
+        "env = jinjarope.Environment()\n"
         "agentpool_jinja.setup_env(env)\n"
         "loaded = sorted(m for m in sys.modules if m.split('.')[0] == 'agentpool')\n"
         "assert not loaded, loaded\n"
@@ -51,11 +52,11 @@ def test_filters_resolve_on_first_use():
     class Example(BaseModel):
         name: str = Field(description="The name.")
 
-    env = jinja2.Environment()
+    env = jinjarope.Environment()
     agentpool_jinja.setup_env(env)
     assert set(env.filters) >= EXPECTED_FILTERS
     url_filter = env.filters["pydantic_playground_url"]
-    assert getattr(url_filter, "jinja_pass_arg", None) is jinja2.utils._PassArg.environment
+    assert getattr(url_filter, "jinja_pass_arg", None) is _PassArg.ENVIRONMENT
     table = env.from_string("{{ model | config_fields_table }}").render(model=Example)
     assert "The name." in table
     assert env.globals["agent"].from_callback  # The Agent class, behind the lazy global

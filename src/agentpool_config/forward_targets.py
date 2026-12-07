@@ -248,10 +248,10 @@ class FileConnectionConfig(ConnectionConfig):
 
     def format_message(self, message: ChatMessage[Any]) -> str:
         """Format a message using the template."""
-        from jinja2 import Template
+        from jinjarope import Environment
 
-        template: Template = Template(self.template)
-        return template.render(message=message)
+        env = Environment(undefined="silent", trim_blocks=False)
+        return env.render_string(self.template, message=message)
 
     def resolve_path(self, context: dict[str, str]) -> UPath:
         """Resolve path template with context variables."""

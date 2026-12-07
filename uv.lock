@@ -89,7 +89,6 @@ dependencies = [
     { name = "fastmcp", extra = ["events"] },
     { name = "fsspec" },
     { name = "httpx2" },
-    { name = "jinja2" },
     { name = "jinjarope" },
     { name = "keyring" },
     { name = "logfire", extra = ["fastapi"] },
@@ -244,7 +243,7 @@ requires-dist = [
     { name = "croniter", marker = "extra == 'bot'", specifier = ">=2.0.0" },
     { name = "docler-rs", specifier = ">=0.5.2" },
     { name = "docstring-parser", specifier = ">=0.17.0" },
-    { name = "evented", specifier = ">=1.0.5" },
+    { name = "evented", specifier = ">=1.3.0" },
     { name = "evented", extras = ["all"], marker = "extra == 'events'" },
     { name = "exxec", specifier = ">=0.10.1" },
     { name = "fasta2a", marker = "extra == 'a2a'" },
@@ -255,8 +254,7 @@ requires-dist = [
     { name = "google-antigravity", marker = "extra == 'antigravity'", specifier = ">=0.1.24" },
     { name = "grep-ast", marker = "extra == 'coding'" },
     { name = "httpx2", specifier = ">=2.16" },
-    { name = "jinja2" },
-    { name = "jinjarope", specifier = ">=1.0.9" },
+    { name = "jinjarope", specifier = ">=2.0.0" },
     { name = "keyring", specifier = ">=25.6.0" },
     { name = "langfuse", marker = "extra == 'langfuse'" },
     { name = "logfire", extras = ["fastapi"] },
@@ -330,7 +328,7 @@ docs = [
     { name = "json-schema-for-humans", specifier = ">=1.0.0" },
     { name = "mkdocs-material" },
     { name = "mkdocstrings", extras = ["python"] },
-    { name = "mknodes", specifier = ">=4.1.0" },
+    { name = "mknodes", specifier = ">=6.0.0" },
     { name = "schemez", extras = ["markdown"], specifier = ">=2.6.1" },
 ]
 lint = [
@@ -1188,15 +1186,6 @@ wheels = [
 ]
 
 [[package]]
-name = "coloraide"
-version = "8.17.1"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/ed/0f/be1a6b9bcf1685f694c8d76e10c7a0b0c43f0d4a8c7a31e988de235312d1/coloraide-8.17.1.tar.gz", hash = "sha256:a939798f2a333a1b2dfa9704a319d3dfa01f50607c3f42d86ca68b0ca33630ef", size = 22526485, upload-time = "2026-12-01T16:17:47.123Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/6a/b6/9b51e4af77b055a3a2f3d58ff300f82f38a6abad28affeae1f532da9d10a/coloraide-8.17.1-py3-none-any.whl", hash = "sha256:458b8b3bcad95913c5039492a6b28617cf7a7f4ef0583a08b1ae718f632755e0", size = 385665, upload-time = "2026-12-01T16:17:44.93Z" },
-]
-
-[[package]]
 name = "colorama"
 version = "0.4.6"
 source = { registry = "https://pypi.org/simple" }
@@ -1560,7 +1549,7 @@ wheels = [
 
 [[package]]
 name = "evented"
-version = "1.2.2"
+version = "1.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyenv" },
@@ -1568,9 +1557,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "schemez" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/9b/20/218354b1b309fa6e1c045cea57d56026ff13533b64a56d86ad08282a70b6/evented-1.2.2.tar.gz", hash = "sha256:82189a1b7108b7688eea66798762ebfb265c47bb61c8864241931dafd521ecba", size = 22325, upload-time = "2026-11-26T18:33:49.104Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9e/08/a3a8449c5c1855c047dca9492a65ca2ecdf3d8da79054e2914784343fe2b/evented-1.3.0.tar.gz", hash = "sha256:6d5156e52b1957cafba48766ea3a83218832a01c6c1d91bd313e72e84bf3d6d7", size = 22309, upload-time = "2026-12-07T01:19:43.41Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/51/31/f0dcf46a358c0a364dbc7c47a947ab6f9bcacca0390f391e4c97b39d427e/evented-1.2.2-py3-none-any.whl", hash = "sha256:3504f303b1cdd9dd4010964a02f0f67db5ed2d3360f30c59fde4833a40cfebf8", size = 23979, upload-time = "2026-11-26T18:33:47.818Z" },
+    { url = "https://files.pythonhosted.org/packages/c0/cf/68cc776e48171d2d3ca4ce798adf1988960b8182e264d0ab9a2007b35386/evented-1.3.0-py3-none-any.whl", hash = "sha256:5eabb09d627890941fee523169d381a84383f9c4f6a029bcf9cd753970ef972a", size = 23957, upload-time = "2026-12-07T01:19:42.373Z" },
 ]
 
 [package.optional-dependencies]
@@ -1914,17 +1903,16 @@ wheels = [
 ]
 
 [[package]]
-name = "githarbor"
-version = "1.0.4"
+name = "githarbor-rs"
+version = "0.7.0"
 source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "fsspec" },
-    { name = "universal-pathlib" },
-    { name = "upathtools" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/75/7e/e2e2897295d9f60815960e2766f78caf3e02768cbd3ead53265b8adfeffd/githarbor-1.0.4.tar.gz", hash = "sha256:eb00071f3365503c26d779cbcd2f5aeb3e2cb69c5ac01125fe0cf5caea184d36", size = 77090, upload-time = "2026-11-24T05:08:56.368Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4c/c8/aefb62941c4bf6cee661742be7183cccac2ca835b98d0038e21d138fc882/githarbor_rs-0.7.0.tar.gz", hash = "sha256:f009eadd5540eea764022c8907f6063a7638e83bbcc5069f879ca2425a37a026", size = 172293, upload-time = "2026-12-06T20:35:46.872Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b0/83/766047c3824e92ed3b32393f7ff1ed8cd30ed6cba06a222b03ae505c3269/githarbor-1.0.4-py3-none-any.whl", hash = "sha256:490f306d40dbe2796f96187545e07809001a014c35ceeb908fcc2e56df832abe", size = 93898, upload-time = "2026-11-24T05:08:55.089Z" },
+    { url = "https://files.pythonhosted.org/packages/d3/76/2de553358285900f26604be06bb1def2b000608d86b6fa0b424a7f7318fa/githarbor_rs-0.7.0-cp314-abi3-macosx_10_12_x86_64.whl", hash = "sha256:38ca3a690fea951316660a876ea3d4df364dbbecef8004f57124ef0953381b77", size = 8035753, upload-time = "2026-12-06T20:35:37.475Z" },
+    { url = "https://files.pythonhosted.org/packages/53/3b/3c4ed833dccf173f86dfe7713d9ba06723d181ac0d6149b0ee0904fc3fb0/githarbor_rs-0.7.0-cp314-abi3-macosx_11_0_arm64.whl", hash = "sha256:69386d10ffc3ce2c94da77817ca317a5cdb7b32052ad992c68c827bf545670a6", size = 7828573, upload-time = "2026-12-06T20:35:39.154Z" },
+    { url = "https://files.pythonhosted.org/packages/d3/c1/db0cc4e02c2f790671334bc99c5cb17f55791c9263783453fafd7cc0bbf4/githarbor_rs-0.7.0-cp314-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:2d522a31af837a652b060999f2bfa2f26cc6012c51c8cd66da591b8ca67a766b", size = 8936377, upload-time = "2026-12-06T20:35:40.645Z" },
+    { url = "https://files.pythonhosted.org/packages/89/f8/b44bef2120ffea4c0f58be2ef9543d76a2924c24fdcdb421968ef7cd6f58/githarbor_rs-0.7.0-cp314-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:f6c4fd25129744ee2246b0b6863d6f20a86f8a7d374b779b136c2fdf3f773ff5", size = 8427405, upload-time = "2026-12-06T20:35:43.079Z" },
+    { url = "https://files.pythonhosted.org/packages/b8/a2/2d4a93630f068a102c47099a59ba9c0b079e256ef1c24c97c446dc759540/githarbor_rs-0.7.0-cp314-abi3-win_amd64.whl", hash = "sha256:5a237528095ab404ca3969fec60c6a12f5459d0a13c9b5246a1fdbd59890586e", size = 7693823, upload-time = "2026-12-06T20:35:45.303Z" },
 ]
 
 [[package]]
@@ -2427,20 +2415,19 @@ wheels = [
 
 [[package]]
 name = "jinjarope"
-version = "1.3.0"
+version = "2.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyenv" },
     { name = "epregistry" },
     { name = "fsspec" },
-    { name = "jinja2" },
-    { name = "markupsafe" },
+    { name = "minijinja" },
     { name = "universal-pathlib" },
     { name = "upathtools" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/07/2c/1520d1284b42d7cef0bbe2dd14cdb5be567d42701c0ff53b0d86bd7e97ff/jinjarope-1.3.0.tar.gz", hash = "sha256:5df7aa1131555dde543efac93e6f4955a01750c606a6cfe59a1d6a3957fed20f", size = 2706976, upload-time = "2026-11-26T22:45:47.309Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b7/da/335bc330b17fb8dceee3dd9adc372ce080687086f86dc167256b953be2e4/jinjarope-2.0.0.tar.gz", hash = "sha256:abd9515db53d7becb406f4b40669d0bde06aec06f3f7db53c18fbf30591e5d62", size = 2698968, upload-time = "2026-12-07T01:05:11.529Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c9/1a/faa9fe34b30e8819e6e18d532e8114731cc1c598730e60d4a0617cb892da/jinjarope-1.3.0-py3-none-any.whl", hash = "sha256:54afefaa5df687dbb13d2e8a482de7485857335b06ad6dd5ca4b756c5ebb7780", size = 2715862, upload-time = "2026-11-26T22:45:45.095Z" },
+    { url = "https://files.pythonhosted.org/packages/9a/dd/daa50edf445c19f1daf8a7ae6634dc76049d2a17448f701f2ca19d963711/jinjarope-2.0.0-py3-none-any.whl", hash = "sha256:93485124264b22f52655e1bc46f8489c2f81b2732dd70fb4e0b4d63365972829", size = 2705245, upload-time = "2026-12-07T01:05:09.933Z" },
 ]
 
 [package.optional-dependencies]
@@ -3156,26 +3143,24 @@ wheels = [
 
 [[package]]
 name = "mknodes"
-version = "5.0.0"
+version = "6.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anybadge" },
     { name = "anyenv", extra = ["httpx2"] },
     { name = "anyio" },
     { name = "clinspector" },
-    { name = "coloraide" },
     { name = "epregistry" },
     { name = "fieldz" },
     { name = "fsspec" },
     { name = "git-changelog" },
-    { name = "githarbor" },
+    { name = "githarbor-rs" },
     { name = "gitpython" },
     { name = "griffelib" },
-    { name = "jinja2" },
     { name = "jinjarope", extra = ["icons"] },
     { name = "logfire" },
     { name = "markdown" },
-    { name = "markupsafe" },
+    { name = "minijinja" },
     { name = "natsort" },
     { name = "packaging" },
     { name = "pipdeptree" },
@@ -3194,9 +3179,9 @@ dependencies = [
     { name = "yamling" },
     { name = "zensical" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/43/38/911cc76091a9bc7326f6747a0d7bcdbc189ee0e3f0ea39d8800af6b9d9fd/mknodes-5.0.0.tar.gz", hash = "sha256:f8f3937829333e3cb9b85a86b5b42e48057b27311d6358c218ca7fdc3aac2fb3", size = 470955, upload-time = "2026-11-26T21:42:32.275Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/43/15/a37af7493f3217d0dc58c62d59efb2b2ffd30d8f0388ae87e350d6224936/mknodes-6.0.0.tar.gz", hash = "sha256:691e48fceadd0d20ce833fd2abe6d5934e0fcd1a7010a84b5f85b2ea828126b1", size = 472357, upload-time = "2026-12-07T01:29:18.889Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/38/a5/c8335d1d49beaf814975ee0cbddca486d27228904b3451d3578c8c9ea303/mknodes-5.0.0-py3-none-any.whl", hash = "sha256:5e2a829f2182134e067fd3694405abd25352e6c8c1db8a45c4a1c73dacf63477", size = 600495, upload-time = "2026-11-26T21:42:30.591Z" },
+    { url = "https://files.pythonhosted.org/packages/27/8a/585d8a8c92f42e27113ea4749d6d1a7e9be0d7cbdc504edffa5b41704245/mknodes-6.0.0-py3-none-any.whl", hash = "sha256:f7cc19bb416d4d950f7980d17c0e7c2c01ddd247fe18838b57bb2be969ac7422", size = 601886, upload-time = "2026-12-07T01:29:16.948Z" },
 ]
 
 [[package]]

@@ -33,7 +33,7 @@ from agentpool_config.workers import (
 
 
 if TYPE_CHECKING:
-    from jinja2 import Environment as JinjaEnvironment
+    from jinjarope import Environment as JinjaEnvironment
 
     from agentpool.agents.native_agent import Agent
     from agentpool.common_types import AnyEventHandlerType
@@ -54,9 +54,9 @@ logger = log.get_logger(__name__)
 
 @cache
 def _jinja_env() -> JinjaEnvironment:
-    from jinja2 import Environment
+    from jinjarope import Environment
 
-    return Environment(keep_trailing_newline=True)
+    return Environment(keep_trailing_newline=True, undefined="silent", trim_blocks=False)
 
 
 def _render_prompt(template: str, agent_context: dict[str, Any], **variables: Any) -> str:

@@ -9,11 +9,19 @@ from agentpool_config import ToolConfig
 
 
 if TYPE_CHECKING:
-    from jinja2 import Template
-    from jinjarope import Environment
+    from jinjarope import Environment, Template
+    from jinjarope.undefined import UndefinedStr
 
 UndefinedBehaviour = Literal["default", "strict", "debug", "chainable", "lax"]
 NewLineType = Literal["\n", "\r\n", "\r"]
+
+_UNDEFINED_MAP: dict[UndefinedBehaviour, UndefinedStr] = {
+    "default": "silent",
+    "debug": "silent",
+    "strict": "strict",
+    "chainable": "lax",
+    "lax": "lax",
+}
 
 
 class Jinja2EnvironmentConfig(Schema):
@@ -112,29 +120,39 @@ class Jinja2EnvironmentConfig(Schema):
     """Global variables available to all templates."""
 
     def create_environment(self, *, enable_async: bool = False) -> Environment:
-        """Create configured Jinja2 environment.
+        """Create configured jinjarope environment.
 
         Args:
-            enable_async: Whether to enable async features
+            enable_async: Unused (kept for backwards compatibility; minijinja renders synchronously)
         """
         from jinjarope import Environment
 
-        return Environment(enable_async=enable_async, **self.create_environment_kwargs())
+        kwargs = self.create_environment_kwargs()
+        filters = kwargs.pop("filters", {})
+        tests = kwargs.pop("tests", {})
+        globals_ = kwargs.pop("globals", {})
+        kwargs.pop("extensions", None)
+        env = Environment(**kwargs)
+        env.filters.update(filters)
+        env.tests.update(tests)
+        env.globals.update(globals_)
+        return env
 
     def create_environment_kwargs(self) -> dict[str, Any]:
-        """Convert config to Jinja2 environment kwargs.
+        """Convert config to jinjarope environment kwargs.
 
-        Creates a dictionary of kwargs for jinja2.Environment with proper
+        Creates a dictionary of kwargs for jinjarope.Environment with proper
         conversion of special values.
 
         Returns:
-            Dict of kwargs for jinja2.Environment constructor
+            Dict of kwargs for jinjarope.Environment constructor
 
         Raises:
             ValueError: If filter or test imports fail
         """
         # Basic config
-        kwargs = self.model_dump(exclude={"filters", "tests"})
+        kwargs = self.model_dump(exclude={"filters", "tests", "extensions"})
+        kwargs["undefined"] = _UNDEFINED_MAP[self.undefined]
 
         try:
             # Convert filters - use tool name as filter name
@@ -199,5 +217,4 @@ class Jinja2Template(Schema):
         Returns:
             Rendered template string
         """
-        template = self.get_template(enable_async=True)
-        return await template.render_async(**kwargs)
+        return self.render(**kwargs)

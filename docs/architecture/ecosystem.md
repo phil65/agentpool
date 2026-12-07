@@ -88,7 +88,7 @@ graph LR
 | [anyvoice-rs](https://github.com/phil65/anyvoice-rs) | Tools & execution | Async Rust-backed Text-to-Speech for Python (Edge TTS, OpenAI, ElevenLabs, word timings, disk cache) | agentpool (`tts` extra) |
 | [promptantic](https://github.com/phil65/promptantic) | Prompting & UI | Terminal forms for JSON Schemas and Python types (Textual or prompt-toolkit) | agentpool |
 | [slashed](https://github.com/phil65/slashed) | Prompting & UI | Async slash commands with typed arguments and autocompletion for Textual and prompt_toolkit | agentpool |
-| [jinjarope](https://github.com/phil65/jinjarope) | Prompting & UI | Jinja2 toolkit: enhanced Environment, extra filters / tests, fsspec-based loaders and TOML JinjaFiles. | agentpool, evented |
+| [jinjarope](https://github.com/phil65/jinjarope) | Prompting & UI | MiniJinja toolkit: enhanced Environment, extra filters / tests, fsspec-based loaders and TOML JinjaFiles. | agentpool, evented |
 | [anyenv](https://github.com/phil65/anyenv) | Foundation | Compatibility layer for some basic operations to allow painless operation in PyOdide and Python pre-releases | aclientp, agentpool, clawd-code-sdk, codexed, evented, exxec, jinjarope, searchly, tokonomics, yamling |
 | [upathtools](https://github.com/phil65/upathtools) | Foundation | Async helpers, typed base classes and many filesystem implementations for fsspec and universal-pathlib | aclientp, agentpool, exxec, jinjarope, yamling |
 | [schemez](https://github.com/phil65/schemez) | Foundation | Pydantic toolkit for function schemas, JSON Schema to model conversion, tool code generation and config models | agentpool, evented, exxec, promptantic, searchly, tokonomics |
@@ -105,7 +105,6 @@ graph LR
   agentpool[agentpool]
   subgraph Tools["Tools & execution"]
     ripgrep_rs[ripgrep-rs]
-    githarbor[githarbor]
   end
   subgraph Prompting["Prompting & UI"]
     jinjarope[jinjarope]
@@ -123,14 +122,12 @@ graph LR
   end
   agentpool --> Docs
   agentpool --> Foundation
-  githarbor --> upathtools
   jinjarope --> anyenv
   jinjarope --> epregistry
   jinjarope --> upathtools
   mknodes --> anyenv
   mknodes --> clinspector
   mknodes --> epregistry
-  mknodes --> githarbor
   mknodes --> jinjarope
   mknodes --> upathtools
   mknodes --> yamling
@@ -142,11 +139,10 @@ graph LR
 | Package | Role | Description | Used by |
 |---|---|---|---|
 | [ripgrep-rs](https://github.com/phil65/python-ripgrep) | Tools & execution | Fast regex search and .gitignore-aware file listing for Python, built on ripgrep's Rust crates | upathtools |
-| [githarbor](https://github.com/phil65/githarbor) | Tools & execution | Unified Python client for GitHub, GitLab, Gitea, Azure DevOps and local Git repositories | mknodes |
-| [jinjarope](https://github.com/phil65/jinjarope) | Prompting & UI | Jinja2 toolkit: enhanced Environment, extra filters / tests, fsspec-based loaders and TOML JinjaFiles. | mknodes |
+| [jinjarope](https://github.com/phil65/jinjarope) | Prompting & UI | MiniJinja toolkit: enhanced Environment, extra filters / tests, fsspec-based loaders and TOML JinjaFiles. | mknodes |
 | [clinspector](https://github.com/phil65/clinspector) | Prompting & UI | Introspect Python CLI apps (Typer, Click, Cleo, Cappa, Cyclopts, argparse) into structured data. | mknodes |
 | [anyenv](https://github.com/phil65/anyenv) | Foundation | Compatibility layer for some basic operations to allow painless operation in PyOdide and Python pre-releases | jinjarope, mknodes, yamling |
-| [upathtools](https://github.com/phil65/upathtools) | Foundation | Async helpers, typed base classes and many filesystem implementations for fsspec and universal-pathlib | githarbor, jinjarope, mknodes, yamling |
+| [upathtools](https://github.com/phil65/upathtools) | Foundation | Async helpers, typed base classes and many filesystem implementations for fsspec and universal-pathlib | jinjarope, mknodes, yamling |
 | [schemez](https://github.com/phil65/schemez) | Foundation | Pydantic toolkit for function schemas, JSON Schema to model conversion, tool code generation and config models | agentpool |
 | [epregistry](https://github.com/phil65/epregistry) | Foundation | Cached, generically typed registries for Python entry points, plus package/distribution name mapping | jinjarope, mknodes |
 | [yamling](https://github.com/phil65/yamling) | Foundation | Enhanced YAML loading and dumping. | mknodes |

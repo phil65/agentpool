@@ -120,12 +120,12 @@ class BraintrustPromptHub(BasePromptProvider):
         """Get and optionally compile a prompt from Braintrust."""
         import jinjarope
 
-        env = jinjarope.Environment(enable_async=True)
+        env = jinjarope.Environment()
         prompt = load_prompt(slug=name, version=version, project=self.config.project)
         assert prompt.prompt
         string = prompt.prompt.messages[0].content  # type: ignore
         assert isinstance(string, str)
-        return await env.render_string_async(string, **(variables or {}))
+        return env.render_string(string, **(variables or {}))
 
     async def list_prompts(self) -> list[str]:
         """List available prompts from Braintrust with pagination support."""

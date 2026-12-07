@@ -55,9 +55,8 @@ class Jinja2Condition(ConnectionCondition):
 
         from agentpool.utils.time_utils import get_now
 
-        env = Environment(trim_blocks=True, lstrip_blocks=True, enable_async=True)
-        template = env.from_string(self.template)
-        result = await template.render_async(ctx=context, now=get_now())
+        env = Environment(trim_blocks=True, lstrip_blocks=True)
+        result = env.render_string(self.template, ctx=context, now=get_now())
         # "False" is a non-empty string: only a rendered "true" passes
         return result.strip().lower() == "true"
 

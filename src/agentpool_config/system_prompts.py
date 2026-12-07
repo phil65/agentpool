@@ -179,7 +179,7 @@ class PromptLibraryConfig(Schema):
         }
 
         # Render template
-        from jinja2 import Template
+        from jinjarope import Environment
 
-        template: Template = Template(self.template or DEFAULT_TEMPLATE)
-        return template.render(**by_type)
+        env = Environment(undefined="silent", trim_blocks=False)
+        return env.render_string(self.template or DEFAULT_TEMPLATE, by_type)

@@ -20,7 +20,7 @@ class BuiltinPromptProvider(BasePromptProvider):
         from jinjarope import Environment
 
         self.prompts = manifest_prompts
-        self.env = Environment(autoescape=False, enable_async=True)
+        self.env = Environment(autoescape=False, undefined="silent", trim_blocks=False)
 
     async def get_prompt(
         self,
@@ -29,8 +29,6 @@ class BuiltinPromptProvider(BasePromptProvider):
         variables: dict[str, Any] | None = None,
     ) -> str:
         """Get prompt content as string."""
-        from jinja2 import Template, meta
-
         if name not in self.prompts:
             raise KeyError(f"Prompt not found: {name}")
 
@@ -38,8 +36,7 @@ class BuiltinPromptProvider(BasePromptProvider):
         content = prompt.content
 
         # Parse template to find required variables
-        ast = self.env.parse(content)
-        required_vars = meta.find_undeclared_variables(ast)
+        required_vars = self.env._native.undeclared_variables_in_str(content)
         if variables and (unknown_vars := (set(variables) - required_vars)):
             vars_ = ", ".join(unknown_vars)
 
@@ -59,8 +56,7 @@ class BuiltinPromptProvider(BasePromptProvider):
                 raise KeyError(f"Missing required variables for prompt {name}: {vars_}")
 
             try:
-                template = Template(content, enable_async=True)
-                content = await template.render_async(**variables)
+                content = self.env.render_string(content, **variables)
             except Exception as e:
                 raise ValueError(f"Failed to render prompt {name}: {e}") from e
 

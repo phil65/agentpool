@@ -9,7 +9,7 @@ when a template first calls it.
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
-import jinja2
+import jinjarope
 
 
 if TYPE_CHECKING:
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 
 _FILTERS: dict[str, tuple[str, bool]] = {
-    # name: (module, takes the environment first: ``jinja2.pass_environment``)
+    # name: (module, takes the environment first: ``jinjarope.pass_environment``)
     "run_agent": ("agentpool.functional", False),
     "run_agent_sync": ("agentpool.functional", False),
     "pick_one": ("agentpool.functional", False),
@@ -41,8 +41,8 @@ def _target(module: str, name: str) -> Callable[..., Any]:
 def _lazy_filter(module: str, name: str, pass_env: bool) -> Callable[..., Any]:
     if pass_env:
 
-        @jinja2.pass_environment
-        def with_env(env: jinja2.Environment, *args: Any, **kwargs: Any) -> Any:
+        @jinjarope.pass_environment
+        def with_env(env: jinjarope.Environment, *args: Any, **kwargs: Any) -> Any:
             return _target(module, name)(env, *args, **kwargs)
 
         fn = with_env
@@ -72,10 +72,9 @@ class _LazyAgent:
         return "<agentpool.Agent (lazy)>"
 
 
-def setup_env(env: jinja2.Environment) -> None:
+def setup_env(env: jinjarope.Environment) -> None:
     """Register agentpool's filters and the ``agent`` global (jinjarope entry point)."""
-    globals_: dict[str, Any] = env.globals  # Its declared value type is too narrow
-    globals_["agent"] = _LazyAgent()
+    env.globals["agent"] = _LazyAgent()
     env.filters.update({
         name: _lazy_filter(module, name, pass_env) for name, (module, pass_env) in _FILTERS.items()
     })
