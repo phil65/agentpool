@@ -1,9 +1,15 @@
-"""ACP agents: boolean config options and a failed start (issue #50.3)."""
+"""ACP agents: boolean/mode config options and a failed start (issue #50.3)."""
 
 import sys
 from unittest.mock import AsyncMock
 
-from aclientp.schema import BooleanSessionConfigOption
+from aclientp.schema.v2 import (
+    BooleanSessionConfigOption,
+    SelectSessionConfigOption,
+    SessionConfigSelectOption,
+    SetConfigOptionBooleanRequest,
+    SetConfigOptionIdRequest,
+)
 import pytest
 
 from agentpool.agents.acp_agent import ACPAgent
@@ -14,14 +20,16 @@ pytestmark = pytest.mark.timeout(60)
 
 def _agent_with_boolean_option() -> tuple[ACPAgent, AsyncMock]:
     agent = ACPAgent(command="true")
-    api = AsyncMock()
-    api.set_session_config_option.return_value = None
-    agent._api = api
+    conn = AsyncMock()
+    conn.set_session_config_option.return_value = None
+    agent._connection = conn
     state = agent._open_state("remote")
     state.config_options = [
-        BooleanSessionConfigOption(id="auto_approve", name="Auto approve", current_value=False)
+        BooleanSessionConfigOption(
+            config_id="auto_approve", name="Auto approve", current_value=False
+        )
     ]
-    return agent, api
+    return agent, conn
 
 
 async def test_boolean_option_is_offered_as_a_mode_category() -> None:
@@ -34,9 +42,35 @@ async def test_boolean_option_is_offered_as_a_mode_category() -> None:
 
 @pytest.mark.parametrize("value", [True, "true"])
 async def test_boolean_option_is_set_as_a_boolean(value: str | bool) -> None:
-    agent, api = _agent_with_boolean_option()
+    agent, conn = _agent_with_boolean_option()
     await agent.set_mode(value, category_id="auto_approve")
-    api.set_session_config_option.assert_awaited_once_with("remote", "auto_approve", True)
+    conn.set_session_config_option.assert_awaited_once_with(
+        SetConfigOptionBooleanRequest(session_id="remote", config_id="auto_approve", value=True)
+    )
+
+
+async def test_set_mode_by_semantic_category_sets_underlying_config_option() -> None:
+    agent = ACPAgent(command="true")
+    conn = AsyncMock()
+    conn.set_session_config_option.return_value = None
+    agent._connection = conn
+    state = agent._open_state("remote")
+    state.config_options = [
+        SelectSessionConfigOption(
+            config_id="__v1_mode__",
+            name="Mode",
+            category="mode",
+            current_value="ask",
+            options=[
+                SessionConfigSelectOption(value="ask", name="Ask"),
+                SessionConfigSelectOption(value="code", name="Code"),
+            ],
+        )
+    ]
+    await agent.set_mode("code", category_id="mode")
+    conn.set_session_config_option.assert_awaited_once_with(
+        SetConfigOptionIdRequest(session_id="remote", config_id="__v1_mode__", value="code")
+    )
 
 
 async def test_a_failed_start_stops_the_process() -> None:

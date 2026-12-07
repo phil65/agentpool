@@ -81,8 +81,8 @@ def test_odd_tool_arguments_still_give_tool_info(name: str, arguments: dict[str,
 async def test_a_failed_acp_load_keeps_the_session_it_had() -> None:
     """#74.4: the session acting stays on its ACP session after a failed load."""
     agent = ACPAgent(name="acp", command="true")
-    agent._api = AsyncMock()
-    agent._api.load_session.side_effect = RuntimeError("Session not found")
+    agent._connection = AsyncMock()
+    agent._connection.resume_session.side_effect = RuntimeError("Session not found")
     agent._open_state("ses_good")
 
     assert await agent.load_session("ses_bad") is None

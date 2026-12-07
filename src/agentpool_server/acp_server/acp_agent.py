@@ -113,8 +113,8 @@ async def get_session_mode_state(agent: BaseAgent) -> SessionModeState | None:
         return None
     if not mode_categories:
         return None
-    # Find the permissions category (not model)
-    category = next((c for c in mode_categories if c.id == "mode"), None)
+    # Find the mode/permissions category (by id or semantic category)
+    category = next((c for c in mode_categories if c.id == "mode" or c.category == "mode"), None)
     if not category:
         return None
     acp_modes = [  # Convert ModeInfo to ACP SessionMode
@@ -397,11 +397,7 @@ class AgentPoolACPAgent(ACPAgent):
         return await self._create_session(params, session_id=params.session_id, agent=agent)
 
     async def _session_modes(self, session: ACPSession) -> SessionModeState | None:
-        """The modes ``session`` offers (a nested ACP agent's own, passed through)."""
-        from agentpool.agents.acp_agent import ACPAgent as ACPAgentClient
-
-        if isinstance(session.agent, ACPAgentClient):
-            return session.agent._state.modes if session.agent._state else None
+        """The modes ``session`` offers (derived from its config options)."""
         return await session.mode_state()
 
     async def _restore_session(self, session: ACPSession, action: str) -> MessageHistory:
@@ -724,17 +720,8 @@ class AgentPoolACPAgent(ACPAgent):
         Calls set_mode directly on the agent with the mode_id, allowing the agent
         to handle mode-specific logic (e.g., acceptEdits auto-allowing edit tools).
         """
-        from agentpool.agents.acp_agent import ACPAgent as ACPAgentClient
-
         session = self._require_session(params.session_id)
         await _set_mode(session, params.mode_id, category_id="mode")
-        # Update stored mode state for ACPAgent
-        if (
-            isinstance(session.agent, ACPAgentClient)
-            and session.agent._state
-            and session.agent._state.modes
-        ):
-            session.agent._state.modes.current_mode_id = params.mode_id
         logger.info("Set mode", mode_id=params.mode_id, session_id=params.session_id)
         return SetSessionModeResponse()
 

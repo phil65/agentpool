@@ -1,6 +1,6 @@
 """Tests for converting backend account info to AuthStatus."""
 
-from aclientp.schema import AuthAccount as ACPAuthAccount, AuthStatusResponse
+from aclientp.schema.v2 import AuthAccount as ACPAuthAccount, AuthStatusResponse
 from clawd_code_sdk.models.server_info import ClaudeCodeAccountInfo
 from codexed.models import GetAccountResponse
 from codexed.models.v2_protocol import ApiKeyAccount, ChatgptAccount

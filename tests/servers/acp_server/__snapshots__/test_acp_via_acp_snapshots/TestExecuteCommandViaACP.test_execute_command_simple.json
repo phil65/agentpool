@@ -10,7 +10,7 @@
     },
     "title": "Running: echo hello",
     "tool_call_id": "pyd_ai_tool_call_id__bash",
-    "tool_name": "Running: echo hello",
+    "tool_name": "bash",
     "type": "ToolCallStartEvent"
   },
   {
@@ -107,8 +107,10 @@
     "event_kind": "tool_call_complete",
     "message_id": "",
     "tool_call_id": "pyd_ai_tool_call_id__bash",
-    "tool_input": {},
-    "tool_name": "unknown",
+    "tool_input": {
+      "command": "echo hello"
+    },
+    "tool_name": "bash",
     "tool_result": "Tool executed successfully",
     "type": "ToolCallCompleteEvent"
   }

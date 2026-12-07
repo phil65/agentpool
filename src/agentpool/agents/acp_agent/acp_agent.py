@@ -4,11 +4,12 @@ This module provides an agent implementation that communicates with external
 ACP (Agent Client Protocol) servers via stdio, or with remote ones over Streamable
 HTTP or WebSocket (experimental), enabling integration of any ACP-compatible agent.
 
-The ACPAgent class acts as an ACP client, spawning an ACP server subprocess
-and communicating with it via JSON-RPC over stdio. This allows:
-- Integration of external ACP-compatible agents (like claude-agent-acp)
+The ACPAgent class acts as an ACP v2 client (with transparent ACP v1 support via
+``aclientp.v1_compat.wrap_v1_compat``), spawning an ACP server subprocess or
+connecting to a remote endpoint. This allows:
+- Integration of external ACP-compatible agents (like claude-agent-acp or agy acp)
 - Composition with native agents via connections, teams, etc.
-- Full ACP protocol support including file operations and terminals
+- MCP toolset bridging and permission forwarding
 
 Example:
     ```python
@@ -29,20 +30,45 @@ Example:
 import asyncio
 import contextlib
 from datetime import datetime
+from importlib.metadata import metadata as pkg_metadata
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Self
 import uuid
 
-from aclientp import InitializeRequest
-from aclientp.agent import ACPAgentAPI
+from aclientp.schema.v2 import (
+    AuthStatusRequest,
+    AvailableCommandsUpdate,
+    BooleanSessionConfigOption,
+    CancelSessionNotification,
+    ClientCapabilities,
+    ClientSessionCapabilities,
+    CloseSessionRequest,
+    ForkSessionRequest,
+    HttpHeader,
+    Implementation,
+    InitializeRequest,
+    ListSessionsRequest,
+    McpServerHttp,
+    NewSessionRequest,
+    PromptRequest,
+    PromptSuggestionsCapabilities,
+    ReplayFromStart,
+    ResumeSessionRequest,
+    SelectSessionConfigOption,
+    SessionConfigSelectOption,
+    SetConfigOptionBooleanRequest,
+    SetConfigOptionIdRequest,
+    is_set,
+    supports,
+)
 import anyio
-from pydantic import HttpUrl
+from pydantic import MISSING
 
-from agentpool.agents.acp_agent.session_state import ACPSessionState
+from agentpool.agents.acp_agent.session_state import PROTOCOL_VERSION, ACPSessionState
 from agentpool.agents.base_agent import BaseAgent
 from agentpool.agents.capabilities import AgentCapabilities as RuntimeCapabilities
-from agentpool.agents.events import RunStartedEvent, StreamCompleteEvent
+from agentpool.agents.events import RunErrorEvent, RunStartedEvent, StreamCompleteEvent
 from agentpool.agents.events.reconstructor import MessageReconstructor
 from agentpool.agents.exceptions import (
     AgentNotInitializedError,
@@ -52,7 +78,6 @@ from agentpool.agents.exceptions import (
 from agentpool.log import get_logger
 from agentpool.mcp_server.tool_bridge import DEFAULT_ROUTE
 from agentpool.messaging import ChatMessage
-from agentpool.sessions.environment import current_session_environment
 from agentpool.utils.streams import merge_queue_into_iterator
 from agentpool.utils.subprocess_utils import SubprocessError, run_with_process_monitor
 from agentpool.utils.token_breakdown import calculate_usage_from_parts
@@ -62,19 +87,18 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
     from types import TracebackType
 
-    from aclientp.client.connection import ClientSideConnection
-    from aclientp.schema import (
-        Implementation,
+    from aclientp.schema.v2 import (
+        AgentCapabilities,
+        IdleStateSessionUpdate,
+        McpServer,
         RequestPermissionRequest,
         RequestPermissionResponse,
-        SelectSessionConfigOption,
         SessionUpdate,
     )
-    from aclientp.schema.capabilities import AgentCapabilities
-    from aclientp.schema.mcp import McpServer
+    from aclientp.v2.client import ClientSideConnection
     from anyio.abc import ByteReceiveStream, ByteSendStream, Process
     from exxec import ExecutionEnvironment
-    from pydantic_ai import UserContent
+    from pydantic_ai import FinishReason, UserContent
     from slashed import BaseCommand
     from tokonomics.model_discovery.model_info import ModelInfo
 
@@ -96,12 +120,30 @@ if TYPE_CHECKING:
     type PermissionCallback = Callable[
         [RequestPermissionRequest], Awaitable[RequestPermissionResponse]
     ]
-    """Forwards a permission request (to a parent session's client, for nested agents)."""
+    """Forwards a v2 permission request (to a parent session's client, for nested agents)."""
 
 logger = get_logger(__name__)
 
 CANCEL_GRACE_PERIOD = 5.0
 """Seconds to wait for the remote agent to end a turn after ``session/cancel``."""
+
+
+def default_init_request() -> InitializeRequest:
+    """Create the default ACP v2 ``InitializeRequest`` for agentpool."""
+    pkg_meta = pkg_metadata("agentpool")
+    return InitializeRequest(
+        protocol_version=PROTOCOL_VERSION,
+        info=Implementation(
+            name="agentpool",
+            title=pkg_meta["Name"],
+            version=pkg_meta["Version"],
+        ),
+        capabilities=ClientCapabilities(
+            session=ClientSessionCapabilities(
+                prompt_suggestions=PromptSuggestionsCapabilities(),
+            ),
+        ),
+    )
 
 
 def get_updated_at(date_str: str | None) -> datetime:
@@ -129,14 +171,14 @@ class _Monitor:
 class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
     """Agent backed by an external ACP agent: a subprocess, or a remote agent over the network.
 
-    The subprocess is started from a command or resolved from the ACP registry; a remote
-    agent is reached by URL (WebSocket for ``ws(s)://``, Streamable HTTP otherwise).
-    This allows integrating any ACP-compatible agent into the agentpool pool, enabling
-    composition with native agents via connections, teams, etc.
+    Speaks ACP v2 over ``aclientp.v1_compat.wrap_v1_compat``, so both ACP v2 and
+    ACP v1 external agents are supported transparently. The subprocess is started
+    from a command or resolved from the ACP registry; a remote agent is reached
+    by URL (WebSocket for ``ws(s)://``, Streamable HTTP otherwise).
 
     Each pool session runs on its own session of the ACP server, all over one connection
-    (``concurrent_sessions``): with its own updates, config options and modes, and the
-    tool bridge on its route.
+    (``concurrent_sessions``): with its own updates, config options, and the tool
+    bridge on its route.
     """
 
     AGENT_TYPE: ClassVar = "acp"
@@ -165,7 +207,6 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         cwd: str | None = None,
         env_vars: dict[str, str] | None = None,
         execution_env: ExecutionEnvironment | None = None,
-        client_execution_env: ExecutionEnvironment | None = None,
         # ACP initialization
         init_request: InitializeRequest | None = None,
         # Tools
@@ -199,9 +240,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             cwd: Working directory of the subprocess and its sessions
             env_vars: Environment variables for the subprocess
             execution_env: Execution environment of the agent
-            client_execution_env: Environment for the file and terminal requests of the
-                remote agent (defaults to ``execution_env``)
-            init_request: ACP initialize request (defaults to agentpool's capabilities)
+            init_request: ACP v2 initialize request (defaults to agentpool's capabilities)
             tool_providers: Resource providers whose tools are exposed to the agent
                 through an MCP bridge
             mcp_servers: MCP servers to pass to the agent's sessions
@@ -214,7 +253,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             auto_approve: Approve all permission requests of the agent without asking
             commands: Slash commands to register with this agent
             hooks: Agent hooks for intercepting agent behavior
-            session_id: Session to load on connect instead of creating a new one
+            session_id: Session to resume on connect instead of creating a new one
         """
         from agentpool.mcp_server.tool_bridge import ToolManagerBridge
 
@@ -252,11 +291,8 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         # Environment
         self._cwd = cwd
         self._env_vars = env_vars or {}
-        self._client_env = client_execution_env
         # ACP initialization
-        self._init_request = init_request or InitializeRequest.create_for_package(
-            "agentpool", prompt_suggestions=True, compaction=True, notices=True
-        )
+        self._init_request = init_request or default_init_request()
         # Tools
         self._tool_providers = tool_providers or []
         # Provider type for model messages
@@ -266,7 +302,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         """Where to forward permission requests, by pool session (None: the default)."""
         self._process: Process | None = None
         self._connection: ClientSideConnection | None = None
-        self._api: ACPAgentAPI | None = None
+        self._conn_watcher: asyncio.Task[None] | None = None
         self._client_handler: ACPClientHandler | None = None
         self._agent_info: Implementation | None = None
         self._caps: AgentCapabilities | None = None
@@ -280,6 +316,13 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
 
     # --- Sessions of the ACP server ----------------------------------------------------
 
+    def _resolve_cwd(self) -> str:
+        """Return an absolute working directory path for ACP v2 session requests."""
+        if not self._cwd:
+            return str(Path.cwd())
+        path = Path(self._cwd)
+        return self._cwd if path.is_absolute() else str(path.resolve())
+
     @property
     def _state(self) -> ACPSessionState | None:
         """State of the ACP session of the session acting, once it has one."""
@@ -292,7 +335,6 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         state = ACPSessionState(
             session_id=acp_session_id,
             pool_session_id=pool_session_id,
-            environment=current_session_environment(),
         )
         self._states[acp_session_id] = state
         self._sdk_session_id = acp_session_id
@@ -300,8 +342,6 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
 
     def _session_mcp_servers(self) -> list[McpServer]:
         """MCP servers of an ACP session of the session acting (the bridge on its route)."""
-        from aclientp.schema import HttpHeader, HttpMcpServer
-
         from agentpool.agents.acp_agent.acp_converters import mcp_config_to_acp
         from agentpool.agents.acp_agent.helpers import filter_servers_by_capabilities
 
@@ -309,11 +349,18 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         if self._tool_bridge._actual_port is not None:
             session = self._explicit_session
             route = session.session_id if session is not None else DEFAULT_ROUTE
-            url = HttpUrl(self._tool_bridge.url_for(route))
+            url = self._tool_bridge.url_for(route)
             headers = [HttpHeader(name=k, value=v) for k, v in self._tool_bridge.headers.items()]
             name = self._tool_bridge.resolved_server_name
-            servers.append(HttpMcpServer(name=name, url=url, headers=headers))
-        servers.extend(mcp_config_to_acp(config) for config in self.mcp.servers)
+            servers.append(McpServerHttp(name=name, url=url, headers=headers or MISSING))
+        for config in self.mcp.servers:
+            if (converted := mcp_config_to_acp(config)) is not None:
+                servers.append(converted)
+            else:
+                self.log.warning(
+                    "Skipping MCP server with transport unsupported in ACP v2",
+                    server_name=config.name,
+                )
         return filter_servers_by_capabilities(servers, self._caps, logger=self.log)
 
     def set_permission_callback(
@@ -347,7 +394,6 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         agent_pool: AgentPool[Any] | None = None,
     ) -> Self:
         """Create an ACPAgent from a config object."""
-        # Merge config-level handlers with provided handlers
         config_handlers = config.get_event_handlers()
         merged_handlers: list[AnyEventHandlerType] = [*config_handlers, *(event_handlers or [])]
         return cls(
@@ -365,16 +411,8 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             cwd=config.cwd,
             env_vars=config.env_vars,
             execution_env=config.get_execution_environment(),
-            client_execution_env=config.get_client_execution_environment(),
             # ACP initialization
-            init_request=InitializeRequest.create_for_package(
-                "agentpool",
-                allow_terminal=config.allow_terminal,
-                allow_file_operations=config.allow_file_operations,
-                prompt_suggestions=True,
-                compaction=True,
-                notices=True,
-            ),
+            init_request=default_init_request(),
             # Tools
             tool_providers=config.get_tool_providers(),
             mcp_servers=config.mcp_servers,
@@ -388,20 +426,10 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             hooks=config.hooks.get_agent_hooks(),
         )
 
-    @property
-    def client_env(self) -> ExecutionEnvironment:
-        """Execution environment for handling subprocess requests.
-
-        This is used by ACPClientHandler for file/terminal operations requested
-        by the subprocess. Falls back to the agent's main env if not explicitly set.
-        """
-        return self._client_env if self._client_env is not None else self.env
-
     async def _setup_toolsets(self) -> None:
         """Initialize toolsets and start bridge if needed."""
         if not self._tool_providers:
             return
-        # Add all tool providers to tool manager
         for provider in self._tool_providers:
             self.tools.add_provider(provider)
         await self._tool_bridge.start()  # Each ACP session reaches it on its own route
@@ -429,11 +457,11 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
                 reader, writer = process.stdout, process.stdin
             monitor = _Monitor(process)
             await monitor.run(lambda: self._initialize(reader, writer), "ACP initialization")
-            # Load existing session or create new one
+            # Resume existing session or create new one
             if session_to_load := self._sdk_session_id:
                 self._sdk_session_id = None
                 result = await monitor.run(
-                    lambda: self.load_session(session_to_load), "ACP session load"
+                    lambda: self.load_session(session_to_load), "ACP session resume"
                 )
                 if result is None:
                     self.log.warning(
@@ -463,12 +491,10 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
 
         if self._command:
             return [self._command, *self._args]
-        # Registry-based resolution
         assert self._registry_id is not None
         agent = await fetch_agent(self._registry_id)
         if agent is None:
             raise RuntimeError(f"Agent {self._registry_id!r} not found in ACP registry")
-        # Merge registry env vars (agent-specific take precedence)
         self._env_vars = {**agent.dist.env, **self._env_vars}
         return await agent.prepare(self._args)
 
@@ -498,44 +524,81 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         self._transport_stack = stack
         return reader, writer
 
+    async def _watch_connection_close(self, conn: ClientSideConnection) -> None:
+        """Fail any in-flight turn futures if the underlying ACP connection closes."""
+        try:
+            await conn.wait_closed()
+        except asyncio.CancelledError:
+            return
+        for state in list(self._states.values()):
+            if state.turn_done is not None and not state.turn_done.done():
+                state.turn_done.set_exception(RuntimeError("ACP connection closed during turn"))
+                state.update_event.set()
+
     async def _initialize(self, reader: ByteReceiveStream, writer: ByteSendStream) -> None:
-        """Initialize the ACP connection."""
-        from aclientp.client.connection import ClientSideConnection
+        """Initialize the ACP v2 connection (with v1 compat stream wrapper)."""
+        from aclientp.v1_compat import wrap_v1_compat
+        from aclientp.v2.client import ClientSideConnection
 
         from agentpool.agents.acp_agent.client_handler import ACPClientHandler
 
         self._client_handler = ACPClientHandler(self)
+        compat_writer, compat_reader = wrap_v1_compat(writer, reader)
         self._connection = ClientSideConnection(
             to_client=self._client_handler,
-            input_stream=writer,
-            output_stream=reader,
+            input_stream=compat_writer,
+            output_stream=compat_reader,
         )
-        self._api = ACPAgentAPI(self._connection)
         init_response = await self._connection.initialize(self._init_request)
-        self._agent_info = init_response.agent_info
-        self._caps = init_response.agent_capabilities
+        self._agent_info = init_response.info
+        self._caps = init_response.capabilities if is_set(init_response.capabilities) else None
+        self._conn_watcher = asyncio.create_task(self._watch_connection_close(self._connection))
         self.log.info("ACP connection initialized", agent_info=self._agent_info)
 
+    def _apply_initial_commands(
+        self, state: ACPSessionState, commands: Sequence[Any] | Any
+    ) -> None:
+        """Apply initial ``available_commands`` returned on session setup responses."""
+        if not is_set(commands) or not commands:
+            return
+        update = AvailableCommandsUpdate(available_commands=list(commands))
+        state.available_commands = update
+        if self._client_handler is not None:
+            self._client_handler._populate_command_store(update.available_commands)
+
     async def _create_session(self) -> None:
-        """Create a new ACP session for the session acting."""
-        if not self._api:
+        """Create a new ACP v2 session for the session acting."""
+        if not self._connection:
             raise AgentNotInitializedError
         mcp_servers = self._session_mcp_servers()
-        response = await self._api.new_session(self._cwd, mcp_servers=mcp_servers or None)
+        request = NewSessionRequest(
+            cwd=self._resolve_cwd(),
+            mcp_servers=mcp_servers or MISSING,
+        )
+        response = await self._connection.new_session(request)
         state = self._open_state(response.session_id)
-        if response.config_options:
+        if is_set(response.config_options):
             state.config_options = list(response.config_options)
-        state.modes = response.modes
+        self._apply_initial_commands(state, response.available_commands)
         self.log.info("ACP session created", session_id=state.session_id, model=self.model_name)
+
+    async def close_session(self, session_id: str) -> None:
+        """Close an active ACP session on the remote agent."""
+        if self._connection is not None:
+            await self._connection.close_session(CloseSessionRequest(session_id=session_id))
+        self._states.pop(session_id, None)
 
     async def _cleanup(self) -> None:
         """Clean up resources."""
+        if self._conn_watcher is not None:
+            self._conn_watcher.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._conn_watcher
+            self._conn_watcher = None
         if self._tool_bridge._mcp is not None:
             await self._tool_bridge.stop()
         self._extra_mcp_servers.clear()
-        if self._client_handler:
-            await self._client_handler.cleanup()
-            self._client_handler = None
+        self._client_handler = None
         self._states.clear()
         if self._connection:
             try:
@@ -543,7 +606,6 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             except Exception:
                 self.log.exception("Error closing ACP connection")
             self._connection = None
-            self._api = None
         if self._transport_stack is not None:
             try:
                 await self._transport_stack.aclose()
@@ -581,22 +643,23 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         from agentpool.agents.acp_agent.acp_converters import (
             convert_to_acp_content,
             to_finish_reason,
+            to_run_usage,
         )
+        from agentpool.agents.acp_agent.stream_adapter import AcpAgentStreamedResponse
+        from agentpool.messaging.messages import TokenCost
 
-        # Resolve input provider: explicit parameter overrides agent default
         effective_input_provider = input_provider or self._input_provider
         run_context = self.get_context(data=deps, input_provider=effective_input_provider)
-        if not self._api:
+        if not self._connection:
             raise AgentNotInitializedError
-        # The session's ACP session: new, or loaded in this connection (after a restart)
+        # The session's ACP session: new, or resumed in this connection (after a restart)
         if self._sdk_session_id is None:
             await self._create_session()
         elif self._sdk_session_id not in self._states:
-            await self._load_acp_session(self._sdk_session_id)
+            await self._load_acp_session(self._sdk_session_id, replay=False)
         state = self._state
         assert state is not None
         state.input_provider = effective_input_provider
-        state.environment = current_session_environment() or state.environment
         run_session_id = session_id or self.session_id
         assert run_session_id is not None
 
@@ -608,23 +671,30 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             provider_name=self._provider_type,
         )
         yield RunStartedEvent(session_id=run_session_id, run_id=run_id, agent_name=self.name)
-        # Persist SDK session ID to storage for cross-referencing
         if self.storage:
             await self.storage.update_sdk_session_id(run_session_id, state.session_id)
         final_blocks = convert_to_acp_content(prompts)
         # Handle ephemeral execution (fork session if store_history=False)
         acp_session_id = state.session_id
         if not store_history:
-            cwd = self._cwd or str(Path.cwd())
-            fork_response = await self._api.fork_session(state.session_id, cwd)
+            fork_response = await self._connection.fork_session(
+                ForkSessionRequest(
+                    session_id=state.session_id,
+                    cwd=self._resolve_cwd(),
+                    mcp_servers=self._session_mcp_servers() or MISSING,
+                )
+            )
             acp_session_id = fork_response.session_id
             self._states[acp_session_id] = state  # Its updates are this turn's
             self.log.debug("Forked session", parent=state.session_id, fork=acp_session_id)
-        self.log.debug("Starting streaming prompt", num_blocks=len(final_blocks))
-        prompt_task = asyncio.create_task(self._api.prompt(acp_session_id, final_blocks))
-        state.prompt_task = prompt_task
 
-        from agentpool.agents.acp_agent.stream_adapter import AcpAgentStreamedResponse
+        # Register the per-turn future BEFORE calling session/prompt so a fast
+        # idle state_update arriving concurrently with the prompt ack is never missed.
+        turn_done: asyncio.Future[IdleStateSessionUpdate] = (
+            asyncio.get_running_loop().create_future()
+        )
+        state.turn_done = turn_done
+        state.active_turn_session_id = acp_session_id
 
         route = state.pool_session_id if state.pool_session_id is not None else DEFAULT_ROUTE
         bridge_context = self._tool_bridge.set_run_context(run_context, prompt=prompts, route=route)
@@ -632,18 +702,26 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             provider_name="acp",
             state=state,
             update_event=state.update_event,
-            prompt_task=prompt_task,
+            turn_done=turn_done,
             agent_name=self.name,
             session_id=run_session_id,
         )
 
         try:
+            self.log.debug("Starting streaming prompt", num_blocks=len(final_blocks))
+            await self._connection.prompt(
+                PromptRequest(
+                    session_id=acp_session_id,
+                    prompt=final_blocks,
+                    idempotency_key=run_id,
+                )
+            )
             async with (
                 bridge_context,
                 merge_queue_into_iterator(streamed_response, self._event_queue) as merged_events,
             ):
                 # On interrupt, keep draining: the remote agent flushes its last updates
-                # and ends the turn with stopReason "cancelled" (see _interrupt).
+                # and ends the turn with idle state_update (stopReason "cancelled").
                 async for merged in merged_events:
                     # Bridge tools report progress on their own channel: after the start
                     for event in state.tool_event_order.feed(merged):
@@ -655,13 +733,19 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         except asyncio.CancelledError:
             self.log.info("Stream cancelled via task cancellation")
             self._cancelled = True
-            prompt_task.cancel()
+            if not turn_done.done():
+                turn_done.cancel()
         finally:
-            state.prompt_task = None
+            state.turn_done = None
+            state.active_turn_session_id = None
             if acp_session_id != state.session_id:
                 self._states.pop(acp_session_id, None)  # The ephemeral fork is done
+                with contextlib.suppress(Exception):
+                    await self._connection.close_session(
+                        CloseSessionRequest(session_id=acp_session_id)
+                    )
 
-        if not prompt_task.done() or prompt_task.cancelled():
+        if not turn_done.done() or turn_done.cancelled():
             reconstructor.flush()
             message = ChatMessage[str](
                 content=reconstructor.text_content,
@@ -677,18 +761,40 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             yield StreamCompleteEvent(message=message)
             return
 
-        response = await prompt_task
-        finish_reason = to_finish_reason(response.stop_reason)
-        reconstructor.flush(finish_reason=finish_reason)
+        idle = turn_done.result()
+        stop_reason = idle.stop_reason if is_set(idle.stop_reason) else None
+        idle_error = idle.error if is_set(idle.error) else None
+        finish_reason: FinishReason
+        if stop_reason == "error" or idle_error is not None:
+            err_msg = idle_error.message if idle_error is not None else "ACP turn failed"
+            err_code = str(idle_error.code) if idle_error is not None else None
+            yield RunErrorEvent(
+                message=err_msg,
+                code=err_code,
+                run_id=run_id,
+                agent_name=self.name,
+            )
+            finish_reason = "error"
+        else:
+            finish_reason = to_finish_reason(stop_reason)
 
+        reconstructor.flush(finish_reason=finish_reason)
         text_content = reconstructor.text_content
-        usage, cost_info = await calculate_usage_from_parts(
-            input_parts=prompts,
-            response_parts=reconstructor.all_response_parts,
-            text_content=text_content,
-            model_name=self.model_name,
-            provider=self._provider_type,
-        )
+        if is_set(idle.usage) and idle.usage is not None:
+            usage = to_run_usage(idle.usage)
+            cost_info = await TokenCost.from_usage(
+                usage=usage,
+                model=self.model_name or "unknown",
+                provider=self._provider_type,
+            )
+        else:
+            usage, cost_info = await calculate_usage_from_parts(
+                input_parts=prompts,
+                response_parts=reconstructor.all_response_parts,
+                text_content=text_content,
+                model_name=self.model_name,
+                provider=self._provider_type,
+            )
 
         message = ChatMessage[str](
             content=text_content,
@@ -707,15 +813,15 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
 
     def _model_option(self) -> SelectSessionConfigOption | None:
         """Return the remote agent's model selector config option, if any."""
-        from aclientp.schema import SelectSessionConfigOption
-
         if not self._state:
             return None
         return next(
             (
                 opt
                 for opt in self._state.config_options
-                if isinstance(opt, SelectSessionConfigOption) and opt.category == "model"
+                if isinstance(opt, SelectSessionConfigOption)
+                and is_set(opt.category)
+                and opt.category == "model"
             ),
             None,
         )
@@ -731,9 +837,9 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         return commands is not None and any(c.name == name for c in commands.available_commands)
 
     async def set_model(self, model: str) -> None:
-        """Update the model for the current session via ACP protocol."""
+        """Update the model for the current session via ACP v2 config options."""
         option = self._model_option()
-        await self._set_mode(model, option.id if option else "model")
+        await self._set_mode(model, option.config_id if option else "model")
 
     async def set_auto_approve(self, auto_approve: bool) -> None:
         """Set auto-approve mode for permission requests.
@@ -748,26 +854,29 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
     async def _interrupt(self) -> None:
         """Cancel the remote prompt turn, forcing it if the agent does not comply in time."""
         state = self._state  # Of the session being interrupted
-        if self._api and state is not None:
+        if self._connection and state is not None:
+            cancel_session_id = state.active_turn_session_id or state.session_id
             try:
-                await self._api.cancel(state.session_id)
+                await self._connection.cancel(
+                    CancelSessionNotification(session_id=cancel_session_id)
+                )
                 self.log.info("Sent cancel notification to ACP server")
             except Exception:
                 self.log.exception("Failed to send cancel notification to ACP server")
 
-        if state is not None and (prompt_task := state.prompt_task) and not prompt_task.done():
-            # Graceful: the agent should answer session/prompt with stopReason "cancelled"
-            done, _ = await asyncio.wait({prompt_task}, timeout=CANCEL_GRACE_PERIOD)
+        if state is not None and (turn_done := state.turn_done) and not turn_done.done():
+            # Graceful: the agent should end the turn with state_update idle ("cancelled")
+            done, _ = await asyncio.wait({turn_done}, timeout=CANCEL_GRACE_PERIOD)
             if done:
                 return
-            prompt_task.cancel()  # also sends $/cancel_request
-            self.log.warning("ACP agent ignored session/cancel, cancelled prompt task")
+            turn_done.cancel()
+            state.update_event.set()
+            self.log.warning("ACP agent ignored session/cancel, cancelled turn wait")
         if self._current_stream_task and not self._current_stream_task.done():
             self._current_stream_task.cancel()
 
     async def get_available_models(self) -> list[ModelInfo] | None:
         """Get available models from the ACP session state."""
-        from aclientp.schema import SessionConfigSelectOption
         from tokonomics.model_discovery.model_info import ModelInfo
 
         if not (option := self._model_option()):
@@ -777,17 +886,21 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             for item in option.options
             for choice in ([item] if isinstance(item, SessionConfigSelectOption) else item.options)
         ]
-        return [ModelInfo(id=c.value, name=c.name, description=c.description) for c in choices]
+        return [
+            ModelInfo(
+                id=c.value,
+                name=c.name,
+                description=c.description if is_set(c.description) else None,
+            )
+            for c in choices
+        ]
 
     async def get_auth_status(self) -> AuthStatus:
         """Forward ``auth/status`` to the remote agent if it supports it."""
-        from aclientp.schema import AuthStatusRequest
-
         from agentpool.agents.acp_agent.acp_converters import acp_to_native_auth_status
         from agentpool.agents.auth import AuthStatus
 
-        auth_caps = self._caps.auth if self._caps else None
-        if not (self._connection and auth_caps and auth_caps.status):
+        if not (self._connection and supports(self._caps, "auth.status")):
             return AuthStatus(state="unknown")
         try:
             response = await self._connection.auth_status(AuthStatusRequest())
@@ -797,50 +910,61 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         return acp_to_native_auth_status(response)
 
     async def get_modes(self) -> list[ModeCategory]:
-        """Get available modes from the ACP session state."""
+        """Get available modes from the ACP v2 session config options."""
         from agentpool.agents.acp_agent.acp_converters import to_native_modes
 
         if not self._state:
             return []
-
-        return to_native_modes(self._state.config_options, available_modes=self._state.modes)
+        return to_native_modes(self._state.config_options)
 
     async def _set_mode(self, mode_id: str | bool, category_id: str) -> None:
-        """Forward mode change to remote ACP server."""
-        if not self._api or not self._sdk_session_id or not self._state:
+        """Forward a config option / mode change to the remote ACP v2 server."""
+        if not self._connection or not self._sdk_session_id or not self._state:
             raise RuntimeError("Not connected to ACP server")
-        from aclientp.schema import BooleanSessionConfigOption
 
-        # Boolean options are the categories with the values "true" and "false"
+        # Boolean options are exposed as categories with the values "true" and "false"
         if isinstance(mode_id, bool):
             mode_id = str(mode_id).lower()
         available_modes = await self.get_modes()
-        if matching_category := next((c for c in available_modes if c.id == category_id), None):
-            valid_ids = {str(m.value) for m in matching_category.available_modes}
-            if mode_id not in valid_ids:
-                raise UnknownModeError(mode_id, sorted(valid_ids))
-        else:
+        matching_category = next((c for c in available_modes if c.id == category_id), None)
+        if matching_category is None:
+            # Also allow addressing a config option by its semantic category (e.g. "mode")
+            matching_category = next(
+                (c for c in available_modes if c.category == category_id), None
+            )
+        if matching_category is None:
             available_cats = {c.id for c in available_modes}
             raise UnknownCategoryError(category_id, sorted(available_cats))
-        if self._state.config_options:
-            assert category_id
-            is_boolean = any(
-                isinstance(o, BooleanSessionConfigOption) and o.id == category_id
-                for o in self._state.config_options
+
+        valid_ids = {str(m.value) for m in matching_category.available_modes}
+        if mode_id not in valid_ids:
+            raise UnknownModeError(mode_id, sorted(valid_ids))
+
+        target_config_id = matching_category.id
+        is_boolean = any(
+            isinstance(o, BooleanSessionConfigOption) and o.config_id == target_config_id
+            for o in self._state.config_options
+        )
+        request: SetConfigOptionBooleanRequest | SetConfigOptionIdRequest
+        if is_boolean:
+            request = SetConfigOptionBooleanRequest(
+                session_id=self._sdk_session_id,
+                config_id=target_config_id,
+                value=mode_id == "true",
             )
-            value: str | bool = mode_id == "true" if is_boolean else mode_id
-            response = await self._api.set_session_config_option(
-                self._sdk_session_id, category_id, value
-            )
-            if response and response.config_options:
-                self._state.config_options = list(response.config_options)
-        elif category_id == "mode":
-            await self._api.set_session_mode(self._sdk_session_id, mode_id)
-            if self._state.modes:
-                self._state.modes.current_mode_id = mode_id
         else:
-            raise UnknownCategoryError(category_id, ["mode"])
-        await self.update_state(config_id=category_id, value_id=mode_id)
+            request = SetConfigOptionIdRequest(
+                session_id=self._sdk_session_id,
+                config_id=target_config_id,
+                value=mode_id,
+            )
+        response = await self._connection.set_session_config_option(request)
+        if response and response.config_options:
+            self._state.config_options = list(response.config_options)
+        await self.update_state(
+            config_id=target_config_id,
+            value_id=(mode_id == "true") if is_boolean else mode_id,
+        )
 
     async def list_sessions(
         self,
@@ -851,21 +975,29 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         """List sessions from the remote ACP server."""
         from agentpool.sessions.models import SessionData
 
-        if not self._api:
+        if not self._connection:
             raise RuntimeError("Not connected to ACP server")
         try:
-            response = await self._api.list_sessions(cwd)
+            response = await self._connection.list_sessions(
+                ListSessionsRequest(cwd=cwd if cwd is not None else MISSING)
+            )
         except Exception:
             self.log.exception("Failed to list sessions from ACP server")
             return []
         else:
             result: list[SessionData] = []
             for acp_session in response.sessions:
-                updated_at = get_updated_at(acp_session.updated_at)
-                meta = acp_session.field_meta or {}
+                raw_updated_at = acp_session.updated_at if is_set(acp_session.updated_at) else None
+                updated_at = get_updated_at(raw_updated_at)
+                meta = (
+                    acp_session.field_meta
+                    if is_set(acp_session.field_meta) and acp_session.field_meta
+                    else {}
+                )
                 created_at = updated_at
                 if meta_created := meta.get("created_at"):
                     created_at = get_updated_at(meta_created)
+                raw_title = acp_session.title if is_set(acp_session.title) else None
                 session_data = SessionData(
                     session_id=acp_session.session_id,
                     agent_name=self.name,
@@ -876,7 +1008,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
                     project_id=meta.get("project_id"),
                     parent_id=meta.get("parent_id"),
                     version=meta.get("version", "1"),
-                    metadata={"title": acp_session.title} if acp_session.title else {},
+                    metadata={"title": raw_title} if raw_title else {},
                 )
                 result.append(session_data)
             self._sessions_cache = result
@@ -887,25 +1019,35 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
     async def start_new_session(self) -> None:
         """Start a fresh session on the remote ACP server."""
         await super().start_new_session()
-        if self._api is None:
+        if self._connection is None:
             self._sdk_session_id = None
         else:
             await self._create_session()
 
-    async def _load_acp_session(self, acp_session_id: str) -> list[SessionUpdate]:
-        """Load ``acp_session_id`` as the ACP session of the session acting.
+    async def _load_acp_session(
+        self, acp_session_id: str, *, replay: bool = True
+    ) -> list[SessionUpdate]:
+        """Resume ``acp_session_id`` as the ACP session of the session acting.
 
-        Returns the updates the ACP server replayed (the conversation so far).
+        When ``replay`` is True, requests full replay via ``replay_from=ReplayFromStart()``
+        and returns the updates replayed up to ``replay_complete``.
         """
-        if not self._api:
+        if not self._connection:
             raise AgentNotInitializedError
         mcp_servers = self._session_mcp_servers()
-        cwd = self._cwd or str(Path.cwd())
         previous_id, previous_state = self._sdk_session_id, self._states.get(acp_session_id)
         state = self._open_state(acp_session_id)
-        state.start_load()
+        if replay:
+            state.start_load()
         try:
-            response = await self._api.load_session(acp_session_id, cwd, mcp_servers or None)
+            response = await self._connection.resume_session(
+                ResumeSessionRequest(
+                    session_id=acp_session_id,
+                    cwd=self._resolve_cwd(),
+                    mcp_servers=mcp_servers or MISSING,
+                    replay_from=ReplayFromStart() if replay else MISSING,
+                )
+            )
         except BaseException:  # The session acting keeps the ACP session it had
             state.finish_load()
             if previous_state is not None:
@@ -915,26 +1057,30 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             self._sdk_session_id = previous_id
             raise
         raw_updates = state.finish_load()
+        if replay and not state.replay_complete:
+            self.log.debug(
+                "Session resume ended without replay_complete",
+                session_id=acp_session_id,
+                updates_received=len(raw_updates),
+            )
         state.clear()  # Replayed, not the next turn's
-        if response.config_options:
+        if is_set(response.config_options):
             state.config_options = list(response.config_options)
-        if response.modes:
-            state.modes = response.modes
+        self._apply_initial_commands(state, response.available_commands)
         return raw_updates
 
     async def load_session(self, session_id: str) -> SessionData | None:
-        """Load a session of the remote ACP server for the session acting, with its history.
+        """Resume a session of the remote ACP server for the session acting, with its history.
 
         Args:
-            session_id: A pool session ID (as ACP ``session/load`` passes it), whose ACP
-                session is stored as its ``sdk_session_id``, or the ID of an ACP session
-                listed from the server
+            session_id: A pool session ID, whose ACP session is stored as its
+                ``sdk_session_id``, or the ID of an ACP session listed from the server
         """
         from agentpool.agents.acp_agent.acp_converters import acp_notifications_to_messages
         from agentpool.sessions.models import SessionData
         from agentpool.utils.time_utils import get_now
 
-        if not self._api:
+        if not self._connection:
             self.log.error("Cannot load session: not connected to ACP server")
             return None
         storage = self.storage
@@ -946,9 +1092,9 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             else session_id
         )
         try:
-            raw_updates = await self._load_acp_session(acp_session_id)
+            raw_updates = await self._load_acp_session(acp_session_id, replay=True)
         except Exception:
-            self.log.exception("Failed to load session from ACP server", session_id=session_id)
+            self.log.exception("Failed to resume session from ACP server", session_id=session_id)
             return None
         if raw_updates:
             messages = acp_notifications_to_messages(
@@ -960,7 +1106,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             self._history.chat_messages.clear()  # The session acting's
             self._history.chat_messages.extend(messages)
             self.log.info("Restored session", session_id=session_id, msg_count=len(messages))
-        self.log.info("Session loaded from ACP server", session_id=acp_session_id)
+        self.log.info("Session resumed from ACP server", session_id=acp_session_id)
 
         def find_in_cache(sid: str) -> SessionData | None:
             if self._sessions_cache is None:
@@ -976,11 +1122,10 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         except Exception:  # noqa: BLE001
             self.log.debug("Could not fetch session metadata", session_id=acp_session_id)
         now = get_now()
-        cwd = self._cwd or str(Path.cwd())
         return SessionData(
             session_id=session_id,
             agent_name=self.name,
-            cwd=cwd,
+            cwd=self._resolve_cwd(),
             sdk_session_id=acp_session_id,
             last_active=now,
             created_at=now,

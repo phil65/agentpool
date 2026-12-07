@@ -13,6 +13,7 @@ import shlex
 import subprocess
 import sys
 from typing import TYPE_CHECKING, Any, Literal, assert_never
+import uuid
 
 from aclientp import RequestError
 from aclientp.agent.acp_requests import ACPRequests
@@ -57,16 +58,19 @@ from agentpool_server.acp_server.v1_output import V1SessionOutput
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    from aclientp import Client, RequestPermissionRequest, RequestPermissionResponse
+    from aclientp import Client
     from aclientp.schema import (
         ContentBlock,
         Implementation,
         InitialSessionConfigOption,
         McpServer,
+        RequestPermissionRequest as V1RequestPermissionRequest,
+        RequestPermissionResponse as V1RequestPermissionResponse,
         SessionConfigOption,
         SessionModeState,
         StopReason,
         Usage,
+        v2 as acp_v2,
     )
     from exxec.base import ExecutionEnvironment
     from pydantic_ai import UserContent
@@ -317,13 +321,15 @@ class ACPSession:
             if isinstance(agent, ACPAgent):
 
                 async def permission_callback(
-                    params: RequestPermissionRequest,
-                ) -> RequestPermissionResponse:
-                    # Reconstruct request with our session_id (not nested agent's session_id)
+                    params: acp_v2.RequestPermissionRequest,
+                ) -> acp_v2.RequestPermissionResponse:
+                    # Translate v2 permission request from nested ACPAgent to this v1
+                    # server session's client and translate the v1 answer back to v2.
                     self.log.debug("Forwarding permission request", request=params)
                     try:
-                        forwarded = params.model_copy(update={"session_id": self.session_id})
-                        response = await self.requests.client.request_permission(forwarded)
+                        forwarded = _v2_to_v1_permission_request(params, self.session_id)
+                        v1_response = await self.requests.client.request_permission(forwarded)
+                        response = _v1_to_v2_permission_response(v1_response)
                         self.log.debug("Permission response received", response=response)
                     except Exception as exc:
                         self.log.exception("Permission forwarding failed", error=str(exc))
@@ -1030,3 +1036,200 @@ class ACPSession:
     def register_update_callback(self, callback: Callable[[], None]) -> None:
         """Register callback for command updates."""
         self._update_callbacks.append(callback)
+
+
+def _v2_to_v1_tool_kind(
+    kind: str | None,
+) -> (
+    Literal[
+        "read",
+        "edit",
+        "delete",
+        "move",
+        "search",
+        "execute",
+        "think",
+        "fetch",
+        "switch_mode",
+        "other",
+    ]
+    | None
+):
+    match kind:
+        case (
+            "read"
+            | "edit"
+            | "delete"
+            | "move"
+            | "search"
+            | "execute"
+            | "think"
+            | "fetch"
+            | "switch_mode"
+            | "other"
+        ):
+            return kind
+        case None:
+            return None
+        case _:
+            return "other"
+
+
+def _v2_to_v1_tool_status(
+    status: str | None,
+) -> Literal["pending", "in_progress", "completed", "failed"] | None:
+    match status:
+        case "pending" | "in_progress" | "completed" | "failed":
+            return status
+        case "paused":
+            return "in_progress"
+        case "cancelled":
+            return "failed"
+        case _:
+            return None
+
+
+def _v2_to_v1_permission_kind(
+    kind: str,
+) -> Literal["allow_once", "allow_always", "reject_once", "reject_always"]:
+    match kind:
+        case "allow_once" | "allow_always" | "reject_once" | "reject_always":
+            return kind
+        case _:  # Unknown kinds never pose as an allow: a client auto-approving would pick it
+            return "reject_once"
+
+
+def _v2_to_v1_permission_request(
+    params: acp_v2.RequestPermissionRequest,
+    session_id: str,
+) -> V1RequestPermissionRequest:
+    """Translate an ACP v2 permission request from a nested ACPAgent into a v1 request."""
+    from aclientp.schema import (
+        ContentToolCallContent,
+        FileEditToolCallContent,
+        PermissionOption,
+        RequestPermissionRequest,
+        TerminalToolCallContent,
+        TextContentBlock,
+        ToolCallLocation,
+        ToolCallUpdate,
+    )
+    from aclientp.schema.v2 import (
+        AddDiffChange,
+        CommandPermissionSubject,
+        Content,
+        CopyDiffChange,
+        DeleteDiffChange,
+        Diff,
+        ModifyDiffChange,
+        MoveDiffChange,
+        Terminal,
+        TextContent,
+        ToolCallPermissionSubject,
+        is_set,
+    )
+
+    subject = params.subject if is_set(params.subject) else None
+    match subject:
+        case ToolCallPermissionSubject(tool_call=tc):
+            v1_content = None
+            if is_set(tc.content) and tc.content is not None:
+                items = []
+                for item in tc.content:
+                    match item:
+                        case Terminal(terminal_id=tid):
+                            items.append(TerminalToolCallContent(terminal_id=tid))
+                        case Content(content=TextContent(text=text)):
+                            items.append(
+                                ContentToolCallContent(content=TextContentBlock(text=text))
+                            )
+                        case Diff(changes=changes, patch=patch):
+                            patch_text = patch.text if is_set(patch) and patch is not None else ""
+                            items.extend(
+                                FileEditToolCallContent(
+                                    path=change.path,
+                                    old_text=None if isinstance(change, AddDiffChange) else "",
+                                    new_text=patch_text,
+                                )
+                                for change in changes
+                                if isinstance(
+                                    change,
+                                    AddDiffChange
+                                    | DeleteDiffChange
+                                    | ModifyDiffChange
+                                    | MoveDiffChange
+                                    | CopyDiffChange,
+                                )
+                            )
+                v1_content = items or None
+            v1_locations = (
+                [
+                    ToolCallLocation(
+                        path=loc.path,
+                        line=loc.line if is_set(loc.line) else None,
+                    )
+                    for loc in tc.locations
+                ]
+                if is_set(tc.locations) and tc.locations is not None
+                else None
+            )
+            title = (tc.title if is_set(tc.title) and tc.title else None) or params.title
+            v1_tool_call = ToolCallUpdate(
+                tool_call_id=tc.tool_call_id,
+                name=tc.name if is_set(tc.name) else None,
+                title=title,
+                kind=_v2_to_v1_tool_kind(tc.kind if is_set(tc.kind) else None),
+                status=_v2_to_v1_tool_status(tc.status if is_set(tc.status) else None),
+                content=v1_content,
+                locations=v1_locations,
+                raw_input=tc.raw_input if is_set(tc.raw_input) else None,
+                raw_output=tc.raw_output if is_set(tc.raw_output) else None,
+                field_meta=tc.field_meta if is_set(tc.field_meta) else None,
+            )
+        case CommandPermissionSubject(command=command, cwd=cwd, tool_call_id=raw_tc_id):
+            tc_id = raw_tc_id if is_set(raw_tc_id) and raw_tc_id else str(uuid.uuid4())
+            v1_tool_call = ToolCallUpdate(
+                tool_call_id=tc_id,
+                title=params.title,
+                kind="execute",
+                raw_input={"command": command, "cwd": cwd},
+            )
+        case _:
+            v1_tool_call = ToolCallUpdate(
+                tool_call_id=str(uuid.uuid4()),
+                title=params.title,
+            )
+
+    v1_options = [
+        PermissionOption(
+            option_id=o.option_id,
+            name=o.name,
+            kind=_v2_to_v1_permission_kind(o.kind),
+            field_meta=o.field_meta if is_set(o.field_meta) else None,
+        )
+        for o in params.options
+    ]
+    return RequestPermissionRequest(
+        session_id=session_id,
+        tool_call=v1_tool_call,
+        options=v1_options,
+        field_meta=params.field_meta if is_set(params.field_meta) else None,
+    )
+
+
+def _v1_to_v2_permission_response(
+    response: V1RequestPermissionResponse,
+) -> acp_v2.RequestPermissionResponse:
+    """Translate a v1 permission response back to ACP v2."""
+    from aclientp.schema import AllowedOutcome
+    from aclientp.schema.v2 import (
+        CancelledPermissionOutcome,
+        RequestPermissionResponse,
+        SelectedPermissionOutcome,
+    )
+
+    match response.outcome:
+        case AllowedOutcome(option_id=option_id):
+            return RequestPermissionResponse(outcome=SelectedPermissionOutcome(option_id=option_id))
+        case _:
+            return RequestPermissionResponse(outcome=CancelledPermissionOutcome())

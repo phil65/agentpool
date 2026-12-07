@@ -1,15 +1,41 @@
-"""Tests for ACP to ChatMessage converters."""
+"""Tests for ACP v2 converters and ACPMessageAccumulator."""
 
 from typing import TYPE_CHECKING
 
-from aclientp.schema import (
+from aclientp.schema.v2 import (
+    AddDiffChange,
+    AgentMessage,
     AgentMessageChunk,
+    AgentThought,
     AgentThoughtChunk,
-    SessionNotification,
-    ToolCallProgress,
-    ToolCallStart,
+    BooleanSessionConfigOption,
+    Content,
+    Diff,
+    DiffPatch,
+    IdleStateSessionUpdate,
+    McpServerHttp,
+    McpServerStdio,
+    ModifyDiffChange,
+    PlanEntry,
+    PlanItems,
+    PlanMarkdown,
+    PlanRemoved,
+    PlanUpdate,
+    ReplayComplete,
+    SelectSessionConfigOption,
+    SessionConfigSelectGroup,
+    SessionConfigSelectOption,
+    Terminal,
+    TextContent,
+    ToolCallContentChunk,
+    ToolCallLocation,
+    ToolCallSessionUpdate,
+    UpdateSessionNotification,
+    Usage,
+    UserMessage,
     UserMessageChunk,
 )
+from pydantic import HttpUrl
 from pydantic_ai import (
     ModelRequest,
     ModelResponse,
@@ -22,68 +48,104 @@ import pytest
 
 from agentpool.agents.acp_agent.acp_converters import (
     ACPMessageAccumulator,
+    ACPStreamConverter,
     acp_notifications_to_messages,
+    convert_acp_content,
+    mcp_config_to_acp,
+    to_native_modes,
+    to_run_usage,
+)
+from agentpool.agents.events import (
+    DiffContentItem,
+    LocationContentItem,
+    PlanUpdateEvent,
+    TerminalContentItem,
+    TextContentItem,
+    ToolCallCompleteEvent,
+    ToolCallProgressEvent,
+    ToolCallStartEvent,
+)
+from agentpool_config.mcp_server import (
+    SSEMCPServerConfig,
+    StdioMCPServerConfig,
+    StreamableHTTPMCPServerConfig,
 )
 
 
 if TYPE_CHECKING:
-    from aclientp.schema import SessionUpdate
+    from aclientp.schema.v2 import SessionUpdate
+
+
+def _user_chunk(text: str, message_id: str = "u1") -> UserMessageChunk:
+    return UserMessageChunk(message_id=message_id, content=TextContent(text=text))
+
+
+def _agent_chunk(text: str, message_id: str = "a1") -> AgentMessageChunk:
+    return AgentMessageChunk(message_id=message_id, content=TextContent(text=text))
+
+
+def _thought_chunk(text: str, message_id: str = "t1") -> AgentThoughtChunk:
+    return AgentThoughtChunk(message_id=message_id, content=TextContent(text=text))
 
 
 class TestACPMessageAccumulator:
-    """Tests for ACPMessageAccumulator class."""
+    """Tests for ACPMessageAccumulator class (ACP v2)."""
 
     def test_empty_accumulator(self) -> None:
-        """Empty accumulator returns empty list."""
         accumulator = ACPMessageAccumulator()
-        messages = accumulator.finalize()
-        assert messages == []
+        assert accumulator.finalize() == []
 
     def test_single_user_message(self) -> None:
-        """Single user message chunk becomes a user ChatMessage."""
         accumulator = ACPMessageAccumulator()
-        accumulator.process(UserMessageChunk.text("Hello"))
+        accumulator.process(_user_chunk("Hello"))
         messages = accumulator.finalize()
         assert len(messages) == 1
         assert messages[0].role == "user"
         assert messages[0].content == "Hello"
 
     def test_multiple_user_chunks(self) -> None:
-        """Multiple user chunks are accumulated into one message."""
         accumulator = ACPMessageAccumulator()
-
-        accumulator.process(UserMessageChunk.text("Hello "))
-        accumulator.process(UserMessageChunk.text("world"))
+        accumulator.process(_user_chunk("Hello "))
+        accumulator.process(_user_chunk("world"))
         messages = accumulator.finalize()
-
         assert len(messages) == 1
         assert messages[0].content == "Hello world"
 
     def test_single_agent_message(self) -> None:
-        """Single agent message chunk becomes an assistant ChatMessage."""
         accumulator = ACPMessageAccumulator()
-        accumulator.process(AgentMessageChunk.text("Hi there"))
+        accumulator.process(_agent_chunk("Hi there"))
         messages = accumulator.finalize()
         assert len(messages) == 1
         assert messages[0].role == "assistant"
         assert messages[0].content == "Hi there"
 
     def test_multiple_agent_chunks(self) -> None:
-        """Multiple agent chunks are accumulated into one message."""
         accumulator = ACPMessageAccumulator()
-
-        accumulator.process(AgentMessageChunk.text("I am "))
-        accumulator.process(AgentMessageChunk.text("Claude"))
+        accumulator.process(_agent_chunk("I am "))
+        accumulator.process(_agent_chunk("Claude"))
         messages = accumulator.finalize()
-
         assert len(messages) == 1
         assert messages[0].content == "I am Claude"
 
-    def test_user_then_agent_message(self) -> None:
-        """User message followed by agent message creates two messages."""
+    def test_whole_message_upserts(self) -> None:
         accumulator = ACPMessageAccumulator()
-        accumulator.process(UserMessageChunk.text("Hello"))
-        accumulator.process(AgentMessageChunk.text("Hi!"))
+        accumulator.process(UserMessage(message_id="u1", content=[TextContent(text="Ask")]))
+        accumulator.process(AgentThought(message_id="t1", content=[TextContent(text="Hmm")]))
+        accumulator.process(AgentMessage(message_id="a1", content=[TextContent(text="Answer")]))
+        messages = accumulator.finalize()
+        assert len(messages) == 2
+        assert messages[0].role == "user"
+        assert messages[0].content == "Ask"
+        assert messages[1].role == "assistant"
+        assert messages[1].content == "Answer"
+        response = messages[1].messages[0]
+        assert isinstance(response, ModelResponse)
+        assert any(isinstance(p, ThinkingPart) and p.content == "Hmm" for p in response.parts)
+
+    def test_user_then_agent_message(self) -> None:
+        accumulator = ACPMessageAccumulator()
+        accumulator.process(_user_chunk("Hello"))
+        accumulator.process(_agent_chunk("Hi!"))
         messages = accumulator.finalize()
         assert len(messages) == 2
         assert messages[0].role == "user"
@@ -92,26 +154,21 @@ class TestACPMessageAccumulator:
         assert messages[1].content == "Hi!"
 
     def test_parent_id_linking(self) -> None:
-        """Messages are linked via parent_id."""
         accumulator = ACPMessageAccumulator()
-
-        accumulator.process(UserMessageChunk.text("Hello"))
-        accumulator.process(AgentMessageChunk.text("Hi!"))
+        accumulator.process(_user_chunk("Hello"))
+        accumulator.process(_agent_chunk("Hi!"))
         messages = accumulator.finalize()
-
         assert messages[0].parent_id is None
         assert messages[1].parent_id == messages[0].message_id
 
     def test_agent_thought_chunks(self) -> None:
-        """Agent thought chunks are accumulated into ThinkingPart."""
         accumulator = ACPMessageAccumulator()
-        accumulator.process(AgentThoughtChunk.text("thinking..."))
-        accumulator.process(AgentMessageChunk.text("Result"))
+        accumulator.process(_thought_chunk("thinking..."))
+        accumulator.process(_agent_chunk("Result"))
         messages = accumulator.finalize()
         assert len(messages) == 1
         msg = messages[0]
         assert msg.role == "assistant"
-        # Check that the ModelResponse has a ThinkingPart
         assert len(msg.messages) == 1
         response = msg.messages[0]
         assert isinstance(response, ModelResponse)
@@ -119,171 +176,334 @@ class TestACPMessageAccumulator:
         assert len(thinking_parts) == 1
         assert thinking_parts[0].content == "thinking..."
 
-    def test_tool_call_complete(self) -> None:
-        """Completed tool call creates ToolCallPart and ToolReturnPart."""
+    def test_tool_call_complete_upsert(self) -> None:
         accumulator = ACPMessageAccumulator()
-
-        # Tool call start
         accumulator.process(
-            ToolCallStart(
+            ToolCallSessionUpdate(
                 tool_call_id="tc-123",
-                title="read_file",
+                name="read_file",
+                title="Reading test.txt",
                 raw_input={"path": "/tmp/test.txt"},
             )
         )
-        # Tool call complete
         accumulator.process(
-            ToolCallProgress(
+            ToolCallSessionUpdate(
                 tool_call_id="tc-123",
                 status="completed",
                 raw_output="file contents here",
             )
         )
-        # Final text
-        accumulator.process(AgentMessageChunk.text("Done"))
+        accumulator.process(_agent_chunk("Done"))
         messages = accumulator.finalize()
         assert len(messages) == 1
         msg = messages[0]
         assert msg.role == "assistant"
-        # Check message structure:
-        # ModelResponse(ToolCallPart) -> ModelRequest(ToolReturnPart) -> ModelResponse(TextPart)
         assert len(msg.messages) == 3
-        # First: ModelResponse with ToolCallPart
         assert isinstance(msg.messages[0], ModelResponse)
         tool_call_parts = [p for p in msg.messages[0].parts if isinstance(p, ToolCallPart)]
         assert len(tool_call_parts) == 1
         assert tool_call_parts[0].tool_name == "read_file"
         assert tool_call_parts[0].tool_call_id == "tc-123"
-        # Second: ModelRequest with ToolReturnPart
         assert isinstance(msg.messages[1], ModelRequest)
         tool_return_parts = [p for p in msg.messages[1].parts if isinstance(p, ToolReturnPart)]
         assert len(tool_return_parts) == 1
         assert tool_return_parts[0].content == "file contents here"
-        # Third: ModelResponse with TextPart
         assert isinstance(msg.messages[2], ModelResponse)
         text_parts = [p for p in msg.messages[2].parts if isinstance(p, TextPart)]
         assert len(text_parts) == 1
         assert text_parts[0].content == "Done"
 
     def test_pending_tool_call(self) -> None:
-        """Pending tool call (not completed) is included in response parts."""
         accumulator = ACPMessageAccumulator()
         accumulator.process(
-            ToolCallStart(
+            ToolCallSessionUpdate(
                 tool_call_id="tc-456",
                 title="slow_tool",
                 raw_input={"arg": "value"},
             )
         )
-        # No completion, just finalize
         messages = accumulator.finalize()
         assert len(messages) == 1
-        msg = messages[0]
-        # Should have one ModelResponse with a pending ToolCallPart
-        assert len(msg.messages) == 1
-        response = msg.messages[0]
+        response = messages[0].messages[0]
         assert isinstance(response, ModelResponse)
         tool_call_parts = [p for p in response.parts if isinstance(p, ToolCallPart)]
         assert len(tool_call_parts) == 1
         assert tool_call_parts[0].tool_name == "slow_tool"
 
     def test_metadata_fields(self) -> None:
-        """Accumulator passes through metadata fields."""
         accumulator = ACPMessageAccumulator(
             session_id="conv-123",
             agent_name="test-agent",
             model_name="test-model",
         )
-
-        accumulator.process(AgentMessageChunk.text("Hi"))
+        accumulator.process(_agent_chunk("Hi"))
         messages = accumulator.finalize()
         assert messages[0].session_id == "conv-123"
         assert messages[0].name == "test-agent"
         assert messages[0].model_name == "test-model"
 
     def test_reset(self) -> None:
-        """Reset clears all state."""
         accumulator = ACPMessageAccumulator()
-        accumulator.process(AgentMessageChunk.text("Hi"))
+        accumulator.process(_agent_chunk("Hi"))
         accumulator.reset()
-        messages = accumulator.finalize()
-        assert messages == []
+        assert accumulator.finalize() == []
 
     def test_process_notification(self) -> None:
-        """process_notification extracts update from SessionNotification."""
         accumulator = ACPMessageAccumulator()
-        update = AgentMessageChunk.text("Hello")
-        notification = SessionNotification(session_id="sess-1", update=update)
+        notification = UpdateSessionNotification(session_id="sess-1", update=_agent_chunk("Hello"))
         accumulator.process(notification.update)
         messages = accumulator.finalize()
-
         assert len(messages) == 1
         assert messages[0].content == "Hello"
 
-    def test_process_all_updates(self) -> None:
-        """process_all handles list of updates."""
+    def test_lifecycle_updates_do_not_create_empty_messages(self) -> None:
         accumulator = ACPMessageAccumulator()
-
-        updates: list[SessionUpdate] = [
-            UserMessageChunk.text("User"),
-            AgentMessageChunk.text("Agent"),
-        ]
-        for item in updates:
-            accumulator.process(item)
-        messages = accumulator.finalize()
-
-        assert len(messages) == 2
-
-    def test_process_all_notifications(self) -> None:
-        """process_all handles list of notifications."""
-        accumulator = ACPMessageAccumulator()
-
-        notifications = [
-            SessionNotification(session_id="s1", update=UserMessageChunk.text("User")),
-            SessionNotification(session_id="s1", update=AgentMessageChunk.text("Agent")),
-        ]
-        for item in notifications:
-            accumulator.process(item.update)
-        messages = accumulator.finalize()
-
-        assert len(messages) == 2
+        accumulator.process(ReplayComplete())
+        accumulator.process(IdleStateSessionUpdate(stop_reason="end_turn"))
+        assert accumulator.finalize() == []
 
 
 class TestACPNotificationsToMessages:
     """Tests for acp_notifications_to_messages convenience function."""
 
     def test_basic_conversion(self) -> None:
-        """Basic conversion of notifications to messages."""
-        updates: list[SessionUpdate] = [
-            UserMessageChunk.text("Hi"),
-            AgentMessageChunk.text("Hello"),
-        ]
-
+        updates: list[SessionUpdate] = [_user_chunk("Hi"), _agent_chunk("Hello")]
         messages = acp_notifications_to_messages(updates)
-
         assert len(messages) == 2
         assert messages[0].role == "user"
         assert messages[1].role == "assistant"
 
     def test_with_metadata(self) -> None:
-        """Conversion with metadata parameters."""
-        updates = [AgentMessageChunk.text("Hi")]
-
         messages = acp_notifications_to_messages(
-            updates,
+            [_agent_chunk("Hi")],
             session_id="conv-1",
             agent_name="agent-1",
             model_name="model-1",
         )
-
         assert messages[0].session_id == "conv-1"
         assert messages[0].name == "agent-1"
         assert messages[0].model_name == "model-1"
 
     def test_empty_input(self) -> None:
-        """Empty input returns empty list."""
-        messages = acp_notifications_to_messages([])
-        assert messages == []
+        assert acp_notifications_to_messages([]) == []
+
+
+def test_tool_call_update_patch_semantics_and_content_chunks() -> None:
+    """tool_call_update upserts apply patch semantics (omitted=keep, null=clear)."""
+    converter = ACPStreamConverter(session_id="s1")
+
+    # 1. First upsert creates ToolCallStartEvent
+    start_events = converter.convert(
+        ToolCallSessionUpdate(
+            tool_call_id="tc-1",
+            name="read_file",
+            title="Reading foo.py",
+            kind="read",
+            raw_input={"path": "/a/foo.py"},
+            locations=[ToolCallLocation(path="/a/foo.py", line=10)],
+        )
+    )
+    assert start_events == [
+        ToolCallStartEvent(
+            tool_call_id="tc-1",
+            tool_name="read_file",
+            title="Reading foo.py",
+            kind="read",
+            locations=[LocationContentItem(path="/a/foo.py", line=10)],
+            raw_input={"path": "/a/foo.py"},
+        )
+    ]
+
+    # 2. Content chunk appends without replacing
+    chunk_events = converter.convert(
+        ToolCallContentChunk(
+            tool_call_id="tc-1",
+            content=Content(content=TextContent(text="line 1\n")),
+        )
+    )
+    assert chunk_events == [
+        ToolCallProgressEvent(
+            tool_call_id="tc-1",
+            status="pending",
+            items=[TextContentItem(text="line 1\n")],
+            replace_content=False,
+        )
+    ]
+
+    # 3. Patch with content=None clears content, omitted fields stay intact
+    clear_events = converter.convert(
+        ToolCallSessionUpdate(
+            tool_call_id="tc-1",
+            status="in_progress",
+            content=None,
+        )
+    )
+    assert clear_events == [
+        ToolCallProgressEvent(
+            tool_call_id="tc-1",
+            status="in_progress",
+            items=[],
+            replace_content=True,
+        )
+    ]
+
+    # 4. Terminal patch remembers name and raw_input from earlier patch
+    done_events = converter.convert(
+        ToolCallSessionUpdate(
+            tool_call_id="tc-1",
+            status="completed",
+            raw_output="done",
+        )
+    )
+    assert done_events == [
+        ToolCallCompleteEvent(
+            tool_call_id="tc-1",
+            tool_name="read_file",
+            tool_input={"path": "/a/foo.py"},
+            tool_result="done",
+            agent_name="",
+            message_id="",
+        )
+    ]
+
+    # 5. Duplicate terminal update is ignored
+    assert converter.convert(ToolCallSessionUpdate(tool_call_id="tc-1", status="completed")) == []
+
+
+def test_tool_call_upsert_immediately_terminal_emits_start_and_complete() -> None:
+    converter = ACPStreamConverter(session_id="s1")
+    events = converter.convert(
+        ToolCallSessionUpdate(
+            tool_call_id="tc-fast",
+            name="bash",
+            title="echo hi",
+            status="failed",
+            raw_input={"cmd": "echo hi"},
+            raw_output="boom",
+        )
+    )
+    assert [type(e) for e in events] == [ToolCallStartEvent, ToolCallCompleteEvent]
+    complete = events[1]
+    assert isinstance(complete, ToolCallCompleteEvent)
+    assert complete.tool_name == "bash"
+    assert complete.tool_input == {"cmd": "echo hi"}
+    assert complete.error == "boom"
+
+
+def test_plan_update_and_plan_removed() -> None:
+    converter = ACPStreamConverter(session_id="s1")
+    items_events = converter.convert(
+        PlanUpdate(
+            plan=PlanItems(
+                plan_id="p1",
+                entries=[PlanEntry(content="Step 1", priority="high", status="in_progress")],
+            )
+        )
+    )
+    assert len(items_events) == 1
+    assert isinstance(items_events[0], PlanUpdateEvent)
+    assert items_events[0].entries[0].content == "Step 1"
+
+    md_events = converter.convert(
+        PlanUpdate(plan=PlanMarkdown(plan_id="p1", content="# Plan\n- Do X"))
+    )
+    assert isinstance(md_events[0], PlanUpdateEvent)
+    assert md_events[0].entries[0].content == "# Plan\n- Do X"
+
+    removed_events = converter.convert(PlanRemoved(plan_id="p1"))
+    assert removed_events == [PlanUpdateEvent(entries=[])]
+
+
+def test_convert_acp_content_v2_items() -> None:
+    items = convert_acp_content([
+        Terminal(terminal_id="term-1"),
+        Content(content=TextContent(text="hello")),
+        Diff(
+            changes=[AddDiffChange(path="/a.py"), ModifyDiffChange(path="/b.py")],
+            patch=DiffPatch(format="git_patch", text="diff --git ..."),
+        ),
+    ])
+    assert items == [
+        TerminalContentItem(terminal_id="term-1"),
+        TextContentItem(text="hello"),
+        DiffContentItem(path="/a.py", old_text=None, new_text="diff --git ..."),
+        DiffContentItem(path="/b.py", old_text="", new_text=""),
+    ]
+
+
+def test_to_native_modes_v2_config_options() -> None:
+    options = [
+        SelectSessionConfigOption(
+            config_id="__v1_mode__",
+            name="Mode",
+            category="mode",
+            current_value="ask",
+            options=[
+                SessionConfigSelectOption(value="ask", name="Ask"),
+                SessionConfigSelectOption(value="code", name="Code", description="Edit files"),
+            ],
+        ),
+        SelectSessionConfigOption(
+            config_id="model",
+            name="Model",
+            category="model",
+            current_value="m1",
+            options=[
+                SessionConfigSelectGroup(
+                    group_id="g1",
+                    name="Fast",
+                    options=[SessionConfigSelectOption(value="m1", name="Model 1")],
+                )
+            ],
+        ),
+        BooleanSessionConfigOption(
+            config_id="fast",
+            name="Fast mode",
+            current_value=True,
+        ),
+    ]
+    categories = to_native_modes(options)
+    assert [c.id for c in categories] == ["__v1_mode__", "model", "fast"]
+    assert categories[0].category == "mode"
+    assert categories[0].current_mode_id == "ask"
+    assert categories[1].available_modes[0].value == "m1"
+    assert categories[2].current_mode_id == "true"
+
+
+def test_mcp_config_to_acp_v2() -> None:
+    stdio = mcp_config_to_acp(StdioMCPServerConfig(name="s", command="/bin/srv", args=["--x"]))
+    assert isinstance(stdio, McpServerStdio)
+    assert stdio.command == "/bin/srv"
+
+    http = mcp_config_to_acp(
+        StreamableHTTPMCPServerConfig(
+            name="h",
+            url=HttpUrl("http://localhost:8080/mcp"),
+            headers={"Authorization": "Bearer t"},
+        )
+    )
+    assert isinstance(http, McpServerHttp)
+    assert http.url == "http://localhost:8080/mcp"
+
+    assert mcp_config_to_acp(SSEMCPServerConfig(name="sse", url=HttpUrl("http://x/sse"))) is None
+
+
+def test_to_run_usage() -> None:
+    usage = to_run_usage(
+        Usage(
+            total_tokens=150,
+            input_tokens=100,
+            output_tokens=50,
+            thought_tokens=20,
+            cached_read_tokens=30,
+            cached_write_tokens=10,
+        )
+    )
+    assert usage.input_tokens == 100
+    assert usage.output_tokens == 50
+    assert usage.output_reasoning_tokens == 20
+    assert usage.cache_read_tokens == 30
+    assert usage.cache_write_tokens == 10
 
 
 if __name__ == "__main__":

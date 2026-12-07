@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from aclientp.schema import AvailableCommandsUpdate
+    from aclientp.schema.v2 import AvailableCommandsUpdate
     from slashed import BaseCommand
     from tokonomics.model_discovery.model_info import ModelInfo
 

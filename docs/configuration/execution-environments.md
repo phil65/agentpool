@@ -29,10 +29,9 @@ agents:
       - type: bash
 ```
 
-ACP agents also have a `client_execution_environment` for the file and terminal requests of
-the agent process (see [ACP Integration](../advanced/acp-integration.md)). When the pool is
-served over ACP, a session's environment is the client's: file and terminal operations go to
-the IDE.
+When the pool is served over ACP v1, a session's environment is the client's: file and
+terminal operations go to the IDE. External ACP agents (`type: acp`) use their own
+filesystem and shell; `environment` applies to AgentPool tools bridged into them.
 
 ## Available Environments
 

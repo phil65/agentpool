@@ -1,18 +1,25 @@
-"""Sessions of one ACP agent: an ACP session each, over one connection."""
+"""Sessions of one ACP v2 agent: an ACP session each, over one connection."""
 
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
-from aclientp.schema import (
+from aclientp.schema.v2 import (
     AgentMessageChunk,
-    AllowedOutcome,
+    CancelledPermissionOutcome,
+    CommandPermissionSubject,
     ConfigOptionUpdate,
+    Cost,
     PermissionOption,
+    ReplayComplete,
     RequestPermissionRequest,
     RequestPermissionResponse,
-    SessionNotification,
-    TextContentBlock,
+    SelectedPermissionOutcome,
+    SessionInfoUpdate,
+    TextContent,
+    ToolCallPermissionSubject,
     ToolCallUpdate,
+    UpdateSessionNotification,
+    UsageUpdate,
 )
 import pytest
 
@@ -37,9 +44,9 @@ def _agent_with_two_sessions() -> tuple[ACPAgent[None], Session, Session]:
     return agent, first, second
 
 
-def _chunk(acp_id: str, text: str) -> SessionNotification:
-    update = AgentMessageChunk(content=TextContentBlock(text=text))
-    return SessionNotification(session_id=acp_id, update=update)
+def _chunk(acp_id: str, text: str) -> UpdateSessionNotification:
+    update = AgentMessageChunk(message_id="m1", content=TextContent(text=text))
+    return UpdateSessionNotification(session_id=acp_id, update=update)
 
 
 async def test_updates_go_to_the_state_of_their_session() -> None:
@@ -62,29 +69,75 @@ async def test_config_changes_carry_their_session() -> None:
     handler = ACPClientHandler(agent)
     option = {
         "type": "select",
-        "id": "model",
+        "configId": "model",
         "name": "Model",
         "currentValue": "b",
         "options": [{"value": "a", "name": "A"}, {"value": "b", "name": "B"}],
     }
     update = ConfigOptionUpdate.model_validate({"configOptions": [option]})
-    await handler.session_update(SessionNotification(session_id="acp-1", update=update))
+    await handler.session_update(UpdateSessionNotification(session_id="acp-1", update=update))
     assert changes == [ConfigOptionChanged("model", "b", session_id=first.session_id)]
+
+
+async def test_session_info_usage_and_replay_complete_updates() -> None:
+    agent, _first, _second = _agent_with_two_sessions()
+    handler = ACPClientHandler(agent)
+    state = agent._states["acp-1"]
+
+    await handler.session_update(
+        UpdateSessionNotification(
+            session_id="acp-1",
+            update=SessionInfoUpdate(title="My Session", updated_at="2026-01-01T00:00:00Z"),
+        )
+    )
+    assert state.title == "My Session"
+    assert state.updated_at == "2026-01-01T00:00:00Z"
+
+    # Patch semantics: None clears title, omitted updated_at stays unchanged
+    await handler.session_update(
+        UpdateSessionNotification(session_id="acp-1", update=SessionInfoUpdate(title=None))
+    )
+    assert state.title is None
+    assert state.updated_at == "2026-01-01T00:00:00Z"
+
+    await handler.session_update(
+        UpdateSessionNotification(
+            session_id="acp-1",
+            update=UsageUpdate(used=500, size=10000, cost=Cost(amount=0.05, currency="USD")),
+        )
+    )
+    assert (state.context_used, state.context_size) == (500, 10000)
+    assert state.session_cost == Cost(amount=0.05, currency="USD")
+
+    state.start_load()
+    await handler.session_update(_chunk("acp-1", "replayed"))
+    await handler.session_update(
+        UpdateSessionNotification(session_id="acp-1", update=ReplayComplete())
+    )
+    await handler.session_update(_chunk("acp-1", "live"))
+    assert state.replay_complete is True
+    assert state.is_loading is False
+    replayed = state.finish_load()
+    assert len(replayed) == 1
 
 
 def _permission(acp_id: str) -> RequestPermissionRequest:
     return RequestPermissionRequest(
         session_id=acp_id,
-        tool_call=ToolCallUpdate(tool_call_id="t1", title="write"),
+        title="Allow write?",
+        subject=ToolCallPermissionSubject(
+            tool_call=ToolCallUpdate(tool_call_id="t1", name="write", title="Write file")
+        ),
         options=[PermissionOption(option_id="ok", name="Allow", kind="allow_once")],
     )
 
 
 async def test_permission_requests_go_to_their_sessions_callback() -> None:
     agent, first, second = _agent_with_two_sessions()
+    denied = RequestPermissionResponse(outcome=CancelledPermissionOutcome())
     forwarded = {
-        first.session_id: AsyncMock(return_value=RequestPermissionResponse.denied()),
-        second.session_id: AsyncMock(return_value=RequestPermissionResponse.denied()),
+        first.session_id: AsyncMock(return_value=denied),
+        second.session_id: AsyncMock(return_value=denied),
     }
     for session_id, callback in forwarded.items():
         agent.set_permission_callback(callback, session_id=session_id)
@@ -102,6 +155,24 @@ async def test_permission_requests_use_their_turns_input_provider() -> None:
     assert response.outcome.outcome == "selected"
     assert [c.method for c in allowing.calls] == ["get_tool_confirmation"]
     assert denying.calls == []
+
+
+async def test_command_permission_subject() -> None:
+    agent, _first, _second = _agent_with_two_sessions()
+    provider = MockInputProvider(tool_confirmation=Approve())
+    agent._states["acp-2"].input_provider = provider
+    request = RequestPermissionRequest(
+        session_id="acp-2",
+        title="Run shell command",
+        subject=CommandPermissionSubject(command="rm -rf /tmp/x", cwd="/tmp", tool_call_id="c1"),
+        options=[PermissionOption(option_id="ok", name="Allow", kind="allow_once")],
+    )
+    response = await ACPClientHandler(agent).request_permission(request)
+    assert isinstance(response.outcome, SelectedPermissionOutcome)
+    assert response.outcome.option_id == "ok"
+    assert len(provider.calls) == 1
+    assert provider.calls[0].args[0].tool_name == "Run shell command"
+    assert provider.calls[0].args[0].tool_input == {"command": "rm -rf /tmp/x", "cwd": "/tmp"}
 
 
 _OPTIONS = [
@@ -127,12 +198,15 @@ async def test_decisions_pick_the_agents_option_of_their_kind(
     agent._states["acp-2"].input_provider = MockInputProvider(tool_confirmation=decision)
     request = RequestPermissionRequest(
         session_id="acp-2",
-        tool_call=ToolCallUpdate(tool_call_id="t1", title="write"),
+        title="write",
+        subject=ToolCallPermissionSubject(
+            tool_call=ToolCallUpdate(tool_call_id="t1", title="write")
+        ),
         options=_OPTIONS,
     )
     response = await ACPClientHandler(agent).request_permission(request)
     match response.outcome:
-        case AllowedOutcome(option_id=selected):
+        case SelectedPermissionOutcome(option_id=selected):
             assert selected == option_id
         case _:
             assert option_id is None

@@ -240,44 +240,22 @@ more (steering, compaction, native sessions).
 
 1. **Process spawning**: the agent process starts (registry entries are installed via
    uvx / npx / binaries), or a connection to a remote agent is opened.
-2. **Initialization**: capabilities are exchanged (`initialize`, authentication if needed).
+2. **Initialization**: capabilities are exchanged over ACP v2 (`initialize`, with transparent
+   ACP v1 compatibility via `aclientp.v1_compat.wrap_v1_compat`).
 3. **Sessions**: every AgentPool session gets its own ACP session (`session/new`, or
-   `session/load` / `session/resume` for stored ones), with the MCP servers and working
+   `session/resume` with `replayFrom` for stored ones), with the MCP servers and working
    directory of the session.
-4. **Prompts**: `session/prompt`, streamed back as session updates that AgentPool translates
-   into its own events.
+4. **Prompts**: `session/prompt` returns the inserted `messageId`, and the turn streams
+   session updates until `state_update: idle` (with stop reason, usage, or error).
 5. **Lifecycle**: interrupts use `session/cancel`; processes are stopped with the pool.
 
 ### Execution Environments
 
-ACP agents use two environments:
-
-| Field | Purpose |
-|---|---|
-| `environment` | Where AgentPool's tools for this agent run (string = working directory) |
-| `client_execution_environment` | Where the agent's own file and terminal requests are served (falls back to `environment`) |
-
-```yaml
-agents:
-  remote_coder:
-    type: acp
-    provider: registry
-    registry_id: claude-acp
-    environment: /path/to/project
-    client_execution_environment:
-      type: docker
-      image: python:3.13-slim
-```
-
-So the agent process can run locally while its file and terminal requests operate in a
-Docker container, over SSH or in a cloud sandbox. See
-[Execution Environments](../configuration/execution-environments.md) for all environment
-types.
-
-!!! note "Environment override when serving over ACP"
-    When the pool itself is served over ACP (IDE integration), the session's environment is the
-    client's (an ACP execution environment routing file and terminal operations to the IDE).
-    `client_execution_environment` is not overridden.
+ACP agents run in their own process/host and use their own filesystem and shell. The
+`environment` field configures where AgentPool's own bridged tools (`tools`) run (a string
+is a working directory on the local machine; a config selects Docker, SSH, or a cloud
+sandbox). See [Execution Environments](../configuration/execution-environments.md) for all
+environment types.
 
 ### Permission Model
 
@@ -287,8 +265,6 @@ agents:
     type: acp
     provider: registry
     registry_id: claude-acp
-    allow_file_operations: false  # Disable file read/write requests
-    allow_terminal: false         # Disable terminal requests
     auto_approve: false           # Ask the user for permission requests
 ```
 

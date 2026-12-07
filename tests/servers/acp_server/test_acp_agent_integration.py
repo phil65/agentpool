@@ -123,55 +123,6 @@ async def test_acp_agent_session_info(acp_agent_config: ACPAgentConfig):
         pytest.skip("ACP server took too long to start")
 
 
-async def test_acp_agent_file_operations(tmp_path: Path, test_config_file: Path):
-    """Test file operations through ACP when enabled."""
-    # Create a test file
-    test_file = tmp_path / "test_input.txt"
-    test_file.write_text("Hello from test file")
-
-    config = ACPAgentConfig(
-        command="uv",
-        args=[
-            "run",
-            "agentpool",
-            "serve-acp",
-            str(test_config_file),
-            "--agent",
-            "test_agent",
-        ],
-        name="test_acp_file_agent",
-        cwd=str(tmp_path),
-        allow_file_operations=True,
-    )
-
-    async with ACPAgent.from_config(config) as agent:
-        # The TestModel will just respond, but the file access capability should be enabled
-        assert agent._client_handler is not None
-        assert agent._client_handler.allow_file_operations is True
-
-
-async def test_acp_agent_terminal_operations(tmp_path: Path, test_config_file: Path):
-    """Test terminal operations through ACP when enabled."""
-    config = ACPAgentConfig(
-        command="uv",
-        args=[
-            "run",
-            "agentpool",
-            "serve-acp",
-            str(test_config_file),
-            "--agent",
-            "test_agent",
-        ],
-        name="test_acp_terminal_agent",
-        cwd=str(tmp_path),
-        allow_terminal=True,
-    )
-
-    async with ACPAgent.from_config(config) as agent:
-        assert agent._client_handler is not None
-        assert agent._client_handler.allow_terminal is True
-
-
 async def test_acp_agent_cleanup_on_error(acp_agent_config: ACPAgentConfig):
     """Test that resources are cleaned up even when errors occur."""
     agent = ACPAgent.from_config(acp_agent_config)

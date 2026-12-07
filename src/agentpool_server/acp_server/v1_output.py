@@ -69,11 +69,15 @@ class V1SessionOutput:
 
     async def state_changed(self, state: AgentStateChange) -> None:
         from aclientp.schema import (
-            AvailableCommandsUpdate,
             BooleanSessionConfigOption,
             ConfigOptionUpdate,
             CurrentModeUpdate,
             SelectSessionConfigOption,
+        )
+        from aclientp.schema.v2 import (
+            AvailableCommandsUpdate,
+            Command as V2Command,
+            TextCommandInput as V2TextCommandInput,
         )
         from tokonomics.model_discovery.model_info import ModelInfo
 
@@ -95,8 +99,18 @@ class V1SessionOutput:
                 update = ConfigOptionUpdate(config_options=config_options)
                 session.log.debug("Forwarding model change as config update", model_id=model_id)
             case AvailableCommandsUpdate(available_commands=cmds):
-                # Store remote commands and send merged list
-                self._remote_commands = list(cmds)
+                # Translate v2 commands to v1 and send merged list
+                self._remote_commands = [
+                    AvailableCommand.create(
+                        name=cmd.name,
+                        description=cmd.description,
+                        input_hint=(
+                            cmd.input.hint if isinstance(cmd.input, V2TextCommandInput) else None
+                        ),
+                    )
+                    for cmd in cmds
+                    if isinstance(cmd, V2Command)
+                ]
                 await session.send_available_commands_update()
                 session.log.debug("Merged and sent commands update to client")
                 return

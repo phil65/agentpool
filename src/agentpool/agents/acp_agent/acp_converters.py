@@ -1,71 +1,73 @@
-"""ACP to native event converters.
+"""ACP v2 to native event converters.
 
-This module provides conversion from ACP session updates to native agentpool
+This module provides conversion from ACP v2 session updates to native agentpool
 streaming events, enabling ACPAgent to yield the same event types as native agents.
 
-This is the reverse of the conversion done in acp_server/session.py handle_event().
+Also provides ACPMessageAccumulator for converting replayed ACP v2 session updates
+into ChatMessage objects.
 
-Also provides ACPMessageAccumulator for converting ACP notification streams
-into ChatMessage objects (the reverse of replaying).
+Note: ``model_messages_to_session_updates`` (used by the v1 ACP server core for
+history replay) lives in ``v1_replay.py`` and is re-exported here.
 """
 
 import base64
-from collections.abc import Sequence
 from dataclasses import dataclass, field
-import re
 from typing import TYPE_CHECKING, Any, Literal, assert_never, overload
 from uuid import uuid4
 
-from aclientp.schema import (
+from aclientp.schema.v2 import (
+    AddDiffChange,
+    AgentMessage,
     AgentMessageChunk,
-    AgentPlanUpdate,
+    AgentThought,
     AgentThoughtChunk,
-    AudioContentBlock,
+    AudioContent,
     BlobResourceContents,
     BooleanSessionConfigOption,
     CompactionUpdate,
-    ContentToolCallContent,
-    EmbeddedResourceContentBlock,
-    FileEditToolCallContent,
-    ImageContentBlock,
+    Content,
+    CopyDiffChange,
+    DeleteDiffChange,
+    Diff,
+    EmbeddedResource,
+    EnvVariable,
+    HttpHeader,
+    ImageContent,
+    McpServerHttp,
+    McpServerStdio,
+    ModifyDiffChange,
+    MoveDiffChange,
     Notice,
+    PlanItems,
+    PlanMarkdown,
+    PlanRemoved,
+    PlanUpdate,
     PromptSuggestionsUpdate,
-    ResourceContentBlock,
+    ResourceLink,
+    SelectSessionConfigOption,
     SessionConfigSelectOption,
-    TerminalToolCallContent,
-    TextContentBlock,
-    TextResourceContents,
-    ToolCallLocation,
-    ToolCallProgress,
-    ToolCallStart,
+    Terminal,
+    TextContent,
+    ToolCallContentChunk,
+    ToolCallSessionUpdate,
+    UserMessage,
     UserMessageChunk,
+    is_set,
 )
+from pydantic import MISSING
 from pydantic_ai import (
     AudioUrl,
     BinaryContent,
     BinaryImage,
     CachePoint,
-    CapabilityLoadDeltaPart,
-    CapabilityPart,
-    CompactionPart,
     DocumentUrl,
-    FilePart,
     ImageUrl,
-    InstructionBaselinePart,
-    InstructionDeltaPart,
     ModelRequest,
     ModelResponse,
-    ModelSettingsDeltaPart,
-    NativeToolCallPart,
-    NativeToolReturnPart,
-    RetryFeedbackPart,
-    RetryPromptPart,  # ty: ignore[deprecated]
-    SpeechPart,
-    SystemPromptPart,
-    TextContent,
+    RunUsage,
+    TextContent as PyAITextContent,
     TextPart,
     ThinkingPart,
-    ToolAvailabilityDeltaPart,
     ToolCallPart,
     ToolReturnPart,
     UploadedFile,
@@ -73,7 +75,7 @@ from pydantic_ai import (
     VideoUrl,
 )
 
-from agentpool.acp_utils import generate_tool_title, infer_tool_kind, to_acp_content_blocks
+from agentpool.agents.acp_agent.v1_replay import model_messages_to_session_updates
 from agentpool.agents.events import (
     CompactionEvent,
     DiffContentItem,
@@ -83,36 +85,36 @@ from agentpool.agents.events import (
     PlanUpdateEvent,
     PromptSuggestionEvent,
     TerminalContentItem,
+    TextContentItem,
     ToolCallCompleteEvent,
     ToolCallProgressEvent,
     ToolCallStartEvent,
 )
-from agentpool.agents.staged_content import is_injected
-from agentpool.utils.pydantic_ai_helpers import safe_args_as_dict
 
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Sequence
+    from collections.abc import Iterable, Sequence
 
-    from aclientp.schema import (
+    from aclientp.schema.v2 import (
         AuthStatusResponse,
         ContentBlock,
-        HttpMcpServer,
         McpServer,
         SessionConfigOption,
-        SessionModeState,
         SessionUpdate,
-        SseMcpServer,
-        StdioMcpServer,
         StopReason,
         ToolCallContent,
+        ToolCallLocation,
+        Usage,
     )
     from pydantic_ai import FinishReason, ModelMessage, ModelResponsePart, UserContent
 
     from agentpool.agents.auth import AuthStatus
     from agentpool.agents.events import RichAgentStreamEvent, ToolCallContentItem
+    from agentpool.agents.events.events import ToolCallStatus
     from agentpool.agents.modes import ModeCategory, ModeInfo
     from agentpool.messaging.messages import ChatMessage
+    from agentpool.tools.base import ToolKind
+    from agentpool.utils.todos import TodoPriority, TodoStatus
     from agentpool_config.mcp_server import (
         MCPServerConfig,
         SSEMCPServerConfig,
@@ -120,239 +122,65 @@ if TYPE_CHECKING:
         StreamableHTTPMCPServerConfig,
     )
 
-STOP_REASON_MAP: dict[StopReason, FinishReason] = {
+
+__all__ = [
+    "STOP_REASON_MAP",
+    "ACPMessageAccumulator",
+    "ACPStreamConverter",
+    "acp_notifications_to_messages",
+    "acp_to_native_auth_status",
+    "acp_to_native_event",
+    "convert_acp_content",
+    "convert_acp_locations",
+    "convert_to_acp_content",
+    "mcp_config_to_acp",
+    "model_messages_to_session_updates",
+    "to_finish_reason",
+    "to_native_modes",
+    "to_run_usage",
+]
+
+
+STOP_REASON_MAP: dict[str, FinishReason] = {
     "end_turn": "stop",
     "max_tokens": "length",
     "max_turn_requests": "length",
     "refusal": "content_filter",
     "cancelled": "error",
+    "error": "error",
 }
 
-
-def model_messages_to_session_updates(
-    messages: Sequence[ModelMessage],
-) -> Iterator[SessionUpdate]:
-    """Convert pydantic-ai ModelMessages to ACP SessionUpdate objects.
-
-    This is a pure conversion function with no I/O. It yields one or more
-    SessionUpdate instances for each message part.
-
-    Args:
-        messages: Sequence of pydantic-ai model messages to convert.
-
-    Yields:
-        SessionUpdate instances ready to be sent via a client.
-    """
-    tool_call_inputs: dict[str, dict[str, Any]] = {}
-    ids = _TurnMessageIds()
-    for message in messages:
-        if _starts_turn(message):  # As a live turn does: its own message ids
-            ids = _TurnMessageIds()
-        for update in _message_updates(message, tool_call_inputs):
-            yield ids.assign(update)
+_TERMINAL_TOOL_STATUSES = frozenset({"completed", "failed", "cancelled"})
 
 
-@dataclass
-class _TurnMessageIds:
-    """The message ids of one replayed turn: one for its user, agent and thought text.
-
-    Clients coalesce chunks by message id, so turns sharing one would merge.
-    """
-
-    user: str = field(default_factory=lambda: str(uuid4()))
-    agent: str = field(default_factory=lambda: str(uuid4()))
-    thought: str = field(default_factory=lambda: str(uuid4()))
-
-    def assign(self, update: SessionUpdate) -> SessionUpdate:
-        """``update`` with its turn's message id, if it is a message chunk without one."""
-        match update:
-            case UserMessageChunk(message_id=None):
-                return update.model_copy(update={"message_id": self.user})
-            case AgentMessageChunk(message_id=None):
-                return update.model_copy(update={"message_id": self.agent})
-            case AgentThoughtChunk(message_id=None):
-                return update.model_copy(update={"message_id": self.thought})
-            case _:
-                return update
+def to_finish_reason(stop_reason: StopReason | None) -> FinishReason:
+    """Convert an ACP v2 stop reason to a pydantic-ai FinishReason."""
+    if stop_reason is None:
+        return "stop"
+    return STOP_REASON_MAP.get(stop_reason, "stop")
 
 
-def _returns_tools(message: ModelMessage) -> bool:
-    return any(isinstance(part, ToolReturnPart | NativeToolReturnPart) for part in message.parts)
-
-
-def _starts_turn(message: ModelMessage) -> bool:
-    """Whether ``message`` is a user's prompt (not tool results the turn goes on with)."""
-    if not isinstance(message, ModelRequest) or _returns_tools(message):
-        return False
-    return any(isinstance(part, UserPromptPart) for part in message.parts)
-
-
-def _message_updates(
-    message: ModelMessage, tool_call_inputs: dict[str, dict[str, Any]]
-) -> Iterator[SessionUpdate]:
-    """The session updates of one message's parts."""
-    # A user prompt next to tool returns is the tools' content (pydantic-ai's
-    # ``ToolReturn.content``), with the messages the user sent mid-turn in it
-    returns_tools = _returns_tools(message)
-    for part in message.parts:
-        match part:
-            case UserPromptPart(content=content) if returns_tools:
-                items = [content] if isinstance(content, str) else content
-                for text in _steered_messages(items):
-                    yield UserMessageChunk.text(text=text)
-
-            case UserPromptPart(content=str(content)) if is_injected(content):
-                pass
-            case TextPart(content=content):
-                yield AgentMessageChunk.text(text=content)
-
-            case ThinkingPart(content=content):
-                yield AgentThoughtChunk.text(text=content)
-
-            case (
-                ToolCallPart(tool_call_id=tool_call_id, tool_name=tool_name)
-                | NativeToolCallPart(tool_call_id=tool_call_id, tool_name=tool_name)
-            ):
-                tool_input = safe_args_as_dict(part)
-                tool_call_inputs[tool_call_id] = tool_input
-                title = generate_tool_title(tool_name, tool_input)
-                yield ToolCallStart(
-                    tool_call_id=tool_call_id,
-                    status="pending",
-                    title=title,
-                    kind=infer_tool_kind(tool_name),
-                    raw_input=tool_input,
-                )
-
-            case FilePart(content=content) if content.is_image:
-                yield AgentMessageChunk.image(
-                    data=content.data,
-                    mime_type=content.media_type,
-                )
-            case FilePart(content=content) if content.is_audio:
-                yield AgentMessageChunk.audio(
-                    data=content.data,
-                    mime_type=content.media_type,
-                )
-            case FilePart():
-                pass
-
-            case UserPromptPart(content=str(content)):
-                yield UserMessageChunk.text(text=content)
-
-            case UserPromptPart(content=content):
-                # Without the context agentpool added (rules, staged content)
-                user_items = [c for c in content if not is_injected(c)]
-                yield from _user_content_to_updates(user_items)
-
-            case (
-                ToolReturnPart(content=content, tool_name=tool_name, tool_call_id=tool_call_id)
-                | NativeToolReturnPart(
-                    content=content, tool_name=tool_name, tool_call_id=tool_call_id
-                )
-            ):
-                converted = to_acp_content_blocks(content)
-                tool_input = tool_call_inputs.get(tool_call_id, {})
-                acp_content = [ContentToolCallContent(content=block) for block in converted]
-                locations = [
-                    ToolCallLocation(path=value)
-                    for key, value in tool_input.items()
-                    if key in {"path", "file_path", "filepath"} and isinstance(value, str)
-                ]
-                title = generate_tool_title(tool_name, tool_input)
-                yield ToolCallProgress(
-                    tool_call_id=tool_call_id,
-                    title=title,
-                    status="completed",
-                    locations=locations or None,
-                    content=acp_content or None,
-                    raw_output=converted,
-                )
-                tool_call_inputs.pop(tool_call_id, None)
-
-            case (
-                SystemPromptPart()
-                | RetryFeedbackPart()
-                | CompactionPart()
-                | SpeechPart()
-                | ToolAvailabilityDeltaPart()
-                | CapabilityLoadDeltaPart()
-                | ModelSettingsDeltaPart()
-                | InstructionDeltaPart()
-                | InstructionBaselinePart()
-                | CapabilityPart()  # What a capability tells the model
-                # deprecated; only kept in the union for typing
-                | RetryPromptPart()  # ty: ignore[deprecated]
-            ):
-                pass
-            case _ as unreachable:
-                assert_never(unreachable)
-
-
-_STEERED = re.compile(r"<injected-context>\n(.*?)\n</injected-context>", re.DOTALL)
-"""A message the user sent during a turn, as tool content (``PromptInjectionManager``)."""
-
-
-def _steered_messages(items: Sequence[UserContent]) -> Iterator[str]:
-    """The user's mid-turn messages in tool-return content (the rest is the tools')."""
-    for item in items:
-        match item:
-            case str(text) | TextContent(content=text):
-                yield from _STEERED.findall(text)
-            case _:
-                pass
-
-
-def _user_content_to_updates(content: Sequence[UserContent]) -> Iterator[SessionUpdate]:
-    """Convert multi-modal user content to ACP session updates."""
-    converted_content = to_acp_content_blocks(content)
-    for block in converted_content:
-        match block:
-            case TextContentBlock(text=text):
-                yield UserMessageChunk.text(text=text)
-            case ImageContentBlock(annotations=annots) as img_block:
-                yield UserMessageChunk.image(
-                    data=img_block.data,
-                    mime_type=img_block.mime_type,
-                    uri=img_block.uri,
-                    audience=annots.audience if annots else None,
-                    last_modified=annots.last_modified if annots else None,
-                    priority=annots.priority if annots else None,
-                )
-            case AudioContentBlock(annotations=annots) as audio_block:
-                yield UserMessageChunk.audio(
-                    data=audio_block.data,
-                    mime_type=audio_block.mime_type,
-                    audience=annots.audience if annots else None,
-                    last_modified=annots.last_modified if annots else None,
-                    priority=annots.priority if annots else None,
-                )
-            case ResourceContentBlock(annotations=annots) as resource_block:
-                yield UserMessageChunk.resource(
-                    uri=resource_block.uri,
-                    name=resource_block.name,
-                    description=resource_block.description,
-                    mime_type=resource_block.mime_type,
-                    size=resource_block.size,
-                    title=resource_block.title,
-                    audience=annots.audience if annots else None,
-                    last_modified=annots.last_modified if annots else None,
-                    priority=annots.priority if annots else None,
-                )
-            case EmbeddedResourceContentBlock(resource=resource):
-                match resource:
-                    case TextResourceContents(text=text, uri=uri, mime_type=mime_type):
-                        yield UserMessageChunk.embedded_text_resource(
-                            text=text, uri=uri or "", mime_type=mime_type
-                        )
-                    case BlobResourceContents(blob=blob, uri=uri, mime_type=mime_type):
-                        yield UserMessageChunk.embedded_blob_resource(
-                            data=blob, uri=uri or "", mime_type=mime_type
-                        )
-                    case _ as unreachable:
-                        assert_never(unreachable)
-            case _ as unreachable:
-                assert_never(unreachable)
+def to_run_usage(usage: Usage) -> RunUsage:
+    """Convert an ACP v2 Usage object to a pydantic-ai RunUsage."""
+    return RunUsage(
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
+        cache_read_tokens=(
+            usage.cached_read_tokens
+            if is_set(usage.cached_read_tokens) and usage.cached_read_tokens is not None
+            else 0
+        ),
+        cache_write_tokens=(
+            usage.cached_write_tokens
+            if is_set(usage.cached_write_tokens) and usage.cached_write_tokens is not None
+            else 0
+        ),
+        output_reasoning_tokens=(
+            usage.thought_tokens
+            if is_set(usage.thought_tokens) and usage.thought_tokens is not None
+            else 0
+        ),
+    )
 
 
 def _to_native_category(
@@ -365,117 +193,161 @@ def _to_native_category(
             return "other"
 
 
+def _to_native_tool_kind(kind: str | None) -> ToolKind:
+    match kind:
+        case (
+            "read"
+            | "edit"
+            | "delete"
+            | "move"
+            | "search"
+            | "execute"
+            | "think"
+            | "fetch"
+            | "switch_mode"
+            | "other"
+        ):
+            return kind
+        case _:
+            return "other"
+
+
+def _to_native_tool_status(status: str | None) -> ToolCallStatus:
+    match status:
+        case "pending" | "in_progress" | "completed" | "failed":
+            return status
+        case "cancelled":
+            return "failed"
+        case _:
+            return "in_progress"
+
+
+def _to_native_plan_priority(priority: str) -> TodoPriority:
+    match priority:
+        case "high" | "medium" | "low":
+            return priority
+        case _:
+            return "medium"
+
+
+def _to_native_plan_status(status: str) -> TodoStatus:
+    match status:
+        case "pending" | "in_progress" | "completed" | "cancelled":
+            return status
+        case _:
+            return "pending"
+
+
 def _boolean_category(option: BooleanSessionConfigOption) -> ModeCategory:
     """A boolean option as a category with the values ``"true"`` and ``"false"``."""
     from agentpool.agents.modes import ModeCategory, ModeInfo
 
     modes = [
-        ModeInfo(value=str(flag).lower(), name=name, category_id=option.id)
+        ModeInfo(value=str(flag).lower(), name=name, category_id=option.config_id)
         for flag, name in ((True, "On"), (False, "Off"))
     ]
+    raw_category = option.category if is_set(option.category) else None
     return ModeCategory(
-        id=option.id,
+        id=option.config_id,
         name=option.name,
         available_modes=modes,
         current_mode_id=str(option.current_value).lower(),
-        category=_to_native_category(option.category),
+        category=_to_native_category(raw_category),
     )
 
 
-def to_native_modes(
-    config_options: list[SessionConfigOption],
-    available_modes: SessionModeState | None,
-) -> list[ModeCategory]:
+def to_native_modes(config_options: Sequence[SessionConfigOption]) -> list[ModeCategory]:
+    """Convert ACP v2 session config options to native ModeCategory objects."""
     from agentpool.agents.modes import ModeCategory, ModeInfo
 
     categories: list[ModeCategory] = []
-
-    if config_options:
-        for config_opt in config_options:
-            if isinstance(config_opt, BooleanSessionConfigOption):
+    for config_opt in config_options:
+        match config_opt:
+            case BooleanSessionConfigOption():
                 categories.append(_boolean_category(config_opt))
-                continue
-            # Extract options from the config (ungrouped or grouped)
-            mode_infos: list[ModeInfo] = []
-            for i in config_opt.options:
-                opts = [i] if isinstance(i, SessionConfigSelectOption) else i.options
-                mode_infos.extend(
-                    ModeInfo(
-                        value=sub_opt.value,
-                        name=sub_opt.name,
-                        description=sub_opt.description or "",
-                        category_id=config_opt.id,
+            case SelectSessionConfigOption():
+                mode_infos: list[ModeInfo] = []
+                for item in config_opt.options:
+                    opts = [item] if isinstance(item, SessionConfigSelectOption) else item.options
+                    mode_infos.extend(
+                        ModeInfo(
+                            value=sub_opt.value,
+                            name=sub_opt.name,
+                            description=(
+                                sub_opt.description
+                                if is_set(sub_opt.description) and sub_opt.description is not None
+                                else ""
+                            ),
+                            category_id=config_opt.config_id,
+                        )
+                        for sub_opt in opts
                     )
-                    for sub_opt in opts
+                raw_category = config_opt.category if is_set(config_opt.category) else None
+                categories.append(
+                    ModeCategory(
+                        id=config_opt.config_id,
+                        name=config_opt.name,
+                        available_modes=mode_infos,
+                        current_mode_id=str(config_opt.current_value),
+                        category=_to_native_category(raw_category),
+                    )
                 )
-
-            categories.append(
-                ModeCategory(
-                    id=config_opt.id,
-                    name=config_opt.name,
-                    available_modes=mode_infos,
-                    current_mode_id=str(config_opt.current_value),
-                    category=_to_native_category(config_opt.category),
-                )
-            )
-        return categories
-
-    # Legacy: Convert ACP SessionModeState to ModeCategory
-    if available_modes:
-        modes = [
-            ModeInfo(
-                value=m.id,
-                name=m.name,
-                description=m.description or "",
-                category_id="mode",
-            )
-            for m in available_modes.available_modes
-        ]
-        categories.append(
-            ModeCategory(
-                id="mode",
-                name="Mode",
-                available_modes=modes,
-                current_mode_id=available_modes.current_mode_id,
-                category="mode",
-            )
-        )
+            case _:
+                pass
 
     return categories
-
-
-def to_finish_reason(stop_reason: StopReason) -> FinishReason:
-    return STOP_REASON_MAP.get(stop_reason, "stop")
 
 
 def convert_acp_locations(
     locations: Sequence[ToolCallLocation] | None,
 ) -> list[LocationContentItem]:
-    """Convert ACP ToolCallLocation list to native LocationContentItem list."""
-    return [LocationContentItem(path=loc.path, line=loc.line or 0) for loc in locations or []]
+    """Convert ACP v2 ToolCallLocation list to native LocationContentItem list."""
+    return [
+        LocationContentItem(
+            path=loc.path,
+            line=loc.line if is_set(loc.line) and loc.line is not None else 0,
+        )
+        for loc in locations or ()
+    ]
 
 
 def convert_acp_content(content: Sequence[ToolCallContent] | None) -> list[ToolCallContentItem]:
-    """Convert ACP ToolCallContent list to native ToolCallContentItem list."""
+    """Convert ACP v2 ToolCallContent list to native ToolCallContentItem list."""
     if not content:
         return []
 
     result: list[ToolCallContentItem] = []
     for item in content:
         match item:
-            case TerminalToolCallContent(terminal_id=terminal_id):
+            case Terminal(terminal_id=terminal_id):
                 result.append(TerminalContentItem(terminal_id=terminal_id))
-            case FileEditToolCallContent(path=path, old_text=old_text, new_text=new_text):
-                result.append(DiffContentItem(path=path, old_text=old_text, new_text=new_text))
-            case ContentToolCallContent(content=TextContentBlock(text=text)):
-                from agentpool.agents.events import TextContentItem
-
+            case Diff(changes=changes, patch=patch):
+                patch_text = patch.text if is_set(patch) and patch is not None else ""
+                for idx, change in enumerate(changes):
+                    if isinstance(
+                        change,
+                        AddDiffChange
+                        | DeleteDiffChange
+                        | ModifyDiffChange
+                        | MoveDiffChange
+                        | CopyDiffChange,
+                    ):
+                        result.append(
+                            DiffContentItem(
+                                path=change.path,
+                                old_text=None if isinstance(change, AddDiffChange) else "",
+                                new_text=patch_text if idx == 0 else "",
+                            )
+                        )
+            case Content(content=TextContent(text=text)):
                 result.append(TextContentItem(text=text))
+            case _:
+                pass
     return result
 
 
 def convert_to_acp_content(prompts: Sequence[UserContent]) -> list[ContentBlock]:
-    """Convert pydantic-ai UserContent to ACP ContentBlock format.
+    """Convert pydantic-ai UserContent to ACP v2 ContentBlock format.
 
     Handles text, images, audio, video, and document content types.
 
@@ -483,45 +355,46 @@ def convert_to_acp_content(prompts: Sequence[UserContent]) -> list[ContentBlock]
         prompts: pydantic-ai UserContent items
 
     Returns:
-        List of ACP ContentBlock items
+        List of ACP v2 ContentBlock items
     """
     content_blocks: list[ContentBlock] = []
 
     for item in prompts:
         match item:
-            case str(text) | TextContent(content=text):
-                content_blocks.append(TextContentBlock(text=text))
+            case str(text) | PyAITextContent(content=text):
+                content_blocks.append(TextContent(text=text))
 
             case BinaryImage(data=data, media_type=media_type):
                 encoded = base64.b64encode(data).decode("utf-8")
-                content_blocks.append(ImageContentBlock(data=encoded, mime_type=media_type))
+                content_blocks.append(ImageContent(data=encoded, mime_type=media_type))
 
             case BinaryContent(data=data, media_type=typ):
                 encoded = base64.b64encode(data).decode()
-                # Handle different media types
                 if item.is_image:
-                    content_blocks.append(ImageContentBlock(data=encoded, mime_type=typ))
+                    content_blocks.append(ImageContent(data=encoded, mime_type=typ))
                 elif item.is_audio:
-                    content_blocks.append(AudioContentBlock(data=encoded, mime_type=typ))
+                    content_blocks.append(AudioContent(data=encoded, mime_type=typ))
                 elif item.is_document:
                     uri = f"data:application/pdf;base64,{encoded[:50]}..."
-                    blob_resource = BlobResourceContents(blob=encoded, mime_type=typ, uri=uri)
-                    content_blocks.append(EmbeddedResourceContentBlock(resource=blob_resource))
+                    blob_resource = BlobResourceContents(
+                        blob=encoded, mime_type=typ or MISSING, uri=uri
+                    )
+                    content_blocks.append(EmbeddedResource(resource=blob_resource))
                 else:
-                    # Generic binary as embedded resource
                     uri = f"data:{typ or 'application/octet-stream'};base64,..."
-                    blob_resource = BlobResourceContents(blob=encoded, mime_type=typ, uri=uri)
-                    content_blocks.append(EmbeddedResourceContentBlock(resource=blob_resource))
+                    blob_resource = BlobResourceContents(
+                        blob=encoded, mime_type=typ or MISSING, uri=uri
+                    )
+                    content_blocks.append(EmbeddedResource(resource=blob_resource))
 
             case (
                 AudioUrl(url=url, media_type=typ)
                 | DocumentUrl(url=url, media_type=typ)
                 | VideoUrl(url=url, media_type=typ)
                 | ImageUrl(url=url, media_type=typ)
-                # FileUrl(url=url, media_type=typ)
             ):
                 name = type(item).__name__.removesuffix("Url")
-                content_blocks.append(ResourceContentBlock(uri=url, name=name, mime_type=typ))
+                content_blocks.append(ResourceLink(uri=url, name=name, mime_type=typ or MISSING))
 
             case CachePoint() | UploadedFile():
                 pass
@@ -533,18 +406,20 @@ def convert_to_acp_content(prompts: Sequence[UserContent]) -> list[ContentBlock]
 
 
 def acp_to_native_auth_status(response: AuthStatusResponse) -> AuthStatus:
+    """Convert an ACP v2 AuthStatusResponse to native AuthStatus."""
     from agentpool.agents.auth import AuthAccount, AuthStatus
 
+    raw_accounts = response.accounts if is_set(response.accounts) else ()
     accounts = [
         AuthAccount(
             label=a.label,
-            description=a.description,
-            active=a.active,
-            name=a.name,
-            email=a.email,
-            organization=a.organization,
+            description=a.description if is_set(a.description) else None,
+            active=a.active if is_set(a.active) else None,
+            name=a.name if is_set(a.name) else None,
+            email=a.email if is_set(a.email) else None,
+            organization=a.organization if is_set(a.organization) else None,
         )
-        for a in response.accounts
+        for a in raw_accounts
     ]
     match response.state:
         case "authenticated" | "unauthenticated" | "not_required" | "unknown" as state:
@@ -557,193 +432,363 @@ def _suggestion_to_text(blocks: Sequence[ContentBlock]) -> str:
     parts: list[str] = []
     for block in blocks:
         match block:
-            case TextContentBlock(text=text):
+            case TextContent(text=text):
                 parts.append(text)
-            case ResourceContentBlock(uri=uri, name=name, title=title):
-                # TODO: pydantic_ai_helpers.format_uri_as_link uses the `[@name](uri)` mention
-                # style; consider aligning.
-                parts.append(f"[{title or name}]({uri})")
+            case ResourceLink(uri=uri, name=name, title=title):
+                label = title if is_set(title) and title else name
+                parts.append(f"[{label}]({uri})")
+            case _:
+                pass
     return "".join(parts)
 
 
-def acp_to_native_event(  # noqa: PLR0911
-    update: SessionUpdate, session_id: str
-) -> RichAgentStreamEvent[Any] | None:
-    """Convert ACP session update to native streaming event.
+@dataclass
+class _TrackedToolCall:
+    """Mutable state of one tool call across v2 ``tool_call_update`` patches."""
 
-    Args:
-        update: ACP SessionUpdate from session/update notification
-        session_id: Session ID to attach to session-scoped events
+    tool_call_id: str
+    name: str | None = None
+    title: str | None = None
+    kind: ToolKind = "other"
+    status: str = "pending"
+    content: list[ToolCallContentItem] = field(default_factory=list)
+    locations: list[LocationContentItem] = field(default_factory=list)
+    raw_input: dict[str, Any] = field(default_factory=dict)
+    raw_output: Any = None
+    completed: bool = False
 
-    Returns:
-        Corresponding native event, or None if no mapping exists
+    @property
+    def effective_name(self) -> str:
+        return self.name or self.title or "unknown"
+
+    @property
+    def effective_title(self) -> str:
+        return self.title or self.name or "unknown"
+
+
+@dataclass
+class ACPStreamConverter:
+    """Stateful per-turn converter from ACP v2 session updates to native events.
+
+    Tracks tool calls across v2 ``tool_call_update`` patch upserts and
+    ``tool_call_content_chunk`` appends, deduplicates ``compaction_update`` start
+    events per ``compaction_id``, and avoids duplicating text between streamed
+    message chunks and whole-message upserts.
     """
-    match update:
-        # Text message chunks -> PartDeltaEvent with TextPartDelta
-        case AgentMessageChunk(content=TextContentBlock(text=text)):
-            return PartDeltaEvent.text(index=0, content=text)
 
-        # Thought chunks -> PartDeltaEvent with ThinkingPartDelta
-        case AgentThoughtChunk(content=TextContentBlock(text=text)):
-            return PartDeltaEvent.thinking(index=0, content=text)
+    session_id: str
+    _tool_calls: dict[str, _TrackedToolCall] = field(default_factory=dict)
+    _compaction_ids: set[str] = field(default_factory=set)
+    _streamed_message_ids: set[str] = field(default_factory=set)
 
-        # User message echo - usually ignored
-        case UserMessageChunk():
-            return None
+    def convert(self, update: SessionUpdate) -> list[RichAgentStreamEvent[str]]:  # noqa: PLR0911
+        """Convert one ACP v2 session update to zero or more native events."""
+        match update:
+            case AgentMessageChunk(message_id=mid, content=TextContent(text=text)):
+                self._streamed_message_ids.add(mid)
+                return [PartDeltaEvent.text(index=0, content=text)]
 
-        # Tool call start -> ToolCallStartEvent
-        case ToolCallStart(
-            tool_call_id=tool_call_id,
-            title=title,
-            kind=kind,
-            content=content,
-            locations=locations,
-            raw_input=raw_input,
-        ):
-            return ToolCallStartEvent(
-                tool_call_id=tool_call_id,
-                tool_name=title,  # ACP uses title, not separate tool_name
-                title=title,
-                kind=kind or "other",
-                content=convert_acp_content(list(content) if content else None),
-                locations=convert_acp_locations(list(locations) if locations else None),
-                raw_input=raw_input or {},
-            )
+            case AgentThoughtChunk(message_id=mid, content=TextContent(text=text)):
+                self._streamed_message_ids.add(mid)
+                return [PartDeltaEvent.thinking(index=0, content=text)]
 
-        # Tool call progress -> ToolCallProgressEvent or ToolCallCompleteEvent
-        case ToolCallProgress(
-            tool_call_id=tool_call_id,
-            status=status,
-            title=title,
-            content=content,
-            raw_output=raw_output,
-        ):
-            # Terminal states end the tool call (ToolCallCompleteEvent, also for metadata)
-            if status in {"completed", "failed"}:
-                output = str(raw_output) if raw_output else ""
-                return ToolCallCompleteEvent(
-                    tool_call_id=tool_call_id,
-                    tool_name=title or "unknown",
-                    tool_input={},  # ACP doesn't provide input in progress updates
-                    tool_result=output,
-                    agent_name="",  # Will be set by agent
-                    message_id="",
-                    error=(output or "Tool call failed") if status == "failed" else None,
+            case AgentMessage(message_id=mid, content=content):
+                if mid in self._streamed_message_ids or not is_set(content) or not content:
+                    return []
+                self._streamed_message_ids.add(mid)
+                return [
+                    PartDeltaEvent.text(index=0, content=block.text)
+                    for block in content
+                    if isinstance(block, TextContent)
+                ]
+
+            case AgentThought(message_id=mid, content=content):
+                if mid in self._streamed_message_ids or not is_set(content) or not content:
+                    return []
+                self._streamed_message_ids.add(mid)
+                return [
+                    PartDeltaEvent.thinking(index=0, content=block.text)
+                    for block in content
+                    if isinstance(block, TextContent)
+                ]
+
+            case UserMessageChunk() | UserMessage():
+                return []
+
+            case ToolCallSessionUpdate() as tc_update:
+                return self._convert_tool_call_update(tc_update)
+
+            case ToolCallContentChunk(tool_call_id=tool_call_id, content=content):
+                return self._convert_tool_call_content_chunk(tool_call_id, content)
+
+            case PlanUpdate(plan=plan):
+                return self._convert_plan_update(plan)
+
+            case PlanRemoved():
+                return [PlanUpdateEvent(entries=[])]
+
+            case PromptSuggestionsUpdate(suggestions=suggestions):
+                texts = [text for s in suggestions if (text := _suggestion_to_text(s.prompt))]
+                return [PromptSuggestionEvent(suggestions=texts)]
+
+            case CompactionUpdate() as compaction:
+                return self._convert_compaction(compaction)
+
+            case Notice(severity=raw_severity, title=title, description=raw_desc):
+                description = raw_desc if is_set(raw_desc) else None
+                match raw_severity:
+                    case "info" | "warning" | "error" as severity:
+                        return [
+                            NoticeEvent(severity=severity, title=title, description=description)
+                        ]
+                    case _:
+                        return [NoticeEvent(title=title, description=description)]
+
+            case _:
+                return []
+
+    def _convert_tool_call_update(
+        self, update: ToolCallSessionUpdate
+    ) -> list[RichAgentStreamEvent[str]]:
+        existing = self._tool_calls.get(update.tool_call_id)
+        if existing is None:
+            tc = _TrackedToolCall(tool_call_id=update.tool_call_id)
+            self._apply_tool_call_patch(tc, update)
+            self._tool_calls[update.tool_call_id] = tc
+            events: list[RichAgentStreamEvent[str]] = [
+                ToolCallStartEvent(
+                    tool_call_id=tc.tool_call_id,
+                    tool_name=tc.effective_name,
+                    title=tc.effective_title,
+                    kind=tc.kind,
+                    content=list(tc.content),
+                    locations=list(tc.locations),
+                    raw_input=dict(tc.raw_input),
                 )
-            # Otherwise return progress event
-            return ToolCallProgressEvent(
-                tool_call_id=tool_call_id,
-                status=status or "in_progress",
-                title=title,
-                items=convert_acp_content(list(content) if content else None),
-                message=str(raw_output) if raw_output else None,
-            )
-
-        # Plan update -> PlanUpdateEvent
-        case AgentPlanUpdate(entries=entries):
-            from agentpool.utils.todos import PlanEntry
-
-            native_entries = [
-                PlanEntry(content=e.content, priority=e.priority, status=e.status) for e in entries
             ]
-            return PlanUpdateEvent(entries=native_entries)
+            if tc.status in _TERMINAL_TOOL_STATUSES:
+                tc.completed = True
+                events.append(self._make_tool_complete(tc))
+            return events
 
-        case PromptSuggestionsUpdate(suggestions=suggestions):
-            # Resource links are inlined as markdown so the suggestion keeps its referent.
-            # Lossless proxying would need PromptSuggestionEvent to carry rich content
-            # (e.g. list[list[UserContent]]) and the ACP server to filter image/audio/resource
-            # blocks by the client's PromptSuggestionsCapabilities.
-            texts = [text for s in suggestions if (text := _suggestion_to_text(s.prompt))]
-            return PromptSuggestionEvent(suggestions=texts)
+        self._apply_tool_call_patch(existing, update)
+        if existing.status in _TERMINAL_TOOL_STATUSES:
+            if existing.completed:
+                return []
+            existing.completed = True
+            return [self._make_tool_complete(existing)]
 
-        case CompactionUpdate(status="in_progress"):
-            return CompactionEvent(session_id=session_id, phase="starting")
+        existing.completed = False
+        has_content = is_set(update.content)
+        return [
+            ToolCallProgressEvent(
+                tool_call_id=existing.tool_call_id,
+                status=_to_native_tool_status(existing.status),
+                title=update.title if is_set(update.title) else None,
+                items=list(existing.content) if has_content else [],
+                replace_content=has_content,
+                message=(
+                    str(update.raw_output)
+                    if is_set(update.raw_output) and update.raw_output is not None
+                    else None
+                ),
+            )
+        ]
 
-        case CompactionUpdate(status="completed"):
-            return CompactionEvent(session_id=session_id, phase="completed")
+    def _apply_tool_call_patch(self, tc: _TrackedToolCall, update: ToolCallSessionUpdate) -> None:
+        if is_set(update.name):
+            tc.name = update.name
+        if is_set(update.title):
+            tc.title = update.title
+        if is_set(update.kind):
+            tc.kind = _to_native_tool_kind(update.kind)
+        if is_set(update.status):
+            # v2 spec: null resets status to "pending"
+            tc.status = update.status or "pending"
+        if is_set(update.content):
+            tc.content = convert_acp_content(update.content) if update.content is not None else []
+        if is_set(update.locations):
+            tc.locations = (
+                convert_acp_locations(update.locations) if update.locations is not None else []
+            )
+        if is_set(update.raw_input):
+            tc.raw_input = update.raw_input if isinstance(update.raw_input, dict) else {}
+        if is_set(update.raw_output):
+            tc.raw_output = update.raw_output
 
-        case CompactionUpdate(status="failed" | "cancelled", error=error):
-            return CompactionEvent(session_id=session_id, phase="failed", error=error)
+    def _make_tool_complete(self, tc: _TrackedToolCall) -> ToolCallCompleteEvent:
+        output = str(tc.raw_output) if tc.raw_output is not None else ""
+        error: str | None = None
+        if tc.status == "failed":
+            error = output or "Tool call failed"
+        elif tc.status == "cancelled":
+            error = output or "Tool call cancelled"
+        return ToolCallCompleteEvent(
+            tool_call_id=tc.tool_call_id,
+            tool_name=tc.effective_name,
+            tool_input=dict(tc.raw_input),
+            tool_result=output,
+            agent_name="",  # Enriched by stream adapter
+            message_id="",
+            error=error,
+        )
 
-        case Notice(
-            severity="info" | "warning" | "error" as severity,
-            title=title,
-            description=description,
-        ):
-            return NoticeEvent(severity=severity, title=title, description=description)
+    def _convert_tool_call_content_chunk(
+        self, tool_call_id: str, content: ToolCallContent
+    ) -> list[RichAgentStreamEvent[str]]:
+        items = convert_acp_content([content])
+        existing = self._tool_calls.get(tool_call_id)
+        if existing is None:
+            tc = _TrackedToolCall(tool_call_id=tool_call_id, content=list(items))
+            self._tool_calls[tool_call_id] = tc
+            return [
+                ToolCallStartEvent(
+                    tool_call_id=tc.tool_call_id,
+                    tool_name=tc.effective_name,
+                    title=tc.effective_title,
+                    content=list(items),
+                )
+            ]
+        existing.content.extend(items)
+        return [
+            ToolCallProgressEvent(
+                tool_call_id=tool_call_id,
+                status=_to_native_tool_status(existing.status),
+                items=items,
+                replace_content=False,
+            )
+        ]
 
-        case Notice(title=title, description=description):
-            return NoticeEvent(title=title, description=description)
+    def _convert_plan_update(self, plan: Any) -> list[RichAgentStreamEvent[str]]:
+        from agentpool.utils.todos import PlanEntry
 
-        case _:
-            return None
+        match plan:
+            case PlanItems(entries=entries):
+                native_entries = [
+                    PlanEntry(
+                        content=e.content,
+                        priority=_to_native_plan_priority(e.priority),
+                        status=_to_native_plan_status(e.status),
+                    )
+                    for e in entries
+                ]
+                return [PlanUpdateEvent(entries=native_entries)]
+            case PlanMarkdown(content=content):
+                return [
+                    PlanUpdateEvent(
+                        entries=[
+                            PlanEntry(content=content, priority="medium", status="in_progress")
+                        ]
+                    )
+                ]
+            case _:
+                return []
+
+    def _convert_compaction(self, update: CompactionUpdate) -> list[RichAgentStreamEvent[str]]:
+        if is_set(update.status):
+            status = update.status or "in_progress"
+        elif update.compaction_id not in self._compaction_ids:
+            status = "in_progress"
+        else:
+            return []
+
+        match status:
+            case "in_progress":
+                if update.compaction_id in self._compaction_ids:
+                    return []
+                self._compaction_ids.add(update.compaction_id)
+                return [CompactionEvent(session_id=self.session_id, phase="starting")]
+            case "completed":
+                return [CompactionEvent(session_id=self.session_id, phase="completed")]
+            case "failed" | "cancelled":
+                error = update.error if is_set(update.error) else None
+                return [CompactionEvent(session_id=self.session_id, phase="failed", error=error)]
+            case _:
+                return []
+
+
+def acp_to_native_event(update: SessionUpdate, session_id: str) -> RichAgentStreamEvent[Any] | None:
+    """Convert a single ACP v2 session update to a native streaming event.
+
+    Stateless convenience wrapper around :class:`ACPStreamConverter` for
+    single-update conversions. For multi-update streams with tool call patches,
+    prefer :class:`ACPStreamConverter`.
+    """
+    events = ACPStreamConverter(session_id=session_id).convert(update)
+    return events[0] if events else None
 
 
 @overload
-def mcp_config_to_acp(config: StdioMCPServerConfig) -> StdioMcpServer: ...
+def mcp_config_to_acp(config: StdioMCPServerConfig) -> McpServerStdio: ...
 
 
 @overload
-def mcp_config_to_acp(config: SSEMCPServerConfig) -> SseMcpServer: ...
+def mcp_config_to_acp(config: StreamableHTTPMCPServerConfig) -> McpServerHttp: ...
 
 
 @overload
-def mcp_config_to_acp(config: StreamableHTTPMCPServerConfig) -> HttpMcpServer: ...
+def mcp_config_to_acp(config: SSEMCPServerConfig) -> None: ...
 
 
 @overload
-def mcp_config_to_acp(config: MCPServerConfig) -> McpServer: ...
+def mcp_config_to_acp(config: MCPServerConfig) -> McpServer | None: ...
 
 
-def mcp_config_to_acp(config: MCPServerConfig) -> McpServer:
-    """Convert native MCPServerConfig to ACP McpServer format.
+def mcp_config_to_acp(config: MCPServerConfig) -> McpServer | None:
+    """Convert native MCPServerConfig to ACP v2 McpServer format.
 
     If the config has tool filtering (enabled_tools or disabled_tools),
     the server is wrapped with mcp-filter proxy to apply the filtering.
+    SSE servers return ``None`` because ACP v2 does not support SSE MCP servers.
 
     Args:
         config: agentpool MCP server configuration
 
     Returns:
-        ACP-compatible McpServer instance, or None if conversion not possible
+        ACP v2 McpServer instance, or None if the transport is unsupported in ACP v2
     """
-    from aclientp.schema.common import EnvVariable
-    from aclientp.schema.mcp import HttpMcpServer, SseMcpServer, StdioMcpServer
-
     from agentpool_config.mcp_server import (
         SSEMCPServerConfig,
         StdioMCPServerConfig,
         StreamableHTTPMCPServerConfig,
     )
 
-    # If filtering is configured, wrap with mcp-filter first
     if config.needs_tool_filtering():
         config = config.wrap_with_mcp_filter()
 
     match config:
         case StdioMCPServerConfig(command=command, args=args):
             envs = [EnvVariable(name=k, value=v) for k, v in config.get_env_vars().items()]
-            args = list(args) if args else []
-            return StdioMcpServer(name=config.name or command, command=command, args=args, env=envs)
+            return McpServerStdio(
+                name=config.name or command,
+                command=command,
+                args=list(args) if args else [],
+                env=envs,
+            )
 
-        case SSEMCPServerConfig(url=url):
-            return SseMcpServer(name=config.name or str(url), url=url, headers=[])
+        case StreamableHTTPMCPServerConfig(url=url, headers=raw_headers):
+            headers = [HttpHeader(name=k, value=v) for k, v in (raw_headers or {}).items()]
+            return McpServerHttp(
+                name=config.name or str(url),
+                url=str(url),
+                headers=headers or MISSING,
+            )
 
-        case StreamableHTTPMCPServerConfig(url=url):
-            return HttpMcpServer(name=config.name or str(url), url=url)
+        case SSEMCPServerConfig():
+            return None
 
         case _ as unreachable:
             assert_never(unreachable)
 
 
 # ============================================================================
-# ACP Notifications → ChatMessages Converter
+# ACP Notifications -> ChatMessages Converter
 # ============================================================================
 
 
 @dataclass
 class _PendingToolCall:
-    """Tracks a tool call from start to completion."""
+    """Tracks a tool call from start to completion during replay."""
 
     tool_call_id: str
     tool_name: str
@@ -754,25 +799,16 @@ class _PendingToolCall:
 
 @dataclass
 class ACPMessageAccumulator:
-    """Accumulates ACP session notifications into ChatMessage objects.
+    """Accumulates ACP v2 session updates into ChatMessage objects.
 
-    This is the reverse of ACPEventConverter - instead of converting native events
-    to ACP notifications for "replaying", this converts ACP notifications back
-    into ChatMessage objects.
+    Converts replayed ACP v2 session updates (from ``session/resume`` with
+    ``replayFrom``) back into ChatMessage objects.
 
-    The accumulator processes a stream of notifications and groups them by role:
-    - UserMessageChunk → accumulates into ChatMessage with role="user"
-    - Everything else → accumulates into ChatMessage with role="assistant"
+    The accumulator processes a stream of updates and groups them by role:
+    - ``UserMessageChunk`` / ``UserMessage`` -> accumulates into ChatMessage with ``role="user"``
+    - Agent message/thought/tool call updates -> accumulates into ``role="assistant"``
 
     Message boundaries occur when the role switches.
-
-    Example:
-        ```python
-        accumulator = ACPMessageAccumulator()
-        for notification in acp_notifications:
-            accumulator.process(notification.update)
-        messages = accumulator.finalize()
-        ```
     """
 
     session_id: str | None = None
@@ -784,27 +820,13 @@ class ACPMessageAccumulator:
     model_name: str | None = None
     """Optional model name for generated messages."""
 
-    # Internal state
     _current_role: Literal["user", "assistant"] | None = field(default=None, repr=False)
-    """Current role being accumulated."""
-
     _text_buffer: list[str] = field(default_factory=list, repr=False)
-    """Accumulated text content."""
-
     _thinking_buffer: list[str] = field(default_factory=list, repr=False)
-    """Accumulated thinking content."""
-
     _pending_tool_calls: dict[str, _PendingToolCall] = field(default_factory=dict, repr=False)
-    """Tool calls in progress, keyed by tool_call_id."""
-
     _completed_tool_calls: list[_PendingToolCall] = field(default_factory=list, repr=False)
-    """Tool calls that have completed."""
-
     _messages: list[ChatMessage[str]] = field(default_factory=list, repr=False)
-    """Accumulated messages."""
-
     _last_parent_id: str | None = field(default=None, repr=False)
-    """Parent ID for linking messages."""
 
     def reset(self) -> None:
         """Reset accumulator state for a new conversation."""
@@ -824,7 +846,6 @@ class ACPMessageAccumulator:
             return
         message_id = str(uuid4())
         if self._current_role == "user":
-            # Build user message
             content = "".join(self._text_buffer)
             parts: list[UserPromptPart] = [UserPromptPart(content=content)]
             model_message = ModelRequest(parts=parts, run_id=message_id)
@@ -839,19 +860,13 @@ class ACPMessageAccumulator:
                 name=None,
             )
         else:
-            # Build assistant message with proper parts
-            # Structure: ModelResponse(ToolCallPart) -> ModelRequest(ToolReturnPart)
-            #         -> ModelResponse(TextPart)
             all_messages: list[ModelMessage] = []
             response_parts: list[ModelResponsePart] = []
-            # Add thinking part if present
             if self._thinking_buffer:
                 thinking_content = "".join(self._thinking_buffer)
                 response_parts.append(ThinkingPart(content=thinking_content))
 
-            # Process completed tool calls - each creates a response + request pair
             for tc in self._completed_tool_calls:
-                # First, a ModelResponse with the ToolCallPart
                 call_part = ToolCallPart(
                     tool_name=tc.tool_name,
                     args=tc.args,
@@ -859,7 +874,6 @@ class ACPMessageAccumulator:
                 )
                 tool_call_response = ModelResponse(parts=[call_part], model_name=self.model_name)
                 all_messages.append(tool_call_response)
-                # Then, a ModelRequest with the ToolReturnPart
                 return_part = ToolReturnPart(
                     tool_name=tc.tool_name,
                     content=tc.result if tc.result is not None else "",
@@ -868,7 +882,6 @@ class ACPMessageAccumulator:
                 tool_return_request = ModelRequest(parts=[return_part])
                 all_messages.append(tool_return_request)
 
-            # Add pending (incomplete) tool calls to response parts
             response_parts.extend(
                 ToolCallPart(
                     tool_name=tc.tool_name,
@@ -878,12 +891,10 @@ class ACPMessageAccumulator:
                 for tc in self._pending_tool_calls.values()
             )
 
-            # Add text part if present
             if self._text_buffer:
                 text_content = "".join(self._text_buffer)
                 response_parts.append(TextPart(content=text_content))
 
-            # Add final response with text/thinking/pending tool calls
             if response_parts:
                 final_response = ModelResponse(
                     parts=response_parts,
@@ -905,7 +916,6 @@ class ACPMessageAccumulator:
 
         self._messages.append(msg)
         self._last_parent_id = message_id
-        # Clear buffers for next message
         self._text_buffer.clear()
         self._thinking_buffer.clear()
         self._pending_tool_calls.clear()
@@ -919,61 +929,99 @@ class ACPMessageAccumulator:
         self._current_role = new_role
 
     def process(self, update: SessionUpdate) -> None:
-        """Process a single ACP session update."""
+        """Process a single ACP v2 session update."""
         match update:
-            # User message chunks → switch to user role
             case UserMessageChunk(content=content_block):
                 self._switch_role("user")
-                if isinstance(content_block, TextContentBlock):
+                if isinstance(content_block, TextContent):
                     self._text_buffer.append(content_block.text)
 
-            # Agent message chunks → switch to assistant role
+            case UserMessage(content=blocks):
+                self._switch_role("user")
+                if is_set(blocks):
+                    self._text_buffer.clear()
+                    if blocks:
+                        self._text_buffer.extend(
+                            b.text for b in blocks if isinstance(b, TextContent)
+                        )
+
             case AgentMessageChunk(content=content_block):
                 self._switch_role("assistant")
-                if isinstance(content_block, TextContentBlock):
+                if isinstance(content_block, TextContent):
                     self._text_buffer.append(content_block.text)
 
-            # Agent thought chunks → assistant role thinking
+            case AgentMessage(content=blocks):
+                self._switch_role("assistant")
+                if is_set(blocks):
+                    self._text_buffer.clear()
+                    if blocks:
+                        self._text_buffer.extend(
+                            b.text for b in blocks if isinstance(b, TextContent)
+                        )
+
             case AgentThoughtChunk(content=content_block):
                 self._switch_role("assistant")
-                if isinstance(content_block, TextContentBlock):
+                if isinstance(content_block, TextContent):
                     self._thinking_buffer.append(content_block.text)
 
-            # Tool call start → track pending tool call
-            case ToolCallStart(tool_call_id=tool_call_id, title=title, raw_input=raw_input):
+            case AgentThought(content=blocks):
                 self._switch_role("assistant")
-                self._pending_tool_calls[tool_call_id] = _PendingToolCall(
-                    tool_call_id=tool_call_id,
-                    tool_name=title,
-                    args=raw_input if isinstance(raw_input, dict) else {},
-                )
+                if is_set(blocks):
+                    self._thinking_buffer.clear()
+                    if blocks:
+                        self._thinking_buffer.extend(
+                            b.text for b in blocks if isinstance(b, TextContent)
+                        )
 
-            # Tool call progress → update or complete tool call
-            case ToolCallProgress(tool_call_id=tool_call_id, status=status, raw_output=raw_output):
+            case ToolCallSessionUpdate() as tc_update:
                 self._switch_role("assistant")
-                if tool_call_id in self._pending_tool_calls:
-                    tc = self._pending_tool_calls[tool_call_id]
-                    if raw_output is not None:
-                        tc.result = raw_output
-                    if status == "completed":
-                        tc.completed = True
-                        self._completed_tool_calls.append(tc)
-                        del self._pending_tool_calls[tool_call_id]
+                self._process_tool_call_update(tc_update)
 
-            # Plan updates, mode updates, etc. - just ensure assistant role
-            case AgentPlanUpdate() | _:
-                if self._current_role is None:
-                    self._current_role = "assistant"
+            case ToolCallContentChunk():
+                self._switch_role("assistant")
+
+            case _:
+                # Lifecycle / metadata updates (replay_complete, state_update,
+                # config_option_update, usage_update, session_info_update, etc.)
+                # do not start a message.
+                pass
+
+    def _process_tool_call_update(self, update: ToolCallSessionUpdate) -> None:
+        tc_id = update.tool_call_id
+        tc = self._pending_tool_calls.get(tc_id)
+        if tc is None:
+            name = (
+                update.name
+                if is_set(update.name) and update.name
+                else update.title
+                if is_set(update.title) and update.title
+                else "unknown"
+            )
+            args = (
+                update.raw_input
+                if is_set(update.raw_input) and isinstance(update.raw_input, dict)
+                else {}
+            )
+            tc = _PendingToolCall(tool_call_id=tc_id, tool_name=name, args=args)
+            self._pending_tool_calls[tc_id] = tc
+        else:
+            if is_set(update.name) and update.name:
+                tc.tool_name = update.name
+            elif is_set(update.title) and update.title and tc.tool_name == "unknown":
+                tc.tool_name = update.title
+            if is_set(update.raw_input) and isinstance(update.raw_input, dict):
+                tc.args = update.raw_input
+
+        if is_set(update.raw_output) and update.raw_output is not None:
+            tc.result = update.raw_output
+
+        if is_set(update.status) and update.status in _TERMINAL_TOOL_STATUSES:
+            tc.completed = True
+            self._completed_tool_calls.append(tc)
+            self._pending_tool_calls.pop(tc_id, None)
 
     def finalize(self) -> list[ChatMessage[str]]:
-        """Finalize accumulation and return all messages.
-
-        This should be called after all notifications have been processed.
-        It finalizes any pending message and returns the complete list.
-
-        Returns:
-            List of ChatMessage objects accumulated from the notifications
-        """
+        """Finalize accumulation and return all messages."""
         self._finalize_current_message()
         return list(self._messages)
 
@@ -985,33 +1033,16 @@ def acp_notifications_to_messages(
     agent_name: str | None = None,
     model_name: str | None = None,
 ) -> list[ChatMessage[str]]:
-    """Convert a sequence of ACP notifications to ChatMessage objects.
-
-    Convenience function that creates an accumulator, processes all notifications,
-    and returns the finalized messages.
+    """Convert a sequence of ACP v2 session updates to ChatMessage objects.
 
     Args:
-        notifications: Iterable of SessionNotification or SessionUpdate objects
+        notifications: Iterable of ACP v2 SessionUpdate objects
         session_id: Optional session ID for generated messages
         agent_name: Optional agent name for generated messages
         model_name: Optional model name for generated messages
 
     Returns:
         List of ChatMessage objects
-
-    Example:
-        ```python
-        # From a list of notifications
-        messages = acp_notifications_to_messages(notifications)
-
-        # With metadata
-        messages = acp_notifications_to_messages(
-            notifications,
-            session_id="conv-123",
-            agent_name="goose",
-            model_name="claude-3-opus",
-        )
-        ```
     """
     accumulator = ACPMessageAccumulator(
         session_id=session_id,

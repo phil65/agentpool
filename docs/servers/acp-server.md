@@ -222,8 +222,6 @@ agents:
     type: acp
     provider: registry
     registry_id: claude-acp
-    allow_file_operations: false
-    allow_terminal: false
     auto_approve: false
 ```
 

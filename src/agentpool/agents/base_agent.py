@@ -43,7 +43,7 @@ if TYPE_CHECKING:
     from datetime import datetime
     from types import TracebackType
 
-    from aclientp.schema import AvailableCommandsUpdate
+    from aclientp.schema.v2 import AvailableCommandsUpdate
     from exxec import ExecutionEnvironment
     from fsspec import AbstractFileSystem
     from pydantic_ai import UserContent

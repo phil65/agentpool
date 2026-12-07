@@ -40,7 +40,8 @@ These agents can be configured to work alongside AgentPool agents, enabling hybr
 
 ## Configuration Notes
 
-- ACP agents run as separate processes managed by AgentPool
+- ACP agents run as separate processes (or remote endpoints) communicating over ACP v2 (with automatic ACP v1 compatibility via `aclientp.v1_compat`)
+- External ACP agents use their own filesystem and shell; AgentPool does not expose client `fs/*` or `terminal/*` handlers
 - Each agent type has specific configuration options for its underlying tool
 - Model selection depends on what the external agent supports
 - MCP servers can be attached to capable agents for extended functionality
@@ -106,7 +107,7 @@ agents:
 ```
 
 - `${VAR}` in header values is replaced by the environment variable when the agent starts
-- The remote agent's file and terminal requests are served by AgentPool, as for local agents
+- The remote agent uses its own filesystem and shell (ACP v2 has no client `fs/*` or `terminal/*` methods)
 - Tools exposed via `tools` are served on localhost, so only agents on the same machine can
   reach them
-- Messages sent while the connection is down are not replayed (ACP v1)
+- Speaks ACP v2 natively and supports ACP v1 remote agents transparently via `wrap_v1_compat`

@@ -103,15 +103,25 @@ async def test_codex_config_carries_the_token() -> None:
 
 
 async def test_acp_config_carries_the_token() -> None:
-    from aclientp.schema import AgentCapabilities, HttpMcpServer, McpCapabilities
+    from aclientp.schema.v2 import (
+        AgentCapabilities,
+        McpCapabilities,
+        McpHttpCapabilities,
+        McpServerHttp,
+        SessionCapabilities,
+        is_set,
+    )
 
     from agentpool.agents.acp_agent import ACPAgent
     from agentpool.models.acp_agents.base import ACPAgentConfig
 
     agent = ACPAgent.from_config(ACPAgentConfig(name="acp", command="true"))
-    agent._caps = AgentCapabilities(mcp_capabilities=McpCapabilities(http=True))
+    agent._caps = AgentCapabilities(
+        session=SessionCapabilities(mcp=McpCapabilities(http=McpHttpCapabilities()))
+    )
     async with agent._tool_bridge as bridge:
-        [cfg] = [s for s in agent._session_mcp_servers() if isinstance(s, HttpMcpServer)]
+        [cfg] = [s for s in agent._session_mcp_servers() if isinstance(s, McpServerHttp)]
+        assert is_set(cfg.headers)
         assert [(h.name, h.value) for h in cfg.headers] == [("Authorization", _bearer(bridge))]
 
 

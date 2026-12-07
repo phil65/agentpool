@@ -1,13 +1,8 @@
 """Configuration models for ACP (Agent Client Protocol) agents."""
 
 from collections.abc import Sequence  # noqa: TC003
-from typing import TYPE_CHECKING, Annotated, Any, Literal, assert_never
+from typing import TYPE_CHECKING, Literal, assert_never
 
-from exxec_config import (
-    E2bExecutionEnvironmentConfig,
-    ExecutionEnvironmentConfig,
-    ExecutionEnvironmentStr,
-)
 from pydantic import ConfigDict, Field
 
 from agentpool.models.fields import EnvVarsField  # noqa: TC001
@@ -17,7 +12,7 @@ from agentpool_config.toolsets import BaseToolsetConfig
 
 
 if TYPE_CHECKING:
-    from exxec import ExecutionEnvironment
+    from typing import Any
 
     from agentpool.agents.acp_agent import ACPAgent
     from agentpool.common_types import AnyEventHandlerType
@@ -69,36 +64,6 @@ class BaseACPAgentConfig(BaseAgentConfig):
     Supports both single tools and toolsets. These will be started as an
     in-process MCP server and made available to the external ACP agent.
     """
-
-    client_execution_environment: Annotated[
-        ExecutionEnvironmentStr | ExecutionEnvironmentConfig | None,
-        Field(
-            default=None,
-            title="Client Execution Environment",
-            examples=[
-                "local",
-                "docker",
-                E2bExecutionEnvironmentConfig(template="python-sandbox"),
-            ],
-        ),
-    ] = None
-    """Execution environment for handling subprocess requests (filesystem, terminals).
-
-    When the ACP subprocess requests file/terminal operations, this environment
-    determines where those operations execute. Falls back to execution_environment
-    if not set.
-
-    Use cases:
-    - None (default): Use same env as toolsets (execution_environment)
-    - "local": Subprocess operates on its own local filesystem
-    - Remote config: Subprocess operates in a specific remote environment
-    """
-
-    allow_file_operations: bool = Field(default=True, title="Allow File Operations")
-    """Whether to allow file read/write operations."""
-
-    allow_terminal: bool = Field(default=True, title="Allow Terminal")
-    """Whether to allow terminal operations."""
 
     auto_approve: bool = Field(default=False, title="Auto-approve permissions")
     """If True, automatically approve all permission requests from the remote agent."""
@@ -169,19 +134,6 @@ class BaseACPAgentConfig(BaseAgentConfig):
             agent_pool=pool,
             deps_type=deps_type,
         )
-
-    def get_client_execution_environment(self) -> ExecutionEnvironment | None:
-        """Create client execution environment from config.
-
-        Returns None if not configured (caller should fall back to main env).
-        """
-        from exxec import get_environment
-
-        if self.client_execution_environment is None:
-            return None
-        if isinstance(self.client_execution_environment, str):
-            return get_environment(self.client_execution_environment)
-        return self.client_execution_environment.get_provider()
 
 
 class ACPAgentConfig(BaseACPAgentConfig):
@@ -290,8 +242,7 @@ class RemoteACPAgentConfig(BaseACPAgentConfig):
 
     Uses the client side of ACP's Streamable HTTP & WebSocket transport RFD, compatible
     with the TypeScript SDK's experimental server: ``http(s)://`` URLs use Streamable
-    HTTP, ``ws(s)://`` URLs WebSocket. Nothing is spawned locally; file and terminal
-    requests of the remote agent are still served by this client.
+    HTTP, ``ws(s)://`` URLs WebSocket. Nothing is spawned locally.
 
     Example:
         ```yaml
