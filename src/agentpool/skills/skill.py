@@ -248,12 +248,6 @@ class Skill(BaseModel):
     @property
     def display_directory(self) -> str:
         """The skill directory as the agent's own tools address it."""
-        from aclientp.filesystem import ACPPath
-
-        # Skills from the ACP client live on its filesystem; the session's file
-        # tools address them by plain path, not by the ACP URL.
-        if isinstance(self.skill_path, ACPPath):
-            return self.skill_path.path
         return str(self.skill_path)
 
     def _filesystem(self) -> tuple[AsyncFileSystem, str]:

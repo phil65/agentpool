@@ -86,8 +86,6 @@ class BashTool(Tool[ToolResult]):
             filter_lines: Optional regex pattern to filter output lines
                           (only matching lines returned)
         """
-        from exxec.acp_provider import ACPExecutionEnvironment
-
         effective_limit = output_limit or self.output_limit
         effective_timeout = timeout if timeout is not None else self.timeout
         process_id: str | None = None
@@ -98,7 +96,6 @@ class BashTool(Tool[ToolResult]):
         start_time = time.monotonic()
         try:
             env = self._get_env(ctx)
-            is_acp = isinstance(env, ACPExecutionEnvironment)
             # Closed here also when the call is cancelled: that kills the process tree;
             # an unclosed stream would leave the command running
             events = env.stream_command(command, timeout=effective_timeout)
@@ -113,15 +110,11 @@ class BashTool(Tool[ToolResult]):
                                 stderr_parts.append(data)
                             else:
                                 stdout_parts.append(data)
-                            # Skip progress events for ACP - terminal streams client-side
-                            if not is_acp:
-                                await ctx.events.process_output(pid, data)
+                            await ctx.events.process_output(pid, data)
                         case ProcessCompletedEvent(process_id=pid, exit_code=code_):
                             exit_code = code_
-                            # Skip exit event for ACP - completion handled by ToolCallCompleteEvent
-                            if not is_acp:
-                                combined = "".join(stdout_parts) + "".join(stderr_parts)
-                                await ctx.events.process_exit(pid, exit_code, final_output=combined)
+                            combined = "".join(stdout_parts) + "".join(stderr_parts)
+                            await ctx.events.process_exit(pid, exit_code, final_output=combined)
                         case ProcessErrorEvent(error=err, exit_code=code_):
                             error_msg = err
                             exit_code = code_

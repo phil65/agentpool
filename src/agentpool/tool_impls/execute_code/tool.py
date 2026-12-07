@@ -72,11 +72,7 @@ class ExecuteCodeTool(Tool[str]):
         error_msg: str | None = None
         result_str = ""
 
-        # Check if we're running in ACP - terminal streams client-side
-        from exxec.acp_provider import ACPExecutionEnvironment
-
         env = self._get_env(ctx)
-        is_acp = isinstance(env, ACPExecutionEnvironment)
 
         try:
             # Closed here also when the call is cancelled (kills the process)
@@ -90,14 +86,12 @@ class ExecuteCodeTool(Tool[str]):
 
                         case OutputEvent(data=data):
                             output_parts.append(data)
-                            # Skip progress events for ACP - terminal streams client-side
-                            if process_id and not is_acp:
+                            if process_id:
                                 await ctx.events.process_output(process_id, data)
 
                         case ProcessCompletedEvent(exit_code=code_):
                             exit_code = code_
-                            # Skip exit event for ACP - completion handled by ToolCallCompleteEvent
-                            if process_id and not is_acp:
+                            if process_id:
                                 out = "".join(output_parts)
                                 await ctx.events.process_exit(
                                     process_id, exit_code, final_output=out
@@ -106,8 +100,7 @@ class ExecuteCodeTool(Tool[str]):
                         case ProcessErrorEvent(error=err, exit_code=code_):
                             error_msg = err
                             exit_code = code_
-                            # Skip exit event for ACP - completion handled by ToolCallCompleteEvent
-                            if process_id and not is_acp:
+                            if process_id:
                                 await ctx.events.process_exit(
                                     process_id, exit_code or 1, final_output=err
                                 )
