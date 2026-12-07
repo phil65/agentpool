@@ -41,6 +41,7 @@ These agents can be configured to work alongside AgentPool agents, enabling hybr
 ## Configuration Notes
 
 - ACP agents run as separate processes (or remote endpoints) communicating over ACP v2 (with automatic ACP v1 compatibility via `aclientp.v1_compat`)
+- When an external ACP v2 agent advertises prompt delivery (`capabilities.session.prompt.delivery.steer`, ACP RFD #1261), `ACPAgent` enables native mid-turn steering (`capabilities.native_steer = True`) automatically after `initialize`, forwarding steers with `delivery: "steer"` and withdrawing pending steers via `$/cancel_request` (agents without the capability fall back to waiting for turn end; queueing stays owned by AgentPool)
 - External ACP agents use their own filesystem and shell; AgentPool does not expose client `fs/*` or `terminal/*` handlers
 - Each agent type has specific configuration options for its underlying tool
 - Model selection depends on what the external agent supports

@@ -131,9 +131,7 @@ class ACPClientHandler(Client):
 
             case IdleStateSessionUpdate() as idle:
                 state.foreground_state = idle.state
-                if state.turn_done is not None and not state.turn_done.done():
-                    state.turn_done.set_result(idle)
-                state.update_event.set()
+                state.add_idle(idle)
 
             case (
                 RunningStateSessionUpdate()

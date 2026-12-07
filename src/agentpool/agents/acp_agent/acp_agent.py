@@ -29,6 +29,7 @@ Example:
 
 import asyncio
 import contextlib
+from dataclasses import replace
 from datetime import datetime
 from importlib.metadata import metadata as pkg_metadata
 import os
@@ -36,6 +37,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Self
 import uuid
 
+from aclientp import RequestError
 from aclientp.schema.v2 import (
     AuthStatusRequest,
     AvailableCommandsUpdate,
@@ -52,6 +54,7 @@ from aclientp.schema.v2 import (
     McpServerHttp,
     NewSessionRequest,
     PromptRequest,
+    PromptResponse,
     PromptSuggestionsCapabilities,
     ReplayFromStart,
     ResumeSessionRequest,
@@ -59,22 +62,32 @@ from aclientp.schema.v2 import (
     SessionConfigSelectOption,
     SetConfigOptionBooleanRequest,
     SetConfigOptionIdRequest,
+    TextContent,
     is_set,
     supports,
+    to_wire,
 )
 import anyio
 from pydantic import MISSING
+from pydantic_ai import RunUsage
 
-from agentpool.agents.acp_agent.session_state import PROTOCOL_VERSION, ACPSessionState
+from agentpool.agents.acp_agent.session_state import PROTOCOL_VERSION, ACPSessionState, PendingSteer
 from agentpool.agents.base_agent import BaseAgent
 from agentpool.agents.capabilities import AgentCapabilities as RuntimeCapabilities
-from agentpool.agents.events import RunErrorEvent, RunStartedEvent, StreamCompleteEvent
+from agentpool.agents.events import (
+    RunErrorEvent,
+    RunStartedEvent,
+    SteerInsertedEvent,
+    StreamCompleteEvent,
+)
 from agentpool.agents.events.reconstructor import MessageReconstructor
 from agentpool.agents.exceptions import (
     AgentNotInitializedError,
     UnknownCategoryError,
     UnknownModeError,
 )
+from agentpool.agents.prompt_injection import SteerHandle
+from agentpool.agents.runtime import activate
 from agentpool.log import get_logger
 from agentpool.mcp_server.tool_bridge import DEFAULT_ROUTE
 from agentpool.messaging import ChatMessage
@@ -87,6 +100,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
     from types import TracebackType
 
+    from aclientp.connection import StreamEvent
     from aclientp.schema.v2 import (
         AgentCapabilities,
         IdleStateSessionUpdate,
@@ -126,6 +140,9 @@ logger = get_logger(__name__)
 
 CANCEL_GRACE_PERIOD = 5.0
 """Seconds to wait for the remote agent to end a turn after ``session/cancel``."""
+
+REQUEST_CANCELLED = -32800
+"""JSON-RPC error code returned when ``$/cancel_request`` withdraws a pending prompt."""
 
 
 def default_init_request() -> InitializeRequest:
@@ -309,9 +326,19 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         self._sdk_session_id = session_id
         self._states: dict[str, ACPSessionState] = {}
         """State of each session of the ACP server we use, by its ID."""
+        self._outgoing_steers: dict[str, PendingSteer] = {}
+        """In-flight steers awaiting their outgoing JSON-RPC request ID, keyed by steer_id."""
         self._sessions_cache: list[SessionData] | None = None
         # Create bridge (not started yet) - pass injection_manager for mid-run injection support
         self._tool_bridge = ToolManagerBridge(node=self)
+
+    @property
+    def capabilities(self) -> RuntimeCapabilities:
+        """Runtime capabilities, advertising ``native_steer`` when the remote supports it."""
+        return replace(
+            type(self).CAPABILITIES,
+            native_steer=supports(self._caps, "session.prompt.delivery.steer"),
+        )
 
     # --- Sessions of the ACP server ----------------------------------------------------
 
@@ -534,6 +561,42 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
                 state.turn_done.set_exception(RuntimeError("ACP connection closed during turn"))
                 state.update_event.set()
 
+    def _observe_stream(self, event: StreamEvent) -> None:
+        """Track outgoing steer JSON-RPC request IDs and incoming ``idle`` wire epochs."""
+        msg = event.message
+        if event.direction == "outgoing":
+            if msg.get("method") != "session/prompt":
+                return
+            params = msg.get("params")
+            if not isinstance(params, dict):
+                return
+            key = params.get("idempotencyKey")
+            req_id = msg.get("id")
+            if (
+                isinstance(key, str)
+                and isinstance(req_id, int)
+                and not isinstance(req_id, bool)
+                and (steer := self._outgoing_steers.pop(key, None)) is not None
+            ):
+                steer.request_id = req_id
+                steer.sent.set()
+            return
+        if msg.get("method") != "session/update":
+            return
+        params = msg.get("params")
+        if not isinstance(params, dict):
+            return
+        sid = params.get("sessionId")
+        update = params.get("update")
+        if (
+            isinstance(sid, str)
+            and isinstance(update, dict)
+            and update.get("sessionUpdate") == "state_update"
+            and update.get("state") == "idle"
+            and (state := self._states.get(sid)) is not None
+        ):
+            state.idle_epoch += 1
+
     async def _initialize(self, reader: ByteReceiveStream, writer: ByteSendStream) -> None:
         """Initialize the ACP v2 connection (with v1 compat stream wrapper)."""
         from aclientp.v1_compat import wrap_v1_compat
@@ -547,6 +610,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             to_client=self._client_handler,
             input_stream=compat_writer,
             output_stream=compat_reader,
+            observers=[self._observe_stream],
         )
         init_response = await self._connection.initialize(self._init_request)
         self._agent_info = init_response.info
@@ -597,6 +661,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         if self._tool_bridge._mcp is not None:
             await self._tool_bridge.stop()
         self._client_handler = None
+        self._outgoing_steers.clear()
         self._states.clear()
         if self._connection:
             try:
@@ -696,6 +761,64 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
 
         route = state.pool_session_id if state.pool_session_id is not None else DEFAULT_ROUTE
         bridge_context = self._tool_bridge.set_run_context(run_context, prompt=prompts, route=route)
+        idles: list[IdleStateSessionUpdate] = []
+
+        async def _on_idle(
+            idle: IdleStateSessionUpdate, current_epoch: int
+        ) -> tuple[bool, list[RichAgentStreamEvent[str]]]:
+            idles.append(idle)
+            candidates = [
+                s
+                for s in list(state.pending_steers)
+                if not s.emitted and (s.answered_epoch is None or s.answered_epoch > current_epoch)
+            ]
+            if not candidates:
+                return False, []
+            for steer in candidates:
+                if (
+                    steer.answered_epoch is None
+                    and steer.task is not None
+                    and not steer.task.done()
+                ):
+                    await self._send_cancel_for_steer(steer)
+            tasks = [s.task for s in candidates if s.task is not None]
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+
+            extra_events: list[RichAgentStreamEvent[str]] = []
+            continue_turn = False
+            for steer in candidates:
+                if steer.message_id is not None:
+                    if steer.answered_epoch is not None and steer.answered_epoch <= current_epoch:
+                        if (ev := state.emit_steer_inserted(steer)) is not None:
+                            extra_events.append(ev)
+                    else:
+                        continue_turn = True
+                else:
+                    state.remove_pending_steer(steer)
+                    if steer.withdrawing:
+                        steer.handle.mark_withdrawn()
+                    elif steer.handle.mark_not_inserted() and steer.fallback_to_queue:
+                        self.queue_prompt(steer.text, session_id=run_session_id)
+
+            if not continue_turn:
+                return False, extra_events
+
+            stop_reason = idle.stop_reason if is_set(idle.stop_reason) else None
+            idle_error = idle.error if is_set(idle.error) else None
+            if stop_reason == "error" or idle_error is not None:
+                err_msg = idle_error.message if idle_error is not None else "ACP turn failed"
+                err_code = str(idle_error.code) if idle_error is not None else None
+                extra_events.append(
+                    RunErrorEvent(
+                        message=err_msg,
+                        code=err_code,
+                        run_id=run_id,
+                        agent_name=self.name,
+                    )
+                )
+            return True, extra_events
+
         streamed_response = AcpAgentStreamedResponse(
             provider_name="acp",
             state=state,
@@ -703,17 +826,19 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             turn_done=turn_done,
             agent_name=self.name,
             session_id=run_session_id,
+            on_idle=_on_idle,
         )
 
         try:
             self.log.debug("Starting streaming prompt", num_blocks=len(final_blocks))
-            await self._connection.prompt(
+            initial_resp = await self._connection.prompt(
                 PromptRequest(
                     session_id=acp_session_id,
                     prompt=final_blocks,
                     idempotency_key=run_id,
                 )
             )
+            state.initial_message_id = initial_resp.message_id
             async with (
                 bridge_context,
                 merge_queue_into_iterator(streamed_response, self._event_queue) as merged_events,
@@ -723,10 +848,16 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
                 async for merged in merged_events:
                     # Bridge tools report progress on their own channel: after the start
                     for event in state.tool_event_order.feed(merged):
-                        reconstructor.observe(event)
+                        if isinstance(event, SteerInsertedEvent):
+                            reconstructor.add_user_prompt(event.text)
+                        else:
+                            reconstructor.observe(event)
                         yield event
                 for event in state.tool_event_order.flush():
-                    reconstructor.observe(event)
+                    if isinstance(event, SteerInsertedEvent):
+                        reconstructor.add_user_prompt(event.text)
+                    else:
+                        reconstructor.observe(event)
                     yield event
         except asyncio.CancelledError:
             self.log.info("Stream cancelled via task cancellation")
@@ -734,6 +865,16 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             if not turn_done.done():
                 turn_done.cancel()
         finally:
+            for steer in list(state.pending_steers):
+                self._outgoing_steers.pop(steer.steer_id, None)
+                if steer.task is not None and not steer.task.done():
+                    steer.task.cancel()
+                if not steer.emitted:
+                    if steer.withdrawing:
+                        steer.handle.mark_withdrawn()
+                    else:
+                        steer.handle.mark_not_inserted()
+            state.clear_turn_steers()
             state.turn_done = None
             state.active_turn_session_id = None
             if acp_session_id != state.session_id:
@@ -778,8 +919,14 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
 
         reconstructor.flush(finish_reason=finish_reason)
         text_content = reconstructor.text_content
-        if is_set(idle.usage) and idle.usage is not None:
-            usage = to_run_usage(idle.usage)
+        final_idles = idles or [idle]
+        usage_updates = [
+            to_run_usage(i.usage) for i in final_idles if is_set(i.usage) and i.usage is not None
+        ]
+        if usage_updates:
+            usage = RunUsage()
+            for turn_usage in usage_updates:
+                usage.incr(turn_usage)
             cost_info = await TokenCost.from_usage(
                 usage=usage,
                 model=self.model_name or "unknown",
@@ -849,10 +996,210 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         self.auto_approve = auto_approve
         self.log.info("Auto-approve mode changed", auto_approve=auto_approve)
 
+    async def steer(
+        self,
+        message: str,
+        *,
+        interrupt: bool = False,
+        session_id: str | None = None,
+        fallback_to_queue: bool = True,
+    ) -> SteerHandle:
+        """Steer a running turn natively when the remote advertises ``delivery.steer``."""
+        runtimes = self._runtimes_of(session_id)
+        with activate(self, runtimes[0]) if runtimes else contextlib.nullcontext():
+            acp_session_id = self._sdk_session_id
+        state = self._states.get(acp_session_id) if acp_session_id else None
+        if (
+            self.capabilities.native_steer
+            and self._connection is not None
+            and state is not None
+            and (target_session_id := state.active_turn_session_id) is not None
+        ):
+            if interrupt:
+                if fallback_to_queue:
+                    self.queue_prompt(message, session_id=session_id)
+                await self.interrupt(session_id=session_id)
+                return SteerHandle.resolved("not_inserted")
+            return await self._send_native_steer(
+                state,
+                target_session_id,
+                message,
+                session_id=session_id,
+                fallback_to_queue=fallback_to_queue,
+            )
+        if not fallback_to_queue:
+            return SteerHandle.resolved("not_inserted")
+        return await super().steer(
+            message,
+            interrupt=interrupt,
+            session_id=session_id,
+            fallback_to_queue=fallback_to_queue,
+        )
+
+    async def _send_cancel_for_steer(self, steer: PendingSteer) -> None:
+        """Send ``$/cancel_request`` at most once for ``steer``."""
+        if steer.cancel_sent or steer.request_id is None or self._connection is None:
+            return
+        steer.cancel_sent = True
+        try:
+            await self._connection.connection.cancel_request(steer.request_id)
+        except Exception:  # noqa: BLE001
+            self.log.debug(
+                "Failed to send $/cancel_request for steer",
+                steer_id=steer.steer_id,
+                request_id=steer.request_id,
+            )
+
+    async def _wait_steer_sent_or_done(self, steer: PendingSteer) -> None:
+        """Wait until ``steer`` has been written to the wire or its request task ended."""
+        if steer.sent.is_set() or steer.task is None or steer.task.done():
+            return
+        sent_waiter = asyncio.create_task(steer.sent.wait())
+        try:
+            await asyncio.wait({sent_waiter, steer.task}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            sent_waiter.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await sent_waiter
+
+    async def _withdraw_steer(self, state: ACPSessionState, steer: PendingSteer) -> bool:
+        """Withdraw ``steer`` via ``$/cancel_request``; return True if guaranteed not inserted."""
+        steer.withdrawing = True
+        if steer.message_id is not None:
+            return False
+        task = steer.task
+        assert task is not None
+        if task.done():
+            result = task.result() if not task.cancelled() else None
+            return result is None
+        await self._wait_steer_sent_or_done(steer)
+        if steer.message_id is not None:
+            return False
+        if not task.done():
+            await self._send_cancel_for_steer(steer)
+        result = await asyncio.shield(task)
+        if result is not None or steer.message_id is not None:
+            return False
+        state.remove_pending_steer(steer)
+        return True
+
+    async def _run_steer_request(
+        self,
+        state: ACPSessionState,
+        steer: PendingSteer,
+        request: PromptRequest,
+    ) -> PromptResponse | None:
+        """Run one ``session/prompt(delivery="steer")`` request until response or cancellation."""
+        assert self._connection is not None
+
+        def _on_answered(raw_msg: dict[str, Any]) -> None:
+            result = raw_msg.get("result")
+            if isinstance(result, dict) and isinstance(mid := result.get("messageId"), str):
+                state.record_steer_answered(steer, mid)
+
+        try:
+            raw = await self._connection.connection.send_request(
+                "session/prompt",
+                to_wire(request),
+                on_answered=_on_answered,
+            )
+            response = PromptResponse.model_validate(raw)
+        except RequestError as exc:
+            if exc.code == REQUEST_CANCELLED:
+                self.log.debug("Steer withdrawn on remote ACP agent", steer_id=steer.steer_id)
+            else:
+                self.log.warning(
+                    "Remote ACP agent rejected steer",
+                    steer_id=steer.steer_id,
+                    code=exc.code,
+                    error=str(exc),
+                )
+            return None
+        except ConnectionError, asyncio.CancelledError:
+            return None
+        except Exception:
+            self.log.exception("Unexpected error during ACP steer request", steer_id=steer.steer_id)
+            return None
+        if steer.message_id is None:
+            state.record_steer_answered(steer, response.message_id)
+        if not steer.emitted and response.message_id not in state.seen_user_message_ids:
+            state.add_steer_marker(steer)
+        return response
+
+    async def _send_native_steer(
+        self,
+        state: ACPSessionState,
+        target_session_id: str,
+        message: str,
+        *,
+        session_id: str | None,
+        fallback_to_queue: bool,
+    ) -> SteerHandle:
+        """Send ``session/prompt(delivery="steer")`` on ``target_session_id`` as a task."""
+        steer_id = str(uuid.uuid4())
+        steer: PendingSteer
+        handle = SteerHandle(
+            steer_id=steer_id,
+            withdraw=lambda: self._withdraw_steer(state, steer),
+        )
+        steer = PendingSteer(
+            steer_id=steer_id,
+            text=message,
+            handle=handle,
+            fallback_to_queue=fallback_to_queue,
+        )
+        state.pending_steers.append(steer)
+        self._outgoing_steers[steer_id] = steer
+
+        request = PromptRequest(
+            session_id=target_session_id,
+            prompt=[TextContent(text=message)],
+            delivery="steer",
+            idempotency_key=steer_id,
+        )
+        steer.task = asyncio.create_task(
+            self._run_steer_request(state, steer, request),
+            name=f"acp-steer-{steer_id[:8]}",
+        )
+        steer.task.add_done_callback(lambda _: state.steer_answered_event.set())
+        await self._wait_steer_sent_or_done(steer)
+
+        if steer.task.done() and steer.message_id is None:
+            self._outgoing_steers.pop(steer_id, None)
+            state.remove_pending_steer(steer)
+            if steer.withdrawing:
+                handle.mark_withdrawn()
+            elif handle.mark_not_inserted() and fallback_to_queue:
+                self.queue_prompt(message, session_id=session_id)
+        return handle
+
+    async def _withdraw_pending_steers_for_interrupt(self, state: ACPSessionState) -> None:
+        """Withdraw pending remote steers before ``session/cancel`` so they don't start Turn 2."""
+        to_cancel = [
+            s
+            for s in list(state.pending_steers)
+            if s.message_id is None and s.task is not None and not s.task.done()
+        ]
+        if not to_cancel:
+            return
+        for steer in to_cancel:
+            await self._send_cancel_for_steer(steer)
+        tasks = [s.task for s in to_cancel if s.task is not None]
+        if tasks:
+            await asyncio.wait(tasks, timeout=CANCEL_GRACE_PERIOD)
+        for steer in to_cancel:
+            if steer.task is not None and steer.task.done() and steer.message_id is None:
+                state.remove_pending_steer(steer)
+                if steer.withdrawing:
+                    steer.handle.mark_withdrawn()
+                else:
+                    steer.handle.mark_not_inserted()
+
     async def _interrupt(self) -> None:
         """Cancel the remote prompt turn, forcing it if the agent does not comply in time."""
         state = self._state  # Of the session being interrupted
         if self._connection and state is not None:
+            await self._withdraw_pending_steers_for_interrupt(state)
             cancel_session_id = state.active_turn_session_id or state.session_id
             try:
                 await self._connection.cancel(

@@ -110,20 +110,27 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
   session, both modes insert immediately. While busy:
   - `delivery: "steer"` (and omitted/`null` `delivery`, which never joins the queue)
     dispatches text prompts to backends with `capabilities.native_steer` (Native, Claude
-    Code, Codex, OpenCode V2) via `BaseAgent.steer(..., fallback_to_queue=False)`. Each
+    Code, Codex, OpenCode V2, and nested `ACPAgent` instances whose remote advertises
+    `capabilities.session.prompt.delivery.steer`) via
+    `BaseAgent.steer(..., fallback_to_queue=False)`. Each
     backend emits an inline `SteerInsertedEvent` at its safe point (Native drains all
     waiting steers together at the `ModelRequestNode` boundary after running/denied tools;
     Claude Code on `command_lifecycle: started`; Codex on `ThreadItemUserMessage`;
-    OpenCode V2 on `session.inbox.delivered`), guaranteeing `user_message` hits the wire
+    OpenCode V2 on `session.inbox.delivered`; `ACPAgent` on the remote `session/prompt`
+    response / matching `user_message` update), guaranteeing `user_message` hits the wire
     before the reply. Multimodal steers, local slash commands, and non-`native_steer`
     backends wait in `waiting_steers`.
   - `delivery: "queue"` holds the prompt until the current turn reports `idle`, then
-    inserts it and starts its own turn in arrival order.
+    inserts it and starts its own turn in arrival order. (`ACPAgent` never forwards
+    `delivery: "queue"` — AgentPool owns the queue.)
   - If a turn ends before a steer reaches a safe point — for any reason, including
     `session/cancel` — the server reports `idle`, then inserts all waiting steers together
     in arrival order as the next turn, followed by queued prompts one per turn.
-    (Claude Code `_interrupt` passes `cancel_queued=True` and OpenCode V2 cancels
-    undelivered inbox items on interrupt so waiting steers return to the server cleanly.)
+    (Claude Code `_interrupt` passes `cancel_queued=True`, OpenCode V2 cancels
+    undelivered inbox items on interrupt, and `ACPAgent` withdraws pending steers via
+    `$/cancel_request` before `session/cancel` and on `idle` — absorbing the remote's
+    follow-up turn into the running stream with accumulated usage if `$/cancel_request`
+    loses the race at `idle`.)
   - While `requires_action` (open permission or elicitation), prompts are accepted and
     never answer the pending interaction; steers wait until work resumes.
   - `$/cancel_request` withdraws a pending prompt before insertion (`-32800`, no
@@ -144,10 +151,12 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
   so the client's admit check knows the session.
 - **Tests:** `tests/servers/acp_server/test_v2_agent.py` (v2 wire tests plus a dual-protocol
   test with v1 and v2 clients connected to the same `ACPServer`), `test_v2_delivery.py`
-  (wire tests for every prompt delivery rule), `test_v2_terminals.py`,
-  `test_mcp_over_acp.py`, `test_mcp_transport_validation.py`, `test_tool_call_snapshots.py`
-  (v1 wire snapshots through `RoutedAgentConnection` + `v1_adapter`), and
-  `test_acp_via_acp_snapshots.py`.
+  (wire tests for every prompt delivery rule), `tests/agents/acp_agent/test_native_steer.py`
+  (nested `ACPAgent` native steer, withdrawal, turn-end race absorption, FIFO burst idle
+  handling, and nested `serve-acp` → `ACPAgent` → `serve-acp` end-to-end tests),
+  `test_v2_terminals.py`, `test_mcp_over_acp.py`, `test_mcp_transport_validation.py`,
+  `test_tool_call_snapshots.py` (v1 wire snapshots through `RoutedAgentConnection` +
+  `v1_adapter`), and `test_acp_via_acp_snapshots.py`.
 
 ## Open
 
@@ -160,5 +169,9 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
   meant to provide that link.
 - **Tool call cancellation:** Cancelling a tool call that started no stoppable task is not
   yet supported.
+- **Idle-time remote turns on `ACPAgent`:** Observing unsolicited remote turns started while
+  `ACPAgent` is idle (e.g. a remote background task completing or another client sharing
+  the session) via `BaseAgent.background_event` — plus a `remote_idle` gate before starting
+  a new prompt — is left as a follow-up (mirrors `claude_code_agent/idle_watch.py`).
 - **Transcript & message IDs:** Stable IDs per model response and a neutral transcript remain
   tracked in `ARCHITECTURE_SESSIONS_AGENTS.md`.
