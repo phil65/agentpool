@@ -46,6 +46,7 @@ dependencies = [
   "fsspec",
   "httpx2>=2.16",
   "jinjarope>=2.0.0",
+  "jsonlscan>=0.1.0",  # Claude storage: session metadata, stats and search in parallel (Rust)
   "keyring>=25.6.0",
   "logfire[fastapi]",
   "mcp>=2.0.0",

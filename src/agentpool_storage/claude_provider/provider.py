@@ -15,14 +15,11 @@ See ARCHITECTURE.md for detailed documentation of the storage format.
 import asyncio
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime
-import mmap
-import os
+from datetime import UTC, datetime
 from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Any
 
-import anyenv
 from clawd_code_sdk.models import ToolUseBlock as ClaudeToolUseBlock
 from clawd_code_sdk.storage.chain import (
     RawEntry,
@@ -41,6 +38,7 @@ from clawd_code_sdk.storage.models import (
     ClaudeAssistantEntry,
     ClaudeEntry,
 )
+import jsonlscan
 from pydantic_ai import RunUsage
 
 from agentpool.log import get_logger
@@ -56,7 +54,7 @@ from agentpool_storage.claude_provider.converters import (
 
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Iterable, Iterator, Sequence
 
     from clawd_code_sdk.storage.models import ClaudeJSONLEntry
 
@@ -71,11 +69,16 @@ logger = get_logger(__name__)
 MESSAGE_TYPES = frozenset({"user", "assistant"})
 """The entries that become messages (most lines of a transcript are other entries)."""
 
-_METADATA_LINE = re.compile(rb'"type"\s*:\s*"(?:user|assistant|summary)"')
-"""Lines the metadata may come from (a byte check: the others aren't parsed)."""
+_CHAT = jsonlscan.field("type").is_in(sorted(MESSAGE_TYPES))
+"""The entries that become messages, as a jsonlscan condition."""
 
-_ASSISTANT_LINE = re.compile(rb'"type"\s*:\s*"assistant"')
-"""Lines that may be assistant entries (a byte check before parsing)."""
+_USAGE_FIELDS = {
+    "input": "input_tokens",
+    "output": "output_tokens",
+    "cache_read": "cache_read_input_tokens",
+    "cache_write": "cache_creation_input_tokens",
+}
+"""Token counts of an assistant entry: our name -> the key in ``message.usage``."""
 
 _SAFE_SESSION_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
 """Session ids that are safe as a file stem (Claude Code uses UUIDs)."""
@@ -94,22 +97,6 @@ def validate_session_id(session_id: str) -> str:
         msg = f"Invalid Claude session id: {session_id!r}"
         raise ValueError(msg)
     return session_id
-
-
-def _file_contains(path: Path, needle: bytes) -> bool:
-    """Check whether a file's raw bytes contain ``needle``, without parsing it.
-
-    The file is memory-mapped, so even very large transcripts are searched at memory
-    speed without being read into Python objects.
-    """
-    try:
-        with path.open("rb") as f:
-            if os.fstat(f.fileno()).st_size == 0:
-                return False
-            with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
-                return mm.find(needle) != -1
-    except OSError:
-        return False
 
 
 def _tool_names_from_raw(entries: Iterable[RawEntry]) -> dict[str, str]:
@@ -188,82 +175,45 @@ class ParsedSession:
     usage: RunUsage
 
 
-def _read_session_metadata(
-    session_path: Path,
-    max_title_chars: int = 60,
-) -> SessionMetadata | None:
-    """Read minimal metadata from a session file without full parsing.
+def _sessions_metadata(paths: Sequence[Path]) -> list[SessionMetadata]:
+    """Metadata of the sessions in ``paths`` that have messages, without parsing them.
 
-    Extracts timestamps, message count, cwd, and title in a single pass.
-    This is much faster than validating all entries with Pydantic.
-
-    Args:
-        session_path: Path to the JSONL session file
-        max_title_chars: Maximum characters for title (truncates with '...')
-
-    Returns:
-        SessionMetadata with timestamps, message count, and title,
-        or None if file is empty/invalid
+    One parallel jsonlscan pass reads the message count, the first and last timestamp and the
+    working directory of every transcript (lines that aren't messages aren't parsed); the title
+    comes from ``extract_title``, which reads only the head and tail of a file. Blocking: run it
+    in a thread from async code (transcripts can be 100s of MB).
     """
-    if not session_path.exists():
-        return None
-
-    first_timestamp: str | None = None
-    last_timestamp: str | None = None
-    cwd: str | None = None
-    title: str | None = None
-    message_count = 0
-
-    with session_path.open("rb") as f:
-        for line in f:
-            if not _METADATA_LINE.search(line):
-                continue
-            try:
-                data = anyenv.load_json(line, return_type=dict)
-                entry_type = data.get("type")
-
-                # Summary entries provide the best title
-                if entry_type == "summary" and title is None and (summary := data.get("summary")):
-                    title = str(summary)
-
-                # Count user/assistant messages and extract metadata
-                if entry_type in ("user", "assistant"):
-                    message_count += 1
-                    timestamp = data.get("timestamp")
-                    # Get timestamp and cwd from first message entry
-                    if first_timestamp is None:
-                        first_timestamp = timestamp
-                        cwd = cwd or data.get("cwd")
-
-                    # First user message as fallback title
-                    if entry_type == "user" and title is None:
-                        msg = data.get("message", {})
-                        content = msg.get("content", "")
-                        if isinstance(content, str) and content:
-                            first_line = content.split("\n")[0].strip()
-                            if first_line:
-                                if len(first_line) > max_title_chars:
-                                    title = first_line[:max_title_chars] + "..."
-                                else:
-                                    title = first_line
-
-                    # Always update last_timestamp for user/assistant messages
-                    last_timestamp = timestamp
-            except anyenv.JsonLoadError, TypeError:  # TypeError: not an object
-                continue
-
-    if message_count == 0:
-        return None
-
-    return SessionMetadata(
-        session_id=session_path.stem,
-        path=session_path,
-        first_timestamp=first_timestamp,
-        last_timestamp=last_timestamp,
-        cwd=cwd,
-        message_count=message_count,
-        title=title,
+    if not paths:
+        return []
+    by_name = {str(path): path for path in paths}
+    table = jsonlscan.aggregate(
+        list(by_name),
+        {
+            "messages": jsonlscan.count(),
+            "first": jsonlscan.first("timestamp"),
+            "last": jsonlscan.last("timestamp"),
+            "cwd": jsonlscan.first("cwd"),
+        },
+        group_by={"file": jsonlscan.file()},
+        where=_CHAT,
     )
+    for error in table.stats.errors:
+        logger.warning("Could not read Claude transcript", path=error.path, error=error.message)
+    result: list[SessionMetadata] = []
+    for name, count, first, last, cwd in table.rows:
+        path = by_name[name]
+        result.append(
+            SessionMetadata(
+                session_id=path.stem,
+                path=path,
+                first_timestamp=first if isinstance(first, str) else None,
+                last_timestamp=last if isinstance(last, str) else None,
+                cwd=cwd if isinstance(cwd, str) else None,
+                message_count=int(count),
+                title=extract_title(path),
+            )
+        )
+    return result
 
 
 def _parse_session_full(session_id: str, session_path: Path) -> ParsedSession | None:
@@ -326,50 +276,59 @@ async def _parse_sessions(sessions: list[tuple[str, Path]]) -> list[ParsedSessio
 
 
 def _session_stats(paths: list[Path], filters: StatsFilters) -> dict[str, dict[str, Any]]:
-    """Usage statistics of the assistant entries of ``paths`` (other lines aren't parsed)."""
+    """Usage statistics of the assistant entries of ``paths`` (other lines aren't parsed).
+
+    jsonlscan filters and sums by raw model (and hour or day) in one parallel pass; Python only
+    normalizes the model names and merges what they map to. Timestamps are compared and
+    bucketed by their text, to the second: Claude Code writes them with JavaScript's
+    ``toISOString()`` and agentpool with ``isoformat()``, both in UTC with a ``Z``.
+    """
+    if not paths:
+        return {}
+    timestamp = jsonlscan.field("timestamp")
+    cutoff = filters.cutoff.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S")
+    match filters.group_by:
+        case "hour":
+            bucket: dict[str, jsonlscan.ExprLike] = {"bucket": timestamp.slice(0, 13)}
+        case "day":
+            bucket = {"bucket": timestamp.slice(0, 10)}
+        case _:
+            bucket = {}
+    table = jsonlscan.aggregate(
+        [str(path) for path in paths],
+        {
+            "messages": jsonlscan.count(),
+            **{name: jsonlscan.sum(f"message.usage.{key}") for name, key in _USAGE_FIELDS.items()},
+        },
+        group_by={**bucket, "model": "message.model"},
+        where=jsonlscan.field("type").eq("assistant")
+        & jsonlscan.field("message.type").eq("message")
+        & timestamp.slice(0, 19).ge(cutoff),
+    )
     stats: dict[str, dict[str, Any]] = defaultdict(
         lambda: {"usage": RunUsage(), "messages": 0, "models": set()}
     )
-    for session_path in paths:
-        with session_path.open("rb") as f:
-            for line in f:
-                if not _ASSISTANT_LINE.search(line):
-                    continue
-                try:
-                    data = anyenv.load_json(line, return_type=dict)
-                except anyenv.JsonLoadError, TypeError:  # TypeError: not an object
-                    continue
-                if data.get("type") != "assistant":
-                    continue
-                msg = data.get("message")
-                if not isinstance(msg, dict) or msg.get("type") != "message":
-                    continue
-                model = normalize_model_name(msg.get("model", "unknown"))
-                raw_usage = msg.get("usage", {})
-                run_usage = RunUsage(
-                    input_tokens=raw_usage.get("input_tokens", 0) or 0,
-                    output_tokens=raw_usage.get("output_tokens", 0) or 0,
-                    cache_read_tokens=raw_usage.get("cache_read_input_tokens", 0) or 0,
-                    cache_write_tokens=raw_usage.get("cache_creation_input_tokens", 0) or 0,
-                )
-                timestamp_str = data.get("timestamp", "")
-                if not timestamp_str:
-                    continue
-                timestamp = parse_iso_timestamp(timestamp_str)
-                if timestamp < filters.cutoff:
-                    continue
-                match filters.group_by:
-                    case "model":
-                        key = model or "unknown"
-                    case "hour":
-                        key = timestamp.strftime("%Y-%m-%d %H:00")
-                    case "day":
-                        key = timestamp.strftime("%Y-%m-%d")
-                    case _:
-                        key = "claude"  # Default agent grouping
-                stats[key]["messages"] += 1
-                stats[key]["usage"] += run_usage
-                stats[key]["models"].add(model)
+    for row in table.dicts():
+        raw_model = row["model"]
+        model = normalize_model_name(raw_model if isinstance(raw_model, str) else "unknown")
+        match filters.group_by:
+            case "model":
+                key = model or "unknown"
+            case "hour":
+                key = f"{str(row['bucket']).replace('T', ' ')}:00"
+            case "day":
+                key = str(row["bucket"])
+            case _:
+                key = "claude"  # Default agent grouping
+        entry = stats[key]
+        entry["messages"] += int(row["messages"])
+        entry["usage"] += RunUsage(
+            input_tokens=int(row["input"]),
+            output_tokens=int(row["output"]),
+            cache_read_tokens=int(row["cache_read"]),
+            cache_write_tokens=int(row["cache_write"]),
+        )
+        entry["models"].add(model)
     # Sets to lists, for JSON
     for value in stats.values():
         value["models"] = list(value["models"])
@@ -484,10 +443,13 @@ class ClaudeStorageProvider(StorageProvider):
         A raw byte search, so only matching transcripts need to be parsed. A match is a
         candidate, not a guarantee: the text may also appear in another field.
         """
-        key = needle.encode()
-        for session_id, path in self._list_sessions():
-            if _file_contains(path, key):
-                yield session_id, path
+        # A JSONL line never contains a raw line break: such a needle can't be in one.
+        sessions = {str(path): (session_id, path) for session_id, path in self._list_sessions()}
+        if not needle or "\n" in needle or not sessions:
+            return
+        found = jsonlscan.search(list(sessions), needle)
+        for name in found.files:
+            yield sessions[name]
 
     def list_session_metadata(self, project_path: str | None = None) -> list[SessionMetadata]:
         """List all sessions with lightweight metadata (no full message parsing).
@@ -501,11 +463,9 @@ class ClaudeStorageProvider(StorageProvider):
         Returns:
             List of SessionMetadata objects with timestamps and counts
         """
-        result: list[SessionMetadata] = []
-        for _, session_path in self._list_sessions(project_path=project_path):
-            if metadata := _read_session_metadata(session_path):
-                result.append(metadata)
-        return result
+        return _sessions_metadata([
+            path for _, path in self._list_sessions(project_path=project_path)
+        ])
 
     async def list_session_ids(
         self,
@@ -522,9 +482,10 @@ class ClaudeStorageProvider(StorageProvider):
         session_path = self._find_session_path(session_id)
         if not session_path:
             return None
-        meta = await asyncio.to_thread(_read_session_metadata, session_path)  # Can be 100s of MB
-        if not meta:
+        found = await asyncio.to_thread(_sessions_metadata, [session_path])  # Can be 100s of MB
+        if not found:
             return None
+        meta = found[0]
         now = get_now()
         created_at = (
             parse_iso_timestamp(meta.first_timestamp, fallback=now) if meta.first_timestamp else now

@@ -90,6 +90,7 @@ dependencies = [
     { name = "fsspec" },
     { name = "httpx2" },
     { name = "jinjarope" },
+    { name = "jsonlscan" },
     { name = "keyring" },
     { name = "logfire", extra = ["fastapi"] },
     { name = "mcp" },
@@ -254,6 +255,7 @@ requires-dist = [
     { name = "grep-ast", marker = "extra == 'coding'" },
     { name = "httpx2", specifier = ">=2.16" },
     { name = "jinjarope", specifier = ">=2.0.0" },
+    { name = "jsonlscan", specifier = ">=0.1.0" },
     { name = "keyring", specifier = ">=25.6.0" },
     { name = "langfuse", marker = "extra == 'langfuse'" },
     { name = "logfire", extras = ["fastapi"] },
@@ -2514,6 +2516,24 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/6c/e2/5c5263ead9368da59121c83ab7a47f9206f70ba1c81d89084bfbe804e851/json_schema_to_pydantic-0.5.0.tar.gz", hash = "sha256:fb115538fe32d28e5689632d0b61da8a4135bbe994313869372a57a3d0aa2cc9", size = 54977, upload-time = "2026-10-21T08:25:31.36Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/3a/b3/c82dbd4872634405a07c281dd51b7bb175b4a762937f65ea0e4635da212b/json_schema_to_pydantic-0.5.0-py3-none-any.whl", hash = "sha256:c484aa2a0f05ac22bc1866762bdaf563faa13f7641ba59e89fb73ff7cb460a27", size = 18302, upload-time = "2026-10-21T08:25:30.093Z" },
+]
+
+[[package]]
+name = "jsonlscan"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/23/06/8d0d0cf67c8eb93d0a8ca3017e965d6dbef1b62793d8a4a24d9bcf11aab8/jsonlscan-0.1.0.tar.gz", hash = "sha256:bda4db1a54fc51c27d1ae9dc0179e4cc57097c1715857681b86db401659e5419", size = 73603, upload-time = "2026-12-07T02:27:17.365Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c9/bc/2e8082022917a4c8794bc01deca5c58c76323671c731b7c7b802737264cf/jsonlscan-0.1.0-cp314-abi3-macosx_10_12_x86_64.whl", hash = "sha256:8c5e727a350ab7afcc35b07afd794d873b9bfe8938e43f8abc7c3b64cc48c90c", size = 649695, upload-time = "2026-12-07T02:27:02.932Z" },
+    { url = "https://files.pythonhosted.org/packages/61/80/73f3bbe14dfcfe4d5033cadebab65bbc77f9307ed4ccdd9a11f9acd33570/jsonlscan-0.1.0-cp314-abi3-macosx_11_0_arm64.whl", hash = "sha256:5cd0fcfee89e364d5e5d219daed869183467f5f4c429182575cb35cf8d31f14a", size = 616195, upload-time = "2026-12-07T02:27:04.318Z" },
+    { url = "https://files.pythonhosted.org/packages/6c/34/690af7a1cff6d01bf28de05b919ec61d698666b25ad44a9833567022191f/jsonlscan-0.1.0-cp314-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:ff7b78299ce03f10808a699a0bd2085d019cbd0c64e6e106b2e2a71618ff7387", size = 667961, upload-time = "2026-12-07T02:27:05.743Z" },
+    { url = "https://files.pythonhosted.org/packages/21/59/86576ced3e356bb0cd70a032c08c642046f992811a4f4b432536255552a9/jsonlscan-0.1.0-cp314-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:ffe1858c6b8f73111409d4e8b4589d223b432822c718fc2b26ddfff901d20fc5", size = 715019, upload-time = "2026-12-07T02:27:07.172Z" },
+    { url = "https://files.pythonhosted.org/packages/00/da/add64379b713e7d5a074cd3bac33d4b89f9499f88ca6acc27c52f689d9b8/jsonlscan-0.1.0-cp314-abi3-win_amd64.whl", hash = "sha256:9527b039c99cdc718d5bc02f18acfe9176bb968bb062d994f37aef1d51063eb2", size = 590046, upload-time = "2026-12-07T02:27:08.838Z" },
+    { url = "https://files.pythonhosted.org/packages/f1/36/bdacaf5bc1e6ab4c32e9d7207110a4e573ad1e5c25485c7412eb2ea507df/jsonlscan-0.1.0-cp314-cp314t-macosx_10_12_x86_64.whl", hash = "sha256:2b98265204b6665e10754da0aadd61c1c8fe830aaf47e153ecbeb7683a7e0955", size = 650526, upload-time = "2026-12-07T02:27:10.501Z" },
+    { url = "https://files.pythonhosted.org/packages/e1/fb/76bdde78f219a65719ce2abf0ef0df8f210f084d0a384e53d7b29359ddeb/jsonlscan-0.1.0-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:b4d29f9325341027047e8443e85af736ac481b35d9c83d916b468fdef69006aa", size = 617411, upload-time = "2026-12-07T02:27:11.782Z" },
+    { url = "https://files.pythonhosted.org/packages/48/7e/ec87b710d257cddf97b93994ac12dd7b83401e9536bda2fc60ba27ab1fb3/jsonlscan-0.1.0-cp314-cp314t-manylinux_2_28_aarch64.whl", hash = "sha256:ea4a70134ab81a07c7c6c6d1217b62c8747db3647302b467d88978f568dbeffb", size = 668761, upload-time = "2026-12-07T02:27:13.453Z" },
+    { url = "https://files.pythonhosted.org/packages/26/f9/198252c54fe0da9bd13bd49b528e3597ac181758b1721ff26a50df40f56a/jsonlscan-0.1.0-cp314-cp314t-manylinux_2_28_x86_64.whl", hash = "sha256:ba19f500c5ca709d2ba490a151b18e054613ebfe548c875795c7e82c43ad2108", size = 716291, upload-time = "2026-12-07T02:27:14.85Z" },
+    { url = "https://files.pythonhosted.org/packages/48/fb/6a127f18f14b678d58872a7a655362f9ab318a533d160d0459a624cb119c/jsonlscan-0.1.0-cp314-cp314t-win_amd64.whl", hash = "sha256:0afe41402a23e3427447be02393c127563a196ed55d180ccafcad3a7ff50cc6a", size = 590631, upload-time = "2026-12-07T02:27:16.186Z" },
 ]
 
 [[package]]

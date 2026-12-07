@@ -1,0 +1,174 @@
+"""Session metadata, usage stats and transcript search of the Claude provider (jsonlscan)."""
+
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+
+import anyenv
+import pytest
+
+from agentpool_config.storage import ClaudeStorageConfig
+from agentpool_storage.claude_provider.provider import ClaudeStorageProvider
+from agentpool_storage.models import StatsFilters
+
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+def _user(
+    uuid: str, timestamp: str, text: str | list[dict[str, Any]], **extra: Any
+) -> dict[str, Any]:
+    return {
+        "type": "user",
+        "uuid": uuid,
+        "timestamp": timestamp,
+        "cwd": "/work/project",
+        "message": {"role": "user", "content": text},
+        **extra,
+    }
+
+
+def _assistant(
+    uuid: str, timestamp: str, model: str, tokens: tuple[int, int, int, int]
+) -> dict[str, Any]:
+    return {
+        "type": "assistant",
+        "uuid": uuid,
+        "timestamp": timestamp,
+        "message": {
+            "id": f"msg_{uuid}",
+            "type": "message",
+            "role": "assistant",
+            "model": model,
+            "content": [{"type": "text", "text": "answer"}],
+            "usage": {
+                "input_tokens": tokens[0],
+                "output_tokens": tokens[1],
+                "cache_read_input_tokens": tokens[2],
+                "cache_creation_input_tokens": tokens[3],
+            },
+        },
+    }
+
+
+def _write(project: Path, session_id: str, entries: list[dict[str, Any] | str]) -> None:
+    lines = [e if isinstance(e, str) else anyenv.dump_json(e) for e in entries]
+    (project / f"{session_id}.jsonl").write_text("\n".join(lines) + "\n")
+
+
+@pytest.fixture
+def provider(tmp_path: Path) -> ClaudeStorageProvider:
+    project = tmp_path / "projects" / "-work-project"
+    project.mkdir(parents=True)
+    _write(
+        project,
+        "session-a",
+        [
+            {"type": "summary", "summary": "Fix the parser", "leafUuid": "a2"},
+            {
+                "type": "progress",
+                "data": {"message": {"type": "user"}},
+                "timestamp": "2026-12-01T09:00:00.000Z",
+            },
+            _user("u1", "2026-12-01T10:00:00.000Z", "hello\nthere"),
+            _assistant("a1", "2026-12-01T10:00:05.000Z", "claude-opus-5-5", (10, 3, 100, 7)),
+            # agentpool writes microseconds
+            _assistant("a2", "2026-12-02T11:30:00.123456Z", "claude-sonnet-5-5", (7, 2, 0, 0)),
+            # cut off by a crash: not a message
+            '{"type":"assistant","uuid":"a3","timestamp":"2026-12-02T12:00:00.000Z","message":{"model"',
+        ],
+    )
+    _write(
+        project,
+        "session-b",
+        [
+            _user("u2", "2026-12-03T08:00:00.000Z", [{"type": "text", "text": "second session"}]),
+            _assistant("a4", "2026-12-03T08:00:09.000Z", "claude-opus-5-5", (1, 1, 1, 1)),
+        ],
+    )
+    # No messages at all: not a session in the list.
+    _write(project, "session-empty", [{"type": "progress", "data": {}}])
+    return ClaudeStorageProvider(ClaudeStorageConfig(path=str(tmp_path)))
+
+
+def test_session_metadata(provider: ClaudeStorageProvider) -> None:
+    meta = {m.session_id: m for m in provider.list_session_metadata()}
+    assert set(meta) == {"session-a", "session-b"}
+    a = meta["session-a"]
+    assert a.message_count == 3
+    assert a.first_timestamp == "2026-12-01T10:00:00.000Z"
+    assert a.last_timestamp == "2026-12-02T11:30:00.123456Z"
+    assert a.cwd == "/work/project"
+    assert a.title == "Fix the parser"
+    b = meta["session-b"]
+    assert (b.message_count, b.cwd, b.title) == (2, "/work/project", "second session")
+
+
+async def test_load_session_uses_the_metadata(provider: ClaudeStorageProvider) -> None:
+    session = await provider.load_session("session-a")
+    assert session is not None
+    assert session.cwd == "/work/project"
+    assert session.created_at == datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+    assert session.metadata == {"title": "Fix the parser", "message_count": 3}
+    assert await provider.load_session("session-empty") is None
+
+
+async def test_stats_by_model(provider: ClaudeStorageProvider) -> None:
+    stats = await provider.get_session_stats(
+        StatsFilters(cutoff=datetime(2000, 1, 1, tzinfo=UTC), group_by="model")
+    )
+    opus = stats.pop(next(k for k in stats if "opus" in k))
+    assert opus["messages"] == 2
+    usage = opus["usage"]
+    assert (
+        usage.input_tokens,
+        usage.output_tokens,
+        usage.cache_read_tokens,
+        usage.cache_write_tokens,
+    ) == (
+        11,
+        4,
+        101,
+        8,
+    )
+    (sonnet,) = stats.values()
+    assert sonnet["messages"] == 1
+    assert sonnet["usage"].output_tokens == 2
+
+
+@pytest.mark.parametrize(
+    ("group_by", "expected"),
+    [
+        ("day", {"2026-12-01": 1, "2026-12-02": 1, "2026-12-03": 1}),
+        ("hour", {"2026-12-01 10:00": 1, "2026-12-02 11:00": 1, "2026-12-03 08:00": 1}),
+        ("agent", {"claude": 3}),
+    ],
+)
+async def test_stats_grouped_by_time(
+    provider: ClaudeStorageProvider, group_by: str, expected: dict[str, int]
+) -> None:
+    filters = StatsFilters(cutoff=datetime(2000, 1, 1, tzinfo=UTC), group_by=group_by)  # type: ignore[arg-type]
+    stats = await provider.get_session_stats(filters)
+    assert {k: v["messages"] for k, v in stats.items()} == expected
+
+
+async def test_stats_cutoff(provider: ClaudeStorageProvider) -> None:
+    # Microsecond and millisecond timestamps compare by their time, not their text.
+    cutoff = datetime(2026, 12, 2, 11, 30, tzinfo=UTC)
+    stats = await provider.get_session_stats(StatsFilters(cutoff=cutoff, group_by="day"))
+    assert {k: v["messages"] for k, v in stats.items()} == {"2026-12-02": 1, "2026-12-03": 1}
+    later = await provider.get_session_stats(
+        StatsFilters(cutoff=datetime(2027, 1, 1, tzinfo=UTC), group_by="day")
+    )
+    assert later == {}
+
+
+def test_sessions_containing(provider: ClaudeStorageProvider) -> None:
+    assert [sid for sid, _ in provider._sessions_containing("msg_a4")] == ["session-b"]
+    assert sorted(sid for sid, _ in provider._sessions_containing('"uuid"')) == [
+        "session-a",
+        "session-b",
+    ]
+    assert list(provider._sessions_containing("no-such-id")) == []
+    assert list(provider._sessions_containing("a\nb")) == []
+    assert list(provider._sessions_containing("")) == []
