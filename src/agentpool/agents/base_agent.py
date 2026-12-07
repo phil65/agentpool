@@ -67,7 +67,7 @@ if TYPE_CHECKING:
         ModeCategory,
         ModeCategoryId,
     )
-    from agentpool.agents.prompt_injection import PromptInjectionManager
+    from agentpool.agents.prompt_injection import PromptInjectionManager, SteerHandle
     from agentpool.agents.staged_content import StagedContent
     from agentpool.agents.usage_limits import UsageLimits
     from agentpool.common_types import (
@@ -1091,16 +1091,21 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         self._injection_manager.inject(message)
 
     async def steer(
-        self, message: str, *, interrupt: bool = False, session_id: str | None = None
-    ) -> None:
+        self,
+        message: str,
+        *,
+        interrupt: bool = False,
+        session_id: str | None = None,
+        fallback_to_queue: bool = True,
+    ) -> SteerHandle:
         """Deliver user input into the running turn.
 
         Unlike :meth:`inject_prompt` (context from a tool, added after it completes),
         this is input from the user. It reaches the model at the next step boundary
-        (after the running tool call), or at once with ``interrupt``, which ends the
-        generation in progress (where the backend supports it). Agents whose backend
-        takes messages mid-turn override this; the default injects the message after the
-        next tool call, or runs it once the turn ends.
+        (after the running tool calls finish), or at once with ``interrupt``, which ends
+        the generation in progress (where the backend supports it). Agents whose backend
+        takes messages mid-turn override this; the default registers the steer on the
+        session's injection manager for native step-boundary consumption.
 
         Args:
             message: The user's message
@@ -1108,9 +1113,23 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
                 next step boundary
             session_id: The session whose turn to steer (from outside its run; see
                 :meth:`interrupt`)
+            fallback_to_queue: If True (default), an unconsumed steer falls back to
+                running in the same stream when the turn ends. If False, the handle
+                resolves to ``"not_inserted"`` when the turn ends before a safe point.
+
+        Returns:
+            A :class:`SteerHandle` resolving when the steer is inserted at a safe point,
+            withdrawn, or left unconsumed at turn end.
         """
+        from agentpool.agents.prompt_injection import SteerHandle
+
+        if not fallback_to_queue and not self.capabilities.native_steer:
+            return SteerHandle.resolved("not_inserted")
         for runtime in self._runtimes_of(session_id)[:1]:
-            runtime.injections.inject(message)
+            return runtime.injections.inject(
+                message, fallback_to_queue=fallback_to_queue, from_steer=True
+            )
+        return SteerHandle.resolved("not_inserted")
 
     def has_queued_prompts(self) -> bool:
         """Check if there are queued prompts waiting to be processed."""

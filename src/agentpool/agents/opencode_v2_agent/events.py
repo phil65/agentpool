@@ -16,6 +16,7 @@ from agentpool.agents.events import (
     PlanUpdateEvent,
     RetryEvent,
     RunErrorEvent,
+    SteerInsertedEvent,
     StepCompletedEvent,
     StepStartedEvent,
     ToolCallCompleteEvent,
@@ -39,6 +40,8 @@ from opencode_v2_sdk.models import (
     SessionExecutionInterrupted,
     SessionExecutionStarted,
     SessionExecutionSucceeded,
+    SessionInboxCancelled,
+    SessionInboxDelivered,
     SessionReasoningDelta,
     SessionReasoningEnded,
     SessionReasoningStarted,
@@ -66,6 +69,7 @@ if TYPE_CHECKING:
     from pydantic_ai import FinishReason
 
     from agentpool.agents.events import RichAgentStreamEvent
+    from agentpool.agents.prompt_injection import SteerHandle
     from agentpool.tools.base import ToolKind
 
 
@@ -252,6 +256,29 @@ class V2EventTracker:
     _text_parts: dict[tuple[str, int], int] = field(default_factory=dict)
     _reasoning_parts: dict[tuple[str, int], int] = field(default_factory=dict)
     _tools: dict[str, _ToolTrackerState] = field(default_factory=dict)
+    _pending_steers: dict[str, tuple[str, SteerHandle]] = field(default_factory=dict)
+    _delivered_inbox_ids: set[str] = field(default_factory=set)
+
+    @property
+    def pending_steer_ids(self) -> list[str]:
+        """Inbox IDs of mid-turn steers still awaiting delivery."""
+        return list(self._pending_steers)
+
+    def register_steer(self, inbox_id: str, text: str, handle: SteerHandle) -> bool:
+        """Track a mid-turn steer by inbox ID; returns True if already delivered."""
+        if inbox_id in self._delivered_inbox_ids:
+            handle.mark_inserted()
+            return True
+        self._pending_steers[inbox_id] = (text, handle)
+        return False
+
+    def finish_steers(self) -> list[str]:
+        """Resolve remaining undelivered steers as ``"not_inserted"`` and return their IDs."""
+        undelivered = list(self._pending_steers)
+        for _, handle in self._pending_steers.values():
+            handle.mark_not_inserted()
+        self._pending_steers.clear()
+        return undelivered
 
     def handle(self, event: Any) -> Iterator[RichAgentStreamEvent[Any]]:
         """Process one unwrapped ``V2Event.root`` and yield AgentPool stream events."""
@@ -272,6 +299,16 @@ class V2EventTracker:
                     code=data.error.type,
                     agent_name=self.agent_name,
                 )
+            case SessionInboxDelivered(data=data) if data.session_id == self.session_id:
+                self._delivered_inbox_ids.add(data.inbox_id)
+                if (entry := self._pending_steers.pop(data.inbox_id, None)) is not None:
+                    text, handle = entry
+                    handle.mark_inserted()
+                    yield SteerInsertedEvent(steer_id=handle.steer_id, text=text)
+            case SessionInboxCancelled(data=data) if data.session_id == self.session_id:
+                if (entry := self._pending_steers.pop(data.inbox_id, None)) is not None:
+                    _, handle = entry
+                    handle.mark_not_inserted()
             case SessionStepStarted() | SessionStepEnded() | SessionStepFailed():
                 if event.data.session_id == self.session_id:
                     yield from self._handle_step(event)

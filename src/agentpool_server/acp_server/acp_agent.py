@@ -35,6 +35,7 @@ from agentpool_server.acp_server.converters import (
     to_session_config_option,
     to_session_info,
 )
+from agentpool_server.acp_server.delivery import PendingPrompt, SessionDeliveryQueue
 from agentpool_server.acp_server.idempotency import idempotency_store
 from agentpool_server.acp_server.replay import model_messages_to_session_updates
 from agentpool_server.acp_server.session import (
@@ -218,9 +219,8 @@ class AgentPoolACPAgent(V2Agent):
         """The connection's child sessions (subagent runs)."""
         self._waiting: dict[str, int] = {}
         """Requests waiting for the user (permissions, elicitations), per session."""
-        self._turns: dict[str, list[Sequence[Any]]] = {}
-        """Sessions with a turn accepted and not over, with prompts queued onto it
-        before its agent run started."""
+        self._deliveries: dict[str, SessionDeliveryQueue] = {}
+        """Per-session active turn and pending steer/queue prompt delivery state."""
         self._initialized = False
         self._metadata_pool = self.agent_pool
         self._metadata_pool.storage.metadata_generated.connect(self._on_metadata_generated)
@@ -245,6 +245,11 @@ class AgentPoolACPAgent(V2Agent):
         """
         with contextlib.suppress(ValueError):
             self._metadata_pool.storage.metadata_generated.disconnect(self._on_metadata_generated)
+        # Drop pending prompts first so cancelling turns does not start follow-up turns
+        # for prompts belonging to the closed connection.
+        for queue in list(self._deliveries.values()):
+            await queue.drop_all()
+        self._deliveries.clear()
         for session in self.session_manager.active_sessions:
             await session.cancel()
         await self.tasks.cancel_tasks()
@@ -294,6 +299,43 @@ class AgentPoolACPAgent(V2Agent):
         bg = self.subagents.background_of(session_id)
         return bg if bg else MISSING
 
+    def _delivery(self, session_id: str) -> SessionDeliveryQueue:
+        queue = self._deliveries.get(session_id)
+        if queue is None:
+            queue = self._deliveries[session_id] = SessionDeliveryQueue(session_id)
+        return queue
+
+    def _is_turn_running(self, session_id: str) -> bool:
+        queue = self._deliveries.get(session_id)
+        return queue is not None and queue.turn_running
+
+    async def on_agent_streaming(self, session: ACPSession) -> None:
+        """Mark the session's agent stream live and dispatch any steers waiting for it."""
+        if (queue := self._deliveries.get(session.session_id)) is None:
+            return
+        queue.agent_streaming = True
+        await queue.dispatch_waiting_steers(
+            session, self.send_update, requires_action=bool(self._waiting.get(session.session_id))
+        )
+
+    async def dispatch_waiting_steers(self, session: ACPSession) -> None:
+        """Try forwarding any waiting steers once the backend's turn is ready to accept them."""
+        if (queue := self._deliveries.get(session.session_id)) is None or not queue.waiting_steers:
+            return
+        await queue.dispatch_waiting_steers(
+            session, self.send_update, requires_action=bool(self._waiting.get(session.session_id))
+        )
+
+    async def on_steer_inserted(self, session_id: str, steer_id: str) -> None:
+        """Emit ``user_message`` and resolve the waiting ``session/prompt`` at its safe point."""
+        if (queue := self._deliveries.get(session_id)) is None:
+            return
+        await queue.on_steer_inserted(steer_id, self.send_update)
+
+    async def _drop_session_pending(self, session_id: str) -> None:
+        if (queue := self._deliveries.get(session_id)) is not None:
+            await queue.drop_all()
+
     async def notify_background_changed(self, session_id: str) -> None:
         """Emit a fresh ``state_update`` reflecting ``session_id``'s updated background work."""
         if self.session_manager.get_session(session_id) is None:
@@ -301,7 +343,7 @@ class AgentPoolACPAgent(V2Agent):
         bg: Sequence[v2.BackgroundWork] = self.subagents.background_of(session_id)
         if self._waiting.get(session_id):
             state: v2.StateSessionUpdate = v2.RequiresActionStateSessionUpdate(background=bg)
-        elif session_id in self._turns:
+        elif self._is_turn_running(session_id):
             state = v2.RunningStateSessionUpdate(background=bg)
         else:
             state = v2.IdleStateSessionUpdate(background=bg)
@@ -312,6 +354,7 @@ class AgentPoolACPAgent(V2Agent):
         """The session ``requires_action`` while its first to last request waits for the user.
 
         ``running`` again once none waits: the request came from the session's turn.
+        Steers that arrived during ``requires_action`` are dispatched once work resumes.
         """
         if session_id is None:
             yield
@@ -334,6 +377,8 @@ class AgentPoolACPAgent(V2Agent):
                     session_id,
                     v2.RunningStateSessionUpdate(background=self._current_background(session_id)),
                 )
+                if (session := self.session_manager.get_session(session_id)) is not None:
+                    await self.dispatch_waiting_steers(session)
 
     async def request_permission(
         self, params: v2.RequestPermissionRequest
@@ -392,6 +437,10 @@ class AgentPoolACPAgent(V2Agent):
                         image=v2.PromptImageCapabilities(),
                         audio=v2.PromptAudioCapabilities(),
                         embedded_context=v2.PromptEmbeddedContextCapabilities(),
+                        delivery=v2.PromptDeliveryCapabilities(
+                            steer=v2.PromptDeliverySteerCapabilities(),
+                            queue=v2.PromptDeliveryQueueCapabilities(),
+                        ),
                     ),
                     mcp=v2.McpCapabilities(
                         stdio=v2.McpStdioCapabilities(),
@@ -639,9 +688,11 @@ class AgentPoolACPAgent(V2Agent):
         """Close an active session and free its resources."""
         self._refuse_child(params.session_id, "session/close")
         logger.info("Stopping session", session_id=params.session_id)
+        await self._drop_session_pending(params.session_id)
         if session := self.session_manager.get_session(params.session_id):
             await session.cancel()
         await self.session_manager.close_session(params.session_id)
+        self._deliveries.pop(params.session_id, None)
         logger.info("Session stopped", session_id=params.session_id)
         return v2.CloseSessionResponse()
 
@@ -649,9 +700,11 @@ class AgentPoolACPAgent(V2Agent):
         """Delete a session, closing it first if it is active."""
         self._refuse_child(params.session_id, "session/delete")
         logger.info("Deleting session", session_id=params.session_id)
+        await self._drop_session_pending(params.session_id)
         if session := self.session_manager.get_session(params.session_id):
             await session.cancel()
         await self.session_manager.close_session(params.session_id, delete=True)
+        self._deliveries.pop(params.session_id, None)
         return v2.DeleteSessionResponse()
 
     async def list_sessions(self, params: v2.ListSessionsRequest) -> v2.ListSessionsResponse:
@@ -759,73 +812,118 @@ class AgentPoolACPAgent(V2Agent):
         return await self._recreate_session(session_id)
 
     async def prompt(self, params: v2.PromptRequest) -> v2.PromptResponse:
-        """Accept the prompt and run or steer its turn in the background.
+        """Accept the prompt and run, steer, or queue it per ACP v2 prompt delivery rules.
 
-        A JSON-RPC error here means the message was not accepted; anything that goes
-        wrong later ends the turn with ``stopReason: "error"``. When a turn is already
-        running on the session, text prompts steer into the live run and multimodal
-        prompts queue onto it without emitting a duplicate ``running`` state.
+        The response is returned only once the message is inserted into the conversation
+        (accompanied by a ``user_message`` update with the same ``messageId``):
+        - Idle session: inserted immediately and starts a turn.
+        - Busy with ``delivery: "steer"`` (or omitted): inserted at the next safe point
+          without an ``idle`` transition in between; if the turn ends first, all waiting
+          steers start the next turn together after ``idle``.
+        - Busy with ``delivery: "queue"``: held until ``idle``, then inserted to start
+          its own turn in arrival order.
+        - ``$/cancel_request`` before insertion withdraws the prompt (``-32800``, nothing
+          inserted); after insertion begins, returns its ``messageId``.
 
-        A retry with the ``idempotencyKey`` of an accepted prompt returns that prompt's
-        ``messageId`` and inserts nothing; the keys are kept in the session storage, so
-        they survive a restart. Invalid keys fail validation (``-32602``).
+        A retry with the ``idempotencyKey`` of a pending or already-inserted prompt waits
+        for insertion and returns that prompt's ``messageId`` without inserting twice.
         """
         self._require_initialized()
         self._refuse_child(params.session_id, "session/prompt")
         session = await self.session_for_prompt(params.session_id)
+        delivery: v2.PromptDelivery = (
+            params.delivery
+            if v2.is_set(params.delivery) and params.delivery is not None
+            else "steer"
+        )
         store = idempotency_store(self.session_manager.storage)
         async with store.claim(params.session_id, params.idempotency_key) as claim:
             if claim.message_id is not None:  # A retry: the message is already in
                 return v2.PromptResponse(message_id=claim.message_id)
             contents = session.convert_prompt(params.prompt)
             message_id = str(uuid.uuid4())
-            # Decided without awaiting in between: a turn accepted, not yet running, is
-            # one too (a second prompt must not start another)
-            if (queued := self._turns.get(params.session_id)) is not None:
-                if not session.agent.turn_running(session.session_id):
-                    queued.append(contents)  # Its agent run hasn't started (or is over)
-                elif contents and all(isinstance(c, str) for c in contents):
-                    text = "\n\n".join(c for c in contents if isinstance(c, str))
-                    await session.agent.steer(text, session_id=session.session_id)
-                elif contents:
-                    session.agent.queue_prompt(*contents, session_id=session.session_id)
-                await claim.record(message_id)
-                return v2.PromptResponse(message_id=message_id)
-            self._turns[params.session_id] = []
+            queue = self._delivery(params.session_id)
+            if queue.turn_running:
+                pending = PendingPrompt(
+                    message_id=message_id,
+                    raw_blocks=params.prompt,
+                    contents=contents,
+                    delivery=delivery,
+                    record_claim=claim.record,
+                )
+                await queue.enqueue_busy(
+                    session,
+                    pending,
+                    requires_action=bool(self._waiting.get(params.session_id)),
+                    send_update=self.send_update,
+                )
+                inserted_id = await queue.wait_or_withdraw(pending)
+                return v2.PromptResponse(message_id=inserted_id)
+            # Idle session: claim the turn slot synchronously before any await
+            queue.turn_running = True
             try:
+                await self.send_update(
+                    params.session_id,
+                    v2.UserMessage(message_id=message_id, content=params.prompt),
+                )
                 await claim.record(message_id)
             except BaseException:
-                self._turns.pop(params.session_id, None)
+                queue.turn_running = False
+                if queue.empty:
+                    self._deliveries.pop(params.session_id, None)
                 raise
-        self.tasks.create_task(self._run_turn(session, contents), name=f"acp-turn-{message_id[:8]}")
+        self.tasks.create_task(
+            self._run_turn(session, queue, contents, user_message_id=message_id),
+            name=f"acp-turn-{message_id[:8]}",
+        )
         return v2.PromptResponse(message_id=message_id)
 
-    async def _run_turn(self, session: ACPSession, contents: Sequence[Any]) -> None:
-        """Run the accepted prompt, then the ones queued onto it; one running .. idle."""
+    async def _run_turn(
+        self,
+        session: ACPSession,
+        queue: SessionDeliveryQueue,
+        contents: Sequence[Any],
+        *,
+        user_message_id: str | None = None,
+    ) -> None:
+        """Run one turn, report ``idle``, then start any waiting steers or queued prompts."""
         session_id = session.session_id
+        current_contents: Sequence[Any] = contents
+        current_user_msg_id: str | None = user_message_id
         try:
-            await self._send_state(
-                session_id,
-                v2.RunningStateSessionUpdate(background=self._current_background(session_id)),
-            )
             while True:
+                await self._send_state(
+                    session_id,
+                    v2.RunningStateSessionUpdate(background=self._current_background(session_id)),
+                )
                 session.output.new_turn()
                 try:
-                    outcome = await session.run_turn(contents, session.output.turn())
+                    outcome = await session.run_turn(
+                        current_contents,
+                        session.output.turn(),
+                        user_message_id=current_user_msg_id,
+                    )
                 except Exception as exc:  # Ends foreground work: clients wait for idle
                     logger.exception("Turn failed outside the agent run")
                     outcome = TurnFailed(error=exc)
-                queued = self._turns.get(session_id)
-                if not queued or isinstance(outcome, TurnCancelled):
-                    break  # A cancel ends the foreground work, queued prompts too
-                contents = [content for prompt in queued for content in prompt]
-                queued.clear()
+                queue.reclaim_uninserted_steers()
+                await self._send_state(
+                    session_id,
+                    idle_state(outcome, session, background=self._current_background(session_id)),
+                )
+                # Pick next turn synchronously: all waiting steers together, else one queued
+                batch = queue.pop_next_turn_batch()
+                if not batch:
+                    break
+                for pending in batch:
+                    await queue.commit_insert(pending, self.send_update)
+                current_contents = [c for p in batch for c in p.contents]
+                current_user_msg_id = batch[0].message_id if len(batch) == 1 else None
         finally:
-            self._turns.pop(session_id, None)  # Before idle: the next prompt is a new turn
-        await self._send_state(
-            session_id,
-            idle_state(outcome, session, background=self._current_background(session_id)),
-        )
+            queue.agent_streaming = False
+            queue.turn_running = False
+            if queue.empty:
+                self._deliveries.pop(session_id, None)
 
     async def cancel_tool_call(self, params: v2.CancelToolCallRequest) -> v2.CancelToolCallResponse:
         """Cancel a tool call that offers it: stop the task it started.

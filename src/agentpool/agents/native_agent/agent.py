@@ -14,7 +14,10 @@ from pydantic_ai import (
     CallToolsNode,
     ModelRequestNode,
     ModelResponse,
+    NativeToolReturnPart,
     RunContext,
+    ToolReturnPart,
+    UserPromptPart,
 )
 from pydantic_ai.capabilities import NativeTool, ProcessHistory
 from pydantic_ai.tools import ToolDefinition
@@ -23,6 +26,7 @@ from agentpool.agents.base_agent import BaseAgent
 from agentpool.agents.capabilities import AgentCapabilities
 from agentpool.agents.events import (
     RunStartedEvent,
+    SteerInsertedEvent,
     StepCompletedEvent,
     StepStartedEvent,
     StreamCompleteEvent,
@@ -150,7 +154,7 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
         native_fork=True,
         concurrent_sessions=True,
         session_instructions=True,  # Added per run (see _session_instructions)
-        native_steer=True,  # steer(): injected after the running tool call (post-tool hook)
+        native_steer=True,  # steer(): drained at the ModelRequestNode boundary
     )
 
     def __init__(
@@ -714,6 +718,26 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
                 agent.tool_plain(prepare=prepare_fn)(wrapped)
         return agent  # type: ignore[return-value]  # ty:ignore[invalid-explicit-return]
 
+    def _drain_steers(
+        self, node: ModelRequestNode[Any, Any], *, is_followup: bool
+    ) -> list[SteerInsertedEvent]:
+        """Drain pending steers into ``node.request.parts`` and return inline events."""
+        if not is_followup or not (steers := self._injection_manager.consume_steers()):
+            return []
+        returns_tools = any(
+            isinstance(p, ToolReturnPart | NativeToolReturnPart) for p in node.request.parts
+        )
+        steer_parts: list[UserPromptPart] = []
+        events: list[SteerInsertedEvent] = []
+        for text, handle in steers:
+            part_content = (
+                f"<injected-context>\n{text}\n</injected-context>" if returns_tools else text
+            )
+            steer_parts.append(UserPromptPart(content=part_content))
+            events.append(SteerInsertedEvent(steer_id=handle.steer_id, text=text))
+        node.request.parts = [*node.request.parts, *steer_parts]
+        return events
+
     async def _stream_events(
         self,
         prompts: list[UserContent],
@@ -750,6 +774,7 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
             usage_limits=self._default_usage_limits,
         ) as agent_run:
             tool_events = ToolEventTracker(agent_name=self.name, message_id=message_id)
+            step_count = 0
             try:
                 async for node in agent_run:
                     if self._cancelled:
@@ -760,9 +785,13 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
                             break
                         # A model request is one step: bracket it with step events
                         case ModelRequestNode():
+                            for steer_event in self._drain_steers(node, is_followup=step_count > 0):
+                                yield steer_event
+                            step_count += 1
                             step_id = str(uuid4())
-                            step_model = model_override or self.model_name
-                            yield StepStartedEvent(step_id=step_id, model_name=step_model)
+                            yield StepStartedEvent(
+                                step_id=step_id, model_name=model_override or self.model_name
+                            )
                             async with closing(
                                 self._stream_node(node, agent_run, tool_events)
                             ) as node_events:

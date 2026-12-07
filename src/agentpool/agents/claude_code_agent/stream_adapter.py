@@ -125,7 +125,7 @@ if TYPE_CHECKING:
     from clawd_code_sdk.models.messages import RateLimitInfo
     from pydantic_ai.messages import FinishReason
 
-    from agentpool.agents.events import RichAgentStreamEvent
+    from agentpool.agents.events import RichAgentStreamEvent, SteerInsertedEvent
     from agentpool.agents.events.events import TaskKind, ToolCallContentItem
 
 logger = get_logger(__name__)
@@ -268,7 +268,9 @@ class ClaudeCodeStreamedResponse(StreamedResponse):
     on_rate_limit: Callable[[RateLimitInfo], None] | None = None
     rate_limit_notices: RateLimitNotices = field(default_factory=RateLimitNotices)
     """Shows each rate limit state once; pass the agent's to keep that across turns."""
-    on_command_lifecycle: Callable[[CommandLifecycleMessage], None] | None = None
+    on_command_lifecycle: Callable[[CommandLifecycleMessage], SteerInsertedEvent | None] | None = (
+        None
+    )
     """Called with the queue progress of the messages steered into the run."""
     on_commands_changed: Callable[[list[ClaudeCodeCommandInfo]], None] | None = None
     on_request: Callable[[str, BetaUsage], None] | None = None
@@ -418,8 +420,11 @@ class ClaudeCodeStreamedResponse(StreamedResponse):
 
                 # Messages steered into the run (see ClaudeCodeAgent.steer)
                 case CommandLifecycleMessage(state=lifecycle_state):
-                    if self.on_command_lifecycle is not None:
-                        self.on_command_lifecycle(message)
+                    if (
+                        self.on_command_lifecycle is not None
+                        and (inserted := self.on_command_lifecycle(message)) is not None
+                    ):
+                        yield inserted
                     if lifecycle_state in ("discarded", "refused"):
                         yield NoticeEvent(
                             title="Message not delivered",

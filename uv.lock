@@ -21,20 +21,21 @@ wheels = [
 
 [[package]]
 name = "aclientp"
-version = "0.13.1"
+version = "0.14.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyenv", extra = ["httpx2"] },
     { name = "anyio" },
     { name = "httpx2" },
+    { name = "platformdirs" },
     { name = "pydantic" },
     { name = "stdiorpc" },
     { name = "structlog" },
     { name = "upathtools" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/74/f6/421a0f89b90a2b81ce56678d376306573d1be45cac856d1a10bdfd8b8038/aclientp-0.13.1.tar.gz", hash = "sha256:eb3bec029b01a82ee3b70a75df732165de13cd118174c2aceb8f3c21866d84ac", size = 264410, upload-time = "2026-12-07T03:21:20.038Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c6/51/20dfeded9fbd825a66f9a1568d37e24a1f577eb5adbae68c3d6efde3530c/aclientp-0.14.0.tar.gz", hash = "sha256:46159504055ba1b10a6953b7c6e1c7b50612d9922399d8b8ceb5ac16a3764311", size = 260239, upload-time = "2026-12-07T04:56:36.761Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e5/f9/ac75f1f92e9d6078b3632f6c4c1f84b4aa3b5533f03c78366b593ee48ee4/aclientp-0.13.1-py3-none-any.whl", hash = "sha256:6a983401bf1c612a690a55d720d858f065c4b037e4091a0f7069b4ddbc6a270f", size = 310985, upload-time = "2026-12-07T03:21:18.537Z" },
+    { url = "https://files.pythonhosted.org/packages/17/d2/dbfc848bfdded6e676cd4d33dab0ccc60d790b8c6f6f72279713118b45d4/aclientp-0.14.0-py3-none-any.whl", hash = "sha256:76ec18af0e435afd1cd102acbe1c04ce7be79a018ddfee1171a8bbbfb0dd5030", size = 306393, upload-time = "2026-12-07T04:56:34.9Z" },
 ]
 
 [package.optional-dependencies]
@@ -226,7 +227,7 @@ lint = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aclientp", extras = ["bridge", "fastmcp", "http2", "tracing", "websocket"], specifier = ">=0.13.1" },
+    { name = "aclientp", extras = ["bridge", "fastmcp", "http2", "tracing", "websocket"], specifier = ">=0.14.0" },
     { name = "ag-ui-protocol", marker = "extra == 'ag-ui'", specifier = ">=0.1.10" },
     { name = "alembic", specifier = ">=1.16.5" },
     { name = "anyenv", extras = ["httpx2"], specifier = ">=3.0.0" },

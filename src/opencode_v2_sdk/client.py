@@ -329,6 +329,13 @@ class OpenCodeV2Client:
         )
         return SessionPromptResponse.model_validate_json(resp.content).data
 
+    async def cancel_inbox(self, session_id: str, inbox_id: str) -> None:
+        """Cancel a pending inbox item (``DELETE /api/session/{sessionID}/inbox/{inboxID}``)."""
+        await self._request(
+            "DELETE",
+            f"/api/session/{quote(session_id, safe='')}/inbox/{quote(inbox_id, safe='')}",
+        )
+
     async def interrupt_session(self, session_id: str, *, resume: bool = False) -> bool:
         """Interrupt a running execution (``POST /api/session/{sessionID}/interrupt``)."""
         resp = await self._request(

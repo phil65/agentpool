@@ -20,6 +20,9 @@ from typing import TYPE_CHECKING
 
 from clawd_code_sdk.models import ResultErrorMessage, ResultSuccessMessage
 
+from agentpool.agents.events import SteerInsertedEvent
+from agentpool.agents.prompt_injection import SteerHandle
+
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -50,37 +53,80 @@ class RunSteering:
     pending: dict[str, str] = field(default_factory=dict)
     """Text of the steered messages sent but not taken in yet, by uuid."""
 
+    handles: dict[str, SteerHandle] = field(default_factory=dict)
+    """Handles of the steered messages awaiting lifecycle resolution, by uuid."""
+
     closed: bool = False
     """Whether the run got its last answer: later messages are not part of it."""
 
-    async def send(self, message: str, *, priority: MessagePriority) -> None:
-        """Send ``message`` into the running query."""
+    async def send(self, message: str, *, priority: MessagePriority) -> SteerHandle:
+        """Send ``message`` into the running query and return its tracking handle."""
         message_uuid = await self.client.steer(message, priority=priority)
-        self.pending[message_uuid] = message
-        self.unanswered.add(message_uuid)
 
-    def on_lifecycle(self, frame: CommandLifecycleMessage) -> None:
+        async def _withdraw() -> bool:
+            if message_uuid not in self.pending:
+                return False
+            try:
+                await self.client.cancel_async_message(message_uuid)
+            except Exception:  # noqa: BLE001
+                return False
+            if message_uuid in self.taken_in:
+                return False
+            self.pending.pop(message_uuid, None)
+            self.unanswered.discard(message_uuid)
+            self.handles.pop(message_uuid, None)
+            return True
+
+        handle = SteerHandle(steer_id=message_uuid, withdraw=_withdraw)
+        self.pending[message_uuid] = message
+        self.handles[message_uuid] = handle
+        self.unanswered.add(message_uuid)
+        return handle
+
+    def on_lifecycle(self, frame: CommandLifecycleMessage) -> SteerInsertedEvent | None:
         """Follow a steered message through the CLI's queue."""
         match frame.state:
             case "started":
                 self.taken_in.add(frame.command_uuid)
                 if (text := self.pending.pop(frame.command_uuid, None)) is not None:
                     self.reconstructor.add_user_prompt(text)
+                    if (handle := self.handles.pop(frame.command_uuid, None)) is not None:
+                        handle.mark_inserted()
+                    return SteerInsertedEvent(steer_id=frame.command_uuid, text=text)
             case "cancelled" | "discarded" | "refused":
                 # No result will answer it
                 self.pending.pop(frame.command_uuid, None)
                 self.unanswered.discard(frame.command_uuid)
+                if (handle := self.handles.pop(frame.command_uuid, None)) is not None:
+                    handle.mark_not_inserted()
             case "queued" | "completed":
                 pass
+        return None
 
     def answers_run(self, result: ResultMessage) -> bool:
         """Whether ``result`` answers the last unanswered message of the run."""
         named = set(result.user_message_uuids or [])
         if not named & (self.unanswered | self.taken_in):  # Not about the run's messages
             return False
+        # Fallback for CLIs without command_lifecycle frames: a result naming a pending
+        # steer confirms it was taken in.
+        for message_uuid in named:
+            if (text := self.pending.pop(message_uuid, None)) is not None:
+                self.taken_in.add(message_uuid)
+                self.reconstructor.add_user_prompt(text)
+                if (handle := self.handles.pop(message_uuid, None)) is not None:
+                    handle.mark_inserted()
         self.unanswered -= named | self.taken_in
         self.closed = not self.unanswered
         return self.closed
+
+    def finish(self) -> None:
+        """Resolve any steers still pending when the run ends without taking them in."""
+        self.closed = True
+        for handle in self.handles.values():
+            handle.mark_not_inserted()
+        self.handles.clear()
+        self.pending.clear()
 
 
 async def run_messages(client: ClaudeSDKClient, steering: RunSteering) -> AsyncIterator[Message]:

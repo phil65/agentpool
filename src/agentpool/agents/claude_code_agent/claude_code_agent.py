@@ -88,6 +88,7 @@ if TYPE_CHECKING:
     from agentpool.agents.auth import AuthStatus
     from agentpool.agents.events import RichAgentStreamEvent
     from agentpool.agents.modes import ConfigOption
+    from agentpool.agents.prompt_injection import SteerHandle
     from agentpool.agents.runtime import SessionRuntime
     from agentpool.agents.usage_limits import UsageLimits
     from agentpool.common_types import (
@@ -908,24 +909,38 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
             self._open_user_inputs -= 1
 
     async def steer(
-        self, message: str, *, interrupt: bool = False, session_id: str | None = None
-    ) -> None:
+        self,
+        message: str,
+        *,
+        interrupt: bool = False,
+        session_id: str | None = None,
+        fallback_to_queue: bool = True,
+    ) -> SteerHandle:
         """Send the user's message into the running turn (Claude Code's own steering).
 
         By default the CLI takes it in at the next step boundary (priority ``next``): after
         the running tool call, within the same cycle. With ``interrupt`` it ends the
         generation in progress (``now``), unless a permission request or question waits
-        for the user. Outside of a run, the base behavior applies.
+        for the user. Outside of a run, the base behavior applies (or returns a resolved
+        ``"not_inserted"`` handle when ``fallback_to_queue=False``).
         """
+        from agentpool.agents.prompt_injection import SteerHandle
+
         runtimes = self._runtimes_of(session_id)
         with activate(self, runtimes[0]) if runtimes else nullcontext():  # That session's
             steering = self._steering
             open_user_inputs = self._open_user_inputs
         if steering is None or steering.closed:
-            await super().steer(message, interrupt=interrupt, session_id=session_id)
-            return
+            if not fallback_to_queue:
+                return SteerHandle.resolved("not_inserted")
+            return await super().steer(
+                message,
+                interrupt=interrupt,
+                session_id=session_id,
+                fallback_to_queue=fallback_to_queue,
+            )
         cut_in = interrupt and not open_user_inputs
-        await steering.send(message, priority="now" if cut_in else "next")
+        return await steering.send(message, priority="now" if cut_in else "next")
 
     def _process_mcp_servers(self) -> dict[str, McpServerConfig]:
         """MCP servers of the session acting's process: the bridge on its route."""
@@ -1289,6 +1304,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
             raise
 
         finally:
+            steering.finish()
             self._steering = None
             if fork_client:
                 try:
@@ -1376,10 +1392,10 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         yield StreamCompleteEvent[TResult](message=chat_message)
 
     async def _interrupt(self) -> None:
-        """Call Claude SDK's native interrupt() to stop the query."""
+        """Call Claude SDK's native interrupt() to stop the query and drop CLI-queued steers."""
         if self._client:
             try:
-                await self._client.interrupt()
+                await self._client.interrupt(cancel_queued=True)
                 self.log.info("Claude Code client interrupted")
             except Exception:
                 self.log.exception("Failed to interrupt Claude Code client")

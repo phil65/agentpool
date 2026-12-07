@@ -30,7 +30,7 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
-  "aclientp[bridge,fastmcp,http2,tracing,websocket]>=0.13.1",  # 0.13.1: v1_adapter (v2 agent serves v1 clients, diffs from hunks)
+  "aclientp[bridge,fastmcp,http2,tracing,websocket]>=0.14.0",  # 0.14.0: prompt delivery (steer / queue), v1 adapter without user message echo
   "alembic>=1.16.5",
   "anyenv[httpx2]>=3.0.0",
   "bashkit>=0.1.11",

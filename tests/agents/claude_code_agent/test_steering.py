@@ -8,7 +8,7 @@ from pydantic_ai import ModelRequest, UserPromptPart
 from agentpool.agents.claude_code_agent import ClaudeCodeAgent
 from agentpool.agents.claude_code_agent.steering import RunSteering, run_messages
 from agentpool.agents.claude_code_agent.stream_adapter import ClaudeCodeStreamedResponse
-from agentpool.agents.events import NoticeEvent
+from agentpool.agents.events import NoticeEvent, SteerInsertedEvent
 from agentpool.agents.events.reconstructor import MessageReconstructor
 
 
@@ -23,6 +23,8 @@ class FakeClient:
 
     def __init__(self, messages: list[Any] | None = None) -> None:
         self.steered: list[tuple[str, MessagePriority]] = []
+        self.cancelled_uuids: list[str] = []
+        self.interrupt_calls: list[bool] = []
         self.messages = messages or []
 
     async def receive_response(self) -> AsyncIterator[Any]:
@@ -32,6 +34,12 @@ class FakeClient:
     async def steer(self, message: str, *, priority: MessagePriority = "now") -> str:
         self.steered.append((message, priority))
         return f"u{len(self.steered)}"
+
+    async def cancel_async_message(self, message_uuid: str) -> None:
+        self.cancelled_uuids.append(message_uuid)
+
+    async def interrupt(self, *, cancel_queued: bool = False) -> None:
+        self.interrupt_calls.append(cancel_queued)
 
 
 def _lifecycle(command_uuid: str, state: str) -> Any:
@@ -210,3 +218,42 @@ async def test_steer_after_the_answer_waits_for_the_next_run() -> None:
 
     assert client.steered == []
     assert agent.has_pending_injections()
+
+
+async def test_steer_handle_insertion_withdrawal_and_interrupt() -> None:
+    """SteerHandle resolves on started/cancelled, withdraws via cancel_async_message."""
+    steering, client, _ = _steering()
+    h1 = await steering.send("first", priority="next")
+    h2 = await steering.send("second", priority="next")
+    h3 = await steering.send("third", priority="next")
+
+    # Withdraw h2 before started
+    assert await h2.withdraw() is True
+    assert h2.outcome == "withdrawn"
+    assert client.cancelled_uuids == ["u2"]
+
+    # Started emits SteerInsertedEvent and resolves h1
+    ev = steering.on_lifecycle(_lifecycle("u1", "started"))
+    assert ev == SteerInsertedEvent(steer_id="u1", text="first")
+    assert h1.outcome == "inserted"
+    assert await h1.withdraw() is False
+
+    # Cancelled resolves h3 to not_inserted
+    assert steering.on_lifecycle(_lifecycle("u3", "cancelled")) is None
+    assert h3.outcome == "not_inserted"
+
+    # finish() resolves any still-pending steer
+    h4 = await steering.send("fourth", priority="next")
+    steering.finish()
+    assert h4.outcome == "not_inserted"
+
+    # _interrupt passes cancel_queued=True
+    agent = ClaudeCodeAgent(name="cc")
+    agent._client = client  # type: ignore[assignment]
+    await agent._interrupt()
+    assert client.interrupt_calls == [True]
+
+    # Outside a run with fallback_to_queue=False returns resolved not_inserted
+    outside = await agent.steer("outside", fallback_to_queue=False)
+    assert outside.outcome == "not_inserted"
+    assert not agent.has_pending_injections()

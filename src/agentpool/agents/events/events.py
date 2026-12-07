@@ -815,6 +815,18 @@ class SubAgentEvent:
 
 
 @dataclass(kw_only=True)
+class SteerInsertedEvent:
+    """A steered user message was inserted into the running turn at a safe point."""
+
+    steer_id: str
+    """Correlation ID matching :attr:`SteerHandle.steer_id`."""
+    text: str
+    """Text of the steered message."""
+    event_kind: Literal["steer_inserted"] = "steer_inserted"
+    """Event type identifier."""
+
+
+@dataclass(kw_only=True)
 class StepStartedEvent:
     """A model request (one step of an agent turn) started.
 
@@ -909,6 +921,7 @@ type RichAgentStreamEvent[OutputDataT] = (
     | StreamCompleteEvent[OutputDataT]
     | RunStartedEvent
     | RunErrorEvent
+    | SteerInsertedEvent
     | StepStartedEvent
     | StepCompletedEvent
     | ToolCallStartEvent

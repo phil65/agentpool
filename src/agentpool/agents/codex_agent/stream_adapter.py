@@ -5,6 +5,7 @@ Provides converters for:
 - MCP server configs (Native configs -> Codex types)
 """
 
+from collections import deque
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
@@ -28,12 +29,14 @@ from agentpool.agents.events import (
     PartDeltaEvent,
     PartStartEvent,
     PlanUpdateEvent,
+    SteerInsertedEvent,
     StepCompletedEvent,
     TextContentItem,
     ToolCallCompleteEvent,
     ToolCallProgressEvent,
     ToolCallStartEvent,
 )
+from agentpool.agents.prompt_injection import SteerHandle
 from agentpool.utils.streams.streamed_response import StreamedResponse
 from agentpool.utils.time_utils import get_now
 from agentpool.utils.todos import PlanEntry
@@ -59,6 +62,30 @@ class CodexStreamedResponse(StreamedResponse):
     """Usage of the turn's model requests, summed (None until Codex reported one)."""
     _turn_status: TurnStatus | None = None
     _current_turn_id: str | None = None
+    _pending_steers: deque[tuple[str, SteerHandle]] = field(default_factory=deque)
+    """Steered messages submitted via ``turn/steer`` awaiting ``ThreadItemUserMessage``."""
+    _initial_user_seen: bool = False
+    """Whether the turn's initial prompt ``ThreadItemUserMessage`` has been observed."""
+
+    def register_steer(self, text: str) -> SteerHandle:
+        """Register a mid-turn steer (Codex has no ``turn/unsteer`` RPC, so withdraw is False)."""
+        handle = SteerHandle(withdraw=None)
+        self._pending_steers.append((text, handle))
+        return handle
+
+    def discard_steer(self, handle: SteerHandle) -> None:
+        """Drop a steer whose ``turn/steer`` RPC failed before Codex accepted it."""
+        for idx, (_, existing) in enumerate(self._pending_steers):
+            if existing is handle:
+                del self._pending_steers[idx]
+                break
+        handle.mark_not_inserted()
+
+    def finish_steers(self) -> None:
+        """Resolve any steers not observed before the turn ended as ``"not_inserted"``."""
+        while self._pending_steers:
+            _, handle = self._pending_steers.popleft()
+            handle.mark_not_inserted()
 
     async def _get_event_iterator(self) -> AsyncIterator[RichAgentStreamEvent[Any]]:  # noqa: PLR0915
         from codexed.models import (
@@ -73,6 +100,7 @@ class CodexStreamedResponse(StreamedResponse):
             ThreadItemContextCompaction,
             ThreadItemFileChange,
             ThreadItemMcpToolCall,
+            ThreadItemUserMessage,
             TurnPlanUpdatedMessage,
         )
 
@@ -135,6 +163,15 @@ class CodexStreamedResponse(StreamedResponse):
                         yield PartStartEvent.thinking(index=part_index, content="")
                         active_part = "thinking"
                     yield PartDeltaEvent.thinking(index=part_index, content=data.delta)
+
+                # === User messages: skip initial prompt; subsequent ones are steers ===
+                case ItemStartedEvent(params=data) if isinstance(data.item, ThreadItemUserMessage):
+                    if not self._initial_user_seen:
+                        self._initial_user_seen = True
+                    elif self._pending_steers:
+                        text, handle = self._pending_steers.popleft()
+                        handle.mark_inserted()
+                        yield SteerInsertedEvent(steer_id=handle.steer_id, text=text)
 
                 # === Stateless: Context compaction item lifecycle ===
                 case ItemStartedEvent(params=data) if isinstance(

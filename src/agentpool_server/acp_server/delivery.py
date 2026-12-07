@@ -1,0 +1,331 @@
+"""Per-session prompt delivery (steer / queue) coordinator for ACP v2.
+
+Implements the ACP v2 prompt delivery rules (RFD #1261):
+- ``steer`` inserts at the next safe point in the running turn (no ``idle`` in between);
+  multiple steers waiting at the same safe point enter together in arrival order.
+- ``queue`` holds until the running turn ends, emits ``idle``, then starts its own turn.
+- If the turn ends before a steer reaches a safe point (for any reason, including
+  ``session/cancel``), all waiting steers go into the next turn together after ``idle``,
+  followed by queued messages each in their own turn.
+- ``$/cancel_request`` withdraws a pending prompt before insertion (``-32800``, nothing
+  inserted); after insertion begins, the prompt succeeds with its ``messageId``.
+- Closing a connection or session drops its pending prompts without inserting them.
+- While ``requires_action``, steers are held until work resumes, then dispatched.
+"""
+
+import asyncio
+from collections import deque
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from aclientp.schema import v2
+
+from agentpool.log import get_logger
+from agentpool_server.acp_server.session import split_commands
+
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable, Sequence
+
+    from pydantic_ai import UserContent
+
+    from agentpool.agents.prompt_injection import SteerHandle
+    from agentpool.common_types import PathReference
+    from agentpool_server.acp_server.session import ACPSession
+
+
+logger = get_logger(__name__)
+
+type SendUpdate = Callable[[str, v2.SessionUpdate], Awaitable[None]]
+
+
+@dataclass
+class PendingPrompt:
+    """One accepted-but-not-yet-inserted ``session/prompt`` awaiting its delivery point."""
+
+    message_id: str
+    raw_blocks: Sequence[v2.ContentBlock]
+    contents: list[UserContent | PathReference]
+    delivery: v2.PromptDelivery
+    record_claim: Callable[[str], Awaitable[None]]
+    inserted: asyncio.Event = field(default_factory=asyncio.Event)
+    steer_handle: SteerHandle | None = None
+    committing: bool = False
+    """True once insertion began: past the point of withdrawal."""
+    cancelled: bool = False
+    """Withdrawn via ``$/cancel_request`` before insertion."""
+    withdraw_requested: bool = False
+    """Client requested withdrawal while backend could not revoke (e.g. Codex ``turn/steer``)."""
+    dropped: bool = False
+    """Dropped because the connection/session closed or backend did not insert a revoked steer."""
+
+
+class SessionDeliveryQueue:
+    """Coordinates active turns, mid-turn steers, and queued prompts for one ACP session."""
+
+    def __init__(self, session_id: str) -> None:
+        self.session_id = session_id
+        self.turn_running = False
+        """True while a foreground turn loop owns this session (from accept until idle)."""
+        self.agent_streaming = False
+        """True while ``session.run_turn`` is inside the agent's live stream."""
+        self.waiting_steers: list[PendingPrompt] = []
+        """Steers waiting to be dispatched mid-turn or to start the next turn together."""
+        self.waiting_queue: deque[PendingPrompt] = deque()
+        """Queued prompts waiting to start their own turn one by one after ``idle``."""
+        self.in_flight_steers: dict[str, PendingPrompt] = {}
+        """Steers handed to the backend's ``steer()``, keyed by ``SteerHandle.steer_id``."""
+
+    @property
+    def empty(self) -> bool:
+        """Whether no turn is running and nothing is pending."""
+        return (
+            not self.turn_running
+            and not self.waiting_steers
+            and not self.waiting_queue
+            and not self.in_flight_steers
+        )
+
+    def _steerable_text(self, session: ACPSession, pending: PendingPrompt) -> str | None:
+        """Return text if ``pending`` can be sent to ``agent.steer()`` mid-turn, else None.
+
+        Multimodal prompts, local slash commands, and backends without ``native_steer``
+        wait in ``waiting_steers`` and start the next turn together after ``idle``.
+        """
+        if not session.agent.capabilities.native_steer:
+            return None
+        if not pending.contents or not all(isinstance(c, str) for c in pending.contents):
+            return None
+        commands, _ = split_commands(
+            pending.contents, lambda name: session._command_store_for(name) is not None
+        )
+        if commands:
+            return None
+        return "\n\n".join(c for c in pending.contents if isinstance(c, str))
+
+    async def enqueue_busy(
+        self,
+        session: ACPSession,
+        pending: PendingPrompt,
+        *,
+        requires_action: bool,
+        send_update: SendUpdate,
+    ) -> None:
+        """Add ``pending`` to a busy session according to its ``delivery`` mode."""
+        if pending.delivery == "queue":
+            self.waiting_queue.append(pending)
+            return
+        # delivery == "steer": dispatch now only if streaming, not awaiting user, and steerable
+        if (
+            self.agent_streaming
+            and not requires_action
+            and (text := self._steerable_text(session, pending)) is not None
+            and await self._try_dispatch_steer(session, pending, text, send_update)
+        ):
+            return
+        self.waiting_steers.append(pending)
+
+    async def _try_dispatch_steer(
+        self,
+        session: ACPSession,
+        pending: PendingPrompt,
+        text: str,
+        send_update: SendUpdate,
+    ) -> bool:
+        """Hand a steer to the backend; returns True if accepted as in-flight."""
+        handle = await session.agent.steer(
+            text, session_id=self.session_id, fallback_to_queue=False
+        )
+        if handle.outcome == "not_inserted":
+            return False
+        if handle.outcome == "inserted":
+            # Backend already inserted it during the steer() await
+            await self.commit_insert(pending, send_update)
+            return True
+        if pending.cancelled or pending.dropped:
+            # Withdrawn while awaiting agent.steer()
+            await handle.withdraw()
+            return True
+        pending.steer_handle = handle
+        self.in_flight_steers[handle.steer_id] = pending
+        return True
+
+    async def dispatch_waiting_steers(
+        self,
+        session: ACPSession,
+        send_update: SendUpdate,
+        *,
+        requires_action: bool = False,
+    ) -> None:
+        """Forward eligible ``waiting_steers`` to the backend once streaming/work resumes."""
+        if not self.agent_streaming or requires_action or not self.waiting_steers:
+            return
+        snapshot = list(self.waiting_steers)
+        for pending in snapshot:
+            if pending not in self.waiting_steers:
+                continue
+            if pending.cancelled or pending.dropped:
+                self.waiting_steers.remove(pending)
+                continue
+            if (text := self._steerable_text(session, pending)) is None:
+                continue
+            # Remove before awaiting so order is preserved if dispatch succeeds
+            self.waiting_steers.remove(pending)
+            if not await self._try_dispatch_steer(session, pending, text, send_update):
+                # Turn ended or backend rejected: put back in waiting_steers
+                if not pending.cancelled and not pending.dropped:
+                    self.waiting_steers.insert(0, pending)
+                return
+
+    async def commit_insert(self, pending: PendingPrompt, send_update: SendUpdate) -> bool:
+        """Commit insertion of ``pending``: emit ``user_message``, record claim, wake waiter.
+
+        Returns False if ``pending`` was already cancelled or dropped before commit.
+        """
+        if pending.cancelled or pending.dropped:
+            return False
+        pending.committing = True
+        try:
+            await send_update(
+                self.session_id,
+                v2.UserMessage(message_id=pending.message_id, content=pending.raw_blocks),
+            )
+            await pending.record_claim(pending.message_id)
+        finally:
+            pending.inserted.set()
+        return True
+
+    async def on_steer_inserted(self, steer_id: str, send_update: SendUpdate) -> None:
+        """Handle an inline ``SteerInsertedEvent`` from the running turn stream."""
+        pending = self.in_flight_steers.pop(steer_id, None)
+        if pending is None:
+            return
+        # Even if withdraw_requested was set (backend couldn't revoke, e.g. Codex), the
+        # backend DID insert the message into the conversation, so report it truthfully.
+        await self.commit_insert(pending, send_update)
+
+    def reclaim_uninserted_steers(self) -> None:
+        """Move in-flight steers that missed a safe point back ahead of ``waiting_steers``.
+
+        Called when a turn finishes, before emitting ``idle``. Any steer whose client
+        requested withdrawal (on a backend that couldn't revoke mid-turn) is dropped
+        instead of carried over to the next turn.
+        """
+        self.agent_streaming = False
+        if not self.in_flight_steers:
+            return
+        carry: list[PendingPrompt] = []
+        for pending in self.in_flight_steers.values():
+            pending.steer_handle = None
+            if pending.cancelled or pending.dropped:
+                continue
+            if pending.withdraw_requested:
+                pending.dropped = True
+                pending.inserted.set()
+                continue
+            carry.append(pending)
+        self.in_flight_steers.clear()
+        if carry:
+            self.waiting_steers = [*carry, *self.waiting_steers]
+
+    def pop_next_turn_batch(self) -> list[PendingPrompt]:
+        """Synchronously select and lock the next turn's prompt(s), or finish the loop.
+
+        All live ``waiting_steers`` go together as one turn; otherwise the oldest live
+        ``waiting_queue`` prompt starts its own turn. Marks every selected item
+        ``committing = True`` before returning so a concurrent ``$/cancel_request``
+        cannot withdraw a prompt mid-commit.
+        """
+        # Drop any already-cancelled/dropped entries first
+        live_steers = [p for p in self.waiting_steers if not p.cancelled and not p.dropped]
+        self.waiting_steers.clear()
+        if live_steers:
+            for p in live_steers:
+                p.committing = True
+            return live_steers
+        while self.waiting_queue:
+            queued = self.waiting_queue.popleft()
+            if not queued.cancelled and not queued.dropped:
+                queued.committing = True
+                return [queued]
+        self.turn_running = False
+        return []
+
+    async def wait_or_withdraw(self, pending: PendingPrompt) -> str:
+        """Wait for ``pending`` to be inserted; handle ``$/cancel_request`` and drops.
+
+        Returns:
+            ``pending.message_id`` once inserted.
+
+        Raises:
+            asyncio.CancelledError: Withdrawn before insertion or dropped on close.
+        """
+        try:
+            await pending.inserted.wait()
+        except asyncio.CancelledError:
+            if pending.committing or (pending.inserted.is_set() and not pending.dropped):
+                # Lost the race: insertion already committed (or is committing now)
+                await asyncio.shield(pending.inserted.wait())
+                if not pending.dropped:
+                    if (task := asyncio.current_task()) is not None:
+                        task.uncancel()
+                    return pending.message_id
+                raise
+            if await self._withdraw_pending(pending):
+                raise
+            # Backend could not revoke (e.g. Codex turn/steer already accepted): wait to
+            # learn whether it inserts during the turn or misses and gets dropped at turn end
+            pending.withdraw_requested = True
+            await asyncio.shield(pending.inserted.wait())
+            if pending.dropped:
+                raise
+            if (task := asyncio.current_task()) is not None:
+                task.uncancel()
+            return pending.message_id
+        if pending.dropped:
+            raise asyncio.CancelledError
+        return pending.message_id
+
+    async def _withdraw_pending(self, pending: PendingPrompt) -> bool:
+        """Attempt to withdraw ``pending`` before insertion."""
+        if pending in self.waiting_steers:
+            self.waiting_steers.remove(pending)
+            pending.cancelled = True
+            return True
+        if pending in self.waiting_queue:
+            self.waiting_queue.remove(pending)
+            pending.cancelled = True
+            return True
+        if (handle := pending.steer_handle) is not None:
+            withdrawn = await asyncio.shield(handle.withdraw())
+            if pending.committing or pending.inserted.is_set():
+                return False
+            if withdrawn:
+                self.in_flight_steers.pop(handle.steer_id, None)
+                pending.steer_handle = None
+                pending.cancelled = True
+                return True
+            return False
+        return False
+
+    async def drop_all(self) -> None:
+        """Drop every pending prompt (connection closed, ``session/close``, ``session/delete``)."""
+        steers, self.waiting_steers = self.waiting_steers, []
+        queued = list(self.waiting_queue)
+        self.waiting_queue.clear()
+        in_flight = list(self.in_flight_steers.values())
+        self.in_flight_steers.clear()
+
+        for pending in [*steers, *queued]:
+            pending.dropped = True
+            pending.inserted.set()
+        for pending in in_flight:
+            handle = pending.steer_handle
+            pending.steer_handle = None
+            if handle is not None:
+                try:
+                    await handle.withdraw()
+                except Exception:
+                    logger.exception("Failed to withdraw in-flight steer on close")
+            pending.dropped = True
+            pending.inserted.set()

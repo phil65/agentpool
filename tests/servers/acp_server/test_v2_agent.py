@@ -578,43 +578,44 @@ async def test_list_and_resume_with_replay(connected: Any, tmp_path: Any) -> Non
 
 
 async def test_mid_turn_prompt_steers_without_duplicate_running_state(
-    connected: Any, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Any,
 ) -> None:
     """A second v2 session/prompt during an active turn steers without a second running state."""
-    conn, recorder, agent = connected
-    session_id = await _new_session(conn, str(tmp_path))
-    steered_session = session_id
-    started = asyncio.Event()
+    tool_started = asyncio.Event()
     release = asyncio.Event()
-    steered: list[str] = []
+    requests: list[list[ModelMessage]] = []
 
-    async def run_stream(*args: Any, **kwargs: Any) -> AsyncIterator[Any]:
-        started.set()
+    async def work() -> str:
+        """Blocking tool."""
+        tool_started.set()
         await release.wait()
-        return
-        yield
+        return "done"
 
-    async def steer(
-        message: str, *, interrupt: bool = False, session_id: str | None = None
-    ) -> None:
-        assert session_id == steered_session  # Into this session's turn
-        steered.append(message)
+    async def model(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        requests.append(list(messages))
+        if len(requests) == 1:
+            yield {0: DeltaToolCall(name="work", json_args="{}", tool_call_id="c1")}
+        else:
+            yield "handled X"
+
+    async with _serve(FunctionModel(stream_function=model), tools=[work]) as (conn, recorder, _):
+        session_id = await _new_session(conn, str(tmp_path))
+        first = await conn.prompt(_prompt(session_id, "start"))
+        await asyncio.wait_for(tool_started.wait(), TIMEOUT)
+        second_task = asyncio.create_task(conn.prompt(_prompt(session_id, "actually do X")))
+        await asyncio.sleep(0.05)
+        assert not second_task.done()  # Waits until safe point insertion
         release.set()
-
-    monkeypatch.setattr(agent, "run_stream", run_stream)
-    monkeypatch.setattr(agent, "steer", steer)
-    monkeypatch.setattr(agent, "turn_running", lambda session_id=None: started.is_set())
-
-    first = await conn.prompt(_prompt(session_id, "start"))
-    await asyncio.wait_for(started.wait(), TIMEOUT)
-    second = await conn.prompt(_prompt(session_id, "actually do X"))
-    idle = await recorder.wait_idle()
+        second = await asyncio.wait_for(second_task, TIMEOUT)
+        idle = await recorder.wait_idle()
 
     assert first.message_id != second.message_id
-    assert steered == ["actually do X"]
+    assert len(requests) == 2
     assert idle.stop_reason == "end_turn"
     running_states = [u for u in recorder.updates if isinstance(u, v2.RunningStateSessionUpdate)]
     assert len(running_states) == 1
+    user_msgs = recorder.of(v2.UserMessage)
+    assert [u.message_id for u in user_msgs] == [first.message_id, second.message_id]
 
 
 async def test_two_v2_sessions_isolate_native_agent_history(

@@ -18,8 +18,12 @@ if TYPE_CHECKING:
     from pydantic_ai import ModelMessage
 
 
-async def test_back_to_back_prompts_are_one_v2_turn(tmp_path: Any) -> None:
-    """#60.1: a prompt accepted before the first one's turn started joins it (one running)."""
+async def test_back_to_back_prompts_serialize_cleanly(tmp_path: Any) -> None:
+    """#60.1: a second prompt accepted before turn 1 starts never races a second turn.
+
+    With RFD #1261 prompt delivery, when turn 1 finishes without a mid-turn safe point,
+    the waiting second prompt starts turn 2 after turn 1's ``idle`` (strictly serialized).
+    """
     seen: list[str] = []
 
     async def reply(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
@@ -28,15 +32,20 @@ async def test_back_to_back_prompts_are_one_v2_turn(tmp_path: Any) -> None:
 
     async with _serve(FunctionModel(stream_function=reply)) as (conn, recorder, _):
         session_id = await _new_session(conn, str(tmp_path))
-        await asyncio.gather(
+        p1, p2 = await asyncio.gather(
             conn.prompt(_prompt(session_id, "first")), conn.prompt(_prompt(session_id, "second"))
         )
-        idle = await recorder.wait_idle()
-        await asyncio.sleep(0.2)  # No second turn / idle may follow
-    assert idle.stop_reason == "end_turn"
-    assert len(recorder.of(v2.RunningStateSessionUpdate)) == 1
-    assert len(recorder.of(v2.IdleStateSessionUpdate)) == 1
-    assert any("second" in text for text in seen)  # The second prompt ran in that turn
+        while len(recorder.of(v2.IdleStateSessionUpdate)) < 2:
+            await recorder.wait_idle()
+    states = [
+        u.state
+        for u in recorder.updates
+        if isinstance(u, v2.RunningStateSessionUpdate | v2.IdleStateSessionUpdate)
+    ]
+    assert states == ["running", "idle", "running", "idle"]
+    assert p1.message_id != p2.message_id
+    assert any("first" in text for text in seen)
+    assert any("second" in text for text in seen)
 
 
 class _FailingConnection:

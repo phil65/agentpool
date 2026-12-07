@@ -645,7 +645,11 @@ class ACPSession:
         return self._task_lock.locked()
 
     async def run_turn(
-        self, contents: Sequence[UserContent | PathReference], output: TurnOutput
+        self,
+        contents: Sequence[UserContent | PathReference],
+        output: TurnOutput,
+        *,
+        user_message_id: str | None = None,
     ) -> TurnOutcome:
         """Run one prompt turn: slash commands, then the agent.
 
@@ -655,6 +659,7 @@ class ACPSession:
         Args:
             contents: The prompt's content
             output: Where the turn's events go
+            user_message_id: Optional message ID for the turn's user prompt
         """
         from agentpool.turns import TurnRefused
 
@@ -666,13 +671,17 @@ class ACPSession:
         )
         async with self._task_lock:
             with use_session_environment(self.environment):  # Commands and turn: ours
-                return await self._run_turn_locked(commands, non_command_content, output)
+                return await self._run_turn_locked(
+                    commands, non_command_content, output, user_message_id=user_message_id
+                )
 
     async def _run_turn_locked(
         self,
         commands: Sequence[str],
         non_command_content: Sequence[UserContent | PathReference],
         output: TurnOutput,
+        *,
+        user_message_id: str | None = None,
     ) -> TurnOutcome:
         """The commands, then the prompt of a turn (with the turn lock held)."""
         # Reset only once the previous turn is over, it may still be cancelling
@@ -689,7 +698,9 @@ class ACPSession:
         if staged := await self.staged.consume_as_context():
             non_command_content = [*non_command_content, staged]
         await output.start()  # After the commands: they may switch model or agent
-        outcome = await self._stream_agent(non_command_content, output)
+        outcome = await self._stream_agent(
+            non_command_content, output, user_message_id=user_message_id
+        )
         await output.finish(outcome)
         return outcome
 
@@ -730,7 +741,11 @@ class ACPSession:
         )
 
     async def _stream_agent(
-        self, contents: Sequence[UserContent | PathReference], output: TurnOutput
+        self,
+        contents: Sequence[UserContent | PathReference],
+        output: TurnOutput,
+        *,
+        user_message_id: str | None = None,
     ) -> TurnOutcome:
         event_count = 0
         outcome: TurnOutcome | None = None  # The agent turn's own (its final event's)
@@ -746,6 +761,7 @@ class ACPSession:
                     input_provider=self.input_provider,
                     deps=self,
                     session_id=self.session_id,
+                    user_message_id=user_message_id,
                 )
                 if isinstance(run_stream, AsyncIteratorExecutor) and not run_stream.observer_count
                 else run_stream(
@@ -754,6 +770,7 @@ class ACPSession:
                     deps=self,
                     session=pool_session,
                     session_id=self.session_id,
+                    user_message_id=user_message_id,
                 )
             )
             async with (

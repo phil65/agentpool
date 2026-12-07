@@ -67,6 +67,7 @@ if TYPE_CHECKING:
     from agentpool.agents.auth import AuthStatus
     from agentpool.agents.events import RichAgentStreamEvent
     from agentpool.agents.modes import ConfigOption
+    from agentpool.agents.prompt_injection import SteerHandle
     from agentpool.common_types import AnyEventHandlerType, StrPath, SystemPromptInput
     from agentpool.delegation import AgentPool
     from agentpool.hooks import AgentHooks
@@ -1037,19 +1038,31 @@ class AntigravityAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputD
                 self.log.exception("Failed to cancel Antigravity turn")
 
     async def steer(
-        self, message: str, *, interrupt: bool = False, session_id: str | None = None
-    ) -> None:
+        self,
+        message: str,
+        *,
+        interrupt: bool = False,
+        session_id: str | None = None,
+        fallback_to_queue: bool = True,
+    ) -> SteerHandle:
         """Steer a running Antigravity turn.
 
         Antigravity's SDK drains an active turn before ``send()`` delivers a new
         message, so ``interrupt=True`` cancels the in-flight turn and queues
         ``message`` to run immediately next; otherwise falls back to base injection.
         """
+        from agentpool.agents.prompt_injection import SteerHandle
+
         if interrupt and self._active_runs > 0:
             self.queue_prompt(message, session_id=session_id)
             await self._interrupt()
-            return
-        await super().steer(message, interrupt=interrupt, session_id=session_id)
+            return SteerHandle.resolved("not_inserted")
+        return await super().steer(
+            message,
+            interrupt=interrupt,
+            session_id=session_id,
+            fallback_to_queue=fallback_to_queue,
+        )
 
     async def start_new_session(self) -> None:
         """Start a fresh Antigravity conversation on the next turn."""

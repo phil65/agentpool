@@ -33,9 +33,10 @@ from agentpool.agents.codex_agent.codex_converters import (
     user_content_to_codex,
 )
 from agentpool.agents.codex_agent.stream_adapter import CodexStreamedResponse
-from agentpool.agents.events import RunStartedEvent, StreamCompleteEvent
+from agentpool.agents.events import RunStartedEvent, SteerInsertedEvent, StreamCompleteEvent
 from agentpool.agents.events.reconstructor import MessageReconstructor
 from agentpool.agents.exceptions import AgentNotInitializedError, UnsupportedOperationError
+from agentpool.agents.prompt_injection import SteerHandle
 from agentpool.agents.runtime import activate
 from agentpool.log import get_logger
 from agentpool.mcp_server.tool_bridge import DEFAULT_ROUTE
@@ -755,7 +756,10 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             async with bridge_context:
                 # Wrap to capture metadata (turn_id, token usage), then convert
                 async for native_event in adapter:
-                    reconstructor.observe(native_event)
+                    if isinstance(native_event, SteerInsertedEvent):
+                        reconstructor.add_user_prompt(native_event.text)
+                    else:
+                        reconstructor.observe(native_event)
                     yield native_event
                     if isinstance(native_event, PlanUpdateEvent) and self.agent_pool:
                         self.agent_pool.todos.replace_all(native_event.entries)
@@ -764,6 +768,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             self.log.exception("Error during Codex turn", error=str(e))
             raise
         finally:
+            adapter.finish_steers()
             self._adapters.pop(thread_id, None)  # The thread's turn is over
 
         # Emit completion event
@@ -844,15 +849,24 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         await self._set_mode(policy, "mode")
 
     async def steer(
-        self, message: str, *, interrupt: bool = False, session_id: str | None = None
-    ) -> None:
+        self,
+        message: str,
+        *,
+        interrupt: bool = False,
+        session_id: str | None = None,
+        fallback_to_queue: bool = True,
+    ) -> SteerHandle:
         """Steer an active Codex turn natively via ``turn/steer``.
 
         When a Codex turn is in progress, delivers ``message`` directly into the active
         turn with ``expected_turn_id``. With ``interrupt=True``, interrupts the current
         generation and queues ``message`` for immediate execution. Outside an active
-        turn, falls back to the base injection behavior.
+        turn (or if ``turn/steer`` is rejected because the turn ended or is not
+        steerable), falls back to the base injection behavior when ``fallback_to_queue``
+        is True, or returns a resolved ``"not_inserted"`` handle.
         """
+        from codexed.exceptions import CodexRequestError
+
         runtimes = self._runtimes_of(session_id)
         with activate(self, runtimes[0]) if runtimes else nullcontext():  # That session's
             thread_id = self._sdk_session_id
@@ -866,10 +880,22 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             if interrupt:
                 self.queue_prompt(message, session_id=session_id)
                 await session.turn_interrupt(turn_id)
-            else:
+                return SteerHandle.resolved("not_inserted")
+            handle = adapter.register_steer(message)
+            try:
                 await session.turn_steer(message, expected_turn_id=turn_id)
-            return
-        await super().steer(message, interrupt=interrupt, session_id=session_id)
+            except CodexRequestError as exc:
+                self.log.debug("Codex turn/steer rejected", turn_id=turn_id, error=str(exc))
+                adapter.discard_steer(handle)
+            return handle
+        if not fallback_to_queue:
+            return SteerHandle.resolved("not_inserted")
+        return await super().steer(
+            message,
+            interrupt=interrupt,
+            session_id=session_id,
+            fallback_to_queue=fallback_to_queue,
+        )
 
     async def compact(
         self,

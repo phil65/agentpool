@@ -9,6 +9,8 @@ from pydantic import MISSING
 
 from agentpool.agents.events import (
     ProcessSignal,
+    RunStartedEvent,
+    SteerInsertedEvent,
     StreamCompleteEvent,
     TextContentItem,
     ToolCallProgressEvent,
@@ -279,6 +281,15 @@ class V2TurnOutput:
         await self._output.send(self._output.terminals.updates(event))
         if await self._output.subagents(event, self._converter):  # A child session's
             return
+        if isinstance(event, SteerInsertedEvent):
+            await self._session.acp_agent.on_steer_inserted(
+                self._session.session_id, event.steer_id
+            )
+            return
+        if isinstance(event, RunStartedEvent):
+            await self._session.acp_agent.on_agent_streaming(self._session)
+        elif not isinstance(event, StreamCompleteEvent):
+            await self._session.acp_agent.dispatch_waiting_steers(self._session)
         match event:
             case ToolCallProgressEvent(process=ProcessSignal(exit_code=int()), items=items):
                 # The final output is in the terminal already: not again as text

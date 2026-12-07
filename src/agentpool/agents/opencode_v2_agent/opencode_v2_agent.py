@@ -17,7 +17,12 @@ import httpx2
 
 from agentpool.agents.base_agent import BaseAgent
 from agentpool.agents.capabilities import AgentCapabilities
-from agentpool.agents.events import NoticeEvent, RunStartedEvent, StreamCompleteEvent
+from agentpool.agents.events import (
+    NoticeEvent,
+    RunStartedEvent,
+    SteerInsertedEvent,
+    StreamCompleteEvent,
+)
 from agentpool.agents.events.reconstructor import MessageReconstructor
 from agentpool.agents.exceptions import AgentNotInitializedError, UnsupportedOperationError
 from agentpool.agents.opencode_v2_agent.converters import (
@@ -35,6 +40,7 @@ from agentpool.agents.opencode_v2_agent.converters import (
     v2_messages_to_chat_messages,
 )
 from agentpool.agents.opencode_v2_agent.events import V2EventTracker
+from agentpool.agents.prompt_injection import SteerHandle
 from agentpool.agents.runtime import activate
 from agentpool.log import get_logger
 from agentpool.messaging import ChatMessage
@@ -49,6 +55,7 @@ from opencode_v2_sdk.models import (
     PermissionRule,
     SessionCreateBody,
     SessionExecutionStarted,
+    SessionInboxUser,
     SessionPromptBody,
     SessionUpdateBody,
     TuiToastShow,
@@ -245,6 +252,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         self._sse_ready = asyncio.Event()
         self._sse_error: BaseException | None = None
         self._turn_queue: asyncio.Queue[Any] | None = None
+        self._turn_tracker: V2EventTracker | None = None
         self._turn_v2_session_id: str | None = None
         """V2 session of the running turn (the SSE task can't see the turn's session)."""
         self._turn_input_provider: InputProvider | None = None
@@ -818,13 +826,20 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         await self.emit_event(StreamCompleteEvent(message=complete_msg))
 
     async def steer(
-        self, message: str, *, interrupt: bool = False, session_id: str | None = None
-    ) -> None:
+        self,
+        message: str,
+        *,
+        interrupt: bool = False,
+        session_id: str | None = None,
+        fallback_to_queue: bool = True,
+    ) -> SteerHandle:
         """Steer a running OpenCode V2 turn natively via ``delivery="steer"``.
 
         With ``interrupt=True``, interrupts the generation in progress and queues the
         message to run immediately next; otherwise enqueues the message with
-        ``delivery="steer"`` directly into the running V2 execution.
+        ``delivery="steer"`` directly into the running V2 execution and returns a
+        :class:`SteerHandle` that resolves on ``session.inbox.delivered`` (or can be
+        withdrawn via ``DELETE /api/session/{id}/inbox/{inbox_id}``).
         """
         running = self._turn_v2_session_id  # The V2 session of the turn in progress
         if session_id is not None:  # Only if that turn is this session's
@@ -834,14 +849,41 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             if target != running:
                 running = None
         if self._client is not None and running is not None and self._turn_queue is not None:
+            client = self._client
             if interrupt:
                 self.queue_prompt(message, session_id=session_id)
-                await self._client.interrupt_session(running, resume=False)
-            else:
-                body = SessionPromptBody(text=message, delivery="steer")
-                await self._client.send_prompt(running, body)
-            return
-        await super().steer(message, interrupt=interrupt, session_id=session_id)
+                await client.interrupt_session(running, resume=False)
+                return SteerHandle.resolved("not_inserted")
+            body = SessionPromptBody(text=message, delivery="steer")
+            inbox_item = await client.send_prompt(running, body)
+            inbox_id = inbox_item.id if isinstance(inbox_item, SessionInboxUser) else str(uuid4())
+            tracker = self._turn_tracker
+            if tracker is None:
+                return SteerHandle(steer_id=inbox_id)
+
+            async def _withdraw() -> bool:
+                if inbox_id not in tracker._pending_steers:
+                    return False
+                try:
+                    await client.cancel_inbox(running, inbox_id)
+                except Exception:  # noqa: BLE001
+                    return False
+                if inbox_id in tracker._delivered_inbox_ids:
+                    return False
+                tracker._pending_steers.pop(inbox_id, None)
+                return True
+
+            handle = SteerHandle(steer_id=inbox_id, withdraw=_withdraw)
+            tracker.register_steer(inbox_id, message, handle)
+            return handle
+        if not fallback_to_queue:
+            return SteerHandle.resolved("not_inserted")
+        return await super().steer(
+            message,
+            interrupt=interrupt,
+            session_id=session_id,
+            fallback_to_queue=fallback_to_queue,
+        )
 
     async def _stream_events(
         self,
@@ -886,6 +928,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
 
         queue: asyncio.Queue[Any] = asyncio.Queue()
         self._turn_queue = queue
+        self._turn_tracker = tracker
         self._turn_v2_session_id = v2_session_id
         self._turn_input_provider = provider
         try:
@@ -898,10 +941,15 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                             raise self._sse_error
                         break
                     for native_event in tracker.handle(item):
-                        reconstructor.observe(native_event)
+                        if isinstance(native_event, SteerInsertedEvent):
+                            reconstructor.add_user_prompt(native_event.text)
+                        else:
+                            reconstructor.observe(native_event)
                         yield native_event
         finally:
+            await self._cleanup_turn_steers(client, v2_session_id, tracker)
             self._turn_queue = None
+            self._turn_tracker = None
             self._turn_v2_session_id = None
             self._turn_input_provider = None
 
@@ -929,11 +977,26 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         )
         yield StreamCompleteEvent(message=complete_msg)
 
+    async def _cleanup_turn_steers(
+        self, client: OpenCodeV2Client, v2_session_id: str, tracker: V2EventTracker
+    ) -> None:
+        """Resolve remaining steers and cancel them in OpenCode's inbox if interrupted."""
+        undelivered = tracker.finish_steers()
+        if undelivered and (self._cancelled or tracker.interrupted):
+            for inbox_id in undelivered:
+                with suppress(Exception):
+                    await client.cancel_inbox(v2_session_id, inbox_id)
+
     async def _interrupt(self) -> None:
-        if self._client is None or self._sdk_session_id is None:
+        v2_session_id = self._turn_v2_session_id or self._sdk_session_id
+        if self._client is None or v2_session_id is None:
             return
+        if self._turn_tracker is not None:
+            for inbox_id in self._turn_tracker.pending_steer_ids:
+                with suppress(Exception):
+                    await self._client.cancel_inbox(v2_session_id, inbox_id)
         try:
-            await self._client.interrupt_session(self._sdk_session_id)
+            await self._client.interrupt_session(v2_session_id)
         except Exception:
             self.log.exception("Failed to interrupt OpenCode V2 session")
 

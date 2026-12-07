@@ -1,8 +1,9 @@
 # ACP v2 for the agentpool ACP server
 
 Status: v2 is the core implementation (`serve-acp` serves v2 natively; v1 clients are served
-transparently through `aclientp.v1_adapter`). Built against `aclientp 0.12.0`, which pins
-`schema-v1.35.0` and `schema-v2.0.0-beta.4` (see the Specs table in `AGENTS.md`).
+transparently through `aclientp.v1_adapter`). Built against `aclientp 0.14.0`, which pins
+`schema-v1.35.0` and `schema-v2.0.0-beta.4` plus prompt delivery (`PromptRequest.delivery`,
+`PromptCapabilities.delivery`; see the Specs table in `AGENTS.md`).
 
 ## Goal
 
@@ -46,6 +47,14 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
   `stopReason: "error"`), `session/cancel`, `tool_call/cancel`, and `mcp/message`
   notifications. Owns connection-scoped `SubagentSessions`, `McpOverAcpCaller`, and
   `requires_action` state tracking for permissions and elicitations.
+- `delivery.py`: `SessionDeliveryQueue` and `PendingPrompt` — per-session prompt delivery
+  coordinator implementing ACP prompt delivery (`steer` / `queue`, RFD #1261): defers
+  `session/prompt` responses and `user_message` emission until insertion, dispatches text
+  steers via `BaseAgent.steer(..., fallback_to_queue=False)` (`SteerHandle` + inline
+  `SteerInsertedEvent`), holds steers across `requires_action`, carries uninserted steers
+  together into the next turn after `idle` (including after `session/cancel`), drains
+  queued prompts one turn each, handles `$/cancel_request` withdrawal (`-32800`), and drops
+  pending prompts on connection/session close.
 - `session.py`: `ACPSession` — per-session state, `LocalExecutionEnvironment` (tools always
   run on the server host; ACP v2 has no client-owned `fs/*` or `terminal/*`), workspace skills
   and rules loading, per-session MCP servers (including `"type": "acp"`), slash commands,
@@ -94,13 +103,48 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
   Codex, ACP, Claude Code). Cancel, steer, modes/config options, working directory,
   instructions, rules, workspace skills, and client MCP servers are isolated per session.
   Agents without `concurrent_sessions` serialize turns via `BaseAgent.session_turn()`.
-- **Mid-turn prompts:** A text `session/prompt` arriving while a turn is running steers into
-  the live run; multimodal prompts queue onto it, keeping one `running` → `idle` lifecycle.
+- **Prompt delivery (`steer` / `queue`):** Advertises `capabilities.session.prompt.delivery`
+  (`steer` and `queue`, RFD #1261). Every `session/prompt` is answered only once inserted
+  into the conversation, paired with a `user_message` update carrying the same `messageId`
+  (dropped by `v1_adapter` for v1 clients outside `session/load` replay). On an idle
+  session, both modes insert immediately. While busy:
+  - `delivery: "steer"` (and omitted/`null` `delivery`, which never joins the queue)
+    dispatches text prompts to backends with `capabilities.native_steer` (Native, Claude
+    Code, Codex, OpenCode V2) via `BaseAgent.steer(..., fallback_to_queue=False)`. Each
+    backend emits an inline `SteerInsertedEvent` at its safe point (Native drains all
+    waiting steers together at the `ModelRequestNode` boundary after running/denied tools;
+    Claude Code on `command_lifecycle: started`; Codex on `ThreadItemUserMessage`;
+    OpenCode V2 on `session.inbox.delivered`), guaranteeing `user_message` hits the wire
+    before the reply. Multimodal steers, local slash commands, and non-`native_steer`
+    backends wait in `waiting_steers`.
+  - `delivery: "queue"` holds the prompt until the current turn reports `idle`, then
+    inserts it and starts its own turn in arrival order.
+  - If a turn ends before a steer reaches a safe point — for any reason, including
+    `session/cancel` — the server reports `idle`, then inserts all waiting steers together
+    in arrival order as the next turn, followed by queued prompts one per turn.
+    (Claude Code `_interrupt` passes `cancel_queued=True` and OpenCode V2 cancels
+    undelivered inbox items on interrupt so waiting steers return to the server cleanly.)
+  - While `requires_action` (open permission or elicitation), prompts are accepted and
+    never answer the pending interaction; steers wait until work resumes.
+  - `$/cancel_request` withdraws a pending prompt before insertion (`-32800`, no
+    `user_message`, idempotency key left unrecorded); after insertion starts it succeeds
+    with `messageId`. Closing a connection or session drops its pending prompts.
+  - Holding `IdempotencyStore.claim()` across insertion ensures a retry of a pending
+    prompt waits and returns the same `messageId` once inserted (or becomes fresh if the
+    original was withdrawn before insertion).
+  - *Codex upstream quirks:* Codex has no `turn/unsteer` RPC, so once `turn/steer` is
+    accepted `withdraw()` returns `False` (the prompt is answered with `messageId` if
+    Codex inserts it, or dropped with `-32800` if the turn ends without inserting it).
+    Also, when a Codex turn finishes without another model step while `pending_input` is
+    non-empty, `codex-rs` (`on_task_finished`) still records the steer as a
+    `ThreadItemUserMessage` in its rollout without answering it; the server counts that as
+    inserted so the ACP transcript matches Codex's own.
 - **MCP-over-ACP:** Both v2 and v1 clients can declare `"type": "acp"` MCP servers (v2
   `session.mcp.acp`, v1 `mcpCapabilities.acp`); requests wait until `open_acp_mcp_servers`
   so the client's admit check knows the session.
 - **Tests:** `tests/servers/acp_server/test_v2_agent.py` (v2 wire tests plus a dual-protocol
-  test with v1 and v2 clients connected to the same `ACPServer`), `test_v2_terminals.py`,
+  test with v1 and v2 clients connected to the same `ACPServer`), `test_v2_delivery.py`
+  (wire tests for every prompt delivery rule), `test_v2_terminals.py`,
   `test_mcp_over_acp.py`, `test_mcp_transport_validation.py`, `test_tool_call_snapshots.py`
   (v1 wire snapshots through `RoutedAgentConnection` + `v1_adapter`), and
   `test_acp_via_acp_snapshots.py`.
@@ -118,5 +162,3 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
   yet supported.
 - **Transcript & message IDs:** Stable IDs per model response and a neutral transcript remain
   tracked in `ARCHITECTURE_SESSIONS_AGENTS.md`.
-- **Configurable mid-turn steering:** Text prompts during a running turn currently always
-  steer; decide whether queueing instead should be configurable.
