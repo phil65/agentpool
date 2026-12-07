@@ -16,8 +16,8 @@ uv sync --extra coding --extra server
 ```
 
 ### Testing
-The full suite runs in the pre-push hook (`uv run pre-commit install` once per clone sets
-up pre-commit, commit-msg and pre-push), not on commit: while working, run the tests that
+The full suite runs in the pre-push hook (`prek install` once per clone sets up
+pre-commit, commit-msg and pre-push), not on commit: while working, run the tests that
 cover the change; don't run the whole suite again right before pushing.
 
 ```bash

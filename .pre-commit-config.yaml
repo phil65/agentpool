@@ -1,7 +1,7 @@
 default_language_version:
   python: python3.14
 default_stages: [pre-commit]
-# `pre-commit install` sets up all three (the tests run on push, commit messages are checked).
+# `prek install` sets up all three (the tests run on push, commit messages are checked).
 default_install_hook_types: [pre-commit, commit-msg, pre-push]
 repos:
   # Phase 1: Fast basic checks (fail early)
