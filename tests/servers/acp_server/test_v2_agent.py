@@ -115,10 +115,12 @@ async def _serve(
     storage_url: str = "sqlite+aiosqlite:///:memory:",
     toolsets: Sequence[Any] = (),
     helpers: Mapping[str, Any] = MappingProxyType({}),
+    servers: list[AgentPoolACPAgent] | None = None,
 ) -> AsyncGenerator[tuple[ClientSideConnection, RecordingClient, Agent[None, str]]]:
     """A v2 connection to an agent with ``model`` (and ``tools``) in a pool.
 
     ``helpers``: more agents of the pool, by name, with their model (e.g. subagents).
+    ``servers``: receives the server-side agent (to look at its sessions).
     """
     storage = StorageConfig(providers=[SQLStorageConfig(url=storage_url)])
     async with AgentPool(AgentsManifest(storage=storage)) as pool:
@@ -130,10 +132,15 @@ async def _serve(
         pool.register("a", agent)
         to_agent_send, to_agent_recv = anyio.create_memory_object_stream[bytes](100)
         to_client_send, to_client_recv = anyio.create_memory_object_stream[bytes](100)
+
+        def make_server(conn: AgentSideConnection) -> AgentPoolACPAgent:
+            server = AgentPoolACPAgent(conn, default_agent=agent, debug_commands=debug_commands)
+            if servers is not None:
+                servers.append(server)
+            return server
+
         agent_conn = AgentSideConnection(
-            lambda conn: AgentPoolACPAgent(
-                conn, default_agent=agent, debug_commands=debug_commands
-            ),
+            make_server,
             _Writer(to_client_send),
             _Reader(to_agent_recv),
         )
@@ -1385,6 +1392,209 @@ async def test_external_child_session_reports_usage_and_cost_from_model_name(
         )
         assert isinstance(child_idle.usage, v2.Usage)
         assert child_idle.usage.total_tokens == 250
+
+
+async def _emit_between_turns(
+    agent: Agent[None, str], recorder: RecordingClient, session_id: str, *events: Any
+) -> None:
+    """Emit ``events`` as the agent's background events of ``session_id`` (between turns).
+
+    Returns once the client received their updates (a notice sent after them arrived).
+    """
+    import uuid
+
+    from agentpool.agents.base_agent import BaseAgent
+    from agentpool.agents.events import NoticeEvent
+
+    marker = f"sent {uuid.uuid4()}"
+    for event in [*events, NoticeEvent(title=marker)]:
+        background = BaseAgent.BackgroundEvent(
+            agent_name=agent.name, session_id=session_id, event=event
+        )
+        await agent.background_event.emit(background)
+    for _ in range(250):
+        if any(isinstance(u, v2.Notice) and u.title == marker for u in recorder.updates):
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError("the background events never arrived")
+
+
+def _background_run(session_id: str, *events: Any, message: Any = None) -> list[Any]:
+    """``events`` framed as one background run (as Claude Code's idle watcher emits them)."""
+    import uuid
+
+    from agentpool.agents.events import RunStartedEvent, StreamCompleteEvent
+    from agentpool.messaging import ChatMessage
+
+    started = RunStartedEvent(session_id=session_id, run_id=str(uuid.uuid4()), agent_name="a")
+    done = message or ChatMessage[str](content="", role="assistant")
+    return [started, *events, StreamCompleteEvent[str](message=done)]
+
+
+def _text(*chunks: str) -> list[Any]:
+    from pydantic_ai import PartDeltaEvent, PartStartEvent, TextPart, TextPartDelta
+
+    first, *rest = chunks
+    return [
+        PartStartEvent(index=0, part=TextPart(content=first)),
+        *(PartDeltaEvent(index=0, delta=TextPartDelta(content_delta=c)) for c in rest),
+    ]
+
+
+def _message_ids(recorder: RecordingClient, session_id: str) -> list[str]:
+    return [
+        u.message_id for u in _under(recorder, session_id) if isinstance(u, v2.AgentMessageChunk)
+    ]
+
+
+async def test_a_background_run_is_one_message_and_the_next_a_new_one(
+    connected: Any, tmp_path: Any
+) -> None:
+    """The text chunks of a background run share a message ID; the next run gets its own."""
+    conn, recorder, agent = connected
+    session_id = await _new_session(conn, str(tmp_path))
+    await _emit_between_turns(
+        agent, recorder, session_id, *_background_run(session_id, *_text("a", "b"))
+    )
+    await _emit_between_turns(
+        agent, recorder, session_id, *_background_run(session_id, *_text("c", "d"))
+    )
+
+    ids = _message_ids(recorder, session_id)
+    assert len(ids) == 4
+    assert ids[0] == ids[1]
+    assert ids[2] == ids[3]
+    assert ids[0] != ids[2]
+
+
+async def test_a_background_tool_call_keeps_its_state(connected: Any, tmp_path: Any) -> None:
+    """Start, progress and completion of a background run's tool call belong together."""
+    from agentpool.agents.events import (
+        DiffContentItem,
+        ToolCallCompleteEvent,
+        ToolCallProgressEvent,
+        ToolCallStartEvent,
+    )
+
+    conn, recorder, agent = connected
+    session_id = await _new_session(conn, str(tmp_path))
+    start = ToolCallStartEvent(tool_call_id="t1", tool_name="edit", title="Edit f.py")
+    edit = DiffContentItem(path="f.py", old_text="a\n", new_text="b\n")
+    progress = ToolCallProgressEvent(tool_call_id="t1", items=[edit])
+    complete = ToolCallCompleteEvent(
+        tool_name="edit",
+        tool_call_id="t1",
+        tool_input={},
+        tool_result="edited",
+        agent_name="a",
+        message_id="m1",
+    )
+    run = _background_run(session_id, start, progress, complete)
+    await _emit_between_turns(agent, recorder, session_id, *run)
+
+    calls = [u for u in _under(recorder, session_id) if isinstance(u, v2.ToolCallSessionUpdate)]
+    assert {u.tool_call_id for u in calls} == {"t1"}
+    assert [u.status for u in calls if v2.is_set(u.status)] == [
+        "pending",
+        "in_progress",
+        "completed",
+    ]
+    # The completion keeps the diff the progress showed (it knows the call has content)
+    assert not v2.is_set(calls[-1].content)
+
+
+async def test_a_background_run_reports_usage_and_cost(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A background run's completion sends ``usage_update`` and counts into the session."""
+    from decimal import Decimal
+
+    from pydantic_ai import ModelResponse, RequestUsage, RunUsage, TextPart
+
+    from agentpool.messaging import ChatMessage, TokenCost
+
+    servers: list[AgentPoolACPAgent] = []
+    async with _serve(FunctionModel(stream_function=_reply), servers=servers) as (
+        conn,
+        recorder,
+        agent,
+    ):
+
+        async def window() -> int:
+            return 128_000
+
+        monkeypatch.setattr(agent, "context_window", window)
+        session_id = await _new_session(conn, str(tmp_path))
+        session = servers[0].session_manager.get_session(session_id)
+        assert session is not None
+        session.total_cost = Decimal("0.5")  # Of earlier turns
+        message = ChatMessage[str](
+            content="done",
+            role="assistant",
+            messages=[
+                ModelResponse(
+                    parts=[TextPart(content="done")],
+                    usage=RequestUsage(input_tokens=200, output_tokens=50),
+                )
+            ],
+            usage=RunUsage(requests=1, input_tokens=200, output_tokens=50),
+            cost_info=TokenCost(total_cost=Decimal("0.25")),
+        )
+        run = _background_run(session_id, *_text("done"), message=message)
+        await _emit_between_turns(agent, recorder, session_id, *run)
+
+        [usage] = [u for u in _under(recorder, session_id) if isinstance(u, v2.UsageUpdate)]
+        assert usage.used == 250
+        assert usage.size == 128_000
+        assert usage.cost == v2.Cost(amount=0.75, currency="USD")
+        assert session.total_cost == Decimal("0.75")
+        assert session.last_usage is not None
+        assert session.last_usage.total_tokens == 250
+
+
+async def test_a_background_compaction_keeps_its_id(connected: Any, tmp_path: Any) -> None:
+    """Start and end of a compaction in a background run update one compaction."""
+    from agentpool.agents.events import CompactionEvent
+
+    conn, recorder, agent = connected
+    session_id = await _new_session(conn, str(tmp_path))
+    starting = CompactionEvent(session_id=session_id, phase="starting")
+    completed = CompactionEvent(session_id=session_id, phase="completed")
+    await _emit_between_turns(
+        agent, recorder, session_id, *_background_run(session_id, starting, completed)
+    )
+
+    compactions = [u for u in _under(recorder, session_id) if isinstance(u, v2.CompactionUpdate)]
+    assert [c.status for c in compactions] == ["in_progress", "completed"]
+    assert compactions[0].compaction_id == compactions[1].compaction_id
+
+
+async def test_background_subagent_events_go_to_the_child(connected: Any, tmp_path: Any) -> None:
+    """A subagent's events in a background run show under its child session."""
+    from agentpool.agents.events import SubAgentEvent, ToolCallStartEvent
+
+    conn, recorder, agent = connected
+    session_id = await _new_session(conn, str(tmp_path))
+    start = ToolCallStartEvent(tool_call_id="t1", tool_name="task", title="Delegate")
+    nested = [
+        SubAgentEvent(
+            source_name="helper", source_type="agent", event=inner, parent_tool_call_id="t1"
+        )
+        for inner in _text("hi from ", "the helper")
+    ]
+    await _emit_between_turns(
+        agent, recorder, session_id, *_background_run(session_id, start, *nested)
+    )
+
+    [announced, *_] = [u for u in _under(recorder, session_id) if isinstance(u, v2.SubagentUpdate)]
+    child_id = announced.session_id
+    child_text = "".join(
+        u.content.text
+        for u in _under(recorder, child_id)
+        if isinstance(u, v2.AgentMessageChunk) and isinstance(u.content, v2.TextContent)
+    )
+    assert child_text == "hi from the helper"
+    assert not _message_ids(recorder, session_id)  # Nothing of it in the parent
 
 
 async def test_a_disconnect_cancels_the_running_turn(tmp_path: Any) -> None:

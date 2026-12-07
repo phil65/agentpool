@@ -59,6 +59,16 @@ def acp_commands(commands: Sequence[BaseCommand]) -> list[v2.Command]:
     ]
 
 
+def without_terminal_text(event: RichAgentStreamEvent[Any]) -> RichAgentStreamEvent[Any]:
+    """``event`` without the text of a process's exit: its output is in the terminal already."""
+    match event:
+        case ToolCallProgressEvent(process=ProcessSignal(exit_code=int()), items=items):
+            items = [i for i in items if not isinstance(i, TextContentItem)]
+            return dataclasses.replace(event, items=items)
+        case _:
+            return event
+
+
 class V2SessionOutput:
     """``SessionOutput`` for ACP v2 sessions."""
 
@@ -71,10 +81,17 @@ class V2SessionOutput:
         """Tool calls a client may cancel (``tool_call/cancel``): those of stoppable tasks."""
         self._text_message_id: str = str(uuid.uuid4())
         """Message ID used for direct text output (e.g. slash commands) within a turn."""
+        self._background: ACPEventConverter | None = None
+        """Converter of the events between turns: one per background run.
+
+        Created at a background ``RunStartedEvent`` (or the first event outside a run),
+        dropped at its ``StreamCompleteEvent`` and when a turn starts.
+        """
 
     def new_turn(self) -> None:
         """Start a new turn: direct text output gets a fresh message ID."""
         self._text_message_id = str(uuid.uuid4())
+        self._background = None
 
     def _converter(self, **kwargs: Any) -> ACPEventConverter:
         session = self._session
@@ -152,13 +169,30 @@ class V2SessionOutput:
         return V2TurnOutput(self)
 
     async def background_event(self, event: RichAgentStreamEvent[Any]) -> None:
+        """Show an event the agent emitted between turns (e.g. a background run's).
+
+        All events of a background run go through one converter, like a turn's: its text
+        is one message, its tool calls keep their state, its completion reports usage.
+        """
+        session = self._session
         await self.send(self.terminals.updates(event))
-        if await self.subagents(event):  # A child session's (not the parent's)
+        if isinstance(event, RunStartedEvent):  # A new run: fresh message and tool states
+            self._background = None
+        if (converter := self._background) is None:
+            converter = self._background = self._converter(
+                context_window=await session._get_context_window()
+            )
+        if await self.subagents(event, converter):  # A child session's (not the parent's)
             return
-        async with closing(self._converter().convert(event)) as updates:
+        converter.session_cost = session.total_cost  # Including turns since the run started
+        async with closing(converter.convert(without_terminal_text(event))) as updates:
             async for update in updates:
-                await self._session.send_update(update)
-        await self.send(self.cancellable.updates(event))
+                await session.send_update(update)
+        session.total_cost = converter.session_cost
+        if isinstance(event, StreamCompleteEvent):  # The run ended
+            session.last_usage = converter.last_usage
+            self._background = None
+        await self.send(self.cancellable.updates(event))  # After tool call's own
 
     async def state_changed(self, state: AgentStateChange) -> None:
         from tokonomics.model_discovery.model_info import ModelInfo
@@ -290,14 +324,7 @@ class V2TurnOutput:
             await self._session.acp_agent.on_agent_streaming(self._session)
         elif not isinstance(event, StreamCompleteEvent):
             await self._session.acp_agent.dispatch_waiting_steers(self._session)
-        match event:
-            case ToolCallProgressEvent(process=ProcessSignal(exit_code=int()), items=items):
-                # The final output is in the terminal already: not again as text
-                items = [i for i in items if not isinstance(i, TextContentItem)]
-                event = dataclasses.replace(event, items=items)
-            case _:
-                pass
-        async with closing(self._converter.convert(event)) as updates:
+        async with closing(self._converter.convert(without_terminal_text(event))) as updates:
             async for update in updates:
                 await self._session.send_update(update)
         await self._output.send(self._output.cancellable.updates(event))  # After tool call's own
