@@ -163,7 +163,6 @@ dev = [
 benchmark = ["pyinstrument"]
 docs = [
   "json-schema-for-humans>=1.0.0",
-  "mkdocs-material",
   "mkdocstrings[python]",
   "mknodes>=6.0.0",
   # the schema_to_markdown / union_to_markdown filters render with minijinja;
