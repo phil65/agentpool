@@ -9,10 +9,12 @@ import asyncio
 from pathlib import Path
 import shutil
 
+from aclientp.schema.v2 import McpServerHttp
 import pytest
 
 from agentpool import AgentPool
 from agentpool.agents.acp_agent import ACPAgent
+from agentpool.mcp_server.tool_bridge import DEFAULT_ROUTE
 from agentpool.models.acp_agents.base import ACPAgentConfig
 from agentpool.models.manifest import AgentsManifest
 from agentpool_config.toolsets import SubagentToolsetConfig
@@ -80,14 +82,14 @@ async def test_claude_acp_tool_bridge_mcp_config(claude_config_with_subagent: AC
     """Test that tool bridge MCP config is properly passed to session."""
     async with AgentPool() as pool:  # noqa: SIM117
         async with ACPAgent.from_config(claude_config_with_subagent, agent_pool=pool) as agent:
-            # Verify extra MCP servers include our bridge
-            assert len(agent._extra_mcp_servers) > 0
-            # Find our toolset bridge server
+            # The toolset bridge is among the MCP servers each ACP session gets
+            bridge = agent._tool_bridge
+            servers = agent._session_mcp_servers()
             bridge_server = next(
-                (s for s in agent._extra_mcp_servers if "tools" in s.name),
-                None,
+                (s for s in servers if s.name == bridge.resolved_server_name), None
             )
-            assert bridge_server is not None
+            assert isinstance(bridge_server, McpServerHttp)
+            assert bridge_server.url == bridge.url_for(DEFAULT_ROUTE)
 
 
 async def test_claude_acp_multiple_toolsets():

@@ -309,7 +309,6 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         self._sdk_session_id = session_id
         self._states: dict[str, ACPSessionState] = {}
         """State of each session of the ACP server we use, by its ID."""
-        self._extra_mcp_servers: list[McpServer] = []
         self._sessions_cache: list[SessionData] | None = None
         # Create bridge (not started yet) - pass injection_manager for mid-run injection support
         self._tool_bridge = ToolManagerBridge(node=self)
@@ -345,7 +344,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         from agentpool.agents.acp_agent.acp_converters import mcp_config_to_acp
         from agentpool.agents.acp_agent.helpers import filter_servers_by_capabilities
 
-        servers: list[McpServer] = [*self._extra_mcp_servers]
+        servers: list[McpServer] = []
         if self._tool_bridge._actual_port is not None:
             session = self._explicit_session
             route = session.session_id if session is not None else DEFAULT_ROUTE
@@ -597,7 +596,6 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             self._conn_watcher = None
         if self._tool_bridge._mcp is not None:
             await self._tool_bridge.stop()
-        self._extra_mcp_servers.clear()
         self._client_handler = None
         self._states.clear()
         if self._connection:
