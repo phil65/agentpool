@@ -4,15 +4,16 @@ import base64
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
-from aclientp.schema import (
-    AudioContentBlock,
+from aclientp.schema.v2 import (
+    AudioContent,
     BlobResourceContents,
-    EmbeddedResourceContentBlock,
-    ImageContentBlock,
+    EmbeddedResource,
+    ImageContent,
     PermissionOption,
-    ResourceContentBlock,
-    TextContentBlock,
+    ResourceLink,
+    TextContent as ACPTextContent,
 )
+from pydantic import MISSING
 from pydantic_ai import (
     AudioUrl,
     BinaryContent,
@@ -27,9 +28,11 @@ from pydantic_ai import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from aclientp.schema import ContentBlock, ToolCallKind
+    from aclientp.schema.v2 import ContentBlock
     from pydantic_ai import UserContent
     from pydantic_ai.messages import ToolReturnContent
+
+    from agentpool.tools.base import ToolKind
 
 
 DEFAULT_PERMISSION_OPTIONS = [
@@ -51,16 +54,16 @@ def to_acp_content_blocks(  # noqa: PLR0911
         | None
     ),
 ) -> list[ContentBlock]:
-    """Convert pydantic-ai tool output to raw ACP content blocks.
+    """Convert pydantic-ai tool output to raw ACP v2 content blocks.
 
     Returns unwrapped content blocks that can be used directly or wrapped
-    in ContentToolCallContent as needed.
+    in ``v2.Content`` as needed.
 
     Args:
         tool_output: Output from pydantic-ai tool execution
 
     Returns:
-        List of ContentBlock objects
+        List of ACP v2 ContentBlock objects
     """
     match tool_output:
         case None:
@@ -68,8 +71,9 @@ def to_acp_content_blocks(  # noqa: PLR0911
 
         case ToolReturn(return_value=return_value, content=content, metadata=meta):
             result_blocks: list[ContentBlock] = []
+            field_meta = meta if isinstance(meta, dict) else MISSING
             if return_value is not None:
-                result_blocks.append(TextContentBlock(text=str(return_value), field_meta=meta))
+                result_blocks.append(ACPTextContent(text=str(return_value), field_meta=field_meta))
             if content:
                 content_list = content if isinstance(content, list) else [content]
                 for content_item in content_list:
@@ -81,20 +85,22 @@ def to_acp_content_blocks(  # noqa: PLR0911
             for item in items:
                 list_blocks.extend(to_acp_content_blocks(item))
             return list_blocks
+
         case BinaryContent(data=data, media_type=media_type, vendor_metadata=meta):
             blob_data = base64.b64encode(data).decode()
+            field_meta = meta if isinstance(meta, dict) else MISSING
             if tool_output.is_image:
-                return [ImageContentBlock(data=blob_data, mime_type=media_type, field_meta=meta)]
+                return [ImageContent(data=blob_data, mime_type=media_type, field_meta=field_meta)]
             if tool_output.is_audio:
-                return [AudioContentBlock(data=blob_data, mime_type=media_type, field_meta=meta)]
+                return [AudioContent(data=blob_data, mime_type=media_type, field_meta=field_meta)]
             uri = f"data:{media_type};base64,{blob_data[:50]}..."
             blob_resource = BlobResourceContents(
                 blob=blob_data,
-                mime_type=media_type,
+                mime_type=media_type or MISSING,
                 uri=uri,
-                field_meta=meta,
+                field_meta=field_meta,
             )
-            return [EmbeddedResourceContentBlock(resource=blob_resource)]
+            return [EmbeddedResource(resource=blob_resource)]
 
         case (
             ImageUrl(url=url, kind=kind, media_type=media_type)
@@ -110,21 +116,22 @@ def to_acp_content_blocks(  # noqa: PLR0911
             if not name or name == "/":
                 name = f"{resource_type}_{parsed.netloc}" if parsed.netloc else resource_type
             return [
-                ResourceContentBlock(
+                ResourceLink(
                     uri=url,
                     name=name,
                     description=f"{resource_type.title()} resource",
-                    mime_type=media_type,
+                    mime_type=media_type or MISSING,
                 )
             ]
 
         case str(content) | TextContent(content=content):
-            return [TextContentBlock(text=content)]
-        # case UploadedFile() | CachePoint():
+            return [ACPTextContent(text=content)]
+
         case Sequence():
-            return [TextContentBlock(text=str(i)) for i in tool_output]
+            return [ACPTextContent(text=str(i)) for i in tool_output]
+
         case _:
-            return [TextContentBlock(text=str(tool_output))]
+            return [ACPTextContent(text=str(tool_output))]
 
 
 def generate_tool_title(tool_name: str, tool_input: dict[str, Any]) -> str:  # noqa: PLR0911
@@ -230,7 +237,7 @@ def generate_tool_title(tool_name: str, tool_input: dict[str, Any]) -> str:  # n
     return f"Calling {tool_name}"
 
 
-def infer_tool_kind(tool_name: str) -> ToolCallKind:  # noqa: PLR0911
+def infer_tool_kind(tool_name: str) -> ToolKind:  # noqa: PLR0911
     """Determine the appropriate tool kind based on name.
 
     Simple substring matching for tool kind inference.

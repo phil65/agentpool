@@ -1,13 +1,11 @@
-"""Tests for discovering client-side skills over the ACP filesystem."""
+"""Tests for discovering workspace skills in ACP sessions."""
 
 from textwrap import dedent
 from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock
 
-from aclientp.client.implementations import HeadlessACPClient
-from aclientp.filesystem import ACPFileSystem, ACPPath
-from aclientp.schema import ForkSessionRequest, InitializeRequest, NewSessionRequest
+from aclientp.schema import v2
 
-from agentpool.skills.registry import SkillsRegistry
 from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
 
 
@@ -43,19 +41,10 @@ def _pool_skill_names(agent: Agent) -> set[str]:
     return {skill.name for skill in pool.skills.list_skills()}
 
 
-async def test_registry_binds_skills_to_source_filesystem(tmp_path: Path) -> None:
-    _write_skill(tmp_path, "remote-skill")
-    client = HeadlessACPClient(working_dir=tmp_path)
-    fs = ACPFileSystem(client=client, session_id="test")
-    registry = SkillsRegistry()
-
-    await registry.register_skills_from_path(fs, base_path=str(tmp_path / ".claude" / "skills"))
-
-    skill = registry.get("remote-skill")
-    assert isinstance(skill.skill_path, ACPPath)
-    assert skill.skill_path.path == str(tmp_path / ".claude" / "skills" / "remote-skill")
-    # Instructions come from the content read over ACP, not a later local read.
-    assert skill.instructions == "Instructions for remote-skill."
+async def _init(acp_agent: AgentPoolACPAgent) -> None:
+    await acp_agent.initialize(
+        v2.InitializeRequest(protocol_version=2, info=v2.Implementation(name="test", version="1"))
+    )
 
 
 async def test_session_loads_skills_from_cwd_and_additional_directories(
@@ -67,10 +56,9 @@ async def test_session_loads_skills_from_cwd_and_additional_directories(
     shared.mkdir()
     _write_skill(project, "project-skill")
     _write_skill(shared, "shared-skill")
-    client = HeadlessACPClient(working_dir=tmp_path)
-    acp_agent = AgentPoolACPAgent(client=client, default_agent=default_test_agent)
-    await acp_agent.initialize(InitializeRequest(protocol_version=1))
-    request = NewSessionRequest(cwd=str(project), additional_directories=[str(shared)])
+    acp_agent = AgentPoolACPAgent(conn=AsyncMock(), default_agent=default_test_agent)
+    await _init(acp_agent)
+    request = v2.NewSessionRequest(cwd=str(project), additional_directories=[str(shared)])
     response = await acp_agent.new_session(request)
     await acp_agent.tasks.complete_tasks()
 
@@ -82,12 +70,11 @@ async def test_forked_session_loads_client_skills(
     tmp_path: Path, default_test_agent: Agent
 ) -> None:
     _write_skill(tmp_path, "fork-skill")
-    client = HeadlessACPClient(working_dir=tmp_path)
-    acp_agent = AgentPoolACPAgent(client=client, default_agent=default_test_agent)
-    await acp_agent.initialize(InitializeRequest(protocol_version=1))
+    acp_agent = AgentPoolACPAgent(conn=AsyncMock(), default_agent=default_test_agent)
+    await _init(acp_agent)
 
-    source = await acp_agent.new_session(NewSessionRequest(cwd=str(tmp_path)))
-    request = ForkSessionRequest(session_id=source.session_id, cwd=str(tmp_path))
+    source = await acp_agent.new_session(v2.NewSessionRequest(cwd=str(tmp_path)))
+    request = v2.ForkSessionRequest(session_id=source.session_id, cwd=str(tmp_path))
     fork = await acp_agent.fork_session(request)
     await acp_agent.tasks.complete_tasks()
 
@@ -102,12 +89,11 @@ async def test_client_skills_stay_in_their_session(
     first.mkdir()
     second.mkdir()
     _write_skill(first, "first-skill")
-    client = HeadlessACPClient(working_dir=tmp_path)
-    acp_agent = AgentPoolACPAgent(client=client, default_agent=default_test_agent)
-    await acp_agent.initialize(InitializeRequest(protocol_version=1))
+    acp_agent = AgentPoolACPAgent(conn=AsyncMock(), default_agent=default_test_agent)
+    await _init(acp_agent)
 
-    a = await acp_agent.new_session(NewSessionRequest(cwd=str(first)))
-    b = await acp_agent.new_session(NewSessionRequest(cwd=str(second)))
+    a = await acp_agent.new_session(v2.NewSessionRequest(cwd=str(first)))
+    b = await acp_agent.new_session(v2.NewSessionRequest(cwd=str(second)))
     await acp_agent.tasks.complete_tasks()
 
     assert "first-skill" in await _skill_names(acp_agent, a.session_id)

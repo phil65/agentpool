@@ -1,54 +1,71 @@
-"""Generic tool call test harness for snapshot testing ACP notifications.
+"""Generic tool call test harness for snapshot testing ACP v1 wire notifications.
 
-This module provides a reusable test harness for capturing and snapshot testing
-the JSON-RPC notifications produced by tool calls through the full ACPSession flow.
-
-Example usage:
-    ```python
-    async def test_my_tool(harness: ToolCallTestHarness, snapshot):
-        # Setup any required state
-        await harness.mock_env.set_file_content("/test/file.txt", "content")
-
-        # Execute tool and capture notifications
-        messages = await harness.execute_tool(
-            tool_name="my_tool",
-            tool_args={"arg1": "value1"},
-            tools=[MyToolsetConfig()],
-        )
-
-        assert messages == snapshot
-    ```
+Runs the v2-core ``AgentPoolACPAgent`` behind ``aclientp.router.RoutedAgentConnection``
+and connects an ACP v1 ``ClientSideConnection`` so snapshots capture the exact v1 wire
+format emitted through ``aclientp.v1_adapter``.
 """
 
 from dataclasses import dataclass, field
 import tempfile
 from typing import TYPE_CHECKING, Any
-from unittest.mock import AsyncMock
 
-from aclientp import ClientCapabilities
+from aclientp.client.connection import ClientSideConnection
 from aclientp.client.implementations import HeadlessACPClient
-from aclientp.schema import TextContentBlock
+from aclientp.router import RoutedAgentConnection
+from aclientp.schema import (
+    InitializeRequest,
+    NewSessionRequest,
+    PromptRequest,
+    TextContentBlock,
+)
+import anyio
+from anyio.abc import ByteReceiveStream, ByteSendStream
 from exxec import MockExecutionEnvironment
 
 from agentpool import AgentsManifest
 from agentpool.delegation import AgentPool
 from agentpool.models.agents import NativeAgentConfig
-from agentpool.utils.tasks import TaskManager
 from agentpool_config.model_configs import TestModelConfig
-from agentpool_server.acp_server.session import ACPSession
+from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
 
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from aclientp.schema import SessionNotification
+    from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStream
 
     from agentpool_config import AnyToolConfig
     from agentpool_config.mcp_server import MCPServerConfig
 
 
+class _Reader(ByteReceiveStream):
+    def __init__(self, stream: MemoryObjectReceiveStream[bytes]) -> None:
+        self._stream = stream
+
+    async def receive(self, max_bytes: int = 65536) -> bytes:
+        try:
+            return await self._stream.receive()
+        except anyio.ClosedResourceError as exc:
+            raise anyio.EndOfStream from exc
+
+    async def aclose(self) -> None:
+        await self._stream.aclose()
+
+
+class _Writer(ByteSendStream):
+    def __init__(self, stream: MemoryObjectSendStream[bytes]) -> None:
+        self._stream = stream
+
+    async def send(self, item: bytes) -> None:
+        await self._stream.send(item)
+
+    async def aclose(self) -> None:
+        await self._stream.aclose()
+
+
 class RecordingACPClient(HeadlessACPClient):
-    """HeadlessACPClient that records wire-format messages."""
+    """HeadlessACPClient that records v1 wire-format session updates."""
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -81,13 +98,8 @@ class RecordingACPClient(HeadlessACPClient):
 class ToolCallTestHarness:
     """Generic test harness for tool call snapshot testing.
 
-    Provides a reusable setup for testing any toolset's notifications through
-    the full ACPSession flow.
-
-    Attributes:
-        mock_env: Mock execution environment with in-memory filesystem
-        client: Recording client that captures notifications
-        session_id: Identifier for the test session
+    Connects a v1 client over in-memory streams to ``RoutedAgentConnection(v2=...)``
+    so tool calls flow through ``AgentPoolACPAgent`` (v2) and ``aclientp.v1_adapter``.
     """
 
     mock_env: MockExecutionEnvironment = field(
@@ -100,11 +112,53 @@ class ToolCallTestHarness:
         )
     )
     session_id: str = "tool-call-test-session"
-    _mock_acp_agent: Any = field(default=None, init=False)
 
-    def __post_init__(self) -> None:
-        self._mock_acp_agent = AsyncMock()
-        self._mock_acp_agent.tasks = TaskManager()
+    async def _run(
+        self,
+        manifest: AgentsManifest,
+        prompt: str,
+    ) -> list[dict[str, Any]]:
+        async with AgentPool(manifest) as pool:
+            agent = pool.all_agents["harness_test_agent"]
+            to_agent_send, to_agent_recv = anyio.create_memory_object_stream[bytes](256)
+            to_client_send, to_client_recv = anyio.create_memory_object_stream[bytes](256)
+            handler_holder: list[AgentPoolACPAgent] = []
+
+            def factory(conn: Any) -> AgentPoolACPAgent:
+                handler = AgentPoolACPAgent(conn, default_agent=agent, load_skills=False)
+                handler_holder.append(handler)
+                return handler
+
+            agent_conn = RoutedAgentConnection(
+                _Writer(to_client_send),
+                _Reader(to_agent_recv),
+                v2=factory,
+            )
+            client_conn = ClientSideConnection(
+                lambda _agent: self.client,
+                _Writer(to_agent_send),
+                _Reader(to_client_recv),
+            )
+            try:
+                await client_conn.initialize(InitializeRequest(protocol_version=1))
+                created = await client_conn.new_session(
+                    NewSessionRequest(cwd=tempfile.gettempdir(), mcp_servers=[])
+                )
+                handler = handler_holder[0]
+                session = handler.session_manager.get_session(created.session_id)
+                assert session is not None
+                session.env = self.mock_env
+                self.client.clear()
+                await client_conn.prompt(
+                    PromptRequest(
+                        session_id=created.session_id,
+                        prompt=[TextContentBlock(text=prompt)],
+                    )
+                )
+                return self.client.get_tool_call_messages()
+            finally:
+                await client_conn.close()
+                await agent_conn.close()
 
     async def execute_tool(
         self,
@@ -114,20 +168,7 @@ class ToolCallTestHarness:
         mcp_servers: list[MCPServerConfig] | None = None,
         prompt: str = "Execute the tool",
     ) -> list[dict[str, Any]]:
-        """Execute a tool and return the captured tool call messages.
-
-        Args:
-            tool_name: Name of the tool to call
-            tool_args: Arguments to pass to the tool
-            tools: List of tool/toolset configs that provide the tool
-            mcp_servers: List of MCP server configs that provide the tool
-            prompt: Text prompt to send (content doesn't matter, model is configured)
-
-        Returns:
-            List of tool call notification messages in wire format
-        """
-        # Create manifest with model configured to call the specific tool
-
+        """Execute a tool and return the captured v1 tool call messages."""
         model_config = TestModelConfig(call_tools=[tool_name], tool_args={tool_name: tool_args})
         agent_config = NativeAgentConfig(
             name="harness_test_agent",
@@ -136,25 +177,7 @@ class ToolCallTestHarness:
             mcp_servers=mcp_servers or [],
         )
         manifest = AgentsManifest(agents={"harness_test_agent": agent_config})
-        # Create pool and session
-        async with AgentPool(manifest) as pool:
-            agent = pool.all_agents["harness_test_agent"]
-            capabilities = ClientCapabilities(fs=None, terminal=False)
-            session = ACPSession(
-                session_id=self.session_id,
-                agent=agent,
-                cwd=tempfile.gettempdir(),
-                client=self.client,
-                acp_agent=self._mock_acp_agent,
-                client_capabilities=capabilities,
-            )
-            # The session's environment: where its turns' tools run
-            session.env = self.mock_env
-            # Clear and execute
-            self.client.clear()
-            content_blocks = [TextContentBlock(text=prompt)]
-            await session.process_prompt(content_blocks)
-            return self.client.get_tool_call_messages()
+        return await self._run(manifest, prompt)
 
     async def execute_tools(
         self,
@@ -162,16 +185,7 @@ class ToolCallTestHarness:
         tools: Sequence[AnyToolConfig | str] | None = None,
         prompt: str = "Execute the tools",
     ) -> list[dict[str, Any]]:
-        """Execute multiple tools and return the captured messages.
-
-        Args:
-            tool_calls: Dict mapping tool_name -> tool_args
-            tools: List of tool/toolset configs that provide the tools
-            prompt: Text prompt to send
-
-        Returns:
-            List of tool call notification messages in wire format
-        """
+        """Execute multiple tools and return the captured v1 tool call messages."""
         tool_names = list(tool_calls.keys())
         model_config = TestModelConfig(call_tools=tool_names, tool_args=tool_calls)
         agent_config = NativeAgentConfig(
@@ -180,20 +194,4 @@ class ToolCallTestHarness:
             tools=tools or [],
         )
         manifest = AgentsManifest(agents={"harness_test_agent": agent_config})
-        async with AgentPool(manifest) as pool:
-            harness_agent = pool.all_agents["harness_test_agent"]
-            capabilities = ClientCapabilities(fs=None, terminal=False)
-            session = ACPSession(
-                session_id=self.session_id,
-                agent=harness_agent,
-                cwd=tempfile.gettempdir(),
-                client=self.client,
-                acp_agent=self._mock_acp_agent,
-                client_capabilities=capabilities,
-            )
-
-            session.env = self.mock_env  # Where its turns' tools run
-            self.client.clear()
-            content_blocks = [TextContentBlock(text=prompt)]
-            await session.process_prompt(content_blocks)
-            return self.client.get_tool_call_messages()
+        return await self._run(manifest, prompt)

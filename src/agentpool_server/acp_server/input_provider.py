@@ -1,22 +1,20 @@
-"""ACP-based input provider for agent interactions."""
+"""ACP v2 input provider for agent interactions (permissions and elicitation)."""
 
 from typing import TYPE_CHECKING, Any, assert_never
 import uuid
 
-from aclientp import AllowedOutcome, DeniedOutcome, PermissionOption
-from aclientp.schema import ElicitationCompleteNotification, ElicitationRequest, ElicitationSchema
+from aclientp.schema import v2
 from mcp import types
-from pydantic import ValidationError
+from pydantic import MISSING, ValidationError
 
 from agentpool.acp_utils import DEFAULT_PERMISSION_OPTIONS
 from agentpool.log import get_logger
 from agentpool.tools.decisions import Approve, Deny
 from agentpool.ui.base import InputProvider
+from agentpool_server.acp_server.converters import given
 
 
 if TYPE_CHECKING:
-    from aclientp import RequestPermissionResponse
-
     from agentpool import AgentContext
     from agentpool.tools.decisions import ToolDecision
     from agentpool_server.acp_server.session import ACPSession
@@ -24,7 +22,7 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
-def _create_enum_elicitation_options(schema: dict[str, Any]) -> list[PermissionOption] | None:
+def _create_enum_elicitation_options(schema: dict[str, Any]) -> list[v2.PermissionOption] | None:
     """Create permission options for enum elicitation.
 
     max 4 options (not more ids available)
@@ -43,17 +41,16 @@ def _create_enum_elicitation_options(schema: dict[str, Any]) -> list[PermissionO
     options = []
     for i, (value, name) in enumerate(zip(enum_values, enum_names, strict=False)):
         opt_id = f"enum_{i}_{value}"
-        option = PermissionOption(option_id=opt_id, name=str(name), kind="allow_once")
+        option = v2.PermissionOption(option_id=opt_id, name=str(name), kind="allow_once")
         options.append(option)
     # Add cancel option
-    options.append(PermissionOption(option_id="cancel", name="Cancel", kind="reject_always"))
+    options.append(v2.PermissionOption(option_id="cancel", name="Cancel", kind="reject_always"))
 
     return options
 
 
 def _is_boolean_schema(schema: dict[str, Any]) -> bool:
     """Check if the elicitation schema is requesting a boolean value."""
-    # Direct boolean type
     match schema:
         case {"type": "boolean"}:
             return True
@@ -82,12 +79,12 @@ def _enum_field(schema: dict[str, Any]) -> tuple[str | None, dict[str, Any]] | N
             return None
 
 
-def _create_boolean_elicitation_options() -> list[PermissionOption]:
+def _create_boolean_elicitation_options() -> list[v2.PermissionOption]:
     """Create permission options for boolean elicitation (Yes/No)."""
     return [
-        PermissionOption(option_id="true", name="Yes", kind="allow_once"),
-        PermissionOption(option_id="false", name="No", kind="reject_once"),
-        PermissionOption(option_id="cancel", name="Cancel", kind="reject_always"),
+        v2.PermissionOption(option_id="true", name="Yes", kind="allow_once"),
+        v2.PermissionOption(option_id="false", name="No", kind="reject_once"),
+        v2.PermissionOption(option_id="cancel", name="Cancel", kind="reject_always"),
     ]
 
 
@@ -109,11 +106,32 @@ def _decision_of(option_id: str) -> ToolDecision:
     return decision
 
 
+def _parse_elicitation_schema(schema: dict[str, Any]) -> v2.ElicitationSchema | None:
+    """Validate an MCP form schema as an ACP v2 flat elicitation schema, or None."""
+    if schema.get("type") != "object":
+        # A single value (e.g. the question tool's answer): one field named
+        # "value", whose content then is {"value": ...} (like the OpenCode server)
+        schema = {
+            "type": "object",
+            "properties": {"value": {"title": "Answer", **schema}},
+            "required": ["value"],
+        }
+    try:
+        acp_schema = v2.ElicitationSchema.model_validate(schema)
+    except ValidationError:
+        logger.debug("Schema not expressible as ACP elicitation", schema=schema)
+        return None
+    if any(isinstance(prop, v2.UnknownPropertySchema) for prop in acp_schema.properties.values()):
+        logger.debug("Schema not expressible as ACP elicitation", schema=schema)
+        return None
+    return acp_schema
+
+
 class ACPInputProvider(InputProvider):
-    """Input provider that uses ACP session for user interactions.
+    """Input provider that uses ACP v2 session requests for user interactions.
 
     This provider enables tool confirmation and elicitation requests
-    through the ACP protocol, allowing clients to interact with agents
+    through the ACP v2 protocol, allowing clients to interact with agents
     for permission requests and additional input.
     """
 
@@ -126,6 +144,30 @@ class ACPInputProvider(InputProvider):
         self.session = session
         # URL elicitations forwarded to the client, awaiting `elicitation/complete`
         self._pending_url_elicitations: set[str] = set()
+
+    async def _request_permission(
+        self,
+        *,
+        tool_call_id: str,
+        title: str,
+        options: list[v2.PermissionOption],
+        tool_name: str | None = None,
+        raw_input: dict[str, Any] | None = None,
+    ) -> v2.RequestPermissionResponse:
+        request = v2.RequestPermissionRequest(
+            session_id=self.session.session_id,
+            title=title,
+            subject=v2.ToolCallPermissionSubject(
+                tool_call=v2.ToolCallUpdate(
+                    tool_call_id=tool_call_id,
+                    name=given(tool_name),
+                    title=title,
+                    raw_input=raw_input if raw_input is not None else MISSING,
+                )
+            ),
+            options=options,
+        )
+        return await self.session.acp_agent.request_permission(request)
 
     async def get_tool_confirmation(
         self,
@@ -153,8 +195,9 @@ class ACPInputProvider(InputProvider):
             return Deny(stop=True)
         logger.debug("Requesting permission", tool_name=tool_name, tool_call_id=tc_id)
         try:
-            response = await self.session.requests.request_permission(
+            response = await self._request_permission(
                 tool_call_id=tc_id,
+                tool_name=tool_name,
                 title=generate_tool_title(tool_name, args),
                 raw_input=args,
                 options=DEFAULT_PERMISSION_OPTIONS,
@@ -164,42 +207,43 @@ class ACPInputProvider(InputProvider):
             return Deny(stop=True)  # Stop rather than run on unasked
         logger.info("Permission response", tool_name=tool_name, outcome=response.outcome.outcome)
         match response.outcome:
-            case AllowedOutcome(option_id=option_id):
+            case v2.SelectedPermissionOutcome(option_id=option_id):
                 return _decision_of(option_id)
-            case DeniedOutcome():
+            case v2.CancelledPermissionOutcome() | v2.UnknownPermissionOutcome():
                 return Deny(stop=True)
             case _ as unreachable:
                 assert_never(unreachable)
 
     def _to_acp_elicitation(
         self, params: types.ElicitRequestParams, tool_call_id: str | None = None
-    ) -> ElicitationRequest | None:
-        """Translate an MCP elicitation into an ACP one, if the client supports that mode."""
+    ) -> v2.CreateElicitationRequest | None:
+        """Translate an MCP elicitation into an ACP v2 one, if the client supports that mode."""
         caps = self.session.client_capabilities.elicitation
-        if caps is None:
+        if not v2.is_set(caps) or caps is None:
             return None
         match params:
             case types.ElicitRequestURLParams(elicitation_id=elicit_id, message=msg, url=url):
-                if caps.url is None:
+                if not v2.is_set(caps.url) or caps.url is None:
                     return None
                 elicit_id = elicit_id or str(uuid.uuid4())
-                return ElicitationRequest.url_based(msg, elicit_id, url, tool_call_id=tool_call_id)
+                return v2.UrlElicitationRequest(
+                    session_id=self.session.session_id,
+                    message=msg,
+                    elicitation_id=elicit_id,
+                    url=url,
+                    tool_call_id=given(tool_call_id),
+                )
             case types.ElicitRequestFormParams(requested_schema=schema, message=msg):
-                if caps.form is None:
+                if not v2.is_set(caps.form) or caps.form is None:
                     return None
-                if schema.get("type") != "object":
-                    # A single value (e.g. the question tool's answer): one field named
-                    # "value", whose content then is {"value": ...} (like the OpenCode server)
-                    value = {"title": "Answer", **schema}
-                    properties = {"value": value}
-                    schema = {"type": "object", "properties": properties, "required": ["value"]}
-                try:
-                    acp_schema = ElicitationSchema.model_validate(schema)
-                except ValidationError:
-                    # ACP only allows flat objects of primitive properties
-                    logger.debug("Schema not expressible as ACP elicitation", schema=schema)
+                if (acp_schema := _parse_elicitation_schema(schema)) is None:
                     return None
-                return ElicitationRequest.form(msg, acp_schema, tool_call_id=tool_call_id)
+                return v2.FormElicitationRequest(
+                    session_id=self.session.session_id,
+                    message=msg,
+                    requested_schema=acp_schema,
+                    tool_call_id=given(tool_call_id),
+                )
             case _ as unreachable:
                 assert_never(unreachable)
 
@@ -224,17 +268,19 @@ class ACPInputProvider(InputProvider):
         """
         try:
             if request := self._to_acp_elicitation(params, tool_call_id):
-                acp_response = await self.session.requests.elicit(request)
-                if request.elicitation_id and acp_response.action == "accept":
-                    self._pending_url_elicitations.add(request.elicitation_id)
-                match acp_response.action:
-                    case "accept":
-                        content = acp_response.content
+                acp_response = await self.session.acp_agent.create_elicitation(request)
+                match acp_response:
+                    case v2.AcceptElicitationResponse(content=raw_content):
+                        if isinstance(request, v2.UrlElicitationRequest):
+                            self._pending_url_elicitations.add(request.elicitation_id)
+                        content = raw_content if v2.is_set(raw_content) else None
                         return types.ElicitResult(action="accept", content=content)
-                    case "decline":
+                    case v2.DeclineElicitationResponse():
                         return types.ElicitResult(action="decline")
-                    case _:
+                    case v2.CancelElicitationResponse() | v2.UnknownElicitationResponse():
                         return types.ElicitResult(action="cancel")
+                    case _ as unreachable:
+                        assert_never(unreachable)
             # Handle URL mode elicitation (OAuth, credentials, payments)
             match params:
                 case types.ElicitRequestURLParams(message=message, url=url):
@@ -245,14 +291,14 @@ class ACPInputProvider(InputProvider):
                     return types.ElicitResult(action="decline")
                 case types.ElicitRequestFormParams(requested_schema=schema, message=message):
                     logger.info("Elicitation request", message=message, schema=schema)
-                    tool_call_id = f"elicit_{hash(message)}"
+                    tc_id = f"elicit_{hash(message)}"
                     title = f"Elicitation: {message}"
                     if _is_boolean_schema(schema):
-                        options: list[PermissionOption] | None = (
+                        options: list[v2.PermissionOption] | None = (
                             _create_boolean_elicitation_options()
                         )
-                        response = await self.session.requests.request_permission(
-                            tool_call_id=tool_call_id,
+                        response = await self._request_permission(
+                            tool_call_id=tc_id,
                             title=title,
                             options=options,
                         )
@@ -260,31 +306,31 @@ class ACPInputProvider(InputProvider):
                     if (field := _enum_field(schema)) and (
                         options := _create_enum_elicitation_options(field[1])
                     ):
-                        response = await self.session.requests.request_permission(
-                            tool_call_id=tool_call_id,
+                        response = await self._request_permission(
+                            tool_call_id=tc_id,
                             title=title,
                             options=options,
                         )
                         return _handle_enum_elicitation_response(response, *field)
 
                     options = [
-                        PermissionOption(option_id="accept", name="Accept", kind="allow_once"),
-                        PermissionOption(option_id="decline", name="Decline", kind="reject_once"),
+                        v2.PermissionOption(option_id="accept", name="Accept", kind="allow_once"),
+                        v2.PermissionOption(
+                            option_id="decline", name="Decline", kind="reject_once"
+                        ),
                     ]
-                    response = await self.session.requests.request_permission(
-                        tool_call_id=tool_call_id,
+                    response = await self._request_permission(
+                        tool_call_id=tc_id,
                         title=title,
                         options=options,
                     )
 
-                    # Convert permission response to elicitation result
                     match response.outcome:
-                        case AllowedOutcome(option_id="accept"):
-                            # For non-boolean schemas, return empty content
+                        case v2.SelectedPermissionOutcome(option_id="accept"):
                             return types.ElicitResult(action="accept", content={})
-                        case AllowedOutcome():
+                        case v2.SelectedPermissionOutcome():
                             return types.ElicitResult(action="decline")
-                        case DeniedOutcome():
+                        case v2.CancelledPermissionOutcome() | v2.UnknownPermissionOutcome():
                             return types.ElicitResult(action="cancel")
                         case _ as unreachable:
                             assert_never(unreachable)
@@ -300,33 +346,28 @@ class ACPInputProvider(InputProvider):
         if elicitation_id not in self._pending_url_elicitations:
             return
         self._pending_url_elicitations.discard(elicitation_id)
-        notification = ElicitationCompleteNotification(elicitation_id=elicitation_id)
-        await self.session.client.elicitation_complete(notification)
+        notification = v2.CompleteElicitationNotification(elicitation_id=elicitation_id)
+        await self.session.acp_agent.complete_elicitation(notification)
 
     def _handle_boolean_elicitation_response(
-        self, response: RequestPermissionResponse, schema: dict[str, Any]
+        self, response: v2.RequestPermissionResponse, schema: dict[str, Any]
     ) -> types.ElicitResult | types.ErrorData:
         """Handle ACP response for boolean elicitation."""
         match response.outcome:
-            case AllowedOutcome(option_id="false" | "true" as option_id):
+            case v2.SelectedPermissionOutcome(option_id="false" | "true" as option_id):
                 val = option_id == "true"
-                # Check if we need to wrap in object structure
                 if schema.get("type") == "object":
                     properties = schema.get("properties", {})
                     if len(properties) == 1:
                         prop_name = next(iter(properties.keys()))
                         return types.ElicitResult(action="accept", content={prop_name: val})
                 return types.ElicitResult(action="accept", content={"value": val})
-            case AllowedOutcome(option_id="cancel"):
-                return types.ElicitResult(action="cancel")
-            case DeniedOutcome():
-                return types.ElicitResult(action="cancel")
             case _:
                 return types.ElicitResult(action="cancel")
 
 
 def _handle_enum_elicitation_response(
-    response: RequestPermissionResponse, name: str | None, schema: dict[str, Any]
+    response: v2.RequestPermissionResponse, name: str | None, schema: dict[str, Any]
 ) -> types.ElicitResult | types.ErrorData:
     """Handle ACP response for enum elicitation.
 
@@ -335,13 +376,10 @@ def _handle_enum_elicitation_response(
         name: Property the form asks for (the answer's key), None for a bare enum
         schema: Schema of the enum (``enum`` holds the values)
     """
-    from mcp import types
-
     match response.outcome:
-        case AllowedOutcome(option_id="cancel"):
+        case v2.SelectedPermissionOutcome(option_id="cancel"):
             return types.ElicitResult(action="cancel")
-        case AllowedOutcome(option_id=option_id) if option_id.startswith("enum_"):
-            # Extract enum value from option_id format: "enum_{index}_{value}"
+        case v2.SelectedPermissionOutcome(option_id=option_id) if option_id.startswith("enum_"):
             try:
                 parts = option_id.split("_", 2)  # Split into ["enum", index, value]
                 if len(parts) >= 3:  # noqa: PLR2004
@@ -356,10 +394,10 @@ def _handle_enum_elicitation_response(
                 pass
             logger.warning("Failed to parse enum option_id", option_id=option_id)
             return types.ElicitResult(action="cancel")
-        case AllowedOutcome(option_id=option_id):
+        case v2.SelectedPermissionOutcome(option_id=option_id):
             logger.warning("Failed to parse enum option_id", option_id=option_id)
             return types.ElicitResult(action="cancel")
-        case DeniedOutcome():
+        case v2.CancelledPermissionOutcome() | v2.UnknownPermissionOutcome():
             return types.ElicitResult(action="cancel")
         case _ as unreachable:
             assert_never(unreachable)

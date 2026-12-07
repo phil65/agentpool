@@ -1,10 +1,11 @@
 """Test MCP server integration with ACP sessions."""
 
+import contextlib
 import sys
 import tempfile
 from typing import TYPE_CHECKING
 
-from aclientp import EnvVariable, StdioMcpServer
+from aclientp.schema import v2
 import pytest
 
 from agentpool import Agent
@@ -17,8 +18,6 @@ from agentpool_server.acp_server.session_manager import ACPSessionManager
 
 
 if TYPE_CHECKING:
-    from aclientp import ClientCapabilities
-
     from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
 
 
@@ -26,14 +25,14 @@ logger = get_logger(__name__)
 
 
 async def test_mcp_server_conversion():
-    """Test conversion from ACP McpServer to our MCPServerConfig."""
-    acp_server = StdioMcpServer(
+    """Test conversion from ACP v2 McpServer to our MCPServerConfig."""
+    acp_server = v2.McpServerStdio(
         name="test_server",
         command="uv",
         args=["run", "test-mcp-server"],
         env=[
-            EnvVariable(name="API_KEY", value="test123"),
-            EnvVariable(name="DEBUG", value="true"),
+            v2.EnvVariable(name="API_KEY", value="test123"),
+            v2.EnvVariable(name="DEBUG", value="true"),
         ],
     )
     config = convert_acp_mcp_server_to_config(acp_server)
@@ -46,9 +45,8 @@ async def test_mcp_server_conversion():
 @pytest.mark.integration
 @pytest.mark.skipif(sys.platform == "darwin", reason="macOS subprocess handling differs")
 async def test_session_with_mcp_servers(
-    test_client,
     acp_agent: AgentPoolACPAgent,
-    client_capabilities: ClientCapabilities,
+    client_capabilities: v2.ClientCapabilities,
 ):
     """Test creating an ACP session with MCP servers."""
     agent_pool = AgentPool()
@@ -59,27 +57,25 @@ async def test_session_with_mcp_servers(
     agent = Agent.from_callback(name="test_agent", callback=simple_callback, agent_pool=agent_pool)
     agent_pool.register("test_agent", agent)
 
-    # Sample MCP servers (these won't actually connect in the test)
     mcp_servers = [
-        StdioMcpServer(
+        v2.McpServerStdio(
             name="filesystem",
-            command="npx",  # Use echo as a dummy command
+            command="npx",
             args=["-y", "@upstash/context7-mcp"],
             env=[],
         ),
-        StdioMcpServer(
+        v2.McpServerStdio(
             name="web_search",
-            command="uvx",  # Use echo as a dummy command
+            command="uvx",
             args=["mcp-server-git"],
-            env=[EnvVariable(name="API_KEY", value="dummy")],
+            env=[v2.EnvVariable(name="API_KEY", value="dummy")],
         ),
     ]
 
-    session = ACPSession(  # Create session with MCP servers
+    session = ACPSession(
         session_id="test_session",
         agent=agent,
         cwd=tempfile.gettempdir(),
-        client=test_client,
         mcp_servers=mcp_servers,
         acp_agent=acp_agent,
         client_capabilities=client_capabilities,
@@ -88,24 +84,19 @@ async def test_session_with_mcp_servers(
     assert session.session_id == "test_session"
     assert session.mcp_servers == mcp_servers
 
-    # Test initialization (this will fail without real MCP servers, which is expected)
-    try:
+    with contextlib.suppress(Exception):
         await session.initialize_mcp_servers()
-        print("✓ MCP servers initialized (unexpectedly succeeded)")
-    except Exception as e:  # noqa: BLE001
-        print(f"✓ MCP server initialization failed as expected: {type(e).__name__}")
 
     await session.close()
 
 
 @pytest.mark.skipif(sys.platform == "darwin", reason="macOS subprocess handling differs")
 async def test_session_manager_with_mcp(
-    test_client,
     acp_agent: AgentPoolACPAgent,
-    client_capabilities: ClientCapabilities,
+    client_capabilities: v2.ClientCapabilities,
 ):
     """Test session manager creating sessions with MCP servers."""
-    agent_pool = AgentPool()  # Create empty pool and register the agent
+    agent_pool = AgentPool()
     session_manager = ACPSessionManager(agent_pool)
 
     def simple_callback(message: str) -> str:
@@ -113,13 +104,12 @@ async def test_session_manager_with_mcp(
 
     agent = Agent.from_callback(name="test_agent", callback=simple_callback, agent_pool=agent_pool)
     agent_pool.register("test_agent", agent)
-    mcp_servers = [StdioMcpServer(name="tools", command="echo", args=["tools"], env=[])]
+    mcp_servers = [v2.McpServerStdio(name="tools", command="echo", args=["tools"], env=[])]
     async with agent_pool:
         try:
             created = await session_manager.create_session(
                 agent=agent,
                 cwd=tempfile.gettempdir(),
-                client=test_client,
                 mcp_servers=mcp_servers,
                 acp_agent=acp_agent,
                 client_capabilities=client_capabilities,
@@ -145,8 +135,6 @@ async def test_tool_integration():
 
     async with agent:
         initial_tools = len(await agent.tools.get_tools())
-        # In real scenario, MCP tools would be added here
-        # For test, we'll simulate by adding a dummy tool
 
         def dummy_mcp_tool(query: str) -> str:
             """Dummy MCP tool for testing."""

@@ -3,26 +3,21 @@
 import asyncio
 from typing import TYPE_CHECKING, Any, Self
 
-from aclientp.schema import ClientCapabilities
+from aclientp.schema import v2
 
 from agentpool.log import get_logger
 from agentpool.mcp_server.shared import SharedMCPConnections
 from agentpool.sessions import SessionData
 from agentpool_server.acp_server.session import ACPSession
-from agentpool_server.acp_server.v1_output import V1SessionOutput
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
-
-    from aclientp import Client
-    from aclientp.schema import Implementation, McpServer
+    from collections.abc import Sequence
 
     from agentpool import AgentPool
     from agentpool.agents.base_agent import BaseAgent
     from agentpool.storage.manager import StorageManager
     from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
-    from agentpool_server.acp_server.output import SessionOutput
 
 
 logger = get_logger(__name__)
@@ -60,30 +55,26 @@ class ACPSessionManager:
         self,
         agent: BaseAgent[Any, Any],
         cwd: str,
-        client: Client,
         acp_agent: AgentPoolACPAgent,
-        mcp_servers: Sequence[McpServer] | None = None,
+        mcp_servers: Sequence[v2.McpServer] | None = None,
         session_id: str | None = None,
-        client_capabilities: ClientCapabilities | None = None,
-        client_info: Implementation | None = None,
+        client_capabilities: v2.ClientCapabilities | None = None,
+        client_info: v2.Implementation | None = None,
         additional_directories: Sequence[str] = (),
         system_prompt: str | None = None,
-        output_factory: Callable[[ACPSession], SessionOutput] | None = None,
     ) -> ACPSession:
         """Create a new ACP session.
 
         Args:
             agent: The agent instance to use for this session
             cwd: Working directory for the session
-            client: ACP client connection
-            acp_agent: ACP agent instance
+            acp_agent: ACP agent handler
             mcp_servers: Optional MCP server configurations
             session_id: Optional specific session ID (generated if None)
-            client_capabilities: Client capabilities for tool registration
+            client_capabilities: Client capabilities from ``initialize``
             client_info: Client implementation info (name, version)
             additional_directories: Additional workspace roots
             system_prompt: Client-provided system instructions
-            output_factory: Builds the session's output (v1 when omitted)
 
         Returns:
             The created session
@@ -94,11 +85,9 @@ class ACPSessionManager:
         from agentpool.utils.identifiers import generate_session_id
 
         async with self._lock:
-            # Generate session ID if not provided
             if session_id is None:
                 session_id = generate_session_id()
 
-            # Check for existing session
             if session_id in self._active:
                 logger.warning("Session ID already exists", session_id=session_id)
                 msg = f"Session {session_id} already exists"
@@ -114,20 +103,17 @@ class ACPSessionManager:
                     session_id=session_id, agent_name=agent.name, cwd=cwd, metadata=metadata
                 )
             await self.storage.save_session(data)
-            # Create the ACP-specific runtime session
             session = ACPSession(
                 session_id=session_id,
                 agent=agent,
                 cwd=cwd,
-                client=client,
                 mcp_servers=mcp_servers,
                 additional_directories=additional_directories,
                 system_prompt=system_prompt,
                 acp_agent=acp_agent,
-                client_capabilities=client_capabilities or ClientCapabilities(),
+                client_capabilities=client_capabilities or v2.ClientCapabilities(),
                 client_info=client_info,
                 manager=self,
-                output_factory=output_factory or V1SessionOutput,
             )
             session.register_update_callback(self._on_commands_updated)
             await session.initialize()
@@ -143,17 +129,15 @@ class ACPSessionManager:
     async def resume_session(
         self,
         session_id: str,
-        client: Client,
         acp_agent: AgentPoolACPAgent,
-        client_capabilities: ClientCapabilities | None = None,
-        client_info: Implementation | None = None,
+        client_capabilities: v2.ClientCapabilities | None = None,
+        client_info: v2.Implementation | None = None,
     ) -> ACPSession | None:
         """Resume a session from storage.
 
         Args:
             session_id: Session identifier
-            client: ACP client connection
-            acp_agent: ACP agent instance
+            acp_agent: ACP agent handler
             client_capabilities: Client capabilities
             client_info: Client implementation info (name, version)
 
@@ -161,30 +145,25 @@ class ACPSessionManager:
             Resumed ACPSession if found, None otherwise
         """
         async with self._lock:
-            # Check if already active
             if session_id in self._active:
                 return self._active[session_id]
-            # Try to load from pool's session store
             data = await self.storage.load_session(session_id)
             if data is None:
                 logger.warning("Session not found in store", session_id=session_id)
                 return None
 
-            # Validate agent still exists
             if data.agent_name not in self._pool.all_agents:
                 msg = "Session agent no longer exists"
                 logger.warning(msg, session_id=session_id, agent=data.agent_name)
                 return None
             agent = self._pool.all_agents[data.agent_name]
-            # Reconstruct ACP session
             session = ACPSession(
                 session_id=session_id,
                 agent=agent,
                 cwd=data.cwd or "",
-                client=client,
-                mcp_servers=None,  # MCP servers would need to be re-provided
+                mcp_servers=None,
                 acp_agent=acp_agent,
-                client_capabilities=client_capabilities or ClientCapabilities(),
+                client_capabilities=client_capabilities or v2.ClientCapabilities(),
                 client_info=client_info,
                 manager=self,
             )
@@ -221,7 +200,6 @@ class ACPSessionManager:
         """
         if not self._active.get(session_id):
             return
-        # Load, update, and save session data
         data = await self.storage.load_session(session_id)
         if data:
             updated = data.with_agent(agent_name)
@@ -275,11 +253,9 @@ class ACPSessionManager:
 
     async def __aexit__(self, *args: object) -> None:
         """Async context manager exit - close all active sessions."""
-        # The sessions are closed now: a pending command-list update has nothing to update
         if (task := self._command_update_task) is not None:
             self._command_update_task = None
             task.cancel()
-            # Its outcome (cancelled, or an earlier error) must not keep the sessions open
             await asyncio.gather(task, return_exceptions=True)
         sessions = list(self._active.values())
         self._active.clear()
@@ -293,7 +269,6 @@ class ACPSessionManager:
 
     def _on_commands_updated(self) -> None:
         """Handle command updates by notifying all active sessions."""
-        # A newer command list supersedes an update still running
         if (previous := self._command_update_task) is not None and not previous.done():
             previous.cancel()
         task = asyncio.create_task(self._update_all_sessions_commands())

@@ -3,7 +3,7 @@
 import json
 from typing import TYPE_CHECKING, Any
 
-from aclientp.agent.connection import AgentSideConnection
+from aclientp.router import RoutedAgentConnection
 import anyio
 from anyio.abc import ByteReceiveStream, ByteSendStream
 from pydantic_ai.models.function import FunctionModel
@@ -87,10 +87,10 @@ async def peer(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[tuple[_Peer, li
         pool.register("a", agent)
         to_agent_send, to_agent_recv = anyio.create_memory_object_stream[bytes](100)
         to_client_send, to_client_recv = anyio.create_memory_object_stream[bytes](100)
-        conn = AgentSideConnection(
-            lambda conn: AgentPoolACPAgent(client=conn, default_agent=agent),
+        conn = RoutedAgentConnection(
             _Writer(to_client_send),
             _Reader(to_agent_recv),
+            v2=lambda c: AgentPoolACPAgent(conn=c, default_agent=agent),
         )
         client = _Peer(to_agent_send, to_client_recv)
         reply = await client.request(0, "initialize", {"protocolVersion": 1})

@@ -18,8 +18,11 @@
     "payload": {
       "content": [
         {
-          "terminalId": "code_0001",
-          "type": "terminal"
+          "content": {
+            "text": "$ python",
+            "type": "text"
+          },
+          "type": "content"
         }
       ],
       "sessionUpdate": "tool_call_update",
@@ -33,8 +36,27 @@
     "payload": {
       "content": [
         {
-          "terminalId": "code_0001",
-          "type": "terminal"
+          "content": {
+            "text": "$ python\n3\n",
+            "type": "text"
+          },
+          "type": "content"
+        }
+      ],
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "pyd_ai_tool_call_id__execute_code"
+    },
+    "type": "tool_call_update"
+  },
+  {
+    "payload": {
+      "content": [
+        {
+          "content": {
+            "text": "$ python\n3\n",
+            "type": "text"
+          },
+          "type": "content"
         }
       ],
       "sessionUpdate": "tool_call_update",
@@ -47,12 +69,24 @@
     "payload": {
       "content": [
         {
-          "terminalId": "code_0001",
-          "type": "terminal"
-        },
+          "content": {
+            "text": "$ python\n3\n\n[exit code: 0]",
+            "type": "text"
+          },
+          "type": "content"
+        }
+      ],
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "pyd_ai_tool_call_id__execute_code"
+    },
+    "type": "tool_call_update"
+  },
+  {
+    "payload": {
+      "content": [
         {
           "content": {
-            "text": "3\n",
+            "text": "$ python\n3\n\n[exit code: 0]",
             "type": "text"
           },
           "type": "content"

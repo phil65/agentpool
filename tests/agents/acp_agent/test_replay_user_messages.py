@@ -1,17 +1,17 @@
 """History replay shows what the user wrote: not injected context, not tool content."""
 
-from aclientp.schema import TextContentBlock, ToolCallProgress, UserMessageChunk
+from aclientp.schema import v2
 from pydantic_ai import ModelRequest, ToolReturnPart, UserPromptPart
 
-from agentpool.agents.acp_agent.acp_converters import model_messages_to_session_updates
 from agentpool.agents.staged_content import injected_context, is_injected
+from agentpool_server.acp_server.replay import model_messages_to_session_updates
 
 
 def _user_texts(request: ModelRequest) -> list[str]:
     return [
         u.content.text
         for u in model_messages_to_session_updates([request])
-        if isinstance(u, UserMessageChunk) and isinstance(u.content, TextContentBlock)
+        if isinstance(u, v2.UserMessageChunk) and isinstance(u.content, v2.TextContent)
     ]
 
 
@@ -41,7 +41,7 @@ def test_tool_content_is_not_a_user_message_but_steered_messages_are() -> None:
     )
     updates = list(model_messages_to_session_updates([request]))
 
-    assert any(isinstance(u, ToolCallProgress) for u in updates)
+    assert any(isinstance(u, v2.ToolCallSessionUpdate) for u in updates)
     assert _user_texts(request) == ["Also check the tests"]
 
 

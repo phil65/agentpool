@@ -1,10 +1,10 @@
 """Replayed history: each turn's chunks get their own message ids (#69)."""
 
-from aclientp.schema import AgentMessageChunk, UserMessageChunk
+from aclientp.schema import v2
 from pydantic_ai import ModelRequest, ModelResponse, TextPart, ToolCallPart, UserPromptPart
 from pydantic_ai.messages import ToolReturnPart
 
-from agentpool.agents.acp_agent.acp_converters import model_messages_to_session_updates
+from agentpool_server.acp_server.replay import model_messages_to_session_updates
 
 
 def test_turns_get_their_own_message_ids_and_a_turn_one_per_kind() -> None:
@@ -17,8 +17,8 @@ def test_turns_get_their_own_message_ids_and_a_turn_one_per_kind() -> None:
         ModelResponse(parts=[TextPart("again")]),
     ]
     updates = list(model_messages_to_session_updates(messages))
-    user_ids = [u.message_id for u in updates if isinstance(u, UserMessageChunk)]
-    agent_ids = [u.message_id for u in updates if isinstance(u, AgentMessageChunk)]
+    user_ids = [u.message_id for u in updates if isinstance(u, v2.UserMessageChunk)]
+    agent_ids = [u.message_id for u in updates if isinstance(u, v2.AgentMessageChunk)]
     assert len(user_ids) == 2
     assert None not in user_ids
     assert user_ids[0] != user_ids[1]

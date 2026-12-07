@@ -10,7 +10,6 @@ from aclientp.schema import (
     AgentMessageChunk as V1AgentMessageChunk,
     AgentPlanUpdate as V1AgentPlanUpdate,
     AllowedOutcome as V1AllowedOutcome,
-    DeniedOutcome as V1DeniedOutcome,
     Implementation as V1Implementation,
     InitializeResponse as V1InitializeResponse,
     LoadSessionResponse as V1LoadSessionResponse,
@@ -19,7 +18,6 @@ from aclientp.schema import (
     PlanEntry as V1PlanEntry,
     PromptResponse as V1PromptResponse,
     RequestPermissionRequest as V1RequestPermissionRequest,
-    RequestPermissionResponse as V1RequestPermissionResponse,
     SelectSessionConfigOption as V1SelectSessionConfigOption,
     SessionCapabilities as V1SessionCapabilities,
     SessionConfigSelectOption as V1SessionConfigSelectOption,
@@ -79,9 +77,7 @@ from aclientp.schema.v2 import (
     SetSessionConfigOptionResponse,
     TextContent,
     ToolCallContentChunk,
-    ToolCallPermissionSubject,
     ToolCallSessionUpdate,
-    ToolCallUpdate,
     UpdateSessionNotification,
     Usage,
     UserMessageChunk,
@@ -102,10 +98,6 @@ from agentpool.agents.events import (
 )
 from agentpool.tools.decisions import Approve
 from agentpool.ui.mock_provider import MockInputProvider
-from agentpool_server.acp_server.session import (
-    _v1_to_v2_permission_response,
-    _v2_to_v1_permission_request,
-)
 
 
 class _MemByteWriter(ByteSendStream):
@@ -648,53 +640,3 @@ async def test_acp_agent_drives_v1_agent_through_compat_layer() -> None:
     finally:
         await agent._cleanup()
         await server_conn.close()
-
-
-def test_server_permission_translation_roundtrip() -> None:
-    """Server translates nested ACPAgent v2 permission requests to v1 and responses back."""
-    v2_req = RequestPermissionRequest(
-        session_id="child-sess",
-        title="Approve edit",
-        subject=ToolCallPermissionSubject(
-            tool_call=ToolCallUpdate(
-                tool_call_id="tc-9",
-                name="edit_file",
-                title="Edit main.py",
-                kind="edit",
-                raw_input={"path": "/a.py"},
-            )
-        ),
-        options=[
-            PermissionOption(option_id="allow", name="Allow", kind="allow_once"),
-            PermissionOption(option_id="deny", name="Deny", kind="reject_once"),
-        ],
-    )
-    v1_req = _v2_to_v1_permission_request(v2_req, "parent-sess")
-    assert v1_req.session_id == "parent-sess"
-    assert v1_req.tool_call.tool_call_id == "tc-9"
-    assert v1_req.tool_call.title == "Edit main.py"
-    assert v1_req.tool_call.kind == "edit"
-    assert v1_req.tool_call.raw_input == {"path": "/a.py"}
-    assert [o.option_id for o in v1_req.options] == ["allow", "deny"]
-
-    cmd_req = RequestPermissionRequest(
-        session_id="child-sess",
-        title="Run bash",
-        subject=CommandPermissionSubject(command="ls -la", cwd="/tmp", tool_call_id="tc-cmd"),
-        options=[PermissionOption(option_id="ok", name="OK", kind="allow_once")],
-    )
-    v1_cmd = _v2_to_v1_permission_request(cmd_req, "parent-sess")
-    assert v1_cmd.tool_call.tool_call_id == "tc-cmd"
-    assert v1_cmd.tool_call.kind == "execute"
-    assert v1_cmd.tool_call.raw_input == {"command": "ls -la", "cwd": "/tmp"}
-
-    v2_allowed = _v1_to_v2_permission_response(
-        V1RequestPermissionResponse(outcome=V1AllowedOutcome(option_id="allow"))
-    )
-    assert isinstance(v2_allowed.outcome, SelectedPermissionOutcome)
-    assert v2_allowed.outcome.option_id == "allow"
-
-    v2_denied = _v1_to_v2_permission_response(
-        V1RequestPermissionResponse(outcome=V1DeniedOutcome())
-    )
-    assert v2_denied.outcome.outcome == "cancelled"

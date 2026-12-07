@@ -17,8 +17,11 @@
     "payload": {
       "content": [
         {
-          "terminalId": "cmd_0001",
-          "type": "terminal"
+          "content": {
+            "text": "$ echo hello",
+            "type": "text"
+          },
+          "type": "content"
         }
       ],
       "sessionUpdate": "tool_call_update",
@@ -32,8 +35,27 @@
     "payload": {
       "content": [
         {
-          "terminalId": "cmd_0001",
-          "type": "terminal"
+          "content": {
+            "text": "$ echo hello\nhello\n",
+            "type": "text"
+          },
+          "type": "content"
+        }
+      ],
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "pyd_ai_tool_call_id__bash"
+    },
+    "type": "tool_call_update"
+  },
+  {
+    "payload": {
+      "content": [
+        {
+          "content": {
+            "text": "$ echo hello\nhello\n",
+            "type": "text"
+          },
+          "type": "content"
         }
       ],
       "sessionUpdate": "tool_call_update",
@@ -46,12 +68,24 @@
     "payload": {
       "content": [
         {
-          "terminalId": "cmd_0001",
-          "type": "terminal"
-        },
+          "content": {
+            "text": "$ echo hello\nhello\n\n[exit code: 0]",
+            "type": "text"
+          },
+          "type": "content"
+        }
+      ],
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "pyd_ai_tool_call_id__bash"
+    },
+    "type": "tool_call_update"
+  },
+  {
+    "payload": {
+      "content": [
         {
           "content": {
-            "text": "hello\n",
+            "text": "$ echo hello\nhello\n\n[exit code: 0]",
             "type": "text"
           },
           "type": "content"

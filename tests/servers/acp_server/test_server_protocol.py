@@ -1,4 +1,4 @@
-"""Protocol behaviour of the ACP server: errors, session loading, cancellation, usage."""
+"""Protocol behaviour of the ACP v2 server: errors, session loading, cancellation, usage."""
 
 import asyncio
 from decimal import Decimal
@@ -7,25 +7,7 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, Mock
 
 from aclientp import RequestError
-from aclientp.schema import (
-    AgentMessageChunk,
-    AllowedOutcome,
-    CancelNotification,
-    Cost,
-    DeniedOutcome,
-    ForkSessionRequest,
-    InitializeRequest,
-    LoadSessionRequest,
-    NewSessionRequest,
-    PromptRequest,
-    RequestPermissionResponse,
-    ResumeSessionRequest,
-    SetSessionConfigOptionRequest,
-    SetSessionModeRequest,
-    TextContentBlock,
-    UsageUpdate,
-    UserMessageChunk,
-)
+from aclientp.schema import v2
 from pydantic_ai import ModelRequest, ModelResponse, RequestUsage, RunUsage, UsageLimitExceeded
 from pydantic_ai.messages import TextPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -48,7 +30,6 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator
     from pathlib import Path
 
-    from aclientp.schema import SessionNotification
     from pydantic_ai import ModelMessage
 
     from agentpool.tools.decisions import ToolDecision
@@ -57,11 +38,46 @@ if TYPE_CHECKING:
 RESOURCE_NOT_FOUND = -32002
 INVALID_PARAMS = -32602
 METHOD_NOT_FOUND = -32601
+TIMEOUT = 5
 
 
 async def _stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
     for _ in range(300):
         yield "x"
+
+
+class _FakeConn:
+    """In-process fake V2AgentSideConnection capturing session updates and idle events."""
+
+    def __init__(self) -> None:
+        self.notifications: list[v2.UpdateSessionNotification] = []
+        self._idle_events: dict[str, asyncio.Event] = {}
+        self._last_idle: dict[str, v2.IdleStateSessionUpdate] = {}
+        self.on_update: Any = None
+
+    async def session_update(self, params: v2.UpdateSessionNotification) -> None:
+        self.notifications.append(params)
+        if self.on_update is not None:
+            await self.on_update(params)
+        if isinstance(params.update, v2.IdleStateSessionUpdate):
+            self._last_idle[params.session_id] = params.update
+            ev = self._idle_events.setdefault(params.session_id, asyncio.Event())
+            ev.set()
+
+    def clear_idle(self, session_id: str) -> None:
+        self._idle_events.setdefault(session_id, asyncio.Event()).clear()
+
+    async def wait_idle(self, session_id: str) -> v2.IdleStateSessionUpdate:
+        ev = self._idle_events.setdefault(session_id, asyncio.Event())
+        await asyncio.wait_for(ev.wait(), TIMEOUT)
+        ev.clear()
+        return self._last_idle[session_id]
+
+
+def _init_req() -> v2.InitializeRequest:
+    return v2.InitializeRequest(
+        protocol_version=2, info=v2.Implementation(name="test-client", version="1")
+    )
 
 
 @pytest.fixture
@@ -70,93 +86,101 @@ async def server() -> AsyncIterator[AgentPoolACPAgent]:
     async with AgentPool(AgentsManifest(storage=storage)) as pool:
         agent = Agent(name="a", model=FunctionModel(stream_function=_stream), agent_pool=pool)
         pool.register("a", agent)
-        client = AsyncMock()
-        client.read_text_file.side_effect = RequestError.resource_not_found()
-        acp_agent = AgentPoolACPAgent(client=client, default_agent=agent)
-        await acp_agent.initialize(InitializeRequest(protocol_version=1))
+        conn = _FakeConn()
+        acp_agent = AgentPoolACPAgent(conn=conn, default_agent=agent)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+        await acp_agent.initialize(_init_req())
         yield acp_agent
-        await acp_agent.session_manager.close_all_sessions()
+        await acp_agent.aclose()
 
 
-def _texts[T: AgentMessageChunk | UserMessageChunk](
+def _conn(server: AgentPoolACPAgent) -> _FakeConn:
+    assert isinstance(server.conn, _FakeConn)
+    return server.conn
+
+
+def _texts[T: v2.AgentMessageChunk | v2.UserMessageChunk](
     server: AgentPoolACPAgent, chunk_type: type[T]
 ) -> list[str]:
     """Texts of the message chunks of a kind sent to the client."""
-    calls = server.client.session_update.call_args_list  # type: ignore[attr-defined]
-    notifications: list[SessionNotification] = [call.args[0] for call in calls]
     return [
         n.update.content.text
-        for n in notifications
-        if isinstance(n.update, chunk_type) and isinstance(n.update.content, TextContentBlock)
+        for n in _conn(server).notifications
+        if isinstance(n.update, chunk_type) and isinstance(n.update.content, v2.TextContent)
     ]
 
 
 async def _new_session(server: AgentPoolACPAgent) -> str:
-    response = await server.new_session(NewSessionRequest(cwd="/tmp", mcp_servers=[]))
+    response = await server.new_session(v2.NewSessionRequest(cwd="/tmp", mcp_servers=[]))
     return response.session_id
 
 
-def _prompt(session_id: str, text: str = "hi") -> PromptRequest:
-    return PromptRequest(session_id=session_id, prompt=[TextContentBlock(text=text)])
+def _prompt(session_id: str, text: str = "hi") -> v2.PromptRequest:
+    return v2.PromptRequest(session_id=session_id, prompt=[v2.TextContent(text=text)])
+
+
+async def _run_prompt(
+    server: AgentPoolACPAgent, request: v2.PromptRequest
+) -> v2.IdleStateSessionUpdate:
+    conn = _conn(server)
+    conn.clear_idle(request.session_id)
+    await server.prompt(request)
+    return await conn.wait_idle(request.session_id)
 
 
 # --- errors ------------------------------------------------------------------
 
 
 async def test_requests_before_initialize_are_rejected() -> None:
-    acp_agent = AgentPoolACPAgent(client=Mock(), default_agent=Mock())
+    acp_agent = AgentPoolACPAgent(conn=Mock(), default_agent=Mock())
     with pytest.raises(RequestError, match="Invalid request"):
-        await acp_agent.new_session(NewSessionRequest(cwd="/tmp", mcp_servers=[]))
+        await acp_agent.new_session(v2.NewSessionRequest(cwd="/tmp", mcp_servers=[]))
 
 
 async def test_unknown_extension_method_is_method_not_found(server: AgentPoolACPAgent) -> None:
     with pytest.raises(RequestError) as exc_info:
-        await server.ext_method("vendor/thing", {})
+        await server.ext_method("_vendor/thing", {})
     assert exc_info.value.code == METHOD_NOT_FOUND
     assert exc_info.value.data == {"method": "_vendor/thing"}
 
 
-async def test_set_mode_on_unknown_session(server: AgentPoolACPAgent) -> None:
+async def test_set_config_option_on_unknown_session(server: AgentPoolACPAgent) -> None:
+    request = v2.SetConfigOptionIdRequest(session_id="nope", config_id="mode", value="never")
     with pytest.raises(RequestError) as exc_info:
-        await server.set_session_mode(SetSessionModeRequest(session_id="nope", mode_id="never"))
+        await server.set_session_config_option(request)
     assert exc_info.value.code == RESOURCE_NOT_FOUND
 
 
 async def test_set_unknown_mode_is_invalid_params(server: AgentPoolACPAgent) -> None:
     session_id = await _new_session(server)
-    with pytest.raises(RequestError) as exc_info:
-        await server.set_session_mode(SetSessionModeRequest(session_id=session_id, mode_id="nope"))
-    assert exc_info.value.code == INVALID_PARAMS
-
-
-async def test_set_unknown_config_option_is_invalid_params(server: AgentPoolACPAgent) -> None:
-    session_id = await _new_session(server)
-    request = SetSessionConfigOptionRequest(session_id=session_id, config_id="nope", value="x")
+    request = v2.SetConfigOptionIdRequest(session_id=session_id, config_id="mode", value="nope")
     with pytest.raises(RequestError) as exc_info:
         await server.set_session_config_option(request)
     assert exc_info.value.code == INVALID_PARAMS
 
 
-# --- loading sessions --------------------------------------------------------
-
-
-async def _attach(
-    server: AgentPoolACPAgent, request: LoadSessionRequest | ResumeSessionRequest
-) -> None:
-    match request:
-        case LoadSessionRequest():
-            await server.load_session(request)
-        case ResumeSessionRequest():
-            await server.resume_session(request)
-
-
-@pytest.mark.parametrize("request_type", [LoadSessionRequest, ResumeSessionRequest])
-async def test_loading_unknown_session_fails_without_storing_it(
-    server: AgentPoolACPAgent, request_type: type[LoadSessionRequest | ResumeSessionRequest]
-) -> None:
-    request = request_type(session_id="does-not-exist", cwd="/tmp", mcp_servers=[])
+async def test_set_unknown_config_option_is_invalid_params(server: AgentPoolACPAgent) -> None:
+    session_id = await _new_session(server)
+    request = v2.SetConfigOptionIdRequest(session_id=session_id, config_id="nope", value="x")
     with pytest.raises(RequestError) as exc_info:
-        await _attach(server, request)
+        await server.set_session_config_option(request)
+    assert exc_info.value.code == INVALID_PARAMS
+
+
+# --- loading / resuming sessions ---------------------------------------------
+
+
+@pytest.mark.parametrize("replay", [True, False])
+async def test_loading_unknown_session_fails_without_storing_it(
+    server: AgentPoolACPAgent, replay: bool
+) -> None:
+    request = v2.ResumeSessionRequest(
+        session_id="does-not-exist",
+        cwd="/tmp",
+        mcp_servers=[],
+        replay_from=v2.ReplayFromStart() if replay else None,
+    )
+    with pytest.raises(RequestError) as exc_info:
+        await server.resume_session(request)
     assert exc_info.value.code == RESOURCE_NOT_FOUND
     assert await server.session_manager.storage.load_session("does-not-exist") is None
     assert server.session_manager.get_session("does-not-exist") is None
@@ -165,23 +189,26 @@ async def test_loading_unknown_session_fails_without_storing_it(
 async def test_loading_keeps_stored_session_record(server: AgentPoolACPAgent) -> None:
     storage = server.session_manager.storage
     session_id = await _new_session(server)
-    await server.prompt(_prompt(session_id))
+    await _run_prompt(server, _prompt(session_id))
     await storage.update_session_title(session_id, "My title")
     stored = await storage.load_session(session_id)
     assert stored is not None
     await storage.save_session(stored.model_copy(update={"sdk_session_id": "sdk-1"}))
     await server.session_manager.close_session(session_id)  # E.g. the editor restarted
 
-    request = LoadSessionRequest(session_id=session_id, cwd="/tmp", mcp_servers=[])
-    await server.load_session(request)
+    request = v2.ResumeSessionRequest(
+        session_id=session_id, cwd="/tmp", mcp_servers=[], replay_from=v2.ReplayFromStart()
+    )
+    await server.resume_session(request)
 
     loaded = await storage.load_session(session_id)
     assert loaded is not None
     assert loaded.title == "My title"
     assert loaded.sdk_session_id == "sdk-1"
     assert loaded.created_at == stored.created_at
-    # The history was replayed, the user prompt once
-    assert _texts(server, UserMessageChunk).count("hi") == 1
+    # The history was replayed, ending with replay_complete, with the user prompt once
+    assert _texts(server, v2.UserMessageChunk).count("hi") == 1
+    assert any(isinstance(n.update, v2.ReplayComplete) for n in _conn(server).notifications)
 
 
 async def test_loading_restores_into_the_sessions_own_history(server: AgentPoolACPAgent) -> None:
@@ -190,17 +217,21 @@ async def test_loading_restores_into_the_sessions_own_history(server: AgentPoolA
     pool = agent.agent_pool
     assert pool is not None
     session_id = await _new_session(server)
-    await server.prompt(_prompt(session_id))
+    await _run_prompt(server, _prompt(session_id))
     await server.session_manager.close_session(session_id)
     pool.sessions.remove(session_id)  # E.g. the server restarted
 
-    await server.load_session(LoadSessionRequest(session_id=session_id, cwd="/tmp", mcp_servers=[]))
+    await server.resume_session(
+        v2.ResumeSessionRequest(
+            session_id=session_id, cwd="/tmp", mcp_servers=[], replay_from=v2.ReplayFromStart()
+        )
+    )
 
     restored = pool.sessions.get(session_id)
     assert restored is not None
     assert restored.history.get_history()  # Loaded into the session's own history
     assert not agent.conversation.get_history()  # Not into the agent's default session
-    assert _texts(server, UserMessageChunk).count("hi") == 1  # Replayed from it
+    assert _texts(server, v2.UserMessageChunk).count("hi") == 1  # Replayed from it
 
 
 @pytest.mark.parametrize("action", ["load", "resume", "prompt"])
@@ -220,13 +251,18 @@ async def test_a_reattached_session_keeps_its_switched_agent(
 
     match action:
         case "load":
-            request = LoadSessionRequest(session_id=session_id, cwd="/tmp", mcp_servers=[])
-            response = await server.load_session(request)
-            assert response.modes is not None  # Like session/new, it reports the modes
+            request = v2.ResumeSessionRequest(
+                session_id=session_id,
+                cwd="/tmp",
+                mcp_servers=[],
+                replay_from=v2.ReplayFromStart(),
+            )
+            response = await server.resume_session(request)
+            assert v2.is_set(response.config_options)
         case "resume":
-            await server.resume_session(ResumeSessionRequest(session_id=session_id, cwd="/tmp"))
+            await server.resume_session(v2.ResumeSessionRequest(session_id=session_id, cwd="/tmp"))
         case _:
-            await server.prompt(_prompt(session_id))
+            await _run_prompt(server, _prompt(session_id))
 
     reattached = server.session_manager.get_session(session_id)
     assert reattached is not None
@@ -240,8 +276,8 @@ async def test_prompt_for_stored_inactive_session_recreates_it(server: AgentPool
     await server.session_manager.storage.save_session(
         SessionData(session_id="stored", agent_name="a", cwd="/tmp")
     )
-    response = await server.prompt(_prompt("stored"))
-    assert response.stop_reason == "end_turn"
+    idle = await _run_prompt(server, _prompt("stored"))
+    assert idle.stop_reason == "end_turn"
 
 
 async def test_prompt_for_unknown_session_fails(server: AgentPoolACPAgent) -> None:
@@ -256,7 +292,7 @@ async def test_prompt_for_unknown_session_fails(server: AgentPoolACPAgent) -> No
 async def test_streaming_is_not_throttled(server: AgentPoolACPAgent) -> None:
     session_id = await _new_session(server)
     start = time.perf_counter()
-    await server.prompt(_prompt(session_id))
+    await _run_prompt(server, _prompt(session_id))
     # 300 text events; a per-event sleep of 10 ms alone took 3 s
     assert time.perf_counter() - start < 1.5
 
@@ -276,16 +312,17 @@ async def test_cancel_reports_cancelled_when_stream_ends_quietly(
         return  # Like agents that end their stream without a final event
         yield
 
-    async def interrupt() -> None:
+    async def interrupt(session_id: str | None = None) -> None:
         interrupted.set()
 
     monkeypatch.setattr(session.agent, "run_stream", run_stream)
     monkeypatch.setattr(session.agent, "interrupt", interrupt)
-    turn = asyncio.create_task(server.prompt(_prompt(session_id)))
+    _conn(server).clear_idle(session_id)
+    await server.prompt(_prompt(session_id))
     await asyncio.wait_for(started.wait(), 2)
-    await server.cancel(CancelNotification(session_id=session_id))
-    response = await asyncio.wait_for(turn, 2)
-    assert response.stop_reason == "cancelled"
+    await server.cancel(v2.CancelSessionNotification(session_id=session_id))
+    idle = await _conn(server).wait_idle(session_id)
+    assert idle.stop_reason == "cancelled"
 
 
 async def test_agent_error_is_reported_within_the_turn(
@@ -300,10 +337,12 @@ async def test_agent_error_is_reported_within_the_turn(
         yield
 
     monkeypatch.setattr(session.agent, "run_stream", run_stream)
-    response = await server.prompt(_prompt(session_id))
-    assert response.stop_reason == "end_turn"
-    # Already sent when the response is returned, not scheduled for later
-    assert any("model exploded" in text for text in _texts(server, AgentMessageChunk))
+    idle = await _run_prompt(server, _prompt(session_id))
+    assert idle.stop_reason == "error"
+    assert isinstance(idle.error, v2.Error)
+    assert "model exploded" in idle.error.message
+    notices = [n.update for n in _conn(server).notifications if isinstance(n.update, v2.Notice)]
+    assert any("model exploded" in notice.title for notice in notices)
 
 
 async def test_usage_limit_ends_the_turn_with_its_stop_reason(
@@ -318,14 +357,18 @@ async def test_usage_limit_ends_the_turn_with_its_stop_reason(
         yield
 
     monkeypatch.setattr(session.agent, "run_stream", run_stream)
-    response = await server.prompt(_prompt(session_id))
-    assert response.stop_reason == "max_turn_requests"
+    idle = await _run_prompt(server, _prompt(session_id))
+    assert idle.stop_reason == "max_turn_requests"
 
 
 async def test_empty_prompt_is_refused(server: AgentPoolACPAgent) -> None:
+    from agentpool.turns import TurnRefused
+
     session_id = await _new_session(server)
-    response = await server.prompt(PromptRequest(session_id=session_id, prompt=[]))
-    assert response.stop_reason == "refusal"
+    session = server.session_manager.get_session(session_id)
+    assert session is not None
+    outcome = await session.run_turn([], session.output.turn())
+    assert isinstance(outcome, TurnRefused)
 
 
 async def test_prompt_of_only_commands_ends_without_running_the_agent(
@@ -342,16 +385,16 @@ async def test_prompt_of_only_commands_ends_without_running_the_agent(
         yield
 
     monkeypatch.setattr(session.agent, "run_stream", run_stream)
-    prompt = PromptRequest(session_id=session_id, prompt=[TextContentBlock(text="/help")])
-    response = await server.prompt(prompt)
-    assert response.stop_reason == "end_turn"
+    prompt = v2.PromptRequest(session_id=session_id, prompt=[v2.TextContent(text="/help")])
+    idle = await _run_prompt(server, prompt)
+    assert idle.stop_reason == "end_turn"
     assert ran == []
 
 
 async def test_cancelled_permission_request_stops_the_turn() -> None:
-    session = Mock()
-    session.requests.request_permission = AsyncMock(
-        return_value=RequestPermissionResponse(outcome=DeniedOutcome())
+    session = Mock(session_id="s")
+    session.acp_agent.request_permission = AsyncMock(
+        return_value=v2.RequestPermissionResponse(outcome=v2.CancelledPermissionOutcome())
     )
     provider = ACPInputProvider(session)
     context = Mock(tool_name="bash", tool_input={"command": "ls"}, tool_call_id="tc1")
@@ -371,9 +414,11 @@ async def test_cancelled_permission_request_stops_the_turn() -> None:
 async def test_selected_permission_options_are_decisions(
     option_id: str, decision: ToolDecision
 ) -> None:
-    session = Mock()
-    session.requests.request_permission = AsyncMock(
-        return_value=RequestPermissionResponse(outcome=AllowedOutcome(option_id=option_id))
+    session = Mock(session_id="s")
+    session.acp_agent.request_permission = AsyncMock(
+        return_value=v2.RequestPermissionResponse(
+            outcome=v2.SelectedPermissionOutcome(option_id=option_id)
+        )
     )
     provider = ACPInputProvider(session)
     context = Mock(tool_name="bash", tool_input={"command": "ls"}, tool_call_id="tc1")
@@ -405,7 +450,7 @@ def _completed_run(cost: str | None) -> StreamCompleteEvent[Any]:
 async def test_usage_update_reports_context_fill_and_session_cost() -> None:
     converter = ACPEventConverter(context_window=1000, session_cost=Decimal("0.5"))
     match [u async for u in converter.convert(_completed_run("0.25"))]:
-        case [UsageUpdate(used=used, size=size, cost=Cost(amount=amount))]:
+        case [v2.UsageUpdate(used=used, size=size, cost=v2.Cost(amount=amount))]:
             assert used == 170  # The last request only, not the summed run usage
             assert size == 1000
             assert amount == 0.75  # Cumulative over the session
@@ -428,7 +473,7 @@ async def test_background_events_are_sent_to_their_session(server: AgentPoolACPA
     session = server.session_manager.get_session(session_id)
     assert session is not None
     agent = session.agent
-    server.client.session_update.reset_mock()  # type: ignore[attr-defined]
+    _conn(server).notifications.clear()
     notice = NoticeEvent(title="Background task finished", description="3 files")
     background = BaseAgent.BackgroundEvent(
         agent_name=agent.name, session_id=session_id, event=notice
@@ -436,8 +481,7 @@ async def test_background_events_are_sent_to_their_session(server: AgentPoolACPA
     await agent.background_event.emit(background)
     other = BaseAgent.BackgroundEvent(agent_name=agent.name, session_id="other", event=notice)
     await agent.background_event.emit(other)
-    calls = server.client.session_update.call_args_list  # type: ignore[attr-defined]
-    notifications: list[SessionNotification] = [call.args[0] for call in calls]
+    notifications = _conn(server).notifications
     assert [n.session_id for n in notifications] == [session_id]
     assert "Background task finished" in str(notifications[0].update)
 
@@ -469,14 +513,20 @@ async def test_rules_go_into_the_first_prompt_even_when_slow_to_load() -> None:
             return "RULES"
 
         agent.read_rules = slow_rules  # type: ignore[method-assign]
-        server = AgentPoolACPAgent(client=AsyncMock(), default_agent=agent)
-        await server.initialize(InitializeRequest(protocol_version=1))
+        conn = _FakeConn()
+        server = AgentPoolACPAgent(conn=conn, default_agent=agent)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+        await server.initialize(_init_req())
         session_id = await _new_session(server)
-        await server.prompt(_prompt(session_id, "first"))
-        await server.prompt(_prompt(session_id, "second"))
+        await _run_prompt(server, _prompt(session_id, "first"))
+        await _run_prompt(server, _prompt(session_id, "second"))
         await server.session_manager.close_session(session_id)
-        await server.load_session(LoadSessionRequest(session_id=session_id, cwd="/tmp"))
-        await server.prompt(_prompt(session_id, "third"))
+        await server.resume_session(
+            v2.ResumeSessionRequest(
+                session_id=session_id, cwd="/tmp", replay_from=v2.ReplayFromStart()
+            )
+        )
+        await _run_prompt(server, _prompt(session_id, "third"))
+        await server.aclose()
     assert loads == ["/tmp"], "rules are loaded once, for the new session"
     assert "first" in prompts[0]
     assert "RULES" in prompts[0]
@@ -502,17 +552,19 @@ async def test_config_options_of_a_native_agent_are_per_acp_session(
     server: AgentPoolACPAgent,
 ) -> None:
     """Two ACP sessions share the pool's native agent; a mode set in one stays in it."""
-    from aclientp.schema import SetSessionConfigOptionRequest
-
     first, second = await _new_session(server), await _new_session(server)
-    request = SetSessionConfigOptionRequest(session_id=first, config_id="mode", value="always")
+    request = v2.SetConfigOptionIdRequest(session_id=first, config_id="mode", value="always")
     await server.set_session_config_option(request)
 
     values: list[str] = []
     for session_id in (first, second):
         session = server.session_manager.get_session(session_id)
         assert session is not None
-        mode = next(o for o in await session.config_options() if o.id == "mode")
+        mode = next(
+            o
+            for o in await session.config_options()
+            if isinstance(o, v2.SelectSessionConfigOption) and o.config_id == "mode"
+        )
         values.append(str(mode.current_value))
     assert values == ["always", "per_tool"]
     agent = server.default_agent
@@ -524,20 +576,22 @@ async def test_a_sessions_config_change_is_reported_to_its_own_client_only(
     server: AgentPoolACPAgent,
 ) -> None:
     """The change of one session's option is that session's: others don't hear of it."""
-    from aclientp.schema import ConfigOptionUpdate, SetSessionConfigOptionRequest
-
     first, second = await _new_session(server), await _new_session(server)
-    server.client.session_update.reset_mock()  # type: ignore[attr-defined]
-    request = SetSessionConfigOptionRequest(session_id=first, config_id="mode", value="always")
+    _conn(server).notifications.clear()
+    request = v2.SetConfigOptionIdRequest(session_id=first, config_id="mode", value="always")
     await server.set_session_config_option(request)
 
-    calls = server.client.session_update.call_args_list  # type: ignore[attr-defined]
     updates = [
-        call.args[0] for call in calls if isinstance(call.args[0].update, ConfigOptionUpdate)
+        n for n in _conn(server).notifications if isinstance(n.update, v2.ConfigOptionUpdate)
     ]
     assert {n.session_id for n in updates} == {first}
     [update] = updates
-    mode = next(o for o in update.update.config_options if o.id == "mode")
+    assert isinstance(update.update, v2.ConfigOptionUpdate)
+    mode = next(
+        o
+        for o in update.update.config_options
+        if isinstance(o, v2.SelectSessionConfigOption) and o.config_id == "mode"
+    )
     assert mode.current_value == "always"  # As the session sees it, not the agent's own
     assert second not in {n.session_id for n in updates}
 
@@ -557,13 +611,14 @@ async def test_native_agents_see_the_instructions_of_their_session() -> None:
         agent = Agent(name="a", model=FunctionModel(stream_function=stream), agent_pool=pool)
         pool.register("a", agent)
         async with agent:
-            server = AgentPoolACPAgent(client=AsyncMock(), default_agent=agent)
-            await server.initialize(InitializeRequest(protocol_version=1))
-            first = await server.new_session(NewSessionRequest(cwd="/srv/one", mcp_servers=[]))
-            second = await server.new_session(NewSessionRequest(cwd="/srv/two", mcp_servers=[]))
-            await server.prompt(_prompt(first.session_id))
-            await server.prompt(_prompt(second.session_id))
-            await server.session_manager.close_all_sessions()
+            conn = _FakeConn()
+            server = AgentPoolACPAgent(conn=conn, default_agent=agent)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+            await server.initialize(_init_req())
+            first = await server.new_session(v2.NewSessionRequest(cwd="/srv/one", mcp_servers=[]))
+            second = await server.new_session(v2.NewSessionRequest(cwd="/srv/two", mcp_servers=[]))
+            await _run_prompt(server, _prompt(first.session_id))
+            await _run_prompt(server, _prompt(second.session_id))
+            await server.aclose()
     assert "/srv/one" in seen[0]
     assert "/srv/two" not in seen[0]
     assert "/srv/two" in seen[1]
@@ -600,14 +655,15 @@ async def test_tools_run_in_the_environment_of_their_session(tmp_path: Path) -> 
         agent = Agent(name="a", model=model, agent_pool=pool, tools=[where])
         pool.register("a", agent)
         async with agent:
-            server = AgentPoolACPAgent(client=AsyncMock(), default_agent=agent)
-            await server.initialize(InitializeRequest(protocol_version=1))
-            first = await server.new_session(NewSessionRequest(cwd=str(one), mcp_servers=[]))
-            second = await server.new_session(NewSessionRequest(cwd=str(two), mcp_servers=[]))
-            await server.prompt(_prompt(first.session_id))
-            await server.prompt(_prompt(second.session_id))
+            conn = _FakeConn()
+            server = AgentPoolACPAgent(conn=conn, default_agent=agent)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+            await server.initialize(_init_req())
+            first = await server.new_session(v2.NewSessionRequest(cwd=str(one), mcp_servers=[]))
+            second = await server.new_session(v2.NewSessionRequest(cwd=str(two), mcp_servers=[]))
+            await _run_prompt(server, _prompt(first.session_id))
+            await _run_prompt(server, _prompt(second.session_id))
             own_cwd = agent.env.cwd
-            await server.session_manager.close_all_sessions()
+            await server.aclose()
     assert ran_in == [str(one), str(two)]
     assert own_cwd not in (str(one), str(two))  # The shared agent keeps its own
 
@@ -620,7 +676,7 @@ async def test_acp_sessions_record_the_definition_version(server: AgentPoolACPAg
     agent = server.default_agent
     agent.definition = AgentDefinition.from_config(NativeAgentConfig(name="a", model="test"))
     session_id = await _new_session(server)
-    await server.prompt(_prompt(session_id))
+    await _run_prompt(server, _prompt(session_id))
     stored = await server.session_manager.storage.load_session(session_id)
     assert stored is not None
     assert stored.definition_version == agent.definition.version
@@ -632,7 +688,7 @@ async def test_fork_session_rejects_unissued_cursor_id(server: AgentPoolACPAgent
     session_id = await _new_session(server)
     with pytest.raises(RequestError) as exc_info:
         await server.fork_session(
-            ForkSessionRequest(
+            v2.ForkSessionRequest(
                 session_id=session_id,
                 cursor_id="unissued-cursor-id",
                 cwd=".",
@@ -655,21 +711,22 @@ async def test_cancel_mid_stream_closes_generator_in_same_task(tmp_path: Path) -
         agent = Agent(name="a", model=FunctionModel(stream_function=slow_stream), agent_pool=pool)
         pool.register("a", agent)
         async with agent:
-            client = AsyncMock()
+            conn = _FakeConn()
 
-            async def on_update(notification: SessionNotification) -> None:
-                if isinstance(notification.update, AgentMessageChunk):
+            async def on_update(notification: v2.UpdateSessionNotification) -> None:
+                if isinstance(notification.update, v2.AgentMessageChunk):
                     first_chunk_sent.set()
                     # Give session/cancel a chance to cancel while inside output.event()
                     await asyncio.sleep(0.05)
 
-            client.session_update = AsyncMock(side_effect=on_update)
-            server = AgentPoolACPAgent(client=client, default_agent=agent, load_skills=False)
-            await server.initialize(InitializeRequest(protocol_version=1))
-            sess = await server.new_session(NewSessionRequest(cwd=str(tmp_path), mcp_servers=[]))
-            turn = asyncio.create_task(server.prompt(_prompt(sess.session_id)))
+            conn.on_update = on_update
+            server = AgentPoolACPAgent(conn=conn, default_agent=agent, load_skills=False)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+            await server.initialize(_init_req())
+            sess = await server.new_session(v2.NewSessionRequest(cwd=str(tmp_path), mcp_servers=[]))
+            conn.clear_idle(sess.session_id)
+            await server.prompt(_prompt(sess.session_id))
             await asyncio.wait_for(first_chunk_sent.wait(), 2)
-            await server.cancel(CancelNotification(session_id=sess.session_id))
-            response = await asyncio.wait_for(turn, 2)
-            assert response.stop_reason == "cancelled"
-            await server.session_manager.close_all_sessions()
+            await server.cancel(v2.CancelSessionNotification(session_id=sess.session_id))
+            idle = await conn.wait_idle(sess.session_id)
+            assert idle.stop_reason == "cancelled"
+            await server.aclose()

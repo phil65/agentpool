@@ -1,30 +1,13 @@
-"""ACP v1 history replay converter (used by the v1 ACP server core).
+"""ACP v2 history replay converter for ``session/resume`` with ``replayFrom``."""
 
-Kept separate from the v2 client converters in ``acp_converters.py`` until the
-ACP server core moves to v2.
-"""
-
+import base64
 from dataclasses import dataclass, field
 import re
 from typing import TYPE_CHECKING, Any, assert_never
 from uuid import uuid4
 
-from aclientp.schema import (
-    AgentMessageChunk,
-    AgentThoughtChunk,
-    AudioContentBlock,
-    BlobResourceContents,
-    ContentToolCallContent,
-    EmbeddedResourceContentBlock,
-    ImageContentBlock,
-    ResourceContentBlock,
-    TextContentBlock,
-    TextResourceContents,
-    ToolCallLocation,
-    ToolCallProgress,
-    ToolCallStart,
-    UserMessageChunk,
-)
+from aclientp.schema import v2
+from pydantic import MISSING
 from pydantic_ai import (
     CapabilityLoadDeltaPart,
     CapabilityPart,
@@ -57,31 +40,30 @@ from agentpool.utils.pydantic_ai_helpers import safe_args_as_dict
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
-    from aclientp.schema import SessionUpdate
     from pydantic_ai import ModelMessage, UserContent
 
 
 def model_messages_to_session_updates(
     messages: Sequence[ModelMessage],
-) -> Iterator[SessionUpdate]:
-    """Convert pydantic-ai ModelMessages to ACP v1 SessionUpdate objects.
+) -> Iterator[v2.SessionUpdate]:
+    """Convert pydantic-ai ModelMessages to ACP v2 SessionUpdate objects.
 
     This is a pure conversion function with no I/O. It yields one or more
-    SessionUpdate instances for each message part.
+    v2 ``SessionUpdate`` instances for each message part, assigning each turn
+    its own message IDs per chunk kind.
 
     Args:
         messages: Sequence of pydantic-ai model messages to convert.
 
     Yields:
-        SessionUpdate instances ready to be sent via a client.
+        ACP v2 ``SessionUpdate`` instances ready to send on ``session/resume``.
     """
     tool_call_inputs: dict[str, dict[str, Any]] = {}
     ids = _TurnMessageIds()
     for message in messages:
         if _starts_turn(message):  # As a live turn does: its own message ids
             ids = _TurnMessageIds()
-        for update in _message_updates(message, tool_call_inputs):
-            yield ids.assign(update)
+        yield from _message_updates(message, tool_call_inputs, ids)
 
 
 @dataclass
@@ -94,18 +76,6 @@ class _TurnMessageIds:
     user: str = field(default_factory=lambda: str(uuid4()))
     agent: str = field(default_factory=lambda: str(uuid4()))
     thought: str = field(default_factory=lambda: str(uuid4()))
-
-    def assign(self, update: SessionUpdate) -> SessionUpdate:
-        """``update`` with its turn's message id, if it is a message chunk without one."""
-        match update:
-            case UserMessageChunk(message_id=None):
-                return update.model_copy(update={"message_id": self.user})
-            case AgentMessageChunk(message_id=None):
-                return update.model_copy(update={"message_id": self.agent})
-            case AgentThoughtChunk(message_id=None):
-                return update.model_copy(update={"message_id": self.thought})
-            case _:
-                return update
 
 
 def _returns_tools(message: ModelMessage) -> bool:
@@ -120,9 +90,11 @@ def _starts_turn(message: ModelMessage) -> bool:
 
 
 def _message_updates(
-    message: ModelMessage, tool_call_inputs: dict[str, dict[str, Any]]
-) -> Iterator[SessionUpdate]:
-    """The session updates of one message's parts."""
+    message: ModelMessage,
+    tool_call_inputs: dict[str, dict[str, Any]],
+    ids: _TurnMessageIds,
+) -> Iterator[v2.SessionUpdate]:
+    """The v2 session updates of one message's parts."""
     # A user prompt next to tool returns is the tools' content (pydantic-ai's
     # ``ToolReturn.content``), with the messages the user sent mid-turn in it
     returns_tools = _returns_tools(message)
@@ -131,15 +103,22 @@ def _message_updates(
             case UserPromptPart(content=content) if returns_tools:
                 items = [content] if isinstance(content, str) else content
                 for text in _steered_messages(items):
-                    yield UserMessageChunk.text(text=text)
+                    yield v2.UserMessageChunk(
+                        message_id=ids.user, content=v2.TextContent(text=text)
+                    )
 
             case UserPromptPart(content=str(content)) if is_injected(content):
                 pass
+
             case TextPart(content=content):
-                yield AgentMessageChunk.text(text=content)
+                yield v2.AgentMessageChunk(
+                    message_id=ids.agent, content=v2.TextContent(text=content)
+                )
 
             case ThinkingPart(content=content):
-                yield AgentThoughtChunk.text(text=content)
+                yield v2.AgentThoughtChunk(
+                    message_id=ids.thought, content=v2.TextContent(text=content)
+                )
 
             case (
                 ToolCallPart(tool_call_id=tool_call_id, tool_name=tool_name)
@@ -148,8 +127,9 @@ def _message_updates(
                 tool_input = safe_args_as_dict(part)
                 tool_call_inputs[tool_call_id] = tool_input
                 title = generate_tool_title(tool_name, tool_input)
-                yield ToolCallStart(
+                yield v2.ToolCallSessionUpdate(
                     tool_call_id=tool_call_id,
+                    name=tool_name,
                     status="pending",
                     title=title,
                     kind=infer_tool_kind(tool_name),
@@ -157,25 +137,30 @@ def _message_updates(
                 )
 
             case FilePart(content=content) if content.is_image:
-                yield AgentMessageChunk.image(
-                    data=content.data,
-                    mime_type=content.media_type,
+                encoded = base64.b64encode(content.data).decode()
+                yield v2.AgentMessageChunk(
+                    message_id=ids.agent,
+                    content=v2.ImageContent(data=encoded, mime_type=content.media_type),
                 )
+
             case FilePart(content=content) if content.is_audio:
-                yield AgentMessageChunk.audio(
-                    data=content.data,
-                    mime_type=content.media_type,
+                encoded = base64.b64encode(content.data).decode()
+                yield v2.AgentMessageChunk(
+                    message_id=ids.agent,
+                    content=v2.AudioContent(data=encoded, mime_type=content.media_type),
                 )
+
             case FilePart():
                 pass
 
             case UserPromptPart(content=str(content)):
-                yield UserMessageChunk.text(text=content)
+                yield v2.UserMessageChunk(message_id=ids.user, content=v2.TextContent(text=content))
 
             case UserPromptPart(content=content):
                 # Without the context agentpool added (rules, staged content)
                 user_items = [c for c in content if not is_injected(c)]
-                yield from _user_content_to_updates(user_items)
+                for block in to_acp_content_blocks(user_items):
+                    yield v2.UserMessageChunk(message_id=ids.user, content=block)
 
             case (
                 ToolReturnPart(content=content, tool_name=tool_name, tool_call_id=tool_call_id)
@@ -185,20 +170,20 @@ def _message_updates(
             ):
                 converted = to_acp_content_blocks(content)
                 tool_input = tool_call_inputs.get(tool_call_id, {})
-                acp_content = [ContentToolCallContent(content=block) for block in converted]
+                acp_content = [v2.Content(content=block) for block in converted]
                 locations = [
-                    ToolCallLocation(path=value)
+                    v2.ToolCallLocation(path=value)
                     for key, value in tool_input.items()
                     if key in {"path", "file_path", "filepath"} and isinstance(value, str)
                 ]
                 title = generate_tool_title(tool_name, tool_input)
-                yield ToolCallProgress(
+                yield v2.ToolCallSessionUpdate(
                     tool_call_id=tool_call_id,
                     title=title,
                     status="completed",
-                    locations=locations or None,
-                    content=acp_content or None,
-                    raw_output=converted,
+                    locations=locations or MISSING,
+                    content=acp_content or MISSING,
+                    raw_output=[v2.to_wire(b) for b in converted],
                 )
                 tool_call_inputs.pop(tool_call_id, None)
 
@@ -212,8 +197,7 @@ def _message_updates(
                 | ModelSettingsDeltaPart()
                 | InstructionDeltaPart()
                 | InstructionBaselinePart()
-                | CapabilityPart()  # What a capability tells the model
-                # deprecated; only kept in the union for typing
+                | CapabilityPart()
                 | RetryPromptPart()  # ty: ignore[deprecated]
             ):
                 pass
@@ -233,55 +217,3 @@ def _steered_messages(items: Sequence[UserContent]) -> Iterator[str]:
                 yield from _STEERED.findall(text)
             case _:
                 pass
-
-
-def _user_content_to_updates(content: Sequence[UserContent]) -> Iterator[SessionUpdate]:
-    """Convert multi-modal user content to ACP v1 session updates."""
-    converted_content = to_acp_content_blocks(content)
-    for block in converted_content:
-        match block:
-            case TextContentBlock(text=text):
-                yield UserMessageChunk.text(text=text)
-            case ImageContentBlock(annotations=annots) as img_block:
-                yield UserMessageChunk.image(
-                    data=img_block.data,
-                    mime_type=img_block.mime_type,
-                    uri=img_block.uri,
-                    audience=annots.audience if annots else None,
-                    last_modified=annots.last_modified if annots else None,
-                    priority=annots.priority if annots else None,
-                )
-            case AudioContentBlock(annotations=annots) as audio_block:
-                yield UserMessageChunk.audio(
-                    data=audio_block.data,
-                    mime_type=audio_block.mime_type,
-                    audience=annots.audience if annots else None,
-                    last_modified=annots.last_modified if annots else None,
-                    priority=annots.priority if annots else None,
-                )
-            case ResourceContentBlock(annotations=annots) as resource_block:
-                yield UserMessageChunk.resource(
-                    uri=resource_block.uri,
-                    name=resource_block.name,
-                    description=resource_block.description,
-                    mime_type=resource_block.mime_type,
-                    size=resource_block.size,
-                    title=resource_block.title,
-                    audience=annots.audience if annots else None,
-                    last_modified=annots.last_modified if annots else None,
-                    priority=annots.priority if annots else None,
-                )
-            case EmbeddedResourceContentBlock(resource=resource):
-                match resource:
-                    case TextResourceContents(text=text, uri=uri, mime_type=mime_type):
-                        yield UserMessageChunk.embedded_text_resource(
-                            text=text, uri=uri or "", mime_type=mime_type
-                        )
-                    case BlobResourceContents(blob=blob, uri=uri, mime_type=mime_type):
-                        yield UserMessageChunk.embedded_blob_resource(
-                            data=blob, uri=uri or "", mime_type=mime_type
-                        )
-                    case _ as unreachable:
-                        assert_never(unreachable)
-            case _ as unreachable:
-                assert_never(unreachable)

@@ -1,10 +1,4 @@
-"""Protocol-neutral output of an ACP session.
-
-The session decides what to tell the client (a turn's events, an agent event
-between turns, a changed mode or model, the command list, an error); a
-``SessionOutput`` says it in the shapes of one ACP version. v1's is
-``V1SessionOutput`` (``v1_output.py``); see ``ACP_V2_SERVER.md`` for v2.
-"""
+"""Output interface of an ACP session."""
 
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
@@ -31,13 +25,13 @@ type AgentStateChange = ModeInfo | ModelInfo | AvailableCommandsUpdate | ConfigO
 type CommandToolKind = Literal[
     "read", "edit", "delete", "move", "search", "execute", "think", "fetch", "other"
 ]
-"""What a slash command's tool call does (the ACP tool kinds, in both versions)."""
+"""What a slash command's tool call does (the ACP tool kinds)."""
 
 type CommandToolStatus = Literal["in_progress", "completed", "failed"]
 
 
 class SessionOutput(Protocol):
-    """Everything an ACP session sends to its client, in one protocol version."""
+    """Everything an ACP session sends to its client."""
 
     def turn(self) -> TurnOutput:
         """Output for one prompt turn."""

@@ -8,10 +8,11 @@ from pathlib import Path
 import socket
 import sys
 from typing import TYPE_CHECKING, Any, Self
+from unittest.mock import AsyncMock
 
 from aclientp import RequestError, StdioMcpServer
 from aclientp.client.connection import ClientSideConnection
-from aclientp.client.implementations import HeadlessACPClient, NoOpClient
+from aclientp.client.implementations import NoOpClient
 from aclientp.schema import (
     AgentMessageChunk,
     CloseSessionRequest,
@@ -19,6 +20,7 @@ from aclientp.schema import (
     NewSessionRequest,
     PromptRequest,
     TextContentBlock,
+    v2,
 )
 from aclientp.ws_transport import WebSocketTransportError, connect_remote_transport
 from pydantic_ai.models.test import TestModel
@@ -46,6 +48,10 @@ TIMEOUT = 60
 
 def _echo_server() -> StdioMcpServer:
     return StdioMcpServer(name="echo", command=sys.executable, args=[str(ECHO)], env=[])
+
+
+def _v2_echo_server() -> v2.McpServerStdio:
+    return v2.McpServerStdio(name="echo", command=sys.executable, args=[str(ECHO)], env=[])
 
 
 def _echo_processes() -> int:
@@ -190,11 +196,15 @@ async def test_client_mcp_tools_are_only_in_their_session() -> None:
     pool = _pool()
     agent = pool.all_agents["main"]
     async with asyncio.timeout(TIMEOUT), pool:
-        acp_agent = AgentPoolACPAgent(client=HeadlessACPClient(), default_agent=agent)
-        await acp_agent.initialize(InitializeRequest(protocol_version=1))
-        request = NewSessionRequest(cwd=".", mcp_servers=[_echo_server()])
+        acp_agent = AgentPoolACPAgent(conn=AsyncMock(), default_agent=agent)
+        await acp_agent.initialize(
+            v2.InitializeRequest(
+                protocol_version=2, info=v2.Implementation(name="test", version="1")
+            )
+        )
+        request = v2.NewSessionRequest(cwd=".", mcp_servers=[_v2_echo_server()])
         with_mcp = (await acp_agent.new_session(request)).session_id
-        without = (await acp_agent.new_session(NewSessionRequest(cwd="."))).session_id
+        without = (await acp_agent.new_session(v2.NewSessionRequest(cwd="."))).session_id
         manager = acp_agent.session_manager
 
         async def tool_names(session_id: str) -> set[str]:
@@ -216,7 +226,7 @@ async def test_clashing_tool_names_fail_the_prompt() -> None:
         session_id = await served.new_session(mcp=True)
         with pytest.raises(RequestError) as raised:
             await served.prompt(session_id)
-        assert "conflicts" in str(raised.value.data)
+        assert "conflicts" in str(raised.value)
 
 
 async def test_pool_mcp_prompts_become_commands_without_client_servers() -> None:
@@ -226,9 +236,13 @@ async def test_pool_mcp_prompts_become_commands_without_client_servers() -> None
     agent = Agent(name="main", model=TestModel(), agent_pool=pool)
     pool.register("main", agent)
     async with asyncio.timeout(TIMEOUT), pool:
-        acp_agent = AgentPoolACPAgent(client=HeadlessACPClient(), default_agent=agent)
-        await acp_agent.initialize(InitializeRequest(protocol_version=1))
-        response = await acp_agent.new_session(NewSessionRequest(cwd="."))
+        acp_agent = AgentPoolACPAgent(conn=AsyncMock(), default_agent=agent)
+        await acp_agent.initialize(
+            v2.InitializeRequest(
+                protocol_version=2, info=v2.Implementation(name="test", version="1")
+            )
+        )
+        response = await acp_agent.new_session(v2.NewSessionRequest(cwd="."))
         await acp_agent.tasks.complete_tasks()
         session = acp_agent.session_manager.get_session(response.session_id)
         assert session is not None
@@ -253,10 +267,14 @@ async def test_a_failing_agent_does_not_kill_the_pool() -> None:
         assert (await good.run("hi")).content
         with pytest.raises(RuntimeError, match="'broken' failed to start"):
             pool.get_agent("broken")
-        acp_agent = AgentPoolACPAgent(client=HeadlessACPClient(), default_agent=broken)
-        await acp_agent.initialize(InitializeRequest(protocol_version=1))
+        acp_agent = AgentPoolACPAgent(conn=AsyncMock(), default_agent=broken)
+        await acp_agent.initialize(
+            v2.InitializeRequest(
+                protocol_version=2, info=v2.Implementation(name="test", version="1")
+            )
+        )
         with pytest.raises(RequestError):
-            await acp_agent.new_session(NewSessionRequest(cwd="."))
+            await acp_agent.new_session(v2.NewSessionRequest(cwd="."))
 
 
 async def test_a_failing_pool_mcp_server_does_not_kill_the_pool() -> None:

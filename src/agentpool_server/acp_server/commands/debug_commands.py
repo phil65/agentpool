@@ -1,23 +1,12 @@
-"""Debug commands for ACP notification replay and testing."""
+"""Debug commands for ACP v2 notification replay and testing."""
 
 import json
 from pathlib import Path
+import uuid
 
-from aclientp.schema import (
-    AgentMessageChunk,
-    AgentThoughtChunk,
-    ContentToolCallContent,
-    SessionNotification,
-    SessionUpdate,
-    TextContentBlock,
-    ToolCallKind,
-    ToolCallProgress,
-    ToolCallStart,
-    UserMessageChunk,
-)
+from aclientp.schema import v2
 import anyenv
 import anyio
-from pydantic import TypeAdapter
 from slashed import CommandContext  # noqa: TC002
 
 from agentpool.log import get_logger
@@ -27,9 +16,6 @@ from agentpool_server.acp_server.session import ACPSession  # noqa: TC001
 
 
 logger = get_logger(__name__)
-
-# TypeAdapter for auto-constructing SessionUpdate variants from discriminator
-SessionUpdateAdapter: TypeAdapter[SessionUpdate] = TypeAdapter(SessionUpdate)
 
 
 class DebugSendTextCommand(NodeCommand):
@@ -58,18 +44,18 @@ class DebugSendTextCommand(NodeCommand):
         session = ctx.context.data
         assert session
         try:
-            content = TextContentBlock(text=text)
-
+            content = v2.TextContent(text=text)
+            msg_id = str(uuid.uuid4())
             if chunk_type == "agent":
-                update: SessionUpdate = AgentMessageChunk(content=content)
+                update: v2.SessionUpdate = v2.AgentMessageChunk(message_id=msg_id, content=content)
             elif chunk_type == "user":
-                update = UserMessageChunk(content=content)
+                update = v2.UserMessageChunk(message_id=msg_id, content=content)
             elif chunk_type == "thought":
-                update = AgentThoughtChunk(content=content)
+                update = v2.AgentThoughtChunk(message_id=msg_id, content=content)
             else:
                 await ctx.print(f"❌ **Invalid chunk type:** `{chunk_type}`")
                 return
-            await session.notifications.send_update(update)
+            await session.send_update(update)
             await ctx.print(f"✅ **Sent {chunk_type} text chunk:** {text[:50]}...")
 
         except Exception as e:
@@ -91,7 +77,7 @@ class DebugSendToolCallCommand(NodeCommand):
         ctx: CommandContext[NodeContext[ACPSession]],
         title: str,
         *,
-        kind: ToolCallKind = "other",
+        kind: v2.ToolKind = "other",
     ) -> None:
         """Send a tool call notification.
 
@@ -105,60 +91,23 @@ class DebugSendToolCallCommand(NodeCommand):
         assert session
         try:
             id_ = f"debug-{hash(title)}"
-            await session.notifications.tool_call_start(id_, title=title, kind=kind, name=self.name)
+            await session.send_update(
+                v2.ToolCallSessionUpdate(
+                    tool_call_id=id_,
+                    name=self.name,
+                    title=title,
+                    kind=kind,
+                    status="pending",
+                )
+            )
             await ctx.print(f"✅ **Sent tool call:** {title}")
         except Exception as e:
             logger.exception("Failed to send debug tool call")
             await ctx.print(f"❌ **Failed to send tool call:** {e}")
 
 
-# class DebugUpdateToolCallCommand(SlashedCommand):
-#     """Send a tool call update notification for debugging.
-
-#     Tests tool call progress updates and result display.
-#     """
-
-#     name = "debug-update-tool"
-#     category = "debug"
-
-#     async def execute_command(
-#         self,
-#         ctx: CommandContext[AgentContext[ACPSession]],
-#         tool_call_id: str,
-#         *,
-#         status: ToolCallStatus = "completed",
-#         content: str = "",
-#     ):
-#         """Send a tool call update notification.
-
-#         Args:
-#             ctx: Command context
-#             tool_call_id: ID of tool call to update
-#             status: New status
-#             content: Content to include in update
-#         """
-#         session = ctx.context.data
-#         assert session
-#         try:
-#             tool_content = []
-#             if content:
-#                 tool_content = [
-#                     ContentToolCallContent(content=TextContentBlock(text=content))
-#                 ]
-#             await session.notifications.tool_call_progress(
-#                 tool_call_id,
-#                 status,
-#                 content=tool_content,
-#             )
-#             await ctx.print(f"✅ **Updated tool call {tool_call_id}:** {status}")
-
-#         except Exception as e:
-#             logger.exception("Failed to update debug tool call")
-#             await ctx.print(f"❌ **Failed to update tool call:** {e}")
-
-
 class DebugReplaySequenceCommand(NodeCommand):
-    """Replay a sequence of ACP notifications from a JSON file.
+    """Replay a sequence of ACP v2 notifications from a JSON file.
 
     Allows testing complex interaction flows by replaying recorded sequences.
     """
@@ -171,7 +120,7 @@ class DebugReplaySequenceCommand(NodeCommand):
         ctx: CommandContext[NodeContext[ACPSession]],
         file_path: str,
     ) -> None:
-        """Replay a sequence of ACP notifications from a JSON file.
+        """Replay a sequence of ACP v2 notifications from a JSON file.
 
         Args:
             ctx: Command context
@@ -198,9 +147,11 @@ class DebugReplaySequenceCommand(NodeCommand):
 
             for notification_data in notifications:
                 try:
-                    # Auto-construct the correct SessionUpdate type via discriminator
-                    update = SessionUpdateAdapter.validate_python(notification_data)
-                    await session.notifications.send_update(update)
+                    notif = v2.UpdateSessionNotification.model_validate({
+                        "sessionId": session.session_id,
+                        "update": notification_data,
+                    })
+                    await session.send_update(notif.update)
                     count += 1
                     if delay_ms:
                         await anyio.sleep(delay_ms / 1000)
@@ -235,11 +186,7 @@ class DebugSessionInfoCommand(NodeCommand):
                 "current_agent": session.agent.name,
                 "available_agents": list(session.agent_pool.all_agents.keys()),
                 "cwd": session.cwd,
-                "client_capabilities": (
-                    session.client_capabilities.model_dump()
-                    if session.client_capabilities
-                    else None
-                ),
+                "client_capabilities": v2.to_wire(session.client_capabilities),
             }
 
             text = anyenv.dump_json(info, indent=True)
@@ -253,7 +200,7 @@ class DebugSessionInfoCommand(NodeCommand):
 class DebugCreateTemplateCommand(NodeCommand):
     """Create a template JSON file for debugging notification sequences.
 
-    Generates a sample replay file with common notification types.
+    Generates a sample replay file with common v2 notification types.
     """
 
     name = "debug-create-template"
@@ -272,39 +219,29 @@ class DebugCreateTemplateCommand(NodeCommand):
             file_path: Path where to create the template file
         """
         try:
-            # Create proper BaseModel instances
-            message_chunk = AgentMessageChunk.text("Hello, this is a debug message!")
-
-            tool_start = ToolCallStart(
+            message_chunk = v2.AgentMessageChunk(
+                message_id="debug-msg-1",
+                content=v2.TextContent(text="Hello, this is a debug message!"),
+            )
+            tool_start = v2.ToolCallSessionUpdate(
                 tool_call_id="debug-tool-1",
                 title="Debug Tool Call",
                 status="in_progress",
                 kind="other",
-                content=None,
-                locations=None,
             )
-
-            tool_update = ToolCallProgress(
+            tool_update = v2.ToolCallSessionUpdate(
                 tool_call_id="debug-tool-1",
                 status="completed",
                 content=[
-                    ContentToolCallContent.text("Tool completed successfully!"),
+                    v2.Content(content=v2.TextContent(text="Tool completed successfully!")),
                 ],
-                title="tool_call_update",
             )
 
-            # Create notifications using proper SessionNotification models
-            notifications = [
-                SessionNotification(session_id="template", update=message_chunk),
-                SessionNotification(session_id="template", update=tool_start),
-                SessionNotification(session_id="template", update=tool_update),
-            ]
-
-            # Convert to JSON-serializable format
+            updates: list[v2.SessionUpdate] = [message_chunk, tool_start, tool_update]
             template = {
-                "description": "ACP notification replay sequence for debugging",
+                "description": "ACP v2 notification replay sequence for debugging",
                 "delay_ms": 100,
-                "notifications": [notif.model_dump()["update"] for notif in notifications],
+                "notifications": [v2.to_wire(u) for u in updates],
             }
 
             with Path(file_path).open("w") as f:
@@ -318,7 +255,7 @@ class DebugCreateTemplateCommand(NodeCommand):
 
 
 class DebugSendRawCommand(NodeCommand):
-    """Send a raw ACP notification from JSON string.
+    """Send a raw ACP v2 notification from JSON string.
 
     For advanced debugging - send arbitrary notification structures.
     """
@@ -331,7 +268,7 @@ class DebugSendRawCommand(NodeCommand):
         ctx: CommandContext[NodeContext[ACPSession]],
         notification_json: str,
     ) -> None:
-        """Send a raw ACP notification from JSON string.
+        """Send a raw ACP v2 notification from JSON string.
 
         Args:
             ctx: Command context
@@ -342,14 +279,16 @@ class DebugSendRawCommand(NodeCommand):
         try:
             data = anyenv.load_json(notification_json, return_type=dict)
 
-            # Validate it has the expected structure
             if "update" not in data:
                 msg = "❌ **Notification JSON must contain 'update' field**"
                 await ctx.print(msg)
                 return
 
-            notification = SessionNotification(session_id=session.session_id, **data)
-            await session.client.session_update(notification)
+            notification = v2.UpdateSessionNotification.model_validate({
+                **data,
+                "sessionId": session.session_id,
+            })
+            await session.send_update(notification.update)
             await ctx.print("✅ **Sent raw notification**")
         except json.JSONDecodeError as e:
             await ctx.print(f"❌ **Invalid JSON:** {e}")
@@ -408,16 +347,13 @@ class DebugSetPoolCommand(NodeCommand):
             return
 
         try:
-            # Resolve config path
             config_path: str | None = None
             config_name: str | None = None
 
-            # First try as stored config name
             try:
                 config_path = agent_store.get_config(config)
                 config_name = config
             except KeyError:
-                # Not a stored config, try as direct path
                 path = FilePath(config)
                 if path.exists() and path.is_file():
                     config_path = str(path.resolve())
@@ -426,16 +362,13 @@ class DebugSetPoolCommand(NodeCommand):
                     await ctx.output.print("Provide a stored config name or a valid file path.")
                     return
 
-            # Show what we're doing
             if config_name:
                 await ctx.output.print(f"🔄 **Switching pool to `{config_name}`...**")
             else:
                 await ctx.output.print(f"🔄 **Switching pool to `{config_path}`...**")
 
-            # Perform the swap
             agent_names = await session.acp_agent.swap_pool(config_path, agent)
 
-            # Report success
             await ctx.output.print("✅ **Pool switched successfully**")
             await ctx.output.print(f"**Agents:** {', '.join(f'`{n}`' for n in agent_names)}")
             if agent:
@@ -462,7 +395,6 @@ def get_debug_commands() -> list[type[NodeCommand]]:
     return [
         DebugSendTextCommand,
         DebugSendToolCallCommand,
-        # DebugUpdateToolCallCommand,
         DebugReplaySequenceCommand,
         DebugSessionInfoCommand,
         DebugCreateTemplateCommand,

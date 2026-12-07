@@ -17,8 +17,11 @@
     "payload": {
       "content": [
         {
-          "terminalId": "cmd_0001",
-          "type": "terminal"
+          "content": {
+            "text": "$ ls /nonexistent",
+            "type": "text"
+          },
+          "type": "content"
         }
       ],
       "sessionUpdate": "tool_call_update",
@@ -32,8 +35,27 @@
     "payload": {
       "content": [
         {
-          "terminalId": "cmd_0001",
-          "type": "terminal"
+          "content": {
+            "text": "$ ls /nonexistent\nls: cannot access '/nonexistent': No such file or directory\n",
+            "type": "text"
+          },
+          "type": "content"
+        }
+      ],
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "pyd_ai_tool_call_id__bash"
+    },
+    "type": "tool_call_update"
+  },
+  {
+    "payload": {
+      "content": [
+        {
+          "content": {
+            "text": "$ ls /nonexistent\nls: cannot access '/nonexistent': No such file or directory\n",
+            "type": "text"
+          },
+          "type": "content"
         }
       ],
       "sessionUpdate": "tool_call_update",

@@ -35,8 +35,8 @@
     "payload": {
       "content": [
         {
-          "newText": "def new_function():\n    pass\n",
-          "oldText": "def old_function():\n    pass\n",
+          "newText": "def new_function():\n    pass",
+          "oldText": "def old_function():\n    pass",
           "path": "/test/example.py",
           "type": "diff"
         }

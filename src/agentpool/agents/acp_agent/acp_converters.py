@@ -5,9 +5,6 @@ streaming events, enabling ACPAgent to yield the same event types as native agen
 
 Also provides ACPMessageAccumulator for converting replayed ACP v2 session updates
 into ChatMessage objects.
-
-Note: ``model_messages_to_session_updates`` (used by the v1 ACP server core for
-history replay) lives in ``v1_replay.py`` and is re-exported here.
 """
 
 import base64
@@ -75,7 +72,6 @@ from pydantic_ai import (
     VideoUrl,
 )
 
-from agentpool.agents.acp_agent.v1_replay import model_messages_to_session_updates
 from agentpool.agents.events import (
     CompactionEvent,
     DiffContentItem,
@@ -134,7 +130,6 @@ __all__ = [
     "convert_acp_locations",
     "convert_to_acp_content",
     "mcp_config_to_acp",
-    "model_messages_to_session_updates",
     "to_finish_reason",
     "to_native_modes",
     "to_run_usage",

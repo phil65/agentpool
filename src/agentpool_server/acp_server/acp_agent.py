@@ -1,46 +1,33 @@
-"""ACP (Agent Client Protocol) Agent implementation."""
+"""ACP v2 Agent implementation for AgentPool.
+
+Serves ACP v2 clients directly and ACP v1 clients transparently through
+``aclientp``'s agent-side v1 adapter (``RoutedAgentConnection`` / ``wrap_v1_client``).
+See ``ACP_V2_SERVER.md``.
+"""
 
 import contextlib
+from contextlib import asynccontextmanager
 from dataclasses import KW_ONLY, dataclass, field
 from importlib.metadata import version as _version
-from typing import TYPE_CHECKING, Any, ClassVar, assert_never, cast
+from typing import TYPE_CHECKING, Any, assert_never
+import uuid
 
-from aclientp import Agent as ACPAgent
 from aclientp.exceptions import RequestError
 from aclientp.mcp_over_acp import McpOverAcpCaller
-from aclientp.schema import (
-    AuthStatusCapabilities,
-    CloseSessionResponse,
-    DeleteSessionResponse,
-    ForkSessionResponse,
-    InitializeResponse,
-    ListSessionsResponse,
-    LoadSessionResponse,
-    NewSessionResponse,
-    PromptResponse,
-    ResumeSessionResponse,
-    SessionAdditionalDirectoriesCapabilities,
-    SessionDeleteCapabilities,
-    SessionForkCapabilities,
-    SessionInfoUpdate,
-    SessionMode,
-    SessionModeState,
-    SessionNotification,
-    SessionOptionsCapabilities,
-    SessionOptionsResponse,
-    SessionStatusCapabilities,
-    SessionStatusResponse,
-    SessionSystemPromptCapabilities,
-    SessionTitleCapabilities,
-    SetSessionConfigOptionResponse,
-    SetSessionModeRequest,
-    SetSessionModeResponse,
-    SetSessionTitleResponse,
-)
+from aclientp.schema import v2
+from aclientp.v2.agent import Agent as V2Agent, AgentSideConnection as V2AgentSideConnection
+from pydantic import MISSING
 
 from agentpool.agents.exceptions import UnknownCategoryError, UnknownModeError
 from agentpool.log import get_logger
 from agentpool.sessions.environment import use_session_environment
+from agentpool.turns import (
+    TurnCancelled,
+    TurnCompleted,
+    TurnFailed,
+    TurnLimitReached,
+    TurnRefused,
+)
 from agentpool.utils.tasks import TaskManager
 from agentpool_server.acp_server.converters import (
     system_prompt_text,
@@ -48,113 +35,67 @@ from agentpool_server.acp_server.converters import (
     to_session_config_option,
     to_session_info,
 )
+from agentpool_server.acp_server.idempotency import idempotency_store
+from agentpool_server.acp_server.replay import model_messages_to_session_updates
+from agentpool_server.acp_server.session import (
+    get_all_commands,
+    infer_stop_reason,
+    merge_commands,
+)
 from agentpool_server.acp_server.session_manager import ACPSessionManager
+from agentpool_server.acp_server.v2_output import acp_commands
+from agentpool_server.acp_server.v2_subagents import SubagentSessions
 
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 
-    from aclientp import Client
-    from aclientp.connection import Connection
-    from aclientp.schema import (
-        AuthenticateRequest,
-        AuthStatusRequest,
-        AuthStatusResponse,
-        CancelNotification,
-        ClientCapabilities,
-        CloseSessionRequest,
-        DeleteSessionRequest,
-        ForkSessionRequest,
-        Implementation,
-        InitializeRequest,
-        ListSessionsRequest,
-        LoadSessionRequest,
-        LogoutRequest,
-        MessageMcpNotification,
-        NewSessionRequest,
-        PromptRequest,
-        ResumeSessionRequest,
-        SessionConfigOption,
-        SessionOptionsRequest,
-        SessionStatusRequest,
-        SetSessionConfigOptionRequest,
-        SetSessionModeRequest,
-        SetSessionTitleRequest,
-    )
     from pydantic_ai import ModelMessage
 
     from agentpool import AgentPool
     from agentpool.agents.base_agent import BaseAgent
     from agentpool.messaging import MessageHistory
     from agentpool.storage.manager import SessionMetadataGeneratedEvent
-    from agentpool_server.acp_server.output import SessionOutput
+    from agentpool.turns import TurnOutcome
     from agentpool_server.acp_server.server import ACPServer
     from agentpool_server.acp_server.session import ACPSession
+    from agentpool_server.acp_server.v2_subagents import ChildSession
 
 logger = get_logger(__name__)
 
-
-async def get_session_mode_state(agent: BaseAgent) -> SessionModeState | None:
-    """Get SessionModeState from an agent using its get_modes() method.
-
-    Converts agentpool ModeCategory to ACP SessionModeState format.
-    Uses the first category that looks like permissions (not model).
-
-    Args:
-        agent: Any agent with get_modes() method
-
-    Returns:
-        SessionModeState from agent's modes, None if no modes available
-    """
-    try:
-        mode_categories = await agent.get_modes()
-    except Exception:
-        logger.exception("Failed to get modes from agent")
-        return None
-    if not mode_categories:
-        return None
-    # Find the mode/permissions category (by id or semantic category)
-    category = next((c for c in mode_categories if c.id == "mode" or c.category == "mode"), None)
-    if not category:
-        return None
-    acp_modes = [  # Convert ModeInfo to ACP SessionMode
-        # TODO: remove legacy stuff
-        SessionMode(id=str(mode.value), name=mode.name, description=mode.description)
-        for mode in category.available_modes
-    ]
-    return SessionModeState(available_modes=acp_modes, current_mode_id=category.current_mode_id)
+INTERNAL_ERROR = -32603
 
 
-async def get_session_config_options(agent: BaseAgent) -> list[SessionConfigOption]:
-    """Get SessionConfigOptions from an agent using its get_modes() method."""
+async def get_session_config_options(agent: BaseAgent[Any, Any]) -> list[v2.SessionConfigOption]:
+    """Get ACP v2 SessionConfigOptions from an agent using its get_modes() method."""
     try:
         mode_categories = await agent.get_modes()
     except Exception:
         logger.exception("Failed to get modes from agent")
         return []
     return [to_session_config_option(category) for category in mode_categories]
-    # for opt in options:
-    #     if opt.id == config_id:
-    #         opt.current_value = value_id
-    #         break
 
 
 async def _copy_config_options(source: ACPSession, target: ACPSession) -> None:
     """Give ``target`` the config option values of ``source`` (mode, model, ...)."""
-    from aclientp.schema import BooleanSessionConfigOption, SelectSessionConfigOption
-
-    current = {o.id: o for o in await target.config_options()}
+    current = {
+        o.config_id: o
+        for o in await target.config_options()
+        if isinstance(o, v2.SelectSessionConfigOption | v2.BooleanSessionConfigOption)
+    }
     for option in await source.config_options():
-        match option, current.get(option.id):
+        if not isinstance(option, v2.SelectSessionConfigOption | v2.BooleanSessionConfigOption):
+            continue
+        match option, current.get(option.config_id):
             case (
-                SelectSessionConfigOption(current_value=value)
-                | BooleanSessionConfigOption(current_value=value),
-                SelectSessionConfigOption() | BooleanSessionConfigOption() as mine,
+                v2.SelectSessionConfigOption(current_value=value)
+                | v2.BooleanSessionConfigOption(current_value=value),
+                v2.SelectSessionConfigOption() | v2.BooleanSessionConfigOption() as mine,
             ) if mine.current_value != value:
                 try:
-                    await target.set_mode(value, category_id=option.id)
+                    await target.set_mode(value, category_id=option.config_id)
                 except UnknownModeError, UnknownCategoryError:
-                    logger.warning("Fork could not take an option", option=option.id)
+                    logger.warning("Fork could not take an option", option=option.config_id)
             case _:
                 pass
 
@@ -167,18 +108,72 @@ async def _set_mode(session: ACPSession, mode_id: str, *, category_id: str) -> N
         raise RequestError.invalid_params({"details": str(exc)}) from exc
 
 
-@dataclass
-class AgentPoolACPAgent(ACPAgent):
-    """Implementation of ACP Agent protocol interface for AgentPool.
+def _validate_mcp_servers(
+    params: v2.NewSessionRequest | v2.ResumeSessionRequest | v2.ForkSessionRequest,
+) -> None:
+    """Reject unknown MCP transports before creating or looking up a session."""
+    if not v2.is_set(params.mcp_servers):
+        return
+    for server in params.mcp_servers:
+        if isinstance(server, v2.UnknownMcpServer):
+            raise RequestError.invalid_params({
+                "details": f"Unsupported MCP transport: {server.type!r}"
+            })
 
-    This class implements the external library's Agent protocol interface,
-    bridging AgentPool with the standard ACP JSON-RPC protocol.
+
+def _association_state(state: v2.StateSessionUpdate) -> v2.StateUpdate:
+    """A session's ``state_update`` as the state on its parent's ``subagent_update``."""
+    match state:
+        case v2.RequiresActionStateSessionUpdate():
+            return v2.RequiresActionStateUpdate()
+        case v2.RunningStateSessionUpdate():
+            return v2.RunningStateUpdate()
+        case v2.IdleStateSessionUpdate():
+            return v2.IdleStateUpdate(stop_reason=state.stop_reason)
+        case _:
+            return v2.UnknownStateUpdate()
+
+
+def idle_state(outcome: TurnOutcome, session: ACPSession) -> v2.IdleStateSessionUpdate:
+    """The ``idle`` state that ends a turn with this outcome."""
+    usage = MISSING if session.last_usage is None else session.last_usage
+    match outcome:
+        case TurnCompleted():
+            return v2.IdleStateSessionUpdate(stop_reason="end_turn", usage=usage)
+        case TurnCancelled():
+            return v2.IdleStateSessionUpdate(stop_reason="cancelled")
+        case TurnLimitReached(message=message):
+            return v2.IdleStateSessionUpdate(stop_reason=infer_stop_reason(message))
+        case TurnFailed(error=error):
+            failure = v2.Error(code=INTERNAL_ERROR, message=str(error))
+            return v2.IdleStateSessionUpdate(stop_reason="error", error=failure)
+        case TurnRefused():
+            return v2.IdleStateSessionUpdate(stop_reason="refusal")
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
+def _permission_tool_call_id(params: v2.RequestPermissionRequest) -> str | None:
+    subject = params.subject if v2.is_set(params.subject) else None
+    match subject:
+        case v2.ToolCallPermissionSubject(tool_call=tc):
+            return tc.tool_call_id
+        case v2.CommandPermissionSubject(tool_call_id=tc_id):
+            return tc_id if v2.is_set(tc_id) else None
+        case _:
+            return None
+
+
+@dataclass
+class AgentPoolACPAgent(V2Agent):
+    """ACP v2 Agent implementation for AgentPool.
+
+    Implements every ACP v2 method natively. v1 clients connect through
+    ``aclientp``'s v1 adapter (``RoutedAgentConnection`` / ``wrap_v1_client``).
     """
 
-    PROTOCOL_VERSION: ClassVar = 1
-
-    client: Client
-    """ACP connection for client communication."""
+    conn: V2AgentSideConnection
+    """ACP v2 connection to the client."""
 
     default_agent: BaseAgent[Any, Any]
     """Default agent instance to use for new sessions.
@@ -193,22 +188,25 @@ class AgentPoolACPAgent(ACPAgent):
     """Whether to enable debug slash commands for testing."""
 
     load_skills: bool = True
-    """Whether to load client-side skills from .claude/skills and .agents/skills."""
+    """Whether to load workspace skills from .claude/skills and .agents/skills."""
 
     server: ACPServer | None = field(default=None)
     """Reference to the ACPServer for pool hot-switching."""
 
-    session_output: Callable[[ACPSession], SessionOutput] | None = None
-    """Builds each session's output; v1 when None. The v2 handler serves v2 through this one."""
-
     def __post_init__(self) -> None:
         """Initialize derived attributes and setup after field assignment."""
-        self.client_capabilities: ClientCapabilities | None = None
-        self.client_info: Implementation | None = None
+        self.client_capabilities: v2.ClientCapabilities = v2.ClientCapabilities()
+        self.client_info: v2.Implementation | None = None
         self.session_manager = ACPSessionManager(pool=self.agent_pool)
         self.tasks = TaskManager()
+        self.subagents = SubagentSessions()
+        """The connection's child sessions (subagent runs)."""
+        self._waiting: dict[str, int] = {}
+        """Requests waiting for the user (permissions, elicitations), per session."""
+        self._turns: dict[str, list[Sequence[Any]]] = {}
+        """Sessions with a turn accepted and not over, with prompts queued onto it
+        before its agent run started."""
         self._initialized = False
-        # Connect to title generation signal to notify clients of session updates
         self._metadata_pool = self.agent_pool
         self._metadata_pool.storage.metadata_generated.connect(self._on_metadata_generated)
         self._watching_connection = False
@@ -216,22 +214,6 @@ class AgentPoolACPAgent(ACPAgent):
             client_info={"name": "agentpool", "version": _version("agentpool")}
         )
         """Sends the requests to the client's MCP-over-ACP servers (``"type": "acp"``)."""
-
-    def _can_disconnect(self) -> bool:
-        """Whether the client is a connection that tells when it closed (v1 or v2)."""
-        from aclientp.agent.connection import AgentSideConnection
-
-        from agentpool_server.acp_server.v2_client import V2ClientAdapter
-
-        return isinstance(self.client, AgentSideConnection | V2ClientAdapter)
-
-    async def _wait_closed(self) -> None:
-        from aclientp.agent.connection import AgentSideConnection
-
-        from agentpool_server.acp_server.v2_client import V2ClientAdapter
-
-        assert isinstance(self.client, AgentSideConnection | V2ClientAdapter)
-        await self.client.wait_closed()
 
     async def _close_when_disconnected(self, wait_closed: Callable[[], Awaitable[Any]]) -> None:
         try:
@@ -243,7 +225,7 @@ class AgentPoolACPAgent(ACPAgent):
         """The client disconnected: stop its turns, close its sessions, stop listening.
 
         Turns are cancelled first (as ``session/close`` does), and the connection's
-        tasks (detached v2 turns, rules loading, command updates) end before the sessions
+        tasks (detached turns, rules loading, command updates) end before the sessions
         release what those use.
         """
         with contextlib.suppress(ValueError):
@@ -259,12 +241,12 @@ class AgentPoolACPAgent(ACPAgent):
         if session is None:
             logger.debug("Metadata generated for inactive session", session_id=event.session_id)
             return
-
-        # Send session info update to client
-        update = SessionInfoUpdate(title=event.metadata.title)
-        notification = SessionNotification(session_id=event.session_id, update=update)
+        if event.metadata.title is None:
+            return
         try:
-            await session.client.session_update(notification)
+            await self.send_update(
+                event.session_id, v2.SessionInfoUpdate(title=event.metadata.title)
+            )
             logger.info(
                 "Sent session info update",
                 session_id=event.session_id,
@@ -279,50 +261,143 @@ class AgentPoolACPAgent(ACPAgent):
         assert self.default_agent.agent_pool
         return self.default_agent.agent_pool
 
-        # Note: Tool registration happens after initialize() when we know client caps
+    # --- Client-bound calls & state transitions --------------------------------------
 
-    async def initialize(self, params: InitializeRequest) -> InitializeResponse:
-        """Initialize the agent and negotiate capabilities."""
-        version = min(params.protocol_version, self.PROTOCOL_VERSION)
-        self.client_capabilities = params.client_capabilities
-        self.client_info = params.client_info
+    async def send_update(self, session_id: str, update: v2.SessionUpdate) -> None:
+        """Send a v2 ``session/update`` notification to the client."""
+        notification = v2.UpdateSessionNotification(session_id=session_id, update=update)
+        await self.conn.session_update(notification)
+
+    async def _send_state(self, session_id: str, state: v2.StateSessionUpdate) -> None:
+        await self.send_update(session_id, state)
+        if (child := self.subagents.child(session_id)) is not None:  # Mirrored on the parent
+            mirror = v2.SubagentUpdate(session_id=child.session_id, state=_association_state(state))
+            await self.send_update(child.parent_id, mirror)
+
+    @asynccontextmanager
+    async def _awaiting_user(self, session_id: str | None) -> AsyncGenerator[None]:
+        """The session ``requires_action`` while its first to last request waits for the user.
+
+        ``running`` again once none waits: the request came from the session's turn.
+        """
+        if session_id is None:
+            yield
+            return
+        self._waiting[session_id] = self._waiting.get(session_id, 0) + 1
+        try:  # Counted down however it ends (also when sending the state fails)
+            if self._waiting[session_id] == 1:
+                await self._send_state(session_id, v2.RequiresActionStateSessionUpdate())
+            yield
+        finally:
+            self._waiting[session_id] -= 1
+            if not self._waiting[session_id]:
+                del self._waiting[session_id]
+                await self._send_state(session_id, v2.RunningStateSessionUpdate())
+
+    async def request_permission(
+        self, params: v2.RequestPermissionRequest
+    ) -> v2.RequestPermissionResponse:
+        """Ask the client for permission, routing child tool calls and ``requires_action``."""
+        owner = self.subagents.session_of_tool_call(
+            _permission_tool_call_id(params), params.session_id
+        )
+        if owner != params.session_id:
+            params = params.model_copy(update={"session_id": owner})
+        async with self._awaiting_user(params.session_id):
+            return await self.conn.request_permission(params)
+
+    async def create_elicitation(
+        self, params: v2.CreateElicitationRequest
+    ) -> v2.CreateElicitationResponse:
+        """Ask the client for structured input, routing child tool calls and ``requires_action``."""
+        session_id: str | None = None
+        if isinstance(params, v2.FormElicitationRequest | v2.UrlElicitationRequest):
+            session_id = params.session_id if v2.is_set(params.session_id) else None
+            tool_call_id = params.tool_call_id if v2.is_set(params.tool_call_id) else None
+            if session_id is not None:
+                owner = self.subagents.session_of_tool_call(tool_call_id, session_id)
+                if owner != session_id:
+                    params = params.model_copy(update={"session_id": owner})
+                session_id = owner
+        async with self._awaiting_user(session_id):
+            return await self.conn.create_elicitation(params)
+
+    async def complete_elicitation(self, params: v2.CompleteElicitationNotification) -> None:
+        """Report completion of a forwarded URL elicitation."""
+        await self.conn.complete_elicitation(params)
+
+    # --- Connection & Auth ------------------------------------------------------------
+
+    async def initialize(self, params: v2.InitializeRequest) -> v2.InitializeResponse:
+        """Initialize the agent and advertise v2 capabilities."""
+        caps = params.capabilities if v2.is_set(params.capabilities) else None
+        self.client_capabilities = caps if caps is not None else v2.ClientCapabilities()
+        self.client_info = params.info
         logger.info("Client info", request=params.model_dump_json())
         self._initialized = True
-        if self._can_disconnect() and not self._watching_connection:
+        if isinstance(self.conn, V2AgentSideConnection) and not self._watching_connection:
             self._watching_connection = True  # Clean up once the client disconnected
-            self.tasks.create_task(self._close_when_disconnected(self._wait_closed))
-        response = InitializeResponse.create(
-            protocol_version=version,
-            name="agentpool",
-            title="AgentPool",
-            version=_version("agentpool"),
-            load_session=True,
-            list_sessions=True,
-            resume_session=True,
-            close_session=True,
-            http_mcp_servers=True,
-            sse_mcp_servers=True,
-            audio_prompts=True,
-            embedded_context_prompts=True,
-            image_prompts=True,
+            self.tasks.create_task(self._close_when_disconnected(self.conn.wait_closed))
+        return v2.InitializeResponse(
+            protocol_version=2,
+            info=v2.Implementation(
+                name="agentpool",
+                version=_version("agentpool"),
+                title="AgentPool",
+            ),
+            capabilities=v2.AgentCapabilities(
+                session=v2.SessionCapabilities(
+                    prompt=v2.PromptCapabilities(
+                        image=v2.PromptImageCapabilities(),
+                        audio=v2.PromptAudioCapabilities(),
+                        embedded_context=v2.PromptEmbeddedContextCapabilities(),
+                    ),
+                    mcp=v2.McpCapabilities(
+                        stdio=v2.McpStdioCapabilities(),
+                        http=v2.McpHttpCapabilities(),
+                        acp=v2.McpAcpCapabilities(),  # MCP over this connection
+                    ),
+                    delete=v2.SessionDeleteCapabilities(),
+                    additional_directories=v2.SessionAdditionalDirectoriesCapabilities(),
+                    # Only `append` mode: agentpool always keeps its own agent instructions
+                    system_prompt=v2.SessionSystemPromptCapabilities(),
+                    fork=v2.SessionForkCapabilities(),
+                    status=v2.SessionStatusCapabilities(),
+                    options=v2.SessionOptionsCapabilities(),
+                    title=v2.SessionTitleCapabilities(),
+                ),
+                auth=v2.AgentAuthCapabilities(status=v2.AuthStatusCapabilities()),
+            ),
         )
-        assert response.agent_capabilities
-        mcp_caps = response.agent_capabilities.mcp_capabilities
-        assert mcp_caps
-        mcp_caps.acp = True  # MCP servers over this connection (see `mcp_over_acp`)
-        session_caps = response.agent_capabilities.session_capabilities
-        assert session_caps
-        session_caps.delete = SessionDeleteCapabilities()
-        session_caps.additional_directories = SessionAdditionalDirectoriesCapabilities()
-        # Only `append` mode: agentpool always keeps its own agent instructions
-        session_caps.system_prompt = SessionSystemPromptCapabilities()
-        session_caps.fork = SessionForkCapabilities()
-        session_caps.status = SessionStatusCapabilities()
-        session_caps.options = SessionOptionsCapabilities()
-        session_caps.title = SessionTitleCapabilities()
-        assert response.agent_capabilities.auth
-        response.agent_capabilities.auth.status = AuthStatusCapabilities()
-        return response
+
+    async def login(self, params: v2.LoginAuthRequest) -> v2.LoginAuthResponse:
+        """Authenticate with the agent."""
+        logger.info("Authentication requested", method_id=params.method_id)
+        return v2.LoginAuthResponse()
+
+    async def logout(self, params: v2.LogoutAuthRequest) -> v2.LogoutAuthResponse:
+        """Log out of the current authenticated state."""
+        logger.info("Logout requested")
+        return v2.LogoutAuthResponse()
+
+    async def auth_status(self, params: v2.AuthStatusRequest) -> v2.AuthStatusResponse:
+        """Report the auth state of the default agent's backend."""
+        status = await self.default_agent.get_auth_status()
+        return to_auth_status_response(status)
+
+    async def mcp_notification(self, params: v2.MessageMcpNotification) -> None:
+        """Pass a notification of a client's MCP-over-ACP server to its request."""
+        await self.mcp_caller.handle_notification(self.conn, params)
+
+    async def ext_method(self, method: str, params: Any) -> Any:
+        """No extension methods are implemented."""
+        raise RequestError.method_not_found(method)
+
+    async def ext_notification(self, method: str, params: Any) -> None:
+        """Unknown extension notifications are ignored, as the protocol requires."""
+        logger.debug("Ignoring extension notification", method=method)
+
+    # --- Sessions ---------------------------------------------------------------------
 
     def _require_initialized(self) -> None:
         if not self._initialized:
@@ -344,16 +419,11 @@ class AgentPoolACPAgent(ACPAgent):
 
     async def _create_session(
         self,
-        params: NewSessionRequest | LoadSessionRequest | ResumeSessionRequest | ForkSessionRequest,
+        params: v2.NewSessionRequest | v2.ResumeSessionRequest | v2.ForkSessionRequest,
         session_id: str | None = None,
         agent: BaseAgent[Any, Any] | None = None,
     ) -> ACPSession:
-        """Create an ACP session from a session setup request.
-
-        Args:
-            params: The setup request
-            session_id: The session's id (a new one if None)
-            agent: The session's agent (the default agent if None)
+        """Create an ACP session from a v2 session setup request.
 
         Raises:
             RequestError: The session's agent failed to start
@@ -364,26 +434,26 @@ class AgentPoolACPAgent(ACPAgent):
                 pool.check_node(agent.name)
             except RuntimeError as e:
                 raise RequestError.internal_error({"details": str(e)}) from e
+        mcp_servers = params.mcp_servers if v2.is_set(params.mcp_servers) else None
+        additional_dirs = (
+            params.additional_directories if v2.is_set(params.additional_directories) else ()
+        )
         session = await self.session_manager.create_session(
             agent=agent,
             cwd=params.cwd or "",
-            client=self.client,
             acp_agent=self,
-            mcp_servers=params.mcp_servers,
+            mcp_servers=mcp_servers,
             client_capabilities=self.client_capabilities,
             client_info=self.client_info,
             session_id=session_id,
-            additional_directories=params.additional_directories,
-            output_factory=self.session_output,
+            additional_directories=additional_dirs,
             system_prompt=system_prompt_text(params.system_prompt),
         )
-        if params.config_options:
+        if v2.is_set(params.config_options) and params.config_options:
             await session.apply_initial_config_options(params.config_options)
         return session
 
-    async def _attach_stored_session(
-        self, params: LoadSessionRequest | ResumeSessionRequest
-    ) -> ACPSession:
+    async def _attach_stored_session(self, params: v2.ResumeSessionRequest) -> ACPSession:
         """Return the active session, or recreate it from storage.
 
         Raises:
@@ -396,15 +466,8 @@ class AgentPoolACPAgent(ACPAgent):
         agent = self._stored_agent(stored.agent_name)
         return await self._create_session(params, session_id=params.session_id, agent=agent)
 
-    async def _session_modes(self, session: ACPSession) -> SessionModeState | None:
-        """The modes ``session`` offers (derived from its config options)."""
-        return await session.mode_state()
-
     async def _restore_session(self, session: ACPSession, action: str) -> MessageHistory:
         """Have the agent restore ``session`` (its history, its backend session).
-
-        Agents that run sessions concurrently restore it on the session's own pool
-        session; the others on their own, re-bound to it. Returns its conversation.
 
         Raises:
             RequestError: The agent could not restore it.
@@ -419,22 +482,14 @@ class AgentPoolACPAgent(ACPAgent):
         return pool_session.history if pool_session is not None else agent.conversation
 
     def _schedule_session_setup(self, session: ACPSession, *, new: bool = False) -> None:
-        """Send commands, load rules and client skills once the session response is out.
-
-        Args:
-            session: The session that was set up
-            new: Whether the session starts a conversation. Only then are the rules staged:
-                a loaded or resumed conversation got them with its first prompt.
-        """
-        # The tasks run in the session's environment (its client's files; tasks copy it)
+        """Send commands, load rules and workspace skills once the session response is out."""
         with use_session_environment(session.environment):
             self._start_session_tasks(session, new=new)
 
     def _start_session_tasks(self, session: ACPSession, *, new: bool) -> None:
-        """Start the setup tasks of ``session`` (see ``_schedule_session_setup``)."""
+        """Start the setup tasks of ``session``."""
         session.open_acp_mcp_servers()  # The client knows the session from here on
         self.tasks.create_task(session.send_available_commands_update())
-        # The prompts of the pool's, the agent's and the session's MCP servers
         self.tasks.create_task(session.register_mcp_prompts_as_commands())
         if new:
             session.rules_loading = self.tasks.create_task(session.agent.read_rules(session.cwd))
@@ -443,82 +498,67 @@ class AgentPoolACPAgent(ACPAgent):
             name = f"init_client_skills_{session.session_id}"
             session.skills_loading = self.tasks.create_task(coro, name=name)
 
-    async def new_session(self, params: NewSessionRequest) -> NewSessionResponse:
+    def _commands(self, session: ACPSession) -> list[v2.AvailableCommand]:
+        """The slash commands of ``session`` for a session response."""
+        return session.output.available_commands(session.list_commands())
+
+    async def new_session(self, params: v2.NewSessionRequest) -> v2.NewSessionResponse:
         """Create a new session."""
         self._require_initialized()
+        _validate_mcp_servers(params)
         logger.info("Creating new session", default_agent=self.default_agent.name)
         session = await self._create_session(params)
-        state = await self._session_modes(session)
         config_options = await session.config_options()
-        # Schedule follow-up work to run after the response is sent
         self._schedule_session_setup(session, new=True)
         self.tasks.create_task(session._register_prompt_hub_commands())
         logger.info("Created session", session_id=session.session_id)
-        return NewSessionResponse(
+        return v2.NewSessionResponse(
             session_id=session.session_id,
-            modes=state,
-            config_options=config_options or None,
+            config_options=config_options if config_options else MISSING,
+            available_commands=self._commands(session),
         )
 
-    async def load_session(self, params: LoadSessionRequest) -> LoadSessionResponse:
-        """Load an existing session from storage.
-
-        Delegates to the agent's load_session method, which populates agent.conversation.
-        Then replays the conversation to the client via ACP notifications.
-        """
-        from agentpool.agents.acp_agent.acp_converters import model_messages_to_session_updates
-
+    async def resume_session(self, params: v2.ResumeSessionRequest) -> v2.ResumeSessionResponse:
+        """Resume an existing session; with ``replayFrom``, replay history + ``replay_complete``."""
         self._require_initialized()
+        self._refuse_child(params.session_id, "session/resume")
+        _validate_mcp_servers(params)
         session = await self._attach_stored_session(params)
-        conversation = await self._restore_session(session, "load")
-        # Replay loaded conversation to client via ACP notifications
-        model_messages: list[ModelMessage] = [
-            model_msg for chat_msg in conversation.chat_messages for model_msg in chat_msg.messages
-        ]
-        for update in model_messages_to_session_updates(model_messages):
-            await session.notifications.send_update(update)
-        logger.info(
-            "Conversation replayed",
-            session_id=params.session_id,
-            message_count=len(model_messages),
-        )
-        mode_state = await self._session_modes(session)
-        config_opts = await session.config_options()
+        conversation = await self._restore_session(session, "resume")
+        if v2.is_set(params.replay_from) and params.replay_from is not None:
+            model_messages: list[ModelMessage] = [
+                model_msg
+                for chat_msg in conversation.chat_messages
+                for model_msg in chat_msg.messages
+            ]
+            for update in model_messages_to_session_updates(model_messages):
+                await session.send_update(update)
+            await session.send_update(v2.ReplayComplete())
+            logger.info(
+                "Conversation replayed",
+                session_id=params.session_id,
+                message_count=len(model_messages),
+            )
+        config_options = await session.config_options()
         self._schedule_session_setup(session)
-        logger.info("Session loaded", session_id=params.session_id)
-        return LoadSessionResponse(modes=mode_state, config_options=config_opts)
+        logger.info("Session resumed", session_id=params.session_id)
+        return v2.ResumeSessionResponse(
+            config_options=config_options if config_options else MISSING,
+            available_commands=self._commands(session),
+        )
 
-    async def list_sessions(self, params: ListSessionsRequest) -> ListSessionsResponse:
-        """List available sessions.
-
-        Delegates to the current agent's list_sessions method which handles
-        fetching sessions from storage with proper titles.
-        """
+    async def fork_session(self, params: v2.ForkSessionRequest) -> v2.ForkSessionResponse:
+        """Fork an existing session."""
         self._require_initialized()
-        # Get agent from first active session, or fall back to default
-        first_session = next(iter(self.session_manager._active.values()), None)
-        agent = first_session.agent if first_session else self.default_agent
-        logger.info("Listing sessions for agent", agent_name=agent.name)
-        agent_sessions = await agent.list_sessions()
-        sessions = [to_session_info(s) for s in agent_sessions]
-        logger.info("Listed sessions", count=len(sessions))
-        return ListSessionsResponse(sessions=sessions)
-
-    async def fork_session(self, params: ForkSessionRequest) -> ForkSessionResponse:
-        """Fork an existing session.
-
-        Creates a new session with the same state as the original.
-        UNSTABLE: This feature is not part of the spec yet.
-        """
-        self._require_initialized()
+        self._refuse_child(params.session_id, "session/fork")
+        _validate_mcp_servers(params)
         logger.info("Forking session", session_id=params.session_id)
         source = self.session_manager.get_session(params.session_id)
         if source is None and not await self.session_manager.storage.load_session(
             params.session_id
         ):
             raise RequestError.resource_not_found(params.session_id)
-        if params.cursor_id is not None:
-            # No session cursors are issued yet, so any supplied cursorId is invalid.
+        if v2.is_set(params.cursor_id) and params.cursor_id is not None:
             raise RequestError.invalid_params({
                 "cursorId": params.cursor_id,
                 "details": f"Unknown session cursor: {params.cursor_id}",
@@ -528,16 +568,15 @@ class AgentPoolACPAgent(ACPAgent):
         if source is not None:
             await _copy_config_options(source, session)
         config_options = await session.config_options()
-        # A fork with the history got the rules with it: they are not staged again
         self._schedule_session_setup(session, new=forked_id is None)
-        return ForkSessionResponse(session_id=session.session_id, config_options=config_options)
+        return v2.ForkSessionResponse(
+            session_id=session.session_id,
+            config_options=config_options if config_options else MISSING,
+            available_commands=self._commands(session),
+        )
 
-    async def _fork_history(self, params: ForkSessionRequest) -> str | None:
-        """Have the agent fork the source's history (and per-session settings).
-
-        Returns the fork's session id, or None when the agent cannot fork (the fork then
-        starts empty, with the source's options).
-        """
+    async def _fork_history(self, params: v2.ForkSessionRequest) -> str | None:
+        """Have the agent fork the source's history (and per-session settings)."""
         from agentpool.agents.exceptions import UnsupportedOperationError
 
         agent = self.default_agent
@@ -555,39 +594,101 @@ class AgentPoolACPAgent(ACPAgent):
             return None
         return forked.session_id
 
-    async def resume_session(self, params: ResumeSessionRequest) -> ResumeSessionResponse:
-        """Resume an existing session without replaying history.
+    async def close_session(self, params: v2.CloseSessionRequest) -> v2.CloseSessionResponse:
+        """Close an active session and free its resources."""
+        self._refuse_child(params.session_id, "session/close")
+        logger.info("Stopping session", session_id=params.session_id)
+        if session := self.session_manager.get_session(params.session_id):
+            await session.cancel()
+        await self.session_manager.close_session(params.session_id)
+        logger.info("Session stopped", session_id=params.session_id)
+        return v2.CloseSessionResponse()
 
-        Like load_session but doesn't send session/update notifications with
-        previous messages. The agent restores its internal state so the
-        conversation can continue.
-        """
+    async def delete_session(self, params: v2.DeleteSessionRequest) -> v2.DeleteSessionResponse:
+        """Delete a session, closing it first if it is active."""
+        self._refuse_child(params.session_id, "session/delete")
+        logger.info("Deleting session", session_id=params.session_id)
+        if session := self.session_manager.get_session(params.session_id):
+            await session.cancel()
+        await self.session_manager.close_session(params.session_id, delete=True)
+        return v2.DeleteSessionResponse()
+
+    async def list_sessions(self, params: v2.ListSessionsRequest) -> v2.ListSessionsResponse:
+        """List available sessions."""
         self._require_initialized()
-        session = await self._attach_stored_session(params)
-        # Restore the agent's state (conversation) without replaying it to the client
-        await self._restore_session(session, "restore")
-        self._schedule_session_setup(session)
-        logger.info("Session resumed", session_id=params.session_id)
-        return ResumeSessionResponse()
+        first_session = next(iter(self.session_manager._active.values()), None)
+        agent = first_session.agent if first_session else self.default_agent
+        logger.info("Listing sessions for agent", agent_name=agent.name)
+        agent_sessions = await agent.list_sessions()
+        sessions = [to_session_info(s) for s in agent_sessions]
+        logger.info("Listed sessions", count=len(sessions))
+        return v2.ListSessionsResponse(sessions=sessions)
 
-    async def authenticate(self, params: AuthenticateRequest) -> None:
-        """Authenticate with the agent."""
-        # TODO: No auth methods are advertised, so clients seeing ``unauthenticated`` from
-        # auth/status cannot sign in. Terminal auth (`claude /login`, `codex login`) would fit.
-        logger.info("Authentication requested", method_id=params.method_id)
+    async def session_status(self, params: v2.SessionStatusRequest) -> v2.SessionStatusResponse:
+        """Report whether a session is active in memory or only stored."""
+        self._refuse_child(params.session_id, "session/status")
+        if self.session_manager.get_session(params.session_id):
+            return v2.SessionStatusResponse(status="open")
+        if await self.session_manager.storage.load_session(params.session_id):
+            return v2.SessionStatusResponse(status="saved")
+        raise RequestError.resource_not_found(params.session_id)
 
-    async def auth_status(self, params: AuthStatusRequest) -> AuthStatusResponse:
-        """Report the auth state of the default agent's backend."""
-        # TODO: auth/status is per connection, but pools may mix backends and sessions can
-        # switch agents. Consider aggregating accounts of all pool members.
-        # TODO: Send auth/status_update on changes (Claude AuthStatusMessage, Codex
-        # account/updated notification).
-        status = await self.default_agent.get_auth_status()
-        return to_auth_status_response(status)
+    async def session_options(self, params: v2.SessionOptionsRequest) -> v2.SessionOptionsResponse:
+        """Report the config options and commands a session has (or would start with)."""
+        session_id = params.session_id if v2.is_set(params.session_id) else None
+        self._refuse_child(session_id, "session/options")
+        session = self.session_manager.get_session(session_id) if session_id else None
+        if session is not None:
+            options = await session.config_options()
+            available: Any = self._commands(session)
+        else:
+            options = await get_session_config_options(self.default_agent)
+            commands = merge_commands(
+                get_all_commands(debug=self.debug_commands), self.default_agent
+            )
+            available = acp_commands(commands)
+        return v2.SessionOptionsResponse(
+            config_options=options if options else MISSING,
+            available_commands=available,
+        )
 
-    async def logout(self, params: LogoutRequest) -> None:
-        """Log out of the current authenticated state."""
-        logger.info("Logout requested")
+    async def set_session_title(
+        self, params: v2.SetSessionTitleRequest
+    ) -> v2.SetSessionTitleResponse:
+        """Rename a session and notify the client if it is active."""
+        self._refuse_child(params.session_id, "session/set_title")
+        title = params.title.strip()
+        await self.session_manager.storage.update_session_title(params.session_id, title)
+        if session := self.session_manager.get_session(params.session_id):
+            await session.send_update(v2.SessionInfoUpdate(title=title))
+        return v2.SetSessionTitleResponse(title=title)
+
+    async def set_session_config_option(
+        self, params: v2.SetSessionConfigOptionRequest
+    ) -> v2.SetSessionConfigOptionResponse:
+        """Set a session config option and return the updated options."""
+        self._refuse_child(params.session_id, "session/set_config_option")
+        session = self._require_session(params.session_id)
+        match params:
+            case v2.SetConfigOptionIdRequest(config_id=cid, value=value):
+                mode_value = value
+            case v2.SetConfigOptionBooleanRequest(config_id=cid, value=flag):
+                mode_value = str(flag).lower()
+            case v2.SetConfigOptionUnknownRequest(type=kind):
+                raise RequestError.invalid_params({"details": f"unknown option type {kind!r}"})
+            case _ as unreachable:
+                assert_never(unreachable)
+        logger.info(
+            "Set config option",
+            config_id=cid,
+            value=mode_value,
+            session_id=params.session_id,
+        )
+        await _set_mode(session, mode_value, category_id=cid)
+        config_options = await session.config_options()
+        return v2.SetSessionConfigOptionResponse(config_options=config_options)
+
+    # --- Prompt turns -----------------------------------------------------------------
 
     async def _recreate_session(self, session_id: str) -> ACPSession:
         """Recreate a session that is not active anymore (e.g. after a pool swap)."""
@@ -598,12 +699,10 @@ class AgentPoolACPAgent(ACPAgent):
         session = await self.session_manager.create_session(
             agent=self._stored_agent(stored.agent_name),
             cwd=stored.cwd or ".",
-            client=self.client,
             acp_agent=self,
             session_id=session_id,
             client_capabilities=self.client_capabilities,
             client_info=self.client_info,
-            output_factory=self.session_output,
         )
         self._schedule_session_setup(session)
         return session
@@ -618,148 +717,133 @@ class AgentPoolACPAgent(ACPAgent):
             return session
         return await self._recreate_session(session_id)
 
-    async def prompt(self, params: PromptRequest) -> PromptResponse:
-        """Process a prompt request.
+    async def prompt(self, params: v2.PromptRequest) -> v2.PromptResponse:
+        """Accept the prompt and run or steer its turn in the background.
 
-        Failures while running the agent are shown to the user in the session and end
-        the turn; only protocol-level problems (unknown session, ...) become errors.
+        A JSON-RPC error here means the message was not accepted; anything that goes
+        wrong later ends the turn with ``stopReason: "error"``. When a turn is already
+        running on the session, text prompts steer into the live run and multimodal
+        prompts queue onto it without emitting a duplicate ``running`` state.
+
+        A retry with the ``idempotencyKey`` of an accepted prompt returns that prompt's
+        ``messageId`` and inserts nothing; the keys are kept in the session storage, so
+        they survive a restart. Invalid keys fail validation (``-32602``).
         """
         self._require_initialized()
-        logger.info("Processing prompt", session_id=params.session_id)
+        self._refuse_child(params.session_id, "session/prompt")
         session = await self.session_for_prompt(params.session_id)
-        stop_reason = await session.process_prompt(params.prompt)
-        logger.info("Returning PromptResponse", stop_reason=stop_reason)
-        return PromptResponse(stop_reason=stop_reason, usage=session.last_usage)
+        store = idempotency_store(self.session_manager.storage)
+        async with store.claim(params.session_id, params.idempotency_key) as claim:
+            if claim.message_id is not None:  # A retry: the message is already in
+                return v2.PromptResponse(message_id=claim.message_id)
+            contents = session.convert_prompt(params.prompt)
+            message_id = str(uuid.uuid4())
+            # Decided without awaiting in between: a turn accepted, not yet running, is
+            # one too (a second prompt must not start another)
+            if (queued := self._turns.get(params.session_id)) is not None:
+                if not session.agent.turn_running(session.session_id):
+                    queued.append(contents)  # Its agent run hasn't started (or is over)
+                elif contents and all(isinstance(c, str) for c in contents):
+                    text = "\n\n".join(c for c in contents if isinstance(c, str))
+                    await session.agent.steer(text, session_id=session.session_id)
+                elif contents:
+                    session.agent.queue_prompt(*contents, session_id=session.session_id)
+                await claim.record(message_id)
+                return v2.PromptResponse(message_id=message_id)
+            self._turns[params.session_id] = []
+            try:
+                await claim.record(message_id)
+            except BaseException:
+                self._turns.pop(params.session_id, None)
+                raise
+        self.tasks.create_task(self._run_turn(session, contents), name=f"acp-turn-{message_id[:8]}")
+        return v2.PromptResponse(message_id=message_id)
 
-    async def close_session(self, params: CloseSessionRequest) -> CloseSessionResponse:
-        """Close an active session and free its resources.
+    async def _run_turn(self, session: ACPSession, contents: Sequence[Any]) -> None:
+        """Run the accepted prompt, then the ones queued onto it; one running .. idle."""
+        session_id = session.session_id
+        try:
+            await self._send_state(session_id, v2.RunningStateSessionUpdate())
+            while True:
+                session.output.new_turn()
+                try:
+                    outcome = await session.run_turn(contents, session.output.turn())
+                except Exception as exc:  # Ends foreground work: clients wait for idle
+                    logger.exception("Turn failed outside the agent run")
+                    outcome = TurnFailed(error=exc)
+                queued = self._turns.get(session_id)
+                if not queued or isinstance(outcome, TurnCancelled):
+                    break  # A cancel ends the foreground work, queued prompts too
+                contents = [content for prompt in queued for content in prompt]
+                queued.clear()
+        finally:
+            self._turns.pop(session_id, None)  # Before idle: the next prompt is a new turn
+        await self._send_state(session_id, idle_state(outcome, session))
 
-        Cancels any ongoing work (like session/cancel) and then
-        closes the session and releases all associated resources.
+    async def cancel_tool_call(self, params: v2.CancelToolCallRequest) -> v2.CancelToolCallResponse:
+        """Cancel a tool call that offers it: stop the task it started.
+
+        Raises:
+            RequestError: The session is unknown, or the tool call can't be cancelled
+                (``invalid_params``)
         """
-        logger.info("Stopping session", session_id=params.session_id)
-        if session := self.session_manager.get_session(params.session_id):
-            await session.cancel()
-        await self.session_manager.close_session(params.session_id)
-        logger.info("Session stopped", session_id=params.session_id)
-        return CloseSessionResponse()
+        from agentpool.agents.exceptions import UnsupportedOperationError
 
-    async def delete_session(self, params: DeleteSessionRequest) -> DeleteSessionResponse:
-        """Delete a session, closing it first if it is active."""
-        logger.info("Deleting session", session_id=params.session_id)
-        if session := self.session_manager.get_session(params.session_id):
-            await session.cancel()
-        await self.session_manager.close_session(params.session_id, delete=True)
-        return DeleteSessionResponse()
+        session = self.session_manager.get_session(params.session_id)
+        if session is None:
+            raise RequestError.invalid_params({"details": f"No session {params.session_id!r}"})
+        if (task_id := session.output.cancellable.task_of(params.tool_call_id)) is None:
+            msg = f"Tool call {params.tool_call_id!r} can't be cancelled"
+            raise RequestError.invalid_params({"details": msg})
+        try:
+            await session.agent.stop_task(task_id)
+        except (KeyError, UnsupportedOperationError) as exc:
+            raise RequestError.invalid_params({"details": str(exc)}) from exc
+        return v2.CancelToolCallResponse()
 
-    async def session_status(self, params: SessionStatusRequest) -> SessionStatusResponse:
-        """Report whether a session is active in memory or only stored."""
-        if self.session_manager.get_session(params.session_id):
-            return SessionStatusResponse(status="open")
-        if await self.session_manager.storage.load_session(params.session_id):
-            return SessionStatusResponse(status="saved")
-        raise RequestError.resource_not_found(params.session_id)
-
-    async def session_options(self, params: SessionOptionsRequest) -> SessionOptionsResponse:
-        """Report the modes and config options a session would start with."""
-        session = self.session_manager.get_session(params.session_id or "")
-        if session is not None:
-            return SessionOptionsResponse(
-                modes=await session.mode_state(),
-                config_options=await session.config_options() or None,
-            )
-        return SessionOptionsResponse(
-            modes=await get_session_mode_state(self.default_agent),
-            config_options=await get_session_config_options(self.default_agent) or None,
-        )
-
-    async def set_session_title(self, params: SetSessionTitleRequest) -> SetSessionTitleResponse:
-        """Rename a session and notify the client if it is active."""
-        title = params.title.strip()
-        await self.session_manager.storage.update_session_title(params.session_id, title)
-        if session := self.session_manager.get_session(params.session_id):
-            await session.notifications.send_update(SessionInfoUpdate(title=title))
-        return SetSessionTitleResponse(title=title)
-
-    async def cancel(self, params: CancelNotification) -> None:
-        """Cancel operations for a session."""
+    async def cancel(self, params: v2.CancelSessionNotification) -> None:
+        """Cancel foreground work for a session (or stop a child session's task)."""
+        if (child := self.subagents.child(params.session_id)) is not None:
+            await self._cancel_child(child)
+            return
         logger.info("Cancelling session", session_id=params.session_id)
         try:
-            # Get session and cancel it
             if session := self.session_manager.get_session(params.session_id):
                 await session.cancel()
                 logger.info("Cancelled operations", session_id=params.session_id)
             else:
                 logger.warning("Session not found for cancellation", session_id=params.session_id)
-
         except Exception:
             logger.exception("Failed to cancel session", session_id=params.session_id)
 
-    async def ext_method(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        """No extension methods are implemented."""
-        raise RequestError.method_not_found(f"_{method}")
+    async def _cancel_child(self, child: ChildSession) -> None:
+        """``session/cancel`` on a child: stop its task (ignored unless it advertises cancel)."""
+        from agentpool.agents.exceptions import UnsupportedOperationError
 
-    async def mcp_notification(self, params: MessageMcpNotification) -> None:
-        """Pass a notification of a client's MCP-over-ACP server to its request."""
-        await self.mcp_caller.handle_notification(self._connection(), params)
+        if not child.stoppable or not child.active or child.task_id is None:
+            return  # Per spec: ignored for a child without the capability
+        session = self.session_manager.get_session(child.root_id)
+        if session is None:
+            return
+        try:
+            await session.agent.stop_task(child.task_id)
+        except KeyError, UnsupportedOperationError:  # Already ended, or no longer stoppable
+            logger.debug("Child session's task not stopped", child=child.session_id)
 
-    def _connection(self) -> Connection:
-        """The ACP connection to the client (v1, or v2 through the adapter)."""
-        connection = getattr(self.client, "connection", None)
-        if connection is None:
-            raise RequestError.method_not_found("mcp/message")
-        return cast("Connection", connection)
+    def _refuse_child(self, session_id: str | None, method: str) -> None:
+        """Reject a method on a child session: a child takes only ``session/cancel``.
 
-    async def ext_notification(self, method: str, params: dict[str, Any]) -> None:
-        """Unknown extension notifications are ignored, as the protocol requires."""
-        logger.debug("Ignoring extension notification", method=method)
-
-    async def set_session_mode(self, params: SetSessionModeRequest) -> SetSessionModeResponse:
-        """Set the session mode (change tool confirmation level).
-
-        Calls set_mode directly on the agent with the mode_id, allowing the agent
-        to handle mode-specific logic (e.g., acceptEdits auto-allowing edit tools).
+        Raises:
+            RequestError: ``session_id`` is a child session (``invalid_params``)
         """
-        session = self._require_session(params.session_id)
-        await _set_mode(session, params.mode_id, category_id="mode")
-        logger.info("Set mode", mode_id=params.mode_id, session_id=params.session_id)
-        return SetSessionModeResponse()
+        if session_id is not None and self.subagents.child(session_id) is not None:
+            details = f"{method} is not permitted on subagent session {session_id!r}"
+            raise RequestError.invalid_params({"details": details})
 
-    async def set_session_config_option(
-        self, params: SetSessionConfigOptionRequest
-    ) -> SetSessionConfigOptionResponse:
-        """Set a session config option.
-
-        Forwards the config option change to the agent's set_mode method
-        and returns the updated config options.
-        """
-        session = self._require_session(params.session_id)
-        logger.info(
-            "Set config option",
-            config_id=params.config_id,
-            value=params.value,
-            session_id=params.session_id,
-        )
-        match params.value:
-            case bool():
-                # Boolean config option — forward as string mode_id
-                value = str(params.value).lower()
-            case str():
-                # Select config option — config_id maps to category_id, value to mode_id
-                value = params.value
-            case _ as unreachable:
-                assert_never(unreachable)
-        await _set_mode(session, value, category_id=params.config_id)
-        config_options = await session.config_options()
-        return SetSessionConfigOptionResponse(config_options=config_options)
+    # --- Pool hot-swapping ------------------------------------------------------------
 
     async def swap_pool(self, config_path: str, agent_name: str | None = None) -> list[str]:
         """Swap the agent pool with a new one from configuration.
-
-        This coordinates the full pool swap:
-        1. Closes all active sessions
-        2. Delegates to server.swap_pool() for pool lifecycle
-        3. Updates internal references
 
         Args:
             config_path: Path to the new agent configuration file
@@ -777,12 +861,9 @@ class AgentPoolACPAgent(ACPAgent):
             raise RuntimeError(msg)
 
         logger.info("Swapping pool", config_path=config_path, agent=agent_name)
-        # 1. Close all active sessions
         closed_count = await self.session_manager.close_all_sessions()
         logger.info("Closed sessions before pool swap", count=closed_count)
-        # 2. Delegate to server for pool lifecycle management - returns new agent instance
         new_agent = await self.server.swap_pool(config_path, agent_name)
-        # 3. Update internal references
         self.default_agent = new_agent
         pool = new_agent.agent_pool
         assert pool

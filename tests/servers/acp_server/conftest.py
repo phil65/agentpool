@@ -1,9 +1,8 @@
 """Test fixtures for ACP tests."""
 
-from unittest.mock import Mock
+from unittest.mock import AsyncMock
 
-from aclientp import ClientCapabilities, DefaultACPClient, FileSystemCapabilities
-from aclientp.agent.implementations import TestAgent
+from aclientp.schema import v2
 import pytest
 
 from agentpool import Agent
@@ -12,28 +11,15 @@ from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
 
 
 @pytest.fixture
-def test_client() -> DefaultACPClient:
-    """Create a fresh test client for each test."""
-    return DefaultACPClient(allow_file_operations=True, use_real_files=False)
-
-
-@pytest.fixture
-def test_agent() -> TestAgent:
-    """Create a fresh test agent for each test."""
-    return TestAgent()
-
-
-@pytest.fixture
-def mock_connection():
-    """Create a mock ACP connection."""
-    return Mock()
+def mock_connection() -> AsyncMock:
+    """Create a mock ACP v2 connection."""
+    return AsyncMock()
 
 
 @pytest.fixture
 def mock_agent_pool_with_agent() -> tuple[AgentPool, Agent]:
     """Create a mock agent pool with a test agent, returning both."""
 
-    # Create a simple test agent
     def simple_callback(message: str) -> str:
         return f"Test response: {message}"
 
@@ -56,21 +42,18 @@ def default_test_agent(mock_agent_pool_with_agent: tuple[AgentPool, Agent]) -> A
 
 
 @pytest.fixture
-def client_capabilities():
-    """Create client capabilities for testing."""
-    fs_caps = FileSystemCapabilities(read_text_file=True, write_text_file=True)
-    return ClientCapabilities(fs=fs_caps, terminal=True)
+def client_capabilities() -> v2.ClientCapabilities:
+    """Create v2 client capabilities for testing."""
+    return v2.ClientCapabilities()
 
 
 @pytest.fixture
-def mock_acp_agent(
-    mock_connection, default_test_agent: Agent, client_capabilities
-) -> AgentPoolACPAgent:
+def mock_acp_agent(mock_connection: AsyncMock, default_test_agent: Agent) -> AgentPoolACPAgent:
     """Create a mock ACP agent for testing."""
-    return AgentPoolACPAgent(client=mock_connection, default_agent=default_test_agent)
+    return AgentPoolACPAgent(conn=mock_connection, default_agent=default_test_agent)
 
 
 @pytest.fixture
-def acp_agent(mock_connection, default_test_agent: Agent, client_capabilities) -> AgentPoolACPAgent:
+def acp_agent(mock_connection: AsyncMock, default_test_agent: Agent) -> AgentPoolACPAgent:
     """Alias for mock_acp_agent - used by some tests."""
-    return AgentPoolACPAgent(client=mock_connection, default_agent=default_test_agent)
+    return AgentPoolACPAgent(conn=mock_connection, default_agent=default_test_agent)

@@ -1,6 +1,6 @@
 """Test enum elicitation response handling in ACP server."""
 
-from aclientp import RequestPermissionResponse
+from aclientp.schema.v2 import RequestPermissionResponse
 from mcp import types
 
 from agentpool_server.acp_server.input_provider import (

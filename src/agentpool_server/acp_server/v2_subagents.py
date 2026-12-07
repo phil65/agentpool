@@ -31,7 +31,6 @@ from agentpool.agents.events import (
     TaskUpdatedEvent,
     ToolCallStartEvent,
 )
-from agentpool_server.acp_server.v2_translate import UpdateTranslator
 
 
 if TYPE_CHECKING:
@@ -63,7 +62,6 @@ class ChildSession:
     root_id: str
     """The ACP session whose agent runs it (also nested children's)."""
     converter: ACPEventConverter
-    translator: UpdateTranslator
     task_id: str | None = None
     """The task behind it (stopped by ``session/cancel`` when ``stoppable``)."""
     stoppable: bool = False
@@ -189,7 +187,6 @@ class SubagentSessions:
             parent_id=parent_id,
             root_id=root_id,
             converter=converter(),
-            translator=UpdateTranslator(message_id=str(uuid.uuid4())),
         )
         self.children[child.session_id] = child
         self._by_key[root_id, key] = child.session_id

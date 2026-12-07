@@ -1,7 +1,7 @@
 """ACP (Agent Client Protocol) session management for agentpool.
 
 This module provides session lifecycle management, state tracking, and coordination
-between agents and ACP clients through the JSON-RPC protocol.
+between agents and ACP v2 clients through the JSON-RPC protocol.
 """
 
 import asyncio
@@ -12,19 +12,12 @@ import re
 import shlex
 import subprocess
 import sys
-from typing import TYPE_CHECKING, Any, Literal, assert_never
-import uuid
+from typing import TYPE_CHECKING, Any, assert_never
 
-from aclientp import RequestError
-from aclientp.agent.acp_requests import ACPRequests
-from aclientp.agent.notifications import ACPNotifications
-from aclientp.filesystem import ACPFileSystem
-from aclientp.schema import ClientCapabilities
+from aclientp.schema import v2
 from anyenv.calling.async_executor import AsyncIteratorExecutor
-from exxec.acp_provider import ACPExecutionEnvironment
 from exxec.local_provider import LocalExecutionEnvironment
 import logfire
-from pydantic_ai.exceptions import UserError
 from slashed import CommandStore
 
 from agentpool.agents.acp_agent import ACPAgent
@@ -39,8 +32,6 @@ from agentpool.turns import (
     TurnCancelled,
     TurnCompleted,
     TurnFailed,
-    TurnLimitReached,
-    TurnRefused,
     outcome_of_error,
 )
 from agentpool.utils.streams import closing
@@ -52,26 +43,12 @@ from agentpool_server.acp_server.converters import (
 )
 from agentpool_server.acp_server.input_provider import ACPInputProvider
 from agentpool_server.acp_server.mcp_over_acp import AcpMcpTransport
-from agentpool_server.acp_server.v1_output import V1SessionOutput
+from agentpool_server.acp_server.v2_output import V2SessionOutput
 
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    from aclientp import Client
-    from aclientp.schema import (
-        ContentBlock,
-        Implementation,
-        InitialSessionConfigOption,
-        McpServer,
-        RequestPermissionRequest as V1RequestPermissionRequest,
-        RequestPermissionResponse as V1RequestPermissionResponse,
-        SessionConfigOption,
-        SessionModeState,
-        StopReason,
-        Usage,
-        v2 as acp_v2,
-    )
     from exxec.base import ExecutionEnvironment
     from pydantic_ai import UserContent
     from slashed import BaseCommand
@@ -84,23 +61,12 @@ if TYPE_CHECKING:
     from agentpool.turns import TurnOutcome
     from agentpool_config.mcp_server import AnyMCPServerConfig
     from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
-    from agentpool_server.acp_server.output import AgentStateChange, SessionOutput
+    from agentpool_server.acp_server.output import AgentStateChange
     from agentpool_server.acp_server.session_manager import ACPSessionManager
     from agentpool_server.acp_server.turns import TurnOutput
 
 logger = get_logger(__name__)
 SLASH_PATTERN = re.compile(r"^/([\w-]+)(?:\s+(.*))?$")
-
-
-def supports_client_execution(capabilities: ClientCapabilities) -> bool:
-    """Whether tools can run through the client's terminal and filesystem.
-
-    ``ACPFileSystem`` reads and writes files via ``fs/*`` requests but answers
-    ``exists``/``ls``/``info`` by running shell commands in a client terminal,
-    so it needs both capabilities.
-    """
-    fs = capabilities.fs
-    return bool(capabilities.terminal and fs and fs.read_text_file and fs.write_text_file)
 
 
 # Zed-specific instructions for code references
@@ -185,7 +151,6 @@ def split_commands(
     commands: list[str] = []
     non_command_content: list[UserContent | PathReference] = []
     for item in contents:
-        # Check if this is a LOCAL command we handle
         if (
             isinstance(item, str)
             and _is_slash_command(item)
@@ -194,12 +159,11 @@ def split_commands(
         ):
             commands.append(item.strip())
         else:
-            # Not a local command - pass through (may be remote command or regular text)
             non_command_content.append(item)
     return commands, non_command_content
 
 
-def infer_stop_reason(error_msg: str) -> StopReason:
+def infer_stop_reason(error_msg: str) -> v2.StopReason:
     """Infers the reason for stopping the session based on the error message."""
     if "request_limit" in error_msg:
         return "max_turn_requests"
@@ -213,14 +177,13 @@ def infer_stop_reason(error_msg: str) -> StopReason:
 
 @dataclass
 class ACPSession:
-    """Individual ACP session state and management.
+    """Individual ACP v2 session state and management.
 
     Manages the lifecycle and state of a single ACP session, including:
     - Agent instance and conversation state
-    - Working directory and environment
+    - Working directory and host execution environment
     - MCP server connections
-    - File system bridge for client operations
-    - Tool execution and streaming updates
+    - Tool execution and streaming v2 updates
     """
 
     session_id: str
@@ -236,13 +199,10 @@ class ACPSession:
     cwd: str
     """Working directory for the session"""
 
-    client: Client
-    """External library Client interface for operations"""
-
     acp_agent: AgentPoolACPAgent
-    """ACP agent instance for capability tools"""
+    """ACP agent handler owning the v2 connection and connection-wide registries"""
 
-    mcp_servers: Sequence[McpServer] | None = None
+    mcp_servers: Sequence[v2.McpServer] | None = None
     """Optional MCP server configurations"""
 
     additional_directories: Sequence[str] = ()
@@ -251,23 +211,14 @@ class ACPSession:
     system_prompt: str | None = None
     """Client-provided system instructions (``append`` mode)."""
 
-    client_capabilities: ClientCapabilities = field(default_factory=ClientCapabilities)
-    """Client capabilities for tool registration"""
+    client_capabilities: v2.ClientCapabilities = field(default_factory=v2.ClientCapabilities)
+    """Client capabilities from ``initialize``."""
 
-    client_info: Implementation | None = None
+    client_info: v2.Implementation | None = None
     """Client implementation info (name, version, title)"""
 
     manager: ACPSessionManager | None = None
     """Session manager for managing sessions. Used for session management commands."""
-
-    output_factory: Callable[[ACPSession], SessionOutput] = V1SessionOutput
-    """Builds the session's output for its client's protocol version (v1 by default)."""
-
-    subagent_display_mode: Literal["inline", "tool_box"] = "tool_box"
-    """How to display subagent output:
-    - 'inline': Subagent output flows into main message stream
-    - 'tool_box': Subagent output contained in the tool call's progress box (default)
-    """
 
     skills_loading: asyncio.Task[None] | None = field(default=None, init=False, repr=False)
     """Discovery of the client's workspace skills; the first turn waits for it."""
@@ -289,7 +240,7 @@ class ACPSession:
         self.log = logger.bind(session_id=self.session_id)
         self._task_lock = asyncio.Lock()
         self._cancelled = False
-        self.last_usage: Usage | None = None
+        self.last_usage: v2.Usage | None = None
         self.total_cost = Decimal(0)  # Cumulative cost of this session's turns
         self.background_tasks: dict[str, str] = {}  # Running background tasks (ID -> description)
         commands = get_all_commands(debug=self.acp_agent.debug_commands)
@@ -310,32 +261,22 @@ class ACPSession:
         if self.system_prompt and not self.agent.capabilities.session_instructions:
             # The others get it with the session's instructions (see `environment`)
             self.staged.add_text(self.system_prompt)
-        self.notifications = ACPNotifications(client=self.client, session_id=self.session_id)
-        self.output: SessionOutput = self.output_factory(self)
-        self.requests = ACPRequests(client=self.client, session_id=self.session_id)
+        self.output = V2SessionOutput(self)
         self.input_provider = ACPInputProvider(self)
-        self.env = self._create_execution_environment()
+        self.env: ExecutionEnvironment = LocalExecutionEnvironment(cwd=self.cwd)
         self.fs = self.env.get_fs()
         # The agents run this session's turns in its environment (see `environment`)
         for agent in self.agent_pool.all_agents.values():
             if isinstance(agent, ACPAgent):
 
                 async def permission_callback(
-                    params: acp_v2.RequestPermissionRequest,
-                ) -> acp_v2.RequestPermissionResponse:
-                    # Translate v2 permission request from nested ACPAgent to this v1
-                    # server session's client and translate the v1 answer back to v2.
+                    params: v2.RequestPermissionRequest,
+                ) -> v2.RequestPermissionResponse:
                     self.log.debug("Forwarding permission request", request=params)
-                    try:
-                        forwarded = _v2_to_v1_permission_request(params, self.session_id)
-                        v1_response = await self.requests.client.request_permission(forwarded)
-                        response = _v1_to_v2_permission_response(v1_response)
-                        self.log.debug("Permission response received", response=response)
-                    except Exception as exc:
-                        self.log.exception("Permission forwarding failed", error=str(exc))
-                        raise
-                    else:
-                        return response
+                    forwarded = params.model_copy(update={"session_id": self.session_id})
+                    response = await self.acp_agent.request_permission(forwarded)
+                    self.log.debug("Permission response received", response=response)
+                    return response
 
                 agent.set_permission_callback(permission_callback, session_id=self.session_id)
 
@@ -344,6 +285,10 @@ class ACPSession:
             agent.background_event.connect(self._on_background_event)
         self._watch_agent_commands(self.agent, watch=True)
         self.log.info("Created ACP session", current_agent=self.agent.name)
+
+    async def send_update(self, update: v2.SessionUpdate) -> None:
+        """Send a v2 ``session/update`` notification for this session."""
+        await self.acp_agent.send_update(self.session_id, update)
 
     def _watch_agent_commands(self, agent: BaseAgent[Any, Any], *, watch: bool) -> None:
         """Follow (or stop following) the commands of the session's agent.
@@ -412,7 +357,7 @@ class ACPSession:
     async def run_command(
         self, command: str, args: Sequence[str], *, cwd: str | None = None
     ) -> tuple[str, int | None]:
-        """Run a program where this session's tools run: a client terminal or this host.
+        """Run a program in this session's execution environment.
 
         Args:
             command: Program to run
@@ -422,37 +367,13 @@ class ACPSession:
         Returns:
             The combined output and the exit code (None if the program did not run)
         """
-        # `cwd` may differ from the environment's, and execute_command takes none
         directory = cwd or self.cwd
         if sys.platform == "win32" and isinstance(self.env, LocalExecutionEnvironment):
-            # This host's shell is cmd.exe: no POSIX quoting, and `cd` needs /d for drives
             line = f'cd /d "{directory}" && {subprocess.list2cmdline([command, *args])}'
         else:
             line = f"cd {shlex.quote(directory)} && {shlex.join([command, *args])}"
         result = await self.env.execute_command(line)
         return (result.stdout or "") + (result.stderr or ""), result.exit_code
-
-    def _create_execution_environment(self) -> ExecutionEnvironment:
-        """Run tools on the client when it supports that, otherwise on this host."""
-        caps = self.client_capabilities
-        client_name = self.client_info.name if self.client_info else None
-        if supports_client_execution(caps):
-            self.log.info(
-                "Using client execution environment (terminal and fs via ACP)",
-                client=client_name,
-                cwd=self.cwd,
-            )
-            fs = ACPFileSystem(self.client, session_id=self.session_id)
-            return ACPExecutionEnvironment(fs=fs, requests=self.requests, cwd=self.cwd)
-        self.log.info(
-            "Client lacks terminal or fs capabilities, running tools on the server host",
-            client=client_name,
-            cwd=self.cwd,
-            terminal=bool(caps.terminal),
-            read_text_file=bool(caps.fs and caps.fs.read_text_file),
-            write_text_file=bool(caps.fs and caps.fs.write_text_file),
-        )
-        return LocalExecutionEnvironment(cwd=self.cwd)
 
     async def initialize(self) -> None:
         """Initialize async resources. Must be called after construction."""
@@ -504,17 +425,13 @@ class ACPSession:
 
         It belongs to this session (its requests name it), so it is not shared. Its
         requests wait until ``open_acp_mcp_servers``.
-
-        Raises:
-            RuntimeError: The client is no ACP connection, or the server failed
         """
         from agentpool.resource_providers.mcp_provider import MCPResourceProvider
 
-        connection = getattr(self.client, "connection", None)
-        if connection is None:
-            raise RuntimeError("MCP-over-ACP servers need the client's ACP connection")
         caller = self.acp_agent.mcp_caller
-        transport = AcpMcpTransport(caller, connection, config.server_id, self.session_id)
+        transport = AcpMcpTransport(
+            caller, self.acp_agent.conn.connection, config.server_id, self.session_id
+        )
         name = f"session_mcp_{config.name or config.client_id}"
         provider = MCPResourceProvider(server=config, name=name, transport=transport)
         await provider.__aenter__()
@@ -558,20 +475,15 @@ class ACPSession:
         ]
 
     async def init_client_skills(self) -> None:
-        """Discover and load skills from the client's workspace roots.
+        """Discover and load skills from the workspace roots on this host.
 
-        Read over ACP when the client provides the filesystem; otherwise the
-        roots are local paths on this host. They are this session's
-        (``workspace_skills``), not the pool's: sessions of other workspaces
-        don't see them.
+        They belong to this session (``workspace_skills``), not the pool:
+        sessions of other workspaces don't see them.
         """
         skills = self.workspace_skills
         for skills_dir in self.client_skill_dirs:
             try:
-                if isinstance(self.fs, ACPFileSystem):
-                    await skills.add_skills_directory(skills_dir, fs=self.fs)
-                else:
-                    await skills.add_skills_directory(skills_dir)
+                await skills.add_skills_directory(skills_dir)
             except Exception:
                 self.log.exception("Failed to discover client-side skills", path=skills_dir)
         skill_count = len(await skills.get_skills())
@@ -588,7 +500,7 @@ class ACPSession:
 
     @property
     def environment(self) -> SessionEnvironment:
-        """Where this session's turns run (the client's), and what agents should know.
+        """Where this session's turns run, and what agents should know.
 
         Agents are shared by sessions: the session makes it current while it acts
         (``use_session_environment``), instead of setting it on them.
@@ -608,42 +520,38 @@ class ACPSession:
         return "\n\n".join(parts)
 
     @property
-    def supports_notices(self) -> bool:
-        """Whether the client renders ``notice`` session updates."""
-        session_caps = self.client_capabilities.session
-        return bool(session_caps and session_caps.notices is not None)
-
-    @property
-    def supports_compaction(self) -> bool:
-        """Whether the client renders ``compaction_update`` session updates."""
-        session_caps = self.client_capabilities.session
-        return bool(session_caps and session_caps.compaction is not None)
-
-    @property
     def supports_prompt_suggestions(self) -> bool:
         """Whether the client renders ``prompt_suggestions_update`` session updates."""
         session_caps = self.client_capabilities.session
-        return bool(session_caps and session_caps.prompt_suggestions is not None)
+        return bool(
+            v2.is_set(session_caps)
+            and session_caps is not None
+            and v2.is_set(session_caps.prompt_suggestions)
+            and session_caps.prompt_suggestions is not None
+        )
 
     async def apply_initial_config_options(
-        self, options: Sequence[InitialSessionConfigOption]
+        self, options: Sequence[v2.InitialSessionConfigOption]
     ) -> None:
         """Apply config option values the client sent on session setup."""
         for option in options:
-            value = str(option.value).lower() if isinstance(option.value, bool) else option.value
-            try:
-                await self.set_mode(value, category_id=option.config_id)
-            except Exception:
-                self.log.exception("Failed to apply initial config option", option=option)
+            match option:
+                case v2.InitialConfigOptionId(config_id=config_id, value=value):
+                    try:
+                        await self.set_mode(value, category_id=config_id)
+                    except Exception:
+                        self.log.exception("Failed to apply initial config option", option=option)
+                case v2.InitialConfigOptionBoolean(config_id=config_id, value=flag):
+                    try:
+                        await self.set_mode(str(flag).lower(), category_id=config_id)
+                    except Exception:
+                        self.log.exception("Failed to apply initial config option", option=option)
+                case v2.InitialConfigOptionUnknown():
+                    self.log.warning("Unknown initial config option kind", option=option)
+                case _ as unreachable:
+                    assert_never(unreachable)
 
-    async def mode_state(self) -> SessionModeState | None:
-        """The agent's mode state as this session sees it (see :meth:`set_mode`)."""
-        from agentpool_server.acp_server.acp_agent import get_session_mode_state
-
-        with self.agent.use_session(await self.pool_session()):
-            return await get_session_mode_state(self.agent)
-
-    async def config_options(self) -> list[SessionConfigOption]:
+    async def config_options(self) -> list[v2.SessionConfigOption]:
         """The agent's config options as this session sees them (see :meth:`set_mode`)."""
         from agentpool_server.acp_server.acp_agent import get_session_config_options
 
@@ -690,12 +598,8 @@ class ACPSession:
         """Cancel the current prompt turn.
 
         This actively interrupts the running agent by calling its interrupt() method,
-        which handles protocol-specific cancellation (e.g., sending CancelNotification
+        which handles protocol-specific cancellation (e.g., sending CancelSessionNotification
         for ACP agents, calling SDK interrupt for ClaudeCodeAgent, etc.).
-
-        Note:
-            Tool call cleanup is handled in process_prompt() to avoid race conditions
-            with the converter state being modified from multiple async contexts.
         """
         self._cancelled = True
         self.log.info("Session cancelled, interrupting agent")
@@ -708,38 +612,11 @@ class ACPSession:
         """Check if the session is cancelled."""
         return self._cancelled
 
-    async def process_prompt(self, content_blocks: Sequence[ContentBlock]) -> StopReason:
-        """Run a v1 prompt turn: stream its updates, answer with its stop reason.
-
-        Agent failures are shown as a notice and end the turn normally; v1 has no
-        error stop reason (v2 has, see ``ACP_V2_SERVER.md``).
-
-        Args:
-            content_blocks: Content blocks of the prompt request
-        """
-        match await self.run_turn(self.convert_prompt(content_blocks), self.output.turn()):
-            case TurnCompleted():
-                return "end_turn"
-            case TurnCancelled():
-                return "cancelled"
-            case TurnLimitReached(message=message):
-                return infer_stop_reason(message)
-            case TurnFailed(error=UserError() as error):
-                # Not the agent's failure but its setup's (e.g. tools whose names clash):
-                # the request fails instead of the turn ending as if all was well
-                raise RequestError.internal_error({"details": str(error)})
-            case TurnFailed():
-                return "end_turn"
-            case TurnRefused():
-                return "refusal"
-            case _ as unreachable:
-                assert_never(unreachable)
-
     def convert_prompt(
-        self, content_blocks: Sequence[ContentBlock]
+        self, content_blocks: Sequence[v2.ContentBlock]
     ) -> list[UserContent | PathReference]:
         """The agent's content for the content blocks of a prompt."""
-        fs = self.env.get_fs()  # The client's
+        fs = self.env.get_fs()
         contents = [from_acp_content(i, fs=fs) for i in content_blocks]
         self.log.debug("Converted content", content=contents)
         return contents
@@ -752,7 +629,7 @@ class ACPSession:
     async def run_turn(
         self, contents: Sequence[UserContent | PathReference], output: TurnOutput
     ) -> TurnOutcome:
-        """Run one prompt turn, protocol-neutral: slash commands, then the agent.
+        """Run one prompt turn: slash commands, then the agent.
 
         Turns run one at a time. Agent events go to ``output``, which also wraps up
         the turn (``TurnOutput.finish``) before the next one can start.
@@ -761,6 +638,8 @@ class ACPSession:
             contents: The prompt's content
             output: Where the turn's events go
         """
+        from agentpool.turns import TurnRefused
+
         if not contents:
             self.log.warning("Empty prompt received")
             return TurnRefused(reason="empty prompt")
@@ -782,8 +661,6 @@ class ACPSession:
         self._cancelled = False
         for command in commands:
             self.log.info("Processing slash command", command=command)
-            # Commands may stage content for the next prompt: this session's, even
-            # on an agent other sessions share (and may switch the agent)
             with self.agent.use_session(await self.pool_session()):
                 await self.execute_slash_command(command)
         if not non_command_content:
@@ -840,7 +717,6 @@ class ACPSession:
         event_count = 0
         outcome: TurnOutcome | None = None  # The agent turn's own (its final event's)
         try:  # Use the session's persistent input provider
-            # Staged content is automatically injected by run_stream
             pool_session = await self.pool_session()
             # Bypass anyenv's AsyncIteratorExecutor when it has no observers: its
             # __call__ does not close the inner async generator on GeneratorExit,
@@ -929,9 +805,6 @@ class ACPSession:
             if self.skills_loading is not None:
                 self.skills_loading.cancel()
             await self._release_mcp_servers()
-
-            # Note: Individual agents are managed by the pool's lifecycle
-            # The pool will handle agent cleanup when it's closed
             self.log.info("Closed ACP session")
         except Exception:
             self.log.exception("Error closing session")
@@ -953,7 +826,7 @@ class ACPSession:
                 self.command_store.register_command(command)
             self._notify_command_update()
             self.log.info("Registered MCP prompts as commands", prompt_count=len(all_prompts))
-            await self.send_available_commands_update()  # Send updated command list to client
+            await self.send_available_commands_update()
 
     async def _register_prompt_hub_commands(self) -> None:
         """Register prompt hub prompts as slash commands."""
@@ -961,7 +834,7 @@ class ACPSession:
         cmd_count = 0
         all_prompts = await manager.list_prompts()
         for provider_name, prompt_names in all_prompts.items():
-            if not prompt_names:  # Skip empty providers
+            if not prompt_names:
                 continue
             for prompt_name in prompt_names:
                 command = manager.create_prompt_hub_command(
@@ -975,7 +848,7 @@ class ACPSession:
         if cmd_count > 0:
             self._notify_command_update()
             self.log.info("Registered hub prompts as slash commands", cmd_count=cmd_count)
-            await self.send_available_commands_update()  # Send updated command list to client
+            await self.send_available_commands_update()
 
     def _notify_command_update(self) -> None:
         """Notify all registered callbacks about command updates."""
@@ -998,7 +871,6 @@ class ACPSession:
 
         Args:
             command_text: Full command text (including slash)
-            session: ACP session context
         """
         if match := SLASH_PATTERN.match(command_text.strip()):
             command_name = match.group(1)
@@ -1007,9 +879,7 @@ class ACPSession:
             logger.warning("Invalid slash command", command=command_text)
             return
 
-        # The session's command, else the agent's (unknown names: the session reports them)
         store = self._command_store_for(command_name) or self.command_store
-        # Check if command supports current node type
         if (
             (cmd := store.get_command(command_name))
             and isinstance(cmd, NodeCommand)
@@ -1019,7 +889,6 @@ class ACPSession:
             await self.output.text(error_msg)
             return
 
-        # Create context with session data
         agent_context = self.agent.get_context(data=self)
         cmd_ctx = store.create_context(
             data=agent_context,
@@ -1036,200 +905,3 @@ class ACPSession:
     def register_update_callback(self, callback: Callable[[], None]) -> None:
         """Register callback for command updates."""
         self._update_callbacks.append(callback)
-
-
-def _v2_to_v1_tool_kind(
-    kind: str | None,
-) -> (
-    Literal[
-        "read",
-        "edit",
-        "delete",
-        "move",
-        "search",
-        "execute",
-        "think",
-        "fetch",
-        "switch_mode",
-        "other",
-    ]
-    | None
-):
-    match kind:
-        case (
-            "read"
-            | "edit"
-            | "delete"
-            | "move"
-            | "search"
-            | "execute"
-            | "think"
-            | "fetch"
-            | "switch_mode"
-            | "other"
-        ):
-            return kind
-        case None:
-            return None
-        case _:
-            return "other"
-
-
-def _v2_to_v1_tool_status(
-    status: str | None,
-) -> Literal["pending", "in_progress", "completed", "failed"] | None:
-    match status:
-        case "pending" | "in_progress" | "completed" | "failed":
-            return status
-        case "paused":
-            return "in_progress"
-        case "cancelled":
-            return "failed"
-        case _:
-            return None
-
-
-def _v2_to_v1_permission_kind(
-    kind: str,
-) -> Literal["allow_once", "allow_always", "reject_once", "reject_always"]:
-    match kind:
-        case "allow_once" | "allow_always" | "reject_once" | "reject_always":
-            return kind
-        case _:  # Unknown kinds never pose as an allow: a client auto-approving would pick it
-            return "reject_once"
-
-
-def _v2_to_v1_permission_request(
-    params: acp_v2.RequestPermissionRequest,
-    session_id: str,
-) -> V1RequestPermissionRequest:
-    """Translate an ACP v2 permission request from a nested ACPAgent into a v1 request."""
-    from aclientp.schema import (
-        ContentToolCallContent,
-        FileEditToolCallContent,
-        PermissionOption,
-        RequestPermissionRequest,
-        TerminalToolCallContent,
-        TextContentBlock,
-        ToolCallLocation,
-        ToolCallUpdate,
-    )
-    from aclientp.schema.v2 import (
-        AddDiffChange,
-        CommandPermissionSubject,
-        Content,
-        CopyDiffChange,
-        DeleteDiffChange,
-        Diff,
-        ModifyDiffChange,
-        MoveDiffChange,
-        Terminal,
-        TextContent,
-        ToolCallPermissionSubject,
-        is_set,
-    )
-
-    subject = params.subject if is_set(params.subject) else None
-    match subject:
-        case ToolCallPermissionSubject(tool_call=tc):
-            v1_content = None
-            if is_set(tc.content) and tc.content is not None:
-                items = []
-                for item in tc.content:
-                    match item:
-                        case Terminal(terminal_id=tid):
-                            items.append(TerminalToolCallContent(terminal_id=tid))
-                        case Content(content=TextContent(text=text)):
-                            items.append(
-                                ContentToolCallContent(content=TextContentBlock(text=text))
-                            )
-                        case Diff(changes=changes, patch=patch):
-                            patch_text = patch.text if is_set(patch) and patch is not None else ""
-                            items.extend(
-                                FileEditToolCallContent(
-                                    path=change.path,
-                                    old_text=None if isinstance(change, AddDiffChange) else "",
-                                    new_text=patch_text,
-                                )
-                                for change in changes
-                                if isinstance(
-                                    change,
-                                    AddDiffChange
-                                    | DeleteDiffChange
-                                    | ModifyDiffChange
-                                    | MoveDiffChange
-                                    | CopyDiffChange,
-                                )
-                            )
-                v1_content = items or None
-            v1_locations = (
-                [
-                    ToolCallLocation(
-                        path=loc.path,
-                        line=loc.line if is_set(loc.line) else None,
-                    )
-                    for loc in tc.locations
-                ]
-                if is_set(tc.locations) and tc.locations is not None
-                else None
-            )
-            title = (tc.title if is_set(tc.title) and tc.title else None) or params.title
-            v1_tool_call = ToolCallUpdate(
-                tool_call_id=tc.tool_call_id,
-                name=tc.name if is_set(tc.name) else None,
-                title=title,
-                kind=_v2_to_v1_tool_kind(tc.kind if is_set(tc.kind) else None),
-                status=_v2_to_v1_tool_status(tc.status if is_set(tc.status) else None),
-                content=v1_content,
-                locations=v1_locations,
-                raw_input=tc.raw_input if is_set(tc.raw_input) else None,
-                raw_output=tc.raw_output if is_set(tc.raw_output) else None,
-                field_meta=tc.field_meta if is_set(tc.field_meta) else None,
-            )
-        case CommandPermissionSubject(command=command, cwd=cwd, tool_call_id=raw_tc_id):
-            tc_id = raw_tc_id if is_set(raw_tc_id) and raw_tc_id else str(uuid.uuid4())
-            v1_tool_call = ToolCallUpdate(
-                tool_call_id=tc_id,
-                title=params.title,
-                kind="execute",
-                raw_input={"command": command, "cwd": cwd},
-            )
-        case _:
-            v1_tool_call = ToolCallUpdate(
-                tool_call_id=str(uuid.uuid4()),
-                title=params.title,
-            )
-
-    v1_options = [
-        PermissionOption(
-            option_id=o.option_id,
-            name=o.name,
-            kind=_v2_to_v1_permission_kind(o.kind),
-            field_meta=o.field_meta if is_set(o.field_meta) else None,
-        )
-        for o in params.options
-    ]
-    return RequestPermissionRequest(
-        session_id=session_id,
-        tool_call=v1_tool_call,
-        options=v1_options,
-        field_meta=params.field_meta if is_set(params.field_meta) else None,
-    )
-
-
-def _v1_to_v2_permission_response(
-    response: V1RequestPermissionResponse,
-) -> acp_v2.RequestPermissionResponse:
-    """Translate a v1 permission response back to ACP v2."""
-    from aclientp.schema import AllowedOutcome
-    from aclientp.schema.v2 import (
-        CancelledPermissionOutcome,
-        RequestPermissionResponse,
-        SelectedPermissionOutcome,
-    )
-
-    match response.outcome:
-        case AllowedOutcome(option_id=option_id):
-            return RequestPermissionResponse(outcome=SelectedPermissionOutcome(option_id=option_id))
-        case _:
-            return RequestPermissionResponse(outcome=CancelledPermissionOutcome())

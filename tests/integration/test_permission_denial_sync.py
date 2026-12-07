@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 import shutil
 from typing import TYPE_CHECKING, Any
 
-from aclientp.schema import ToolCallStart
+from aclientp.schema import v2
 from mcp.types import ElicitResult
 import pytest
 
@@ -168,7 +168,10 @@ async def test_no_duplicate_acp_tool_call_notifications():
         async for event in agent.run_stream(prompt, input_provider=input_provider):
             # Convert to ACP notifications
             async for acp_update in converter.convert(event):
-                if isinstance(acp_update, ToolCallStart):
+                if (
+                    isinstance(acp_update, v2.ToolCallSessionUpdate)
+                    and acp_update.status == "pending"
+                ):
                     tc_id = acp_update.tool_call_id
                     tool_call_starts[tc_id] = tool_call_starts.get(tc_id, 0) + 1
 

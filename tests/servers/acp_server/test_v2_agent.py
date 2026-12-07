@@ -20,7 +20,7 @@ import pytest
 from agentpool import Agent, AgentContext, AgentPool, AgentsManifest
 from agentpool_config.storage import SQLStorageConfig, StorageConfig
 from agentpool_server.acp_server import session as acp_session
-from agentpool_server.acp_server.v2_agent import AgentPoolV2Agent
+from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
 
 
 if TYPE_CHECKING:
@@ -131,7 +131,9 @@ async def _serve(
         to_agent_send, to_agent_recv = anyio.create_memory_object_stream[bytes](100)
         to_client_send, to_client_recv = anyio.create_memory_object_stream[bytes](100)
         agent_conn = AgentSideConnection(
-            lambda conn: AgentPoolV2Agent(conn, default_agent=agent, debug_commands=debug_commands),
+            lambda conn: AgentPoolACPAgent(
+                conn, default_agent=agent, debug_commands=debug_commands
+            ),
             _Writer(to_client_send),
             _Reader(to_agent_recv),
         )
@@ -575,41 +577,6 @@ async def test_list_and_resume_with_replay(connected: Any, tmp_path: Any) -> Non
     assert "remember this" in replayed
 
 
-def test_permission_request_and_answers_in_v2() -> None:
-    from aclientp.schema import (
-        AllowedOutcome,
-        DeniedOutcome,
-        PermissionOption,
-        RequestPermissionRequest,
-        ToolCallUpdate,
-    )
-
-    from agentpool_server.acp_server.v2_client import permission_request, permission_response
-
-    request = RequestPermissionRequest(
-        session_id="s",
-        tool_call=ToolCallUpdate(tool_call_id="t1", title="Run rm -rf build", kind="execute"),
-        options=[
-            PermissionOption(option_id="allow", name="Allow", kind="allow_once"),
-            PermissionOption(option_id="deny", name="Deny", kind="reject_once"),
-        ],
-    )
-    converted = permission_request(request)
-    wire = v2.to_wire(converted)
-    v2.RequestPermissionRequest.model_validate(wire)  # What a v2 client accepts
-    assert wire["title"] == "Run rm -rf build"
-    assert wire["subject"] == {
-        "type": "tool_call",
-        "toolCall": {"toolCallId": "t1", "title": "Run rm -rf build", "kind": "execute"},
-    }
-    assert [o["kind"] for o in wire["options"]] == ["allow_once", "reject_once"]
-
-    selected = v2.RequestPermissionResponse(outcome=v2.SelectedPermissionOutcome(option_id="allow"))
-    cancelled = v2.RequestPermissionResponse(outcome=v2.CancelledPermissionOutcome())
-    assert permission_response(selected).outcome == AllowedOutcome(option_id="allow")
-    assert isinstance(permission_response(cancelled).outcome, DeniedOutcome)
-
-
 async def test_mid_turn_prompt_steers_without_duplicate_running_state(
     connected: Any, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -712,28 +679,31 @@ class _WaitingConnection:
 
 async def test_permission_requests_report_requires_action() -> None:
     """The session requires_action while its requests wait, running once none does."""
-    from aclientp.schema import PermissionOption, RequestPermissionRequest, ToolCallUpdate
 
-    from agentpool_server.acp_server.v2_client import V2ClientAdapter
-    from agentpool_server.acp_server.v2_translate import UpdateTranslator
-
-    def request(tool_call_id: str) -> RequestPermissionRequest:
-        return RequestPermissionRequest(
+    def request(tool_call_id: str) -> v2.RequestPermissionRequest:
+        return v2.RequestPermissionRequest(
             session_id="s",
-            tool_call=ToolCallUpdate(tool_call_id=tool_call_id, title="Run it"),
-            options=[PermissionOption(option_id="allow", name="Allow", kind="allow_once")],
+            title="Run it",
+            subject=v2.ToolCallPermissionSubject(
+                tool_call=v2.ToolCallUpdate(tool_call_id=tool_call_id, title="Run it")
+            ),
+            options=[v2.PermissionOption(option_id="allow", name="Allow", kind="allow_once")],
         )
 
-    conn = _WaitingConnection()
-    adapter = V2ClientAdapter(conn, UpdateTranslator(message_id="m"))  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
-    both = asyncio.gather(
-        adapter.request_permission(request("t1")), adapter.request_permission(request("t2"))
-    )
-    await asyncio.sleep(0.05)
-    assert conn.states == [("s", "requires_action")]  # Once, for both waiting requests
-    conn.release.set()
-    await asyncio.wait_for(both, TIMEOUT)
-    assert conn.states == [("s", "requires_action"), ("s", "running")]
+    async with AgentPool() as pool:
+        agent = Agent(name="a", model="test", agent_pool=pool)
+        pool.register("a", agent)
+        conn = _WaitingConnection()
+        handler = AgentPoolACPAgent(conn, default_agent=agent)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+        both = asyncio.gather(
+            handler.request_permission(request("t1")), handler.request_permission(request("t2"))
+        )
+        await asyncio.sleep(0.05)
+        assert conn.states == [("s", "requires_action")]  # Once, for both waiting requests
+        conn.release.set()
+        await asyncio.wait_for(both, TIMEOUT)
+        assert conn.states == [("s", "requires_action"), ("s", "running")]
+        await handler.aclose()
 
 
 # --- idempotencyKey (spec: agents advertising capabilities.session MUST deduplicate) ---
@@ -1139,7 +1109,7 @@ async def test_a_disconnect_cancels_the_running_turn(tmp_path: Any) -> None:
         to_agent_send, to_agent_recv = anyio.create_memory_object_stream[bytes](100)
         to_client_send, to_client_recv = anyio.create_memory_object_stream[bytes](100)
         agent_conn = AgentSideConnection(
-            lambda conn: AgentPoolV2Agent(conn, default_agent=agent),
+            lambda conn: AgentPoolACPAgent(conn, default_agent=agent),
             _Writer(to_client_send),
             _Reader(to_agent_recv),
         )
@@ -1154,3 +1124,139 @@ async def test_a_disconnect_cancels_the_running_turn(tmp_path: Any) -> None:
         await asyncio.wait_for(cancelled.wait(), TIMEOUT)
         await client_conn.close()
         await agent_conn.close()
+
+
+async def _wait_for_ws(url: str) -> None:
+    from aclientp.ws_transport import WebSocketTransportError, connect_remote_transport
+
+    for _ in range(200):
+        try:
+            async with connect_remote_transport(url):
+                return
+        except WebSocketTransportError, OSError:
+            await asyncio.sleep(0.025)
+    pytest.fail("ACPServer did not start")
+
+
+async def _exercise_v1_client(url: str, cwd: str) -> None:
+    from aclientp.client.connection import ClientSideConnection as V1ClientSideConnection
+    from aclientp.client.implementations import NoOpClient
+    from aclientp.schema import (
+        AgentMessageChunk as V1AgentMessageChunk,
+        InitializeRequest as V1InitializeRequest,
+        LoadSessionRequest as V1LoadSessionRequest,
+        NewSessionRequest as V1NewSessionRequest,
+        PromptRequest as V1PromptRequest,
+        SessionNotification as V1SessionNotification,
+        SetSessionModeRequest as V1SetSessionModeRequest,
+        TextContentBlock as V1TextContentBlock,
+        UserMessageChunk as V1UserMessageChunk,
+    )
+    from aclientp.ws_transport import connect_remote_transport
+
+    class _V1Recorder(NoOpClient):
+        def __init__(self) -> None:
+            super().__init__()
+            self.updates: list[Any] = []
+
+        async def session_update(self, params: V1SessionNotification) -> None:
+            self.updates.append(params.update)
+
+    async with connect_remote_transport(url) as (reader, writer):
+        client = _V1Recorder()
+        conn = V1ClientSideConnection(lambda _a: client, writer, reader)
+        try:
+            init = await conn.initialize(V1InitializeRequest(protocol_version=1))
+            assert init.protocol_version == 1
+            sess = await conn.new_session(V1NewSessionRequest(cwd=cwd, mcp_servers=[]))
+            assert sess.modes is not None
+            await conn.set_session_mode(
+                V1SetSessionModeRequest(session_id=sess.session_id, mode_id="always")
+            )
+            reply = await asyncio.wait_for(
+                conn.prompt(
+                    V1PromptRequest(
+                        session_id=sess.session_id,
+                        prompt=[V1TextContentBlock(text="hello from v1")],
+                    )
+                ),
+                TIMEOUT,
+            )
+            assert reply.stop_reason == "end_turn"
+            v1_text = "".join(
+                u.content.text
+                for u in client.updates
+                if isinstance(u, V1AgentMessageChunk) and isinstance(u.content, V1TextContentBlock)
+            )
+            assert v1_text == "Hello there"
+            client.updates.clear()
+            await conn.load_session(
+                V1LoadSessionRequest(session_id=sess.session_id, cwd=cwd, mcp_servers=[])
+            )
+            replayed = [
+                u.content.text
+                for u in client.updates
+                if isinstance(u, V1UserMessageChunk) and isinstance(u.content, V1TextContentBlock)
+            ]
+            assert "hello from v1" in replayed
+        finally:
+            await conn.close()
+
+
+async def _exercise_v2_client(url: str, cwd: str) -> None:
+    from aclientp.ws_transport import connect_remote_transport
+
+    async with connect_remote_transport(url) as (reader, writer):
+        client = RecordingClient()
+        conn = ClientSideConnection(client, writer, reader)
+        try:
+            init = await _initialize(conn)
+            assert init.protocol_version == 2
+            sess = await conn.new_session(v2.NewSessionRequest(cwd=cwd))
+            accepted = await conn.prompt(_prompt(sess.session_id, "hello v2"))
+            assert accepted.message_id
+            idle = await client.wait_idle()
+            assert idle.stop_reason == "end_turn"
+            v2_text = "".join(
+                u.content.text
+                for u in client.of(v2.AgentMessageChunk)
+                if isinstance(u.content, v2.TextContent)
+            )
+            assert v2_text == "Hello there"
+        finally:
+            await conn.close()
+
+
+async def test_v1_and_v2_clients_on_the_same_server(tmp_path: Any) -> None:
+    """A single ACPServer serves both an ACP v1 client (via v1_adapter) and an ACP v2 client."""
+    import socket
+
+    from aclientp import WebSocketTransport
+
+    from agentpool_server.acp_server import ACPServer
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port: int = sock.getsockname()[1]
+
+    url = f"ws://127.0.0.1:{port}"
+    storage = StorageConfig(providers=[SQLStorageConfig(url="sqlite+aiosqlite:///:memory:")])
+    async with AgentPool(AgentsManifest(storage=storage)) as pool:
+        agent = Agent(name="a", model=FunctionModel(stream_function=_reply), agent_pool=pool)
+        pool.register("a", agent)
+        server = ACPServer(
+            pool,
+            transport=WebSocketTransport(host="127.0.0.1", port=port),
+            load_skills=False,
+        )
+        async with server:
+            task = asyncio.create_task(server.start())
+            try:
+                await _wait_for_ws(url)
+                await asyncio.gather(
+                    _exercise_v1_client(url, str(tmp_path)),
+                    _exercise_v2_client(url, str(tmp_path)),
+                )
+            finally:
+                server._shutdown_event.set()
+                await asyncio.wait_for(task, TIMEOUT)

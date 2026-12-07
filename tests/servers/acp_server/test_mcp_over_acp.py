@@ -9,10 +9,10 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from aclientp.agent.connection import AgentSideConnection
 from aclientp.client.connection import ClientSideConnection
 from aclientp.client.implementations import NoOpClient
 from aclientp.mcp_over_acp import McpOutcome, McpOverAcpProvider, McpProtocolError
+from aclientp.router import RoutedAgentConnection
 from aclientp.schema import (
     CancelNotification,
     InitializeRequest,
@@ -33,7 +33,6 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from agentpool import Agent, AgentPool
 from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
-from agentpool_server.acp_server.v2_agent import AgentPoolV2Agent
 from tests.servers.acp_server.test_v2_agent import _Reader, _Writer
 
 
@@ -153,10 +152,10 @@ async def _v1(
         agent = Agent(name="a", model=_model(seen), agent_pool=pool)
         pool.register("a", agent)
         agent_writer, agent_reader, client_writer, client_reader = _streams()
-        agent_conn = AgentSideConnection(
-            lambda conn: AgentPoolACPAgent(client=conn, default_agent=agent, load_skills=False),
+        agent_conn = RoutedAgentConnection(
             agent_writer,
             agent_reader,
+            v2=lambda conn: AgentPoolACPAgent(conn, default_agent=agent, load_skills=False),
         )
         client = _V1Client(tools)
         client_conn = ClientSideConnection(lambda _agent: client, client_writer, client_reader)
@@ -266,7 +265,7 @@ async def test_v2_agent_calls_the_clients_tool_over_acp() -> None:
         pool.register("a", agent)
         agent_writer, agent_reader, client_writer, client_reader = _streams()
         agent_conn = V2AgentSideConnection(
-            lambda conn: AgentPoolV2Agent(conn, default_agent=agent, load_skills=False),
+            lambda conn: AgentPoolACPAgent(conn, default_agent=agent, load_skills=False),
             agent_writer,
             agent_reader,
         )

@@ -1,12 +1,10 @@
 """Proper integration tests for ACP functionality."""
 
 import tempfile
-from unittest.mock import AsyncMock
 
-from aclientp import ClientCapabilities
+from aclientp.schema import v2
 import pytest
 
-# Add another agent to the pool for switching
 from agentpool import Agent
 from agentpool.delegation import AgentPool
 from agentpool_server.acp_server import ACPServer
@@ -18,7 +16,6 @@ async def agent_pool():
     """Create a real agent pool from config."""
     pool = AgentPool()
 
-    # Create a simple test agent with pool reference
     def simple_callback(message: str) -> str:
         return f"Test response: {message}"
 
@@ -49,26 +46,20 @@ async def test_agent_switching_workflow(agent_pool: AgentPool, mock_acp_agent):
 
     multi_pool.register("agent1", agent1)
     multi_pool.register("agent2", agent2)
-    mock_client = AsyncMock()
-    capabilities = ClientCapabilities(fs=None, terminal=False)
 
     session = ACPSession(
         session_id="switching-test",
         agent=agent1,
         cwd=tempfile.gettempdir(),
-        client=mock_client,
         acp_agent=mock_acp_agent,
-        client_capabilities=capabilities,
+        client_capabilities=v2.ClientCapabilities(),
     )
 
-    # Should start with agent1
     assert session.agent.name == "agent1"
 
-    # Switch to agent2
     await session.switch_active_agent("agent2")
     assert session.agent.name == "agent2"
 
-    # Switching to non-existent agent should fail
     with pytest.raises(ValueError, match="Agent 'nonexistent' not found"):
         await session.switch_active_agent("nonexistent")
 

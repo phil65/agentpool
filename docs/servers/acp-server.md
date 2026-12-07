@@ -12,11 +12,13 @@ The ACP (Agent Client Protocol) server enables AgentPool to integrate with deskt
 
 ACP is a standardized JSON-RPC 2.0 protocol that provides:
 
-- Bidirectional communication between editor and agent
-- Session management and conversation history
-- File system operations with permission handling
-- Terminal integration for command execution
-- Tool confirmation modes for different workflows
+- Bidirectional communication between editor and agent (ACP v2 natively, with v1 clients such as Zed served transparently through `aclientp`'s v1 adapter)
+- Session management, persistence, forking, and conversation history replay
+- Tool call streaming, diffs, agent-owned display terminals, and child subagent sessions
+- Permission handling, elicitation, and MCP-over-ACP (`"type": "acp"`) tool servers
+- Tool confirmation modes and session config options for different workflows
+
+Tools execute in the session's execution environment on the server host (ACP v2 does not use client-owned filesystems or terminals).
 
 ## Quick Start
 

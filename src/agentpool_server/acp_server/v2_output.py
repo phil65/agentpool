@@ -1,23 +1,24 @@
-"""ACP v2 output of a session.
-
-v2 sessions reuse the v1 output: its updates reach the client through
-``V2ClientAdapter``, which translates them. What differs is said here: v2 has no
-``current_mode_update``, it has agent-owned terminals (``TerminalTracker``), a
-``cancelled`` tool call status, and tool calls a client can cancel
-(``CancellableToolCalls``).
-"""
+"""ACP v2 output of a session: turns, terminals, cancellable tool calls, child sessions."""
 
 import dataclasses
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, assert_never
+import uuid
 
 from aclientp.schema import v2
+from pydantic import MISSING
 
 from agentpool.agents.events import ProcessSignal, TextContentItem, ToolCallProgressEvent
 from agentpool.agents.modes import ConfigOptionChanged, ModeInfo
-from agentpool.turns import TurnCancelled
+from agentpool.turns import (
+    TurnCancelled,
+    TurnCompleted,
+    TurnFailed,
+    TurnLimitReached,
+    TurnRefused,
+)
 from agentpool.utils.streams import closing
-from agentpool_server.acp_server.v1_output import V1SessionOutput, V1TurnOutput
-from agentpool_server.acp_server.v2_client import V2ClientAdapter
+from agentpool_server.acp_server.converters import given
+from agentpool_server.acp_server.event_converter import ACPEventConverter
 from agentpool_server.acp_server.v2_tasks import CancellableToolCalls
 from agentpool_server.acp_server.v2_terminals import TerminalTracker
 
@@ -25,38 +26,65 @@ from agentpool_server.acp_server.v2_terminals import TerminalTracker
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from slashed import BaseCommand
+
     from agentpool.agents.events import RichAgentStreamEvent
     from agentpool.turns import TurnOutcome
-    from agentpool_server.acp_server.event_converter import ACPEventConverter
-    from agentpool_server.acp_server.output import AgentStateChange
+    from agentpool_server.acp_server.output import (
+        AgentStateChange,
+        CommandToolKind,
+        CommandToolStatus,
+    )
     from agentpool_server.acp_server.session import ACPSession
     from agentpool_server.acp_server.v2_subagents import Outgoing
 
 
-class V2SessionOutput(V1SessionOutput):
-    """``SessionOutput`` for ACP v2 clients."""
+def acp_commands(commands: Sequence[BaseCommand]) -> list[v2.Command]:
+    """Slash commands as ACP v2 commands."""
+    return [
+        v2.Command(
+            name=cmd.name,
+            description=cmd.description,
+            input=v2.TextCommandInput(hint=cmd.usage) if cmd.usage else MISSING,
+        )
+        for cmd in commands
+    ]
+
+
+class V2SessionOutput:
+    """``SessionOutput`` for ACP v2 sessions."""
 
     def __init__(self, session: ACPSession) -> None:
-        super().__init__(session)
+        self._session = session
+        self._remote_commands: list[v2.AvailableCommand] = []
+        """Commands of nested ACP agents, listed next to the session's."""
         self.terminals = TerminalTracker(cwd=session.cwd)
         self.cancellable = CancellableToolCalls()
         """Tool calls a client may cancel (``tool_call/cancel``): those of stoppable tasks."""
+        self._text_message_id: str = str(uuid.uuid4())
+        """Message ID used for direct text output (e.g. slash commands) within a turn."""
 
-    @property
-    def _client(self) -> V2ClientAdapter:
-        client = self._session.client
-        assert isinstance(client, V2ClientAdapter), "v2 sessions have the v2 adapter"
-        return client
+    def new_turn(self) -> None:
+        """Start a new turn: direct text output gets a fresh message ID."""
+        self._text_message_id = str(uuid.uuid4())
+
+    def _converter(self, **kwargs: Any) -> ACPEventConverter:
+        session = self._session
+        return ACPEventConverter(
+            use_prompt_suggestions=session.supports_prompt_suggestions,
+            background_tasks=session.background_tasks,
+            **kwargs,
+        )
 
     async def send(self, updates: Sequence[v2.SessionUpdate]) -> None:
-        """Send v2 updates directly (they have no v1 form)."""
+        """Send v2 updates on this session."""
         for update in updates:
-            await self._client.send_update(self._session.session_id, update)
+            await self._session.send_update(update)
 
     async def send_to(self, outgoing: Outgoing) -> None:
         """Send v2 updates, each under its session (this one or a child of it)."""
         for session_id, update in outgoing:
-            await self._client.send_update(session_id, update)
+            await self._session.acp_agent.send_update(session_id, update)
 
     async def subagents(
         self, event: RichAgentStreamEvent[Any], turn_converter: ACPEventConverter | None = None
@@ -66,7 +94,7 @@ class V2SessionOutput(V1SessionOutput):
         ``turn_converter`` (the running turn's) learns which of its tool calls show a
         child session, so their completion keeps that reference.
         """
-        registry = self._client.subagents
+        registry = self._session.acp_agent.subagents
         pending = registry.observe(
             self._session.session_id, event, converter=self._converter, cwd=self._session.cwd
         )
@@ -82,8 +110,7 @@ class V2SessionOutput(V1SessionOutput):
             return False
         async with closing(child.converter.convert(pending.inner)) as updates:
             async for update in updates:
-                if (translated := child.translator.translate(update)) is not None:
-                    await self._client.send_update(child.session_id, translated)
+                await self._session.acp_agent.send_update(child.session_id, update)
         if pending.ends is not None:
             await self.send_to(registry.finish(child, pending.ends))
         return True
@@ -95,28 +122,131 @@ class V2SessionOutput(V1SessionOutput):
         await self.send(self.terminals.updates(event))
         if await self.subagents(event):  # A child session's (not the parent's)
             return
-        await super().background_event(event)
+        async with closing(self._converter().convert(event)) as updates:
+            async for update in updates:
+                await self._session.send_update(update)
         await self.send(self.cancellable.updates(event))
 
     async def state_changed(self, state: AgentStateChange) -> None:
+        from tokonomics.model_discovery.model_info import ModelInfo
+
+        session = self._session
         match state:
             case ModeInfo(value=mode_id, category_id="mode"):
                 # v2 has no current_mode_update: the mode is a config option
-                await super().state_changed(ConfigOptionChanged(config_id="mode", value_id=mode_id))
-            case _:
-                await super().state_changed(state)
+                await self.state_changed(ConfigOptionChanged(config_id="mode", value_id=mode_id))
+            case ModelInfo(id=model_id):
+                config_options = await session.config_options()
+                match next(
+                    (
+                        i
+                        for i in config_options
+                        if isinstance(i, v2.SelectSessionConfigOption) and i.config_id == "model"
+                    ),
+                    None,
+                ):
+                    case v2.SelectSessionConfigOption() as model_opt:
+                        model_opt.current_value = model_id
+                    case _:
+                        pass
+                session.log.debug("Forwarding model change as config update", model_id=model_id)
+                await session.send_update(v2.ConfigOptionUpdate(config_options=config_options))
+            case v2.AvailableCommandsUpdate(available_commands=cmds):
+                self._remote_commands = list(cmds)
+                await session.send_available_commands_update()
+                session.log.debug("Merged and sent commands update to client")
+            case ConfigOptionChanged(config_id=config_id, value_id=value_id):
+                config_options = await session.config_options()
+                for opt in config_options:
+                    match opt, value_id:
+                        case v2.SelectSessionConfigOption(config_id=cid), str() as value if (
+                            cid == config_id
+                        ):
+                            opt.current_value = value
+                            break
+                        case v2.BooleanSessionConfigOption(config_id=cid), bool() as flag if (
+                            cid == config_id
+                        ):
+                            opt.current_value = flag
+                            break
+                session.log.debug("Config option change", config_id=config_id, value_id=value_id)
+                await session.send_update(v2.ConfigOptionUpdate(config_options=config_options))
+            case ModeInfo():
+                return
+            case _ as unreachable:
+                assert_never(unreachable)
+
+    def available_commands(self, commands: Sequence[BaseCommand]) -> list[v2.AvailableCommand]:
+        """``commands`` as ACP v2 commands, with the remote agent's that they don't shadow."""
+        available: list[v2.AvailableCommand] = list(acp_commands(commands))
+        names = {cmd.name for cmd in commands}
+        return available + [
+            c for c in self._remote_commands if not (isinstance(c, v2.Command) and c.name in names)
+        ]
+
+    async def commands_changed(self, commands: Sequence[BaseCommand]) -> None:
+        update = v2.AvailableCommandsUpdate(available_commands=self.available_commands(commands))
+        await self._session.send_update(update)
+
+    async def error(self, message: str) -> None:
+        await self._session.send_update(v2.Notice(severity="error", title=message))
+
+    async def text(self, text: str) -> None:
+        chunk = v2.AgentMessageChunk(
+            message_id=self._text_message_id,
+            content=v2.TextContent(text=text),
+        )
+        await self._session.send_update(chunk)
+
+    async def command_started(
+        self, call_id: str, title: str, kind: CommandToolKind, *, name: str
+    ) -> None:
+        update = v2.ToolCallSessionUpdate(
+            tool_call_id=call_id,
+            name=name,
+            title=title,
+            kind=kind,
+            status="pending",
+        )
+        await self._session.send_update(update)
+
+    async def command_updated(
+        self,
+        call_id: str,
+        *,
+        status: CommandToolStatus,
+        title: str | None = None,
+        text: str | None = None,
+    ) -> None:
+        content = [v2.Content(content=v2.TextContent(text=text))] if text is not None else MISSING
+        update = v2.ToolCallSessionUpdate(
+            tool_call_id=call_id,
+            status=status,
+            title=given(title),
+            content=content,
+        )
+        await self._session.send_update(update)
 
 
-class V2TurnOutput(V1TurnOutput):
-    """A turn's events for a v2 client: with its terminals, cancelled tools as cancelled."""
+class V2TurnOutput:
+    """A turn's events as ACP v2 session updates."""
 
     def __init__(self, output: V2SessionOutput) -> None:
-        super().__init__(output)
-        self._v2 = output
+        self._output = output
+        self._session = output._session
+        self._converter: ACPEventConverter | None = None
+
+    async def start(self) -> None:
+        session = self._session
+        self._converter = self._output._converter(
+            context_window=await session._get_context_window(),
+            session_cost=session.total_cost,
+        )
 
     async def event(self, event: RichAgentStreamEvent[Any]) -> None:
-        await self._v2.send(self._v2.terminals.updates(event))
-        if await self._v2.subagents(event, self._converter):  # A child session's
+        assert self._converter is not None, "start() comes first"
+        await self._output.send(self._output.terminals.updates(event))
+        if await self._output.subagents(event, self._converter):  # A child session's
             return
         match event:
             case ToolCallProgressEvent(process=ProcessSignal(exit_code=int()), items=items):
@@ -125,19 +255,31 @@ class V2TurnOutput(V1TurnOutput):
                 event = dataclasses.replace(event, items=items)
             case _:
                 pass
-        await super().event(event)
-        await self._v2.send(self._v2.cancellable.updates(event))  # After the tool call's own
+        async with closing(self._converter.convert(event)) as updates:
+            async for update in updates:
+                await self._session.send_update(update)
+        await self._output.send(self._output.cancellable.updates(event))  # After tool call's own
 
     async def finish(self, outcome: TurnOutcome) -> None:
-        registry = self._v2._client.subagents
-        cancelled = isinstance(outcome, TurnCancelled)
-        await self._v2.send_to(registry.end_turn(self._session.session_id, cancelled=cancelled))
-        if isinstance(outcome, TurnCancelled) and (converter := self._converter) is not None:
-            pending = converter.pending_tool_calls()
-            cancelled: list[v2.SessionUpdate] = [
-                v2.ToolCallSessionUpdate(tool_call_id=tool_call_id, status="cancelled")
-                for tool_call_id in pending
-            ]
-            await self._v2.send([*self._v2.terminals.end(pending), *cancelled])
-            converter.reset()  # Nothing left for the v1 cancellation to report
-        await super().finish(outcome)
+        converter = self._converter
+        assert converter is not None, "start() comes first"
+        session = self._session
+        registry = session.acp_agent.subagents
+        is_cancelled = isinstance(outcome, TurnCancelled)
+        await self._output.send_to(registry.end_turn(session.session_id, cancelled=is_cancelled))
+        session.total_cost = converter.session_cost
+        match outcome:
+            case TurnCompleted():
+                session.last_usage = converter.last_usage
+            case TurnCancelled():
+                pending = converter.pending_tool_calls()
+                terminal_exits = self._output.terminals.end(pending)
+                cancelled = [u async for u in converter.cancel_pending_tools()]
+                await self._output.send([*terminal_exits, *cancelled])
+            case TurnFailed(error=error):
+                # Within the turn, so the error shows up before idle
+                await session._send_error_notification(f"❌ Agent error: {error}")
+            case TurnLimitReached() | TurnRefused():
+                pass
+            case _ as unreachable:
+                assert_never(unreachable)

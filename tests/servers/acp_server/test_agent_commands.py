@@ -1,18 +1,14 @@
 """The ACP session offers the commands of its agent, not only its own."""
 
 import asyncio
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from unittest.mock import AsyncMock
 
-from aclientp import ClientCapabilities
+from aclientp.schema import v2
 from slashed import Command
 
 from agentpool import Agent, AgentPool
 from agentpool_server.acp_server.session import ACPSession, split_commands
-
-
-if TYPE_CHECKING:
-    from aclientp.schema import AvailableCommand
 
 
 def _command(name: str, output: str) -> Command:
@@ -22,32 +18,42 @@ def _command(name: str, output: str) -> Command:
     return Command.from_raw(run, name=name, description=f"{name} command")
 
 
-def _session(*agent_names: str) -> tuple[ACPSession, dict[str, Agent[Any]], list[list[str]]]:
-    """A session on the first of ``agent_names``, and the command lists sent to the client."""
+def _session(
+    *agent_names: str,
+) -> tuple[ACPSession, dict[str, Agent[Any]], list[list[str]], list[str]]:
+    """A session on the first of ``agent_names``, plus captured command lists and text output."""
     pool = AgentPool()
     agents: dict[str, Agent[Any]] = {}
     for name in agent_names:
         agents[name] = Agent.from_callback(name=name, callback=lambda m: m, agent_pool=pool)
         pool.register(name, agents[name])
+
+    sent_commands: list[list[str]] = []
+    sent_texts: list[str] = []
+
+    async def capture_update(session_id: str, update: v2.SessionUpdate) -> None:
+        match update:
+            case v2.AvailableCommandsUpdate(available_commands=cmds):
+                sent_commands.append([c.name for c in cmds if isinstance(c, v2.Command)])
+            case v2.AgentMessageChunk(content=v2.TextContent(text=text)):
+                sent_texts.append(text)
+
+    mock_acp_agent = AsyncMock()
+    mock_acp_agent.debug_commands = False
+    mock_acp_agent.send_update = AsyncMock(side_effect=capture_update)
+
     session = ACPSession(
         session_id="s",
         agent=agents[agent_names[0]],
         cwd="/tmp",
-        client=AsyncMock(),
-        acp_agent=AsyncMock(),
-        client_capabilities=ClientCapabilities(fs=None, terminal=False),
+        acp_agent=mock_acp_agent,
+        client_capabilities=v2.ClientCapabilities(),
     )
-    sent: list[list[str]] = []
-
-    async def capture(commands: list[AvailableCommand]) -> None:
-        sent.append([c.name for c in commands])
-
-    session.notifications.update_commands = capture  # type: ignore[method-assign]
-    return session, agents, sent
+    return session, agents, sent_commands, sent_texts
 
 
 async def test_agent_commands_are_listed_and_followed() -> None:
-    session, agents, sent = _session("main")
+    session, agents, sent, _ = _session("main")
     agent = agents["main"]
     assert session.agent is agent
     # A burst of changes (e.g. all CLI commands at connect) sends one update
@@ -61,14 +67,8 @@ async def test_agent_commands_are_listed_and_followed() -> None:
 
 
 async def test_agent_command_runs_through_the_agent() -> None:
-    session, agents, _ = _session("main")
+    session, agents, _, output = _session("main")
     agents["main"].command_store.register_command(_command("deploy", "deployed"))
-    output: list[str] = []
-
-    async def capture_text(message: str, **_: Any) -> None:
-        output.append(message)
-
-    session.notifications.send_agent_text = capture_text  # type: ignore[method-assign]
     commands, rest = split_commands(
         ["/deploy now"], lambda name: session._command_store_for(name) is not None
     )
@@ -78,7 +78,7 @@ async def test_agent_command_runs_through_the_agent() -> None:
 
 
 async def test_backend_commands_go_to_the_agent_as_prompt() -> None:
-    session, agents, _ = _session("main")
+    session, agents, _, _ = _session("main")
     agent = agents["main"]
     agent.command_store.register_command(_command("context", "never printed here"))
     agent.is_backend_command = lambda name: name == "context"  # type: ignore[method-assign]
@@ -92,7 +92,7 @@ async def test_backend_commands_go_to_the_agent_as_prompt() -> None:
 
 
 async def test_switching_agents_follows_the_new_agent() -> None:
-    session, agents, sent = _session("first", "second")
+    session, agents, sent, _ = _session("first", "second")
     await session.switch_active_agent("second")
     await asyncio.sleep(0.01)
     sent.clear()
