@@ -35,15 +35,15 @@ def _git(*args: str, cwd: Path) -> None:
 )
 def test_patch_applies_with_git(tmp_path: Path, old: str, new: str) -> None:
     _git("init", "-q", cwd=tmp_path)
-    (tmp_path / "file.txt").write_text(old)
+    (tmp_path / "file.txt").write_bytes(old.encode())  # no newline translation
     patch = git_patch("/file.txt", old, new)
-    (tmp_path / "change.patch").write_text(patch)
+    (tmp_path / "change.patch").write_bytes(patch.encode())
     _git("apply", "change.patch", cwd=tmp_path)
-    assert (tmp_path / "file.txt").read_text() == new
+    assert (tmp_path / "file.txt").read_bytes() == new.encode()
 
 
 def test_new_file_patch_applies_with_git(tmp_path: Path) -> None:
     _git("init", "-q", cwd=tmp_path)
-    (tmp_path / "change.patch").write_text(git_patch("/new.txt", None, "fresh"))
+    (tmp_path / "change.patch").write_bytes(git_patch("/new.txt", None, "fresh").encode())
     _git("apply", "change.patch", cwd=tmp_path)
-    assert (tmp_path / "new.txt").read_text() == "fresh"
+    assert (tmp_path / "new.txt").read_bytes() == b"fresh"

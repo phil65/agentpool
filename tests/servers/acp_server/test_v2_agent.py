@@ -1240,7 +1240,10 @@ async def test_v1_and_v2_clients_on_the_same_server(tmp_path: Any) -> None:
         port: int = sock.getsockname()[1]
 
     url = f"ws://127.0.0.1:{port}"
-    storage = StorageConfig(providers=[SQLStorageConfig(url="sqlite+aiosqlite:///:memory:")])
+    # A file, not :memory:: every SQLite connection to :memory: is a database of its own,
+    # so a second pooled connection would read back an empty history.
+    db_url = f"sqlite+aiosqlite:///{tmp_path / 'sessions.db'}"
+    storage = StorageConfig(providers=[SQLStorageConfig(url=db_url)])
     async with AgentPool(AgentsManifest(storage=storage)) as pool:
         agent = Agent(name="a", model=FunctionModel(stream_function=_reply), agent_pool=pool)
         pool.register("a", agent)
