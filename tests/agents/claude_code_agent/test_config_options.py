@@ -160,6 +160,8 @@ async def test_fast_mode_option() -> None:
 
     agent.state_updated.connect(on_change)
     assert await _option(agent, "fast") == (["off", "on"], "off")
+    fast = {category.id: category for category in await agent.get_modes()}["fast"]
+    assert fast.category == "speed"
 
     await agent.set_mode("on", category_id="fast")
     # Reset first: the CLI ignores a repeated true

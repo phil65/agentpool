@@ -21,6 +21,7 @@ ModeCategoryId = Literal[
     "mode",  # Session mode / permissions / approval policy
     "model",  # Model selection
     "thought_level",  # Thinking/reasoning effort level
+    "speed",  # Fast mode / output speed
     "effort",  # Reasoning effort level (low/medium/high/max)
     "personality",  # Personality preset
 ]
@@ -97,20 +98,21 @@ class ModeCategory:
     current_mode_id: str = ""
     """ID of the currently active mode."""
 
-    category: Literal["mode", "model", "thought_level", "other"] | None = None
+    category: Literal["mode", "model", "thought_level", "speed", "other"] | None = None
     """Optional semantic category for UX purposes (keyboard shortcuts, icons, placement).
 
     This helps clients distinguish common selector types:
     - 'mode': Session mode selector
     - 'model': Model selector
     - 'thought_level': Thought/reasoning level selector
+    - 'speed': Fast mode / output speed toggle or selector
     - 'other': Unknown/uncategorized
 
     MUST NOT be required for correctness. Clients should handle gracefully.
     """
 
 
-OptionCategory = Literal["mode", "model", "thought_level", "other"]
+OptionCategory = Literal["mode", "model", "thought_level", "speed", "other"]
 """Semantic category of an option, for UX (see :attr:`ModeCategory.category`)."""
 
 

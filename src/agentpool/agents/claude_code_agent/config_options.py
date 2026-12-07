@@ -95,7 +95,7 @@ class FastModeOption(ConfigOption["AnyClaudeCodeAgent"]):
 
     id = "fast"
     name = "Fast Mode"
-    category = "other"
+    category = "speed"
 
     async def choices(self, agent: AnyClaudeCodeAgent) -> list[ModeInfo]:
         from agentpool.agents.claude_code_agent.static_info import FAST_MODES

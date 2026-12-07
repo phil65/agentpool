@@ -459,6 +459,7 @@ def test_to_native_modes_v2_config_options() -> None:
         BooleanSessionConfigOption(
             config_id="fast",
             name="Fast mode",
+            category="speed",
             current_value=True,
         ),
     ]
@@ -468,6 +469,7 @@ def test_to_native_modes_v2_config_options() -> None:
     assert categories[0].current_mode_id == "ask"
     assert categories[1].available_modes[0].value == "m1"
     assert categories[2].current_mode_id == "true"
+    assert categories[2].category == "speed"
 
 
 def test_mcp_config_to_acp_v2() -> None:

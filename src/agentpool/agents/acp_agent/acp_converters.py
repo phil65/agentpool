@@ -180,9 +180,9 @@ def to_run_usage(usage: Usage) -> RunUsage:
 
 def _to_native_category(
     category: str | None,
-) -> Literal["mode", "model", "thought_level", "other"]:
+) -> Literal["mode", "model", "thought_level", "speed", "other"]:
     match category:
-        case "mode" | "model" | "thought_level":
+        case "mode" | "model" | "thought_level" | "speed":
             return category
         case _:
             return "other"
