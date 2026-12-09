@@ -34,6 +34,27 @@ Servers can use simple string syntax (e.g., `"python -m mcp_server"`) or detaile
 {{ "agentpool_config.mcp_server.MCPServerConfig" | union_to_markdown(display_mode="yaml", header_style="pymdownx") }}
 ///
 
+## Example: Floo (remote Streamable HTTP server)
+
+Floo is a platform that runs agents' web apps in production: hosting, Postgres,
+sign-in for people and agents, scheduled jobs, file storage, secrets, and logs.
+Its remote MCP server lets an agent create and deploy apps, inspect deploys and
+logs, and set environment variables. Connect to it with a Floo API key sent as a
+Bearer header (set the `FLOO_KEY` environment variable first; see the
+[Floo MCP guide](https://getfloo.com/docs/guides/mcp)):
+
+```yaml
+agents:
+  deployer:
+    model: openai:gpt-5-mini
+    mcp_servers:
+      - type: streamable-http
+        name: floo
+        url: "https://api.getfloo.com/mcp"
+        headers:
+          Authorization: "Bearer ${FLOO_KEY}"
+```
+
 ## Configuration Notes
 
 - Stdio servers execute as subprocesses with the specified command and arguments
