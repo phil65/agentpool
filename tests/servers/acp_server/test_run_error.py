@@ -3,7 +3,8 @@
 Several backends report a failed turn as an event and end the stream normally (Claude
 Code API errors, Codex, T3, OpenCode V2, AG-UI, a nested ACP agent). The server showed
 the error as a notice but ended the turn with ``end_turn``, so a client (or an outer
-agentpool) saw a successful turn.
+agentpool) saw a successful turn. The idle reports it, once: no notice repeats it (through
+a nested agentpool the client got it three times).
 """
 
 from typing import TYPE_CHECKING, Any
@@ -42,6 +43,7 @@ async def test_a_run_error_ends_the_turn_with_an_error(
         assert idle.stop_reason == "error"
         assert isinstance(idle.error, v2.Error)
         assert v2.to_wire(idle.error) == {"code": -32603, "message": "Credit balance is too low"}
+        assert not client.of(v2.Notice)
 
         # The next turn starts without it
         monkeypatch.undo()

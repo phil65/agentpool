@@ -202,7 +202,7 @@ async def test_prompt_runs_as_a_v2_turn(connected: Any, tmp_path: Any) -> None:
 async def test_agent_failure_ends_the_turn_with_an_error(
     connected: Any, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """v1 can only report it as a notice; v2 has stopReason: "error"."""
+    """Reported once, by the idle (v1 clients get it as the prompt's JSON-RPC error)."""
     conn, recorder, agent = connected
     session_id = await _new_session(conn, str(tmp_path))
 
@@ -217,7 +217,7 @@ async def test_agent_failure_ends_the_turn_with_an_error(
     assert idle.stop_reason == "error"
     assert isinstance(idle.error, v2.Error)
     assert "model exploded" in idle.error.message
-    assert any("model exploded" in n.title for n in recorder.of(v2.Notice))
+    assert not recorder.of(v2.Notice)  # No notice repeats it
 
 
 async def test_cancel_ends_the_turn_as_cancelled(

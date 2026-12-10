@@ -325,7 +325,7 @@ async def test_cancel_reports_cancelled_when_stream_ends_quietly(
     assert idle.stop_reason == "cancelled"
 
 
-async def test_agent_error_is_reported_within_the_turn(
+async def test_agent_error_is_reported_once_by_the_idle(
     server: AgentPoolACPAgent, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     session_id = await _new_session(server)
@@ -342,7 +342,7 @@ async def test_agent_error_is_reported_within_the_turn(
     assert isinstance(idle.error, v2.Error)
     assert "model exploded" in idle.error.message
     notices = [n.update for n in _conn(server).notifications if isinstance(n.update, v2.Notice)]
-    assert any("model exploded" in notice.title for notice in notices)
+    assert not notices  # No notice repeats the idle's error
 
 
 async def test_usage_limit_ends_the_turn_with_its_stop_reason(

@@ -330,12 +330,15 @@ class V2TurnOutput:
         if isinstance(event, RunStartedEvent):
             await self._session.acp_agent.on_agent_streaming(self._session)
         elif isinstance(event, RunErrorEvent):
+            # The turn's idle reports it (stopReason "error"); no notice on top. Only a
+            # background run's error, which has no idle, becomes a notice.
             self._output.run_error = event
         if not isinstance(event, RunStartedEvent | StreamCompleteEvent):
             await self._session.acp_agent.dispatch_waiting_steers(self._session)
-        async with closing(self._converter.convert(without_terminal_text(event))) as updates:
-            async for update in updates:
-                await self._session.send_update(update)
+        if not isinstance(event, RunErrorEvent):
+            async with closing(self._converter.convert(without_terminal_text(event))) as updates:
+                async for update in updates:
+                    await self._session.send_update(update)
         await self._output.send(self._output.cancellable.updates(event))  # After tool call's own
 
     async def finish(self, outcome: TurnOutcome) -> None:
@@ -354,10 +357,7 @@ class V2TurnOutput:
                 terminal_exits = self._output.terminals.end(pending)
                 cancelled = [u async for u in converter.cancel_pending_tools()]
                 await self._output.send([*terminal_exits, *cancelled])
-            case TurnFailed(error=error):
-                # Within the turn, so the error shows up before idle
-                await session._send_error_notification(f"❌ Agent error: {error}")
-            case TurnLimitReached() | TurnRefused():
-                pass
+            case TurnFailed() | TurnLimitReached() | TurnRefused():
+                pass  # The idle reports it (a failure as stopReason "error" with the error)
             case _ as unreachable:
                 assert_never(unreachable)
