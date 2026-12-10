@@ -32,6 +32,8 @@ from agentpool.utils.tasks import TaskManager
 from agentpool_server.acp_server.converters import (
     system_prompt_text,
     to_auth_status_response,
+    to_quota_exceeded_error,
+    to_quota_pools,
     to_session_config_option,
     to_session_info,
 )
@@ -55,6 +57,7 @@ if TYPE_CHECKING:
 
     from agentpool import AgentPool
     from agentpool.agents.base_agent import BaseAgent
+    from agentpool.agents.quota import QuotaStatus
     from agentpool.messaging import MessageHistory
     from agentpool.storage.manager import SessionMetadataGeneratedEvent
     from agentpool.turns import TurnOutcome
@@ -148,6 +151,13 @@ def idle_state(
     """The ``idle`` state that ends a turn with this outcome."""
     usage = MISSING if session.last_usage is None else session.last_usage
     match outcome:
+        case TurnCompleted() if (exceeded := session.output.quota_exceeded) is not None:
+            return v2.IdleStateSessionUpdate(
+                stop_reason="error",
+                error=to_quota_exceeded_error(exceeded),
+                usage=usage,
+                background=background,
+            )
         case TurnCompleted():
             return v2.IdleStateSessionUpdate(
                 stop_reason="end_turn", usage=usage, background=background
@@ -229,6 +239,14 @@ class AgentPoolACPAgent(V2Agent):
             client_info={"name": "agentpool", "version": _version("agentpool")}
         )
         """Sends the requests to the client's MCP-over-ACP servers (``"type": "acp"``)."""
+        self._quota_advertised = False
+        """Whether ``initialize`` advertised ``quota`` (the default agent reports it)."""
+        self._quota_agent: BaseAgent[Any, Any] | None = None
+        """The agent whose ``quota_changed`` this connection forwards."""
+        self._quota_sent: list[v2.QuotaPool] | None = None
+        """The last snapshot sent on this connection (result or update), to skip repeats."""
+        self._answering_quota = 0
+        """``quota/status`` requests in progress: their results carry the newest snapshot."""
 
     async def _close_when_disconnected(self, wait_closed: Callable[[], Awaitable[Any]]) -> None:
         try:
@@ -245,6 +263,7 @@ class AgentPoolACPAgent(V2Agent):
         """
         with contextlib.suppress(ValueError):
             self._metadata_pool.storage.metadata_generated.disconnect(self._on_metadata_generated)
+        self._watch_quota(None)
         # Drop pending prompts first so cancelling turns does not start follow-up turns
         # for prompts belonging to the closed connection.
         for queue in list(self._deliveries.values()):
@@ -254,6 +273,28 @@ class AgentPoolACPAgent(V2Agent):
             await session.cancel()
         await self.tasks.cancel_tasks()
         await self.session_manager.__aexit__(None, None, None)
+
+    def _watch_quota(self, agent: BaseAgent[Any, Any] | None) -> None:
+        """Forward ``agent``'s quota changes as ``quota/status_update`` (None: stop)."""
+        if self._quota_agent is not None:
+            with contextlib.suppress(ValueError):
+                self._quota_agent.quota_changed.disconnect(self._on_quota_changed)
+        self._quota_agent = agent
+        if agent is not None:
+            agent.quota_changed.connect(self._on_quota_changed)
+
+    async def _on_quota_changed(self, status: QuotaStatus) -> None:
+        """Send the default agent's new quota snapshot, unless the client has it already."""
+        if self._answering_quota:  # The result of the request carries it (or a newer one)
+            return
+        pools = to_quota_pools(status)
+        if pools == self._quota_sent:
+            return
+        self._quota_sent = pools
+        try:
+            await self.conn.quota_status_update(v2.QuotaStatusUpdateNotification(pools=pools))
+        except Exception:
+            logger.warning("Failed to send quota/status_update", exc_info=True)
 
     async def _on_metadata_generated(self, event: SessionMetadataGeneratedEvent) -> None:
         """Handle metadata generation - notify active sessions of the update."""
@@ -424,6 +465,10 @@ class AgentPoolACPAgent(V2Agent):
         if isinstance(self.conn, V2AgentSideConnection) and not self._watching_connection:
             self._watching_connection = True  # Clean up once the client disconnected
             self.tasks.create_task(self._close_when_disconnected(self.conn.wait_closed))
+        reports_quota = self.default_agent.capabilities.quota
+        if reports_quota and not self._quota_advertised:
+            self._quota_advertised = True
+            self._watch_quota(self.default_agent)
         return v2.InitializeResponse(
             protocol_version=2,
             info=v2.Implementation(
@@ -457,6 +502,8 @@ class AgentPoolACPAgent(V2Agent):
                     title=v2.SessionTitleCapabilities(),
                 ),
                 auth=v2.AgentAuthCapabilities(status=v2.AuthStatusCapabilities()),
+                # The default agent's account (Claude Code, Codex, a nested ACP agent, ...)
+                quota=v2.QuotaCapabilities() if reports_quota else MISSING,
             ),
         )
 
@@ -474,6 +521,29 @@ class AgentPoolACPAgent(V2Agent):
         """Report the auth state of the default agent's backend."""
         status = await self.default_agent.get_auth_status()
         return to_auth_status_response(status)
+
+    async def quota_status(self, params: v2.QuotaStatusRequest) -> v2.QuotaStatusResponse:
+        """Report the quota of the default agent's account (``quota`` advertised).
+
+        Raises:
+            RequestError: The agent reports no quota, or could not get it
+        """
+        if not self._quota_advertised:
+            raise RequestError.method_not_found("quota/status")
+        if (agent := self._quota_agent) is None:  # Swapped to an agent without quota
+            return v2.QuotaStatusResponse(pools=[])
+        self._answering_quota += 1
+        try:
+            status = await agent.get_quota_status()
+        except Exception as exc:
+            logger.warning("Failed to get the quota", exc_info=True)
+            raise RequestError.internal_error({"details": str(exc)}) from exc
+        finally:
+            self._answering_quota -= 1
+        # At least as recent as any update sent: a change may have come in meanwhile
+        pools = to_quota_pools(agent.last_quota or status)
+        self._quota_sent = pools
+        return v2.QuotaStatusResponse(pools=pools)
 
     async def mcp_notification(self, params: v2.MessageMcpNotification) -> None:
         """Pass a notification of a client's MCP-over-ACP server to its request."""
@@ -1010,6 +1080,12 @@ class AgentPoolACPAgent(V2Agent):
         logger.info("Closed sessions before pool swap", count=closed_count)
         new_agent = await self.server.swap_pool(config_path, agent_name)
         self.default_agent = new_agent
+        if self._quota_advertised:  # Follow the new agent's account
+            self._watch_quota(new_agent if new_agent.capabilities.quota else None)
+            if self._quota_agent is None:  # Its quota is unknown: no pools apply
+                from agentpool.agents.quota import QuotaStatus
+
+                await self._on_quota_changed(QuotaStatus())
         pool = new_agent.agent_pool
         assert pool
         self.session_manager._pool = pool

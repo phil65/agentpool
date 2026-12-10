@@ -90,11 +90,15 @@ from agentpool.agents.events import (
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
+    from datetime import datetime
 
     from aclientp.schema.v2 import (
         AuthStatusResponse,
         ContentBlock,
+        Error,
         McpServer,
+        QuotaMeter as ACPQuotaMeter,
+        QuotaPool as ACPQuotaPool,
         SessionConfigOption,
         SessionUpdate,
         StopReason,
@@ -108,6 +112,7 @@ if TYPE_CHECKING:
     from agentpool.agents.events import RichAgentStreamEvent, ToolCallContentItem
     from agentpool.agents.events.events import ToolCallStatus
     from agentpool.agents.modes import ModeCategory, ModeInfo
+    from agentpool.agents.quota import QuotaExceeded, QuotaMeter, QuotaPool, QuotaStatus
     from agentpool.messaging.messages import ChatMessage
     from agentpool.tools.base import ToolKind
     from agentpool.utils.todos import TodoPriority, TodoStatus
@@ -126,6 +131,8 @@ __all__ = [
     "acp_notifications_to_messages",
     "acp_to_native_auth_status",
     "acp_to_native_event",
+    "acp_to_native_quota",
+    "acp_to_native_quota_exceeded",
     "convert_acp_content",
     "convert_acp_locations",
     "convert_to_acp_content",
@@ -421,6 +428,92 @@ def acp_to_native_auth_status(response: AuthStatusResponse) -> AuthStatus:
             return AuthStatus(state=state, accounts=accounts)
         case _:
             return AuthStatus(state="unknown", accounts=accounts)
+
+
+def _acp_time(value: Any) -> datetime | None:
+    from agentpool.agents.quota import parse_time
+
+    if not isinstance(value, str):
+        return None
+    try:
+        return parse_time(value)
+    except ValueError:
+        return None
+
+
+def _optional[T](value: T | Any) -> T | None:
+    """The value of an optional ACP field (None when omitted)."""
+    return value if is_set(value) else None
+
+
+def _acp_meter(meter: ACPQuotaMeter) -> QuotaMeter:
+    from agentpool.agents.quota import QuotaMeter
+
+    status = _optional(meter.status)
+    return QuotaMeter(
+        id=meter.meter_id,
+        label=_optional(meter.label),
+        used_percent=_optional(meter.used_percent),
+        used=_optional(meter.used),
+        limit=_optional(meter.limit),
+        remaining=_optional(meter.remaining),
+        unit=_optional(meter.unit),
+        window=_optional(meter.window),
+        resets_at=_acp_time(meter.resets_at),
+        # Unknown statuses are shown neutrally: as no status
+        status=status if status in ("ok", "warning", "exceeded") else None,
+    )
+
+
+def _acp_pool(pool: ACPQuotaPool) -> QuotaPool:
+    from agentpool.agents.quota import QuotaPool
+
+    match _optional(pool.state):
+        case None:
+            state = None
+        case "available" | "exhausted" | "unavailable" as known:
+            state = known
+        case _:  # Unknown states (and extensions) mean unavailable
+            state = "unavailable"
+    return QuotaPool(
+        id=pool.pool_id,
+        label=_optional(pool.label),
+        description=_optional(pool.description),
+        state=state,
+        meters=[_acp_meter(m) for m in pool.meters],
+    )
+
+
+def acp_to_native_quota(pools: Sequence[ACPQuotaPool]) -> QuotaStatus:
+    """An ACP v2 quota snapshot (``quota/status`` result or update) as a ``QuotaStatus``."""
+    from agentpool.agents.quota import QuotaStatus
+
+    return QuotaStatus(pools=[_acp_pool(p) for p in pools])
+
+
+def acp_to_native_quota_exceeded(error: Error) -> QuotaExceeded | None:
+    """The limit an ACP ``-32003`` (Quota exceeded) error names; None for other errors."""
+    from aclientp.schema.v2 import QUOTA_EXCEEDED, QuotaExceededErrorData
+
+    from agentpool.agents.quota import QuotaExceeded
+
+    if error.code != QUOTA_EXCEEDED:
+        return None
+    data = _optional(error.data)
+    if isinstance(data, QuotaExceededErrorData):
+        pool_id, meter_id = _optional(data.pool_id), _optional(data.meter_id)
+        resets_at = _acp_time(data.resets_at)
+    elif isinstance(data, dict):
+        pool_id, meter_id = data.get("poolId"), data.get("meterId")
+        resets_at = _acp_time(data.get("resetsAt"))
+    else:
+        pool_id = meter_id = resets_at = None
+    return QuotaExceeded(
+        message=error.message,
+        pool_id=pool_id if isinstance(pool_id, str) else None,
+        meter_id=meter_id if isinstance(meter_id, str) else None,
+        resets_at=resets_at,
+    )
 
 
 def _suggestion_to_text(blocks: Sequence[ContentBlock]) -> str:

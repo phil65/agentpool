@@ -47,6 +47,13 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
   `stopReason: "error"`), `session/cancel`, `tool_call/cancel`, and `mcp/message`
   notifications. Owns connection-scoped `SubagentSessions`, `McpOverAcpCaller`, and
   `requires_action` state tracking for permissions and elicitations.
+  Quota (unstable quota RFD): advertises `quota` when the default agent has
+  `capabilities.quota` (Claude Code, Codex, OpenCode V2, an ACP agent that advertises it),
+  answers `quota/status` from `BaseAgent.get_quota_status()`, forwards the agent's
+  `quota_changed` signal as `quota/status_update` (full snapshots, none equal to the last
+  one sent on the connection), and ends a turn whose `RunErrorEvent` carries
+  `quota_exceeded` with `stopReason: "error"` and error `-32003` (`QuotaExceededErrorData`).
+  Mappings: `agents/claude_code_agent/quota.py`, `agents/codex_agent/quota.py`.
 - `delivery.py`: `SessionDeliveryQueue` and `PendingPrompt` — per-session prompt delivery
   coordinator implementing ACP prompt delivery (`steer` / `queue`, RFD #1261): defers
   `session/prompt` responses and `user_message` emission until insertion, dispatches text

@@ -1,24 +1,30 @@
 """Content conversion utilities for ACP v2 integration.
 
 This module handles conversion between pydantic-ai / agentpool formats and ACP v2
-protocol content blocks, MCP server configs, config options, auth status, and usage.
+protocol content blocks, MCP server configs, config options, auth status, quota, and usage.
 """
 
 import base64
+from datetime import UTC
 import difflib
 from typing import TYPE_CHECKING, Any, assert_never, overload
 
 from aclientp.exceptions import RequestError
 from aclientp.schema.v2 import (
+    QUOTA_EXCEEDED,
     AudioContent,
     AuthAccount,
     AuthStatusResponse,
     BlobResourceContents,
     EmbeddedResource,
+    Error,
     ImageContent,
     McpServerAcp,
     McpServerHttp,
     McpServerStdio,
+    QuotaExceededErrorData,
+    QuotaMeter,
+    QuotaPool,
     ResourceLink,
     SelectSessionConfigOption,
     SessionConfigSelectOption,
@@ -49,6 +55,8 @@ from agentpool_config.mcp_server import (
 
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from aclientp.schema.v2 import ContentBlock, McpServer, SystemPrompt
     from fsspec.asyn import AsyncFileSystem
     from pydantic_ai import UserContent
@@ -56,6 +64,12 @@ if TYPE_CHECKING:
 
     from agentpool.agents.auth import AuthStatus
     from agentpool.agents.modes import ModeCategory, ModeInfo
+    from agentpool.agents.quota import (
+        QuotaExceeded,
+        QuotaMeter as NativeQuotaMeter,
+        QuotaPool as NativeQuotaPool,
+        QuotaStatus,
+    )
     from agentpool.common_types import PathReference
     from agentpool.sessions import SessionData
     from agentpool_config.mcp_server import AnyMCPServerConfig
@@ -249,6 +263,52 @@ def to_auth_status_response(status: AuthStatus) -> AuthStatusResponse:
         for a in status.accounts
     ]
     return AuthStatusResponse(state=status.state, accounts=accounts)
+
+
+def _rfc3339(value: datetime | None) -> str | Any:
+    if value is None:
+        return MISSING
+    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _to_quota_meter(meter: NativeQuotaMeter) -> QuotaMeter:
+    return QuotaMeter(
+        meter_id=meter.id,
+        label=given(meter.label),
+        used_percent=given(meter.used_percent),
+        used=given(meter.used),
+        limit=given(meter.limit),
+        remaining=given(meter.remaining),
+        unit=given(meter.unit),
+        window=given(meter.window),
+        resets_at=_rfc3339(meter.resets_at),
+        status=given(meter.status),
+    )
+
+
+def _to_quota_pool(pool: NativeQuotaPool) -> QuotaPool:
+    return QuotaPool(
+        pool_id=pool.id,
+        label=given(pool.label),
+        description=given(pool.description),
+        state=given(pool.state),
+        meters=[_to_quota_meter(m) for m in pool.meters],
+    )
+
+
+def to_quota_pools(status: QuotaStatus | None) -> list[QuotaPool]:
+    """A quota snapshot as ACP pools (none when the agent has no quota data)."""
+    return [_to_quota_pool(p) for p in status.pools] if status is not None else []
+
+
+def to_quota_exceeded_error(exceeded: QuotaExceeded) -> Error:
+    """A quota failure as ACP's ``-32003`` (Quota exceeded) error."""
+    data = QuotaExceededErrorData(
+        pool_id=given(exceeded.pool_id),
+        meter_id=given(exceeded.meter_id),
+        resets_at=_rfc3339(exceeded.resets_at),
+    )
+    return Error(code=QUOTA_EXCEEDED, message=exceeded.message, data=data)
 
 
 def system_prompt_text(system_prompt: SystemPrompt | Any) -> str | None:

@@ -9,6 +9,7 @@ from pydantic import MISSING
 
 from agentpool.agents.events import (
     ProcessSignal,
+    RunErrorEvent,
     RunStartedEvent,
     SteerInsertedEvent,
     StreamCompleteEvent,
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
     from slashed import BaseCommand
 
     from agentpool.agents.events import RichAgentStreamEvent
+    from agentpool.agents.quota import QuotaExceeded
     from agentpool.turns import TurnOutcome
     from agentpool_server.acp_server.output import (
         AgentStateChange,
@@ -87,11 +89,14 @@ class V2SessionOutput:
         Created at a background ``RunStartedEvent`` (or the first event outside a run),
         dropped at its ``StreamCompleteEvent`` and when a turn starts.
         """
+        self.quota_exceeded: QuotaExceeded | None = None
+        """The quota limit that stopped the current turn (its ``idle`` reports ``-32003``)."""
 
     def new_turn(self) -> None:
         """Start a new turn: direct text output gets a fresh message ID."""
         self._text_message_id = str(uuid.uuid4())
         self._background = None
+        self.quota_exceeded = None
 
     def _converter(self, **kwargs: Any) -> ACPEventConverter:
         session = self._session
@@ -322,7 +327,9 @@ class V2TurnOutput:
             return
         if isinstance(event, RunStartedEvent):
             await self._session.acp_agent.on_agent_streaming(self._session)
-        elif not isinstance(event, StreamCompleteEvent):
+        elif isinstance(event, RunErrorEvent) and event.quota_exceeded is not None:
+            self._output.quota_exceeded = event.quota_exceeded
+        if not isinstance(event, RunStartedEvent | StreamCompleteEvent):
             await self._session.acp_agent.dispatch_waiting_steers(self._session)
         async with closing(self._converter.convert(without_terminal_text(event))) as updates:
             async for update in updates:

@@ -56,6 +56,7 @@ from aclientp.schema.v2 import (
     PromptRequest,
     PromptResponse,
     PromptSuggestionsCapabilities,
+    QuotaStatusRequest,
     ReplayFromStart,
     ResumeSessionRequest,
     SelectSessionConfigOption,
@@ -103,6 +104,7 @@ if TYPE_CHECKING:
     from aclientp.connection import StreamEvent
     from aclientp.schema.v2 import (
         AgentCapabilities,
+        Error,
         IdleStateSessionUpdate,
         McpServer,
         RequestPermissionRequest,
@@ -120,6 +122,7 @@ if TYPE_CHECKING:
     from agentpool.agents.auth import AuthStatus
     from agentpool.agents.events import RichAgentStreamEvent
     from agentpool.agents.modes import ModeCategory
+    from agentpool.agents.quota import QuotaStatus
     from agentpool.common_types import AnyEventHandlerType
     from agentpool.delegation import AgentPool
     from agentpool.hooks import AgentHooks
@@ -334,10 +337,11 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
 
     @property
     def capabilities(self) -> RuntimeCapabilities:
-        """Runtime capabilities, advertising ``native_steer`` when the remote supports it."""
+        """Runtime capabilities: ``native_steer`` and ``quota`` when the remote has them."""
         return replace(
             type(self).CAPABILITIES,
             native_steer=supports(self._caps, "session.prompt.delivery.steer"),
+            quota=supports(self._caps, "quota"),
         )
 
     # --- Sessions of the ACP server ----------------------------------------------------
@@ -807,16 +811,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             stop_reason = idle.stop_reason if is_set(idle.stop_reason) else None
             idle_error = idle.error if is_set(idle.error) else None
             if stop_reason == "error" or idle_error is not None:
-                err_msg = idle_error.message if idle_error is not None else "ACP turn failed"
-                err_code = str(idle_error.code) if idle_error is not None else None
-                extra_events.append(
-                    RunErrorEvent(
-                        message=err_msg,
-                        code=err_code,
-                        run_id=run_id,
-                        agent_name=self.name,
-                    )
-                )
+                extra_events.append(self._idle_error_event(idle_error, run_id))
             return True, extra_events
 
         streamed_response = AcpAgentStreamedResponse(
@@ -905,14 +900,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         idle_error = idle.error if is_set(idle.error) else None
         finish_reason: FinishReason
         if stop_reason == "error" or idle_error is not None:
-            err_msg = idle_error.message if idle_error is not None else "ACP turn failed"
-            err_code = str(idle_error.code) if idle_error is not None else None
-            yield RunErrorEvent(
-                message=err_msg,
-                code=err_code,
-                run_id=run_id,
-                agent_name=self.name,
-            )
+            yield self._idle_error_event(idle_error, run_id)
             finish_reason = "error"
         else:
             finish_reason = to_finish_reason(stop_reason)
@@ -1253,6 +1241,44 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             self.log.exception("Failed to get auth status from ACP agent")
             return AuthStatus(state="unknown")
         return acp_to_native_auth_status(response)
+
+    def _idle_error_event(self, error: Error | None, run_id: str) -> RunErrorEvent:
+        """The failure an ``idle`` state with ``stopReason: "error"`` reports.
+
+        A ``-32003`` (Quota exceeded) error keeps the limit it names.
+        """
+        from agentpool.agents.acp_agent.acp_converters import acp_to_native_quota_exceeded
+
+        if error is None:
+            return RunErrorEvent(message="ACP turn failed", run_id=run_id, agent_name=self.name)
+        return RunErrorEvent(
+            message=error.message,
+            code=str(error.code),
+            run_id=run_id,
+            agent_name=self.name,
+            quota_exceeded=acp_to_native_quota_exceeded(error),
+        )
+
+    async def get_quota_status(self) -> QuotaStatus | None:
+        """Forward ``quota/status`` to the remote agent if it advertises ``quota``.
+
+        Its ``quota/status_update`` notifications arrive through ``receive_quota``.
+
+        Raises:
+            RequestError: The remote agent could not get its quota data
+        """
+        from agentpool.agents.acp_agent.acp_converters import acp_to_native_quota
+
+        if not (self._connection and supports(self._caps, "quota")):
+            return None
+        response = await self._connection.quota_status(QuotaStatusRequest())
+        status = acp_to_native_quota(response.pools)
+        await self._set_quota(status)
+        return status
+
+    async def receive_quota(self, status: QuotaStatus) -> None:
+        """A ``quota/status_update`` of the remote agent: its new snapshot."""
+        await self._set_quota(status)
 
     async def get_modes(self) -> list[ModeCategory]:
         """Get available modes from the ACP v2 session config options."""

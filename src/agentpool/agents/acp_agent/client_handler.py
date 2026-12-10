@@ -46,6 +46,7 @@ if TYPE_CHECKING:
         CreateElicitationResponse,
         JsonValue,
         PermissionOption,
+        QuotaStatusUpdateNotification,
         RequestPermissionRequest,
         UpdateSessionNotification,
     )
@@ -226,6 +227,12 @@ class ACPClientHandler(Client):
 
     async def complete_elicitation(self, params: CompleteElicitationNotification) -> None:
         """Ignore elicitation complete notifications."""
+
+    async def quota_status_update(self, params: QuotaStatusUpdateNotification) -> None:
+        """The remote agent's new quota snapshot: it replaces the agent's."""
+        from agentpool.agents.acp_agent.acp_converters import acp_to_native_quota
+
+        await self._agent.receive_quota(acp_to_native_quota(params.pools))
 
     async def ext_method(self, method: str, params: JsonValue) -> JsonValue:
         """Handle extension methods."""
