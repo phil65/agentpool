@@ -112,7 +112,7 @@ class DownloadFileTool(Tool[dict[str, Any]]):
         target_dir = self._resolve_path(target_dir, ctx)
 
         msg = f"Downloading: {url}"
-        await ctx.events.tool_call_start(title=msg, kind="read", locations=[url])
+        await ctx.events.tool_call_start(title=msg, kind="fetch", locations=[url])
 
         # Extract filename from URL ("", "." and ".." are no file names)
         filename = Path(urlparse(url).path).name

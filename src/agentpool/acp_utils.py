@@ -2,6 +2,8 @@
 
 import base64
 from collections.abc import Sequence
+import functools
+import re
 from typing import TYPE_CHECKING, Any
 
 from aclientp.schema.v2 import (
@@ -237,10 +239,92 @@ def generate_tool_title(tool_name: str, tool_input: dict[str, Any]) -> str:  # n
     return f"Calling {tool_name}"
 
 
-def infer_tool_kind(tool_name: str) -> ToolKind:  # noqa: PLR0911
-    """Determine the appropriate tool kind based on name.
+# Exact tool names (normalized: words joined by "_", see `_tool_name_tokens`).
+# A built-in tool's name must give the kind the tool reports itself
+# (`ctx.events.tool_call_start(kind=...)`), else its call changes kind mid-flight.
+_TOOL_KINDS_BY_NAME: dict[str, ToolKind] = {
+    # agentpool built-ins whose words alone would say something else
+    "format_code": "execute",
+    "start_process": "execute",
+    "get_process_output": "execute",
+    "wait_for_process": "execute",
+    "release_process": "execute",
+    "list_processes": "search",
+    "list_available_nodes": "search",
+    "list_mcp_tools": "search",
+    "call_mcp_tool": "execute",
+    "vfs_list": "search",
+    "remove_plan_entry": "think",
+    # Common names of other agents (Claude Code, Codex, OpenCode, MCP servers)
+    "multiedit": "edit",
+    "search_replace": "edit",
+    "search_and_replace": "edit",
+    "find_replace": "edit",
+    "find_and_replace": "edit",
+    "write_stdin": "execute",
+    "webfetch": "fetch",
+    "websearch": "search",
+    "codesearch": "search",
+    "todowrite": "think",
+    "todoread": "think",
+    "sequentialthinking": "think",
+    "switch_mode": "switch_mode",
+    "set_mode": "switch_mode",
+    "enter_plan_mode": "switch_mode",
+    "exit_plan_mode": "switch_mode",
+}
 
-    Simple substring matching for tool kind inference.
+# Words that decide the kind wherever they stand in the name (first match wins).
+_TOOL_KINDS_BY_WORD: dict[str, ToolKind] = {
+    **dict.fromkeys(["read", "view", "cat", "load"], "read"),
+    **dict.fromkeys(
+        ["write", "edit", "modify", "patch", "save", "insert", "append", "replace"], "edit"
+    ),
+    **dict.fromkeys(["delete", "remove", "rm", "rmdir", "unlink", "erase", "trash"], "delete"),
+    **dict.fromkeys(["move", "mv", "rename"], "move"),
+    **dict.fromkeys(
+        ["search", "find", "grep", "rg", "ripgrep", "glob", "query", "lookup", "locate"],
+        "search",
+    ),
+    **dict.fromkeys(
+        ["execute", "exec", "run", "eval", "bash", "shell", "sh", "command", "cmd", "terminal"],
+        "execute",
+    ),
+    **dict.fromkeys(["kill", "spawn", "subprocess"], "execute"),
+    **dict.fromkeys(["think", "thinking", "reason", "reasoning", "plan", "planning"], "think"),
+    **dict.fromkeys(["todo", "todos"], "think"),
+    **dict.fromkeys(["fetch", "download", "http", "https", "curl", "wget", "scrape"], "fetch"),
+}
+
+# Weaker words, consulted only when no word above matched (`get_plan` is about the plan).
+_TOOL_KINDS_BY_WEAK_WORD: dict[str, ToolKind] = {
+    **dict.fromkeys(["get", "list", "ls", "show", "info", "stat", "describe"], "read"),
+    **dict.fromkeys(["create", "update", "mkdir", "touch"], "edit"),
+}
+
+_TOOL_NAME_SEGMENT = re.compile(r"__|[./:]")
+_TOOL_NAME_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
+
+
+def _tool_name_tokens(tool_name: str) -> list[str]:
+    """Lower-case words of a tool name's last segment.
+
+    The segment after the last ``__``, ``.``, ``/`` or ``:`` (``mcp__server__Read`` ->
+    ``Read``), split on ``_``, ``-`` and other non-alphanumerics and on camelCase
+    (``readFile``, ``WebFetch``, ``HTTPRequest``).
+    """
+    segments = [s for s in _TOOL_NAME_SEGMENT.split(tool_name) if s]
+    last = segments[-1] if segments else tool_name
+    return [w.lower() for w in _TOOL_NAME_WORD.findall(last)]
+
+
+@functools.lru_cache(maxsize=1024)
+def infer_tool_kind(tool_name: str) -> ToolKind:
+    """Determine the ACP tool kind of a tool from its name.
+
+    Known names first (agentpool's built-in tools and common ones of other agents),
+    then the name's words (never substrings: ``format_code`` is no ``rm``): the first
+    word naming an action decides, then weaker words like ``get`` or ``create``.
 
     Args:
         tool_name: Name of the tool
@@ -248,30 +332,11 @@ def infer_tool_kind(tool_name: str) -> ToolKind:  # noqa: PLR0911
     Returns:
         Tool kind string for ACP protocol
     """
-    name_lower = tool_name.lower()
-
-    # Exact matches for common tool names (OpenCode compatibility)
-    if name_lower in ("read", "write", "edit"):
-        return "read" if name_lower == "read" else "edit"
-
-    if any(i in name_lower for i in ["read", "load", "get"]) and any(
-        i in name_lower for i in ["file", "path", "content"]
-    ):
-        return "read"
-    if any(i in name_lower for i in ["write", "save", "edit", "modify", "update"]) and any(
-        i in name_lower for i in ["file", "path", "content"]
-    ):
-        return "edit"
-    if any(i in name_lower for i in ["delete", "remove", "rm"]):
-        return "delete"
-    if any(i in name_lower for i in ["move", "rename", "mv"]):
-        return "move"
-    if any(i in name_lower for i in ["search", "find", "query", "lookup"]):
-        return "search"
-    if any(i in name_lower for i in ["execute", "run", "exec", "command", "shell", "bash"]):
-        return "execute"
-    if any(i in name_lower for i in ["think", "plan", "reason", "analyze"]):
-        return "think"
-    if any(i in name_lower for i in ["fetch", "download", "request"]):
-        return "fetch"
-    return "other"  # Default to other
+    tokens = _tool_name_tokens(tool_name)
+    if (kind := _TOOL_KINDS_BY_NAME.get("_".join(tokens))) is not None:
+        return kind
+    for table in (_TOOL_KINDS_BY_WORD, _TOOL_KINDS_BY_WEAK_WORD):
+        for token in tokens:
+            if (kind := table.get(token)) is not None:
+                return kind
+    return "other"

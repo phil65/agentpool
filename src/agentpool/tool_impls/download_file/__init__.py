@@ -22,7 +22,7 @@ Supports:
 - Speed monitoring
 - Automatic directory creation
 - Configurable chunk size and timeout"""
-CATEGORY: Literal["read"] = "read"
+CATEGORY: Literal["fetch"] = "fetch"
 HINTS = ToolHints(open_world=True)
 
 
