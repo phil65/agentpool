@@ -124,12 +124,11 @@ async def test_claude_code_mcp_servers_config():
     async with AgentPool() as pool:
         agent = ClaudeCodeAgent.from_config(config, agent_pool=pool)
         agent = await pool.exit_stack.enter_async_context(agent)
-        # Should have both external and bridge MCP servers
-        assert len(agent._mcp_servers) >= 2
-        # Should have the external server
-        assert any("external" in name for name in agent._mcp_servers)
-        # Should have the bridge server
-        assert any("tools" in name for name in agent._mcp_servers)
+        # The process gets the external servers and the bridge (on its session's route)
+        servers = agent._process_mcp_servers()
+        assert len(servers) >= 2
+        assert any("external" in name for name in servers)
+        assert any("tools" in name for name in servers)
 
 
 if __name__ == "__main__":
