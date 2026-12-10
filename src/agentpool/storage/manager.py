@@ -904,29 +904,46 @@ class StorageManager:
                     project_id=project_id,
                 )
 
+    def _session_provider(self, method: str) -> StorageProvider | None:
+        """The first provider that implements the session method ``method``.
+
+        A provider without it keeps the base class's behaviour: sessions are not stored
+        there (``save_session`` does nothing, ``load_session`` finds nothing). Session
+        storage is not project storage: a Claude Code agent's storage only reads the
+        CLI's sessions and stores no projects.
+        """
+        from agentpool_storage.base import StorageProvider
+
+        base = getattr(StorageProvider, method)
+        return next((p for p in self.providers if getattr(type(p), method) is not base), None)
+
     @method_spawner
     async def save_session(self, data: SessionData) -> None:
-        """Save or update session data in the primary provider.
+        """Save or update session data in the first provider that stores sessions.
+
+        Without one, nothing is stored (as the base provider does).
 
         Args:
             data: Session data to persist
         """
-        provider = self.get_project_provider()  # Reuses first provider
+        if (provider := self._session_provider("save_session")) is None:
+            return
         await provider.save_session(data)
         # Mark as logged so log_session() becomes a no-op for this session
         self._session_logged.add(data.session_id)
 
     @method_spawner
     async def load_session(self, session_id: str) -> SessionData | None:
-        """Load session data by ID.
+        """Load session data by ID from the first provider that stores sessions.
 
         Args:
             session_id: Session identifier
 
         Returns:
-            Session data if found, None otherwise
+            Session data if found, None otherwise (also without such a provider)
         """
-        provider = self.get_project_provider()
+        if (provider := self._session_provider("load_session")) is None:
+            return None
         return await provider.load_session(session_id)
 
     @method_spawner
