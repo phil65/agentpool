@@ -147,6 +147,29 @@ Put TLS in front (reverse proxy) when exposing it. Editors that only launch loca
 (`http://…/acp` or `ws://…/acp`),
 and other AgentPool instances with a [remote ACP agent](../configuration/node-types/acp-agents.md).
 
+## Detached Sessions
+
+Sessions belong to the server, not to the connection that opened them. When a client
+disconnects (a closed laptop, a dropped network), its sessions are detached and a running
+turn goes on:
+
+- `session/resume` attaches the session to the new connection. With `replayFrom` it sends
+  the stored history, the updates of the running turn so far, `replay_complete`, the current
+  `state_update`, then the live updates, in that order.
+- A permission request or elicitation raised while no client is connected waits and is sent
+  to the next client that attaches; unanswered, it is refused after
+  `--detached-request-timeout` (default 86400 s).
+- A session with no connection is closed once it has been idle for
+  `--detached-session-timeout` (default 1800 s); it stays in storage, resumable.
+- A resume from a second connection takes the session over: the first gets nothing further
+  for it.
+- A client that stops reading is detached after 60 s of a stalled write, so it never holds up
+  the turn.
+
+Over stdio the server process ends with its client, so this matters for `--transport
+websocket` and `--transport http`. Running it on another machine as a worker you start and
+come back to: [Remote Worker](remote-worker.md).
+
 ## External ACP Agents
 
 Integrate external ACP agents into your pool:

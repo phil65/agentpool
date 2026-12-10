@@ -19,7 +19,8 @@ AgentPool can expose agents through multiple server protocols, enabling integrat
 | [OpenAI API Server](openai-api-server.md) | OpenAI API | Drop-in OpenAI replacement | `agentpool serve-api` |
 | Vercel AI Server | Vercel AI Data Stream Protocol | Vercel AI SDK frontends (`POST /chat`) | [`agentpool serve-vercel`](../cli/serve-vercel.md) |
 
-All of them also run in a container: see [Docker](docker.md).
+All of them also run in a container: see [Docker](docker.md). `serve-acp` as a coding agent
+on another machine that you start, leave and come back to: [Remote Worker](remote-worker.md).
 
 The OpenCode server can also be started together with a client: `agentpool ui opencode`
 (TUI) and `agentpool ui desktop` (desktop app); `agentpool ui toad` starts the Toad TUI over

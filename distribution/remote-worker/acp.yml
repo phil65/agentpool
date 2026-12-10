@@ -1,0 +1,12 @@
+# ~agent/.config/agentpool/acp.yml: the agents the remote worker offers
+default_agent: claude
+agents:
+  claude:  # asks the client for permissions (a request waits up to 24 h for a client)
+    type: claude_code
+    model: opus
+    use_subscription: true
+  claude-auto:  # no permission requests: for unattended tasks
+    type: claude_code
+    model: opus
+    use_subscription: true
+    permission_mode: bypassPermissions

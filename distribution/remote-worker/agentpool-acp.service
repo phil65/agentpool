@@ -1,0 +1,28 @@
+# systemd unit for agentpool serve-acp as a remote worker (docs/servers/remote-worker.md).
+# Install: /etc/systemd/system/agentpool-acp.service, then
+#   systemctl daemon-reload && systemctl enable --now agentpool-acp
+# Replace <bind-address> with the address clients reach (e.g. the Tailscale IP), not 0.0.0.0.
+[Unit]
+Description=agentpool ACP server for remote agent work
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=agent
+Group=agent
+WorkingDirectory=/home/agent/work
+EnvironmentFile=/home/agent/.config/agentpool/acp.env
+Environment=PATH=/home/agent/.local/bin:/home/agent/.bun/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/agent/.local/bin/agentpool serve-acp /home/agent/.config/agentpool/acp.yml --transport websocket --host <bind-address> --port 8765
+# The bind fails until the network (e.g. tailscaled) has the address: retry
+Restart=on-failure
+RestartSec=10
+# A shared machine: cap the memory, run behind other services for CPU
+MemoryMax=4G
+Nice=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

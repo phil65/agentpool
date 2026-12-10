@@ -1,0 +1,89 @@
+#!/bin/bash
+# cloud-agent: acptui against an agentpool ACP server on another machine
+# (docs/servers/remote-worker.md)
+#
+#   cloud-agent <repo>                 fresh worktree of <repo>'s origin/main on the server, then acptui
+#   cloud-agent --cwd <server dir>     acptui in an existing directory on the server
+#   cloud-agent --resume <session> [--cwd <server dir>]   pick a session up again
+#   cloud-agent ls                     the worktrees on the server
+#   cloud-agent rm <server dir>        remove one
+#   cloud-agent fetch <server dir>     fetch its commits into the local repo (FETCH_HEAD)
+#
+# Extra acptui options go after `--`, e.g. `cloud-agent myrepo -- -o mode=bypassPermissions`.
+# A repo checked out under $CLOUD_AGENT_REPOS gets its origin/main pushed to the server first,
+# so private repos work without credentials there.
+#
+# Settings: ~/.config/cloud-agent.env (keep it 0600, it holds the token):
+#   CLOUD_AGENT_URL=ws://<server>:8765        the serve-acp endpoint
+#   CLOUD_AGENT_SSH=agent@<server>            SSH target of the agent user
+#   CLOUD_AGENT_TOKEN=...                     the server's AGENTPOOL_ACP_TOKEN
+#   CLOUD_AGENT_REPOS=~/code                  where local checkouts live (default ~/code)
+set -euo pipefail
+
+CONFIG=${CLOUD_AGENT_CONFIG:-$HOME/.config/cloud-agent.env}
+if [ -f "$CONFIG" ]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "$CONFIG"
+  set +a
+fi
+REPOS=${CLOUD_AGENT_REPOS:-$HOME/code}
+REPOS=${REPOS/#\~/$HOME}
+
+usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+need() { [ -n "${!1:-}" ] || { echo "cloud-agent: set $1 in $CONFIG" >&2; exit 2; }; }
+
+worktree() {
+  local repo=$1 local_repo=$REPOS/$1
+  if [ -e "$local_repo/.git" ]; then
+    git -C "$local_repo" fetch -q origin
+    ssh "$CLOUD_AGENT_SSH" git init -q --bare "repos/$repo.git"
+    # A copy for the server, not a real push: no pre-push hooks
+    git -C "$local_repo" push -q --force --no-verify "$CLOUD_AGENT_SSH:repos/$repo.git" \
+      refs/remotes/origin/main:refs/heads/main
+  fi
+  ssh "$CLOUD_AGENT_SSH" .local/bin/agent-worktree "$repo"
+}
+
+case "${1:-}" in
+  ""|-h|--help) usage; exit 0 ;;
+  ls)
+    need CLOUD_AGENT_SSH
+    # shellcheck disable=SC2016
+    ssh "$CLOUD_AGENT_SSH" 'for d in ~/work/*/; do [ -d "$d" ] && echo "${d%/}  $(git -C "$d" log -1 --format="%h %cr: %s" 2>/dev/null)"; done; true'
+    exit 0 ;;
+  rm)
+    need CLOUD_AGENT_SSH
+    ssh "$CLOUD_AGENT_SSH" .local/bin/agent-worktree rm "${2:?cloud-agent rm <server dir>}"
+    exit 0 ;;
+  fetch)
+    need CLOUD_AGENT_SSH
+    dir=${2:?cloud-agent fetch <server dir>}
+    repo=$(basename "$dir"); repo=${repo%-*}
+    git -C "$REPOS/$repo" fetch "$CLOUD_AGENT_SSH:$dir" HEAD
+    echo "fetched into $REPOS/$repo: git -C $REPOS/$repo log -p origin/main..FETCH_HEAD"
+    exit 0 ;;
+esac
+
+need CLOUD_AGENT_URL
+need CLOUD_AGENT_TOKEN
+cwd="" resume="" extra=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    --cwd) cwd=$2; shift 2 ;;
+    --resume) resume=$2; shift 2 ;;
+    --) shift; extra=("$@"); break ;;
+    -*) echo "unknown option $1 (acptui options go after --)" >&2; exit 2 ;;
+    *) [ -z "$cwd" ] || { echo "a repo or --cwd, not both" >&2; exit 2; }
+       need CLOUD_AGENT_SSH
+       cwd=$(worktree "$1"); echo "worktree: $cwd" >&2; shift ;;
+  esac
+done
+[ -n "$cwd" ] || { need CLOUD_AGENT_SSH; cwd=$(ssh "$CLOUD_AGENT_SSH" 'echo $HOME/work'); }
+
+export CLOUD_AGENT_TOKEN
+# Single quotes: acptui expands ${VAR} in headers itself, so the token stays out of argv
+# shellcheck disable=SC2016
+args=(--cwd "$cwd" "${extra[@]}" connect "$CLOUD_AGENT_URL" -H 'Authorization: Bearer ${CLOUD_AGENT_TOKEN}')
+[ -z "$resume" ] || args+=(--resume "$resume")
+exec uvx acptui@latest "${args[@]}"

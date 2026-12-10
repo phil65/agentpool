@@ -1,0 +1,32 @@
+#!/bin/bash
+# agent-worktree <repo>     a fresh detached worktree of <repo>'s main; prints its path
+# agent-worktree rm <dir>   remove such a worktree
+#
+# Runs on the server, as the agent user (docs/servers/remote-worker.md). The source is
+# ~/repos/<repo>.git when a client pushed one there (private repos: no credentials on the
+# server; `cloud-agent` pushes the client's origin/main first), else a clone of the public
+# https://github.com/$AGENT_WORKTREE_GITHUB/<repo> in ~/repos/<repo>. Worktrees in ~/work.
+set -euo pipefail
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"
+if [ -f "$HOME/.config/agent-worktree.env" ]; then
+  # shellcheck disable=SC1091
+  . "$HOME/.config/agent-worktree.env"  # AGENT_WORKTREE_GITHUB=<user or org>
+fi
+if [ "${1:-}" = rm ]; then
+  dir=$(realpath "$2"); [[ $dir == "$HOME"/work/* ]] || { echo "not a worktree in ~/work: $dir" >&2; exit 2; }
+  git -C "$dir" worktree remove --force "$dir"; exit 0
+fi
+repo=${1:?usage: agent-worktree <repo> | agent-worktree rm <dir>}
+[[ $repo =~ ^[A-Za-z0-9._-]+$ ]] || { echo "bad repo name: $repo" >&2; exit 2; }
+dir=$HOME/work/$repo-$(od -An -N3 -tx1 /dev/urandom | tr -d " \n")
+mkdir -p "$HOME/work" "$HOME/repos"
+if [ -d "$HOME/repos/$repo.git" ]; then
+  git -C "$HOME/repos/$repo.git" worktree add -q --detach "$dir" main
+else
+  owner=${AGENT_WORKTREE_GITHUB:?set AGENT_WORKTREE_GITHUB in ~/.config/agent-worktree.env, or push the repo first}
+  base=$HOME/repos/$repo
+  [ -d "$base/.git" ] || git clone -q "https://github.com/$owner/$repo.git" "$base"
+  git -C "$base" fetch -q origin
+  git -C "$base" worktree add -q --detach "$dir" origin/main
+fi
+echo "$dir"
