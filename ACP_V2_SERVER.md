@@ -72,11 +72,14 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
   turn execution (`run_turn`, the turn loop `start_turns` with `running` → `idle` and the
   queued prompts after it, in the session's own `tasks`), its delivery queue, and plain v2
   permission passthrough for nested `ACPAgent`s. Its link to the client: `acp_agent` (the
-  attached connection, None while detached), `attach` / `detach`, `send_update` (to the
-  attached connection and the running turn's buffer), `request_permission` /
+  attached connection, None while detached), `attach` / `detach`, `send_update` (queued
+  for the attached connection, and into the running turn's buffer; `flushed` before a
+  response), `request_permission` /
   `create_elicitation` (`requires_action` while they wait; they survive a disconnect).
-- `client_link.py`: `TurnBuffer` (the running turn's updates, for a connection attaching
-  mid-turn) and `ClientRequests` (requests for the user: re-sent to the next connection,
+- `client_link.py`: `Outbox` (a session's writes to its connection, by a task of their own:
+  a client that stops reading stalls nothing else, and is detached after 60 s),
+  `TurnBuffer` (the running turn's updates, for a connection attaching mid-turn) and
+  `ClientRequests` (requests for the user: re-sent to the next connection,
   refused after the detached-request timeout).
 - `session_manager.py`: `ACPSessionManager` — the server's session registry (one per
   `ACPServer`), storage delegation, shared client MCP connections, the child-session

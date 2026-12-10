@@ -35,7 +35,11 @@ from agentpool_server.acp_server.converters import (
 from agentpool_server.acp_server.delivery import PendingPrompt
 from agentpool_server.acp_server.idempotency import idempotency_store
 from agentpool_server.acp_server.replay import model_messages_to_session_updates
-from agentpool_server.acp_server.session import get_all_commands, merge_commands
+from agentpool_server.acp_server.session import (
+    SessionClosedError,
+    get_all_commands,
+    merge_commands,
+)
 from agentpool_server.acp_server.session_manager import ACPSessionManager
 from agentpool_server.acp_server.v2_output import acp_commands
 
@@ -187,7 +191,7 @@ class AgentPoolACPAgent(V2Agent):
         self._watch_quota(None)
         for session in self.session_manager.active_sessions:
             if session.acp_agent is self:
-                await self.session_manager.detach(session, self)
+                self.session_manager.detach(session, self)
         await self.tasks.cancel_tasks()
         if self._owns_sessions:
             await self.session_manager.__aexit__(None, None, None)
@@ -487,6 +491,7 @@ class AgentPoolACPAgent(V2Agent):
         self._schedule_session_setup(session, new=True)
         session.tasks.create_task(session._register_prompt_hub_commands())
         logger.info("Created session", session_id=session.session_id)
+        await session.flushed(self)
         return v2.NewSessionResponse(
             session_id=session.session_id,
             config_options=config_options if config_options else MISSING,
@@ -507,15 +512,19 @@ class AgentPoolACPAgent(V2Agent):
         replay = v2.is_set(params.replay_from) and params.replay_from is not None
         if (session := self.session_manager.get_session(params.session_id)) is not None:
             mcp_servers = params.mcp_servers if v2.is_set(params.mcp_servers) else ()
-            await self.session_manager.attach(
-                session, self, replay=replay, mcp_servers=mcp_servers or ()
-            )
-            logger.info("Session reattached", session_id=params.session_id)
-            config_options = await session.config_options()
-            return v2.ResumeSessionResponse(
-                config_options=config_options if config_options else MISSING,
-                available_commands=self._commands(session),
-            )
+            try:
+                await self.session_manager.attach(
+                    session, self, replay=replay, mcp_servers=mcp_servers or ()
+                )
+            except SessionClosedError:  # Its idle timeout closed it meanwhile: restore it
+                logger.info("Session closed while resuming", session_id=params.session_id)
+            else:
+                logger.info("Session reattached", session_id=params.session_id)
+                config_options = await session.config_options()
+                return v2.ResumeSessionResponse(
+                    config_options=config_options if config_options else MISSING,
+                    available_commands=self._commands(session),
+                )
         session = await self._open_stored_session(params)
         conversation = await self._restore_session(session, "resume")
         if replay:
@@ -535,6 +544,7 @@ class AgentPoolACPAgent(V2Agent):
         config_options = await session.config_options()
         self._schedule_session_setup(session)
         logger.info("Session resumed", session_id=params.session_id)
+        await session.flushed(self)  # The replay comes first
         return v2.ResumeSessionResponse(
             config_options=config_options if config_options else MISSING,
             available_commands=self._commands(session),
@@ -562,6 +572,7 @@ class AgentPoolACPAgent(V2Agent):
             await _copy_config_options(source, session)
         config_options = await session.config_options()
         self._schedule_session_setup(session, new=forked_id is None)
+        await session.flushed(self)
         return v2.ForkSessionResponse(
             session_id=session.session_id,
             config_options=config_options if config_options else MISSING,
@@ -654,6 +665,7 @@ class AgentPoolACPAgent(V2Agent):
         await self.session_manager.storage.update_session_title(params.session_id, title)
         if session := self.session_manager.get_session(params.session_id):
             await session.send_update(v2.SessionInfoUpdate(title=title))
+            await session.flushed(self)
         return v2.SetSessionTitleResponse(title=title)
 
     async def set_session_config_option(
@@ -679,6 +691,7 @@ class AgentPoolACPAgent(V2Agent):
         )
         await _set_mode(session, mode_value, category_id=cid)
         config_options = await session.config_options()
+        await session.flushed(self)  # Updates the change sent come first
         return v2.SetSessionConfigOptionResponse(config_options=config_options)
 
     # --- Prompt turns -----------------------------------------------------------------
@@ -711,9 +724,14 @@ class AgentPoolACPAgent(V2Agent):
         """
         if session := self.session_manager.get_session(session_id):
             self._refuse_taken(session)
-            if session.acp_agent is None:
+            if session.acp_agent is not None:
+                return session
+            try:
                 await self.session_manager.attach(session, self)
-            return session
+            except SessionClosedError:  # Its idle timeout closed it meanwhile
+                pass
+            else:
+                return session
         return await self._recreate_session(session_id)
 
     async def prompt(self, params: v2.PromptRequest) -> v2.PromptResponse:
@@ -744,19 +762,19 @@ class AgentPoolACPAgent(V2Agent):
         key = params.idempotency_key if v2.is_set(params.idempotency_key) else None
         queue = session.delivery
         store = idempotency_store(self.session_manager.storage)
+        waiting: PendingPrompt | None = None
+        # The claim covers the decision and the insertion into the queue, not the wait:
+        # a retry meanwhile (e.g. from the next connection) waits for the same prompt
+        # through ``pending_with_key``, and can withdraw it
         async with store.claim(params.session_id, params.idempotency_key) as claim:
             if claim.message_id is not None:  # A retry: the message is already in
                 return v2.PromptResponse(message_id=claim.message_id)
-            if (earlier := queue.pending_with_key(key)) is not None:
-                # Its connection went away before the answer: this retry waits for it
-                inserted_id = await queue.wait_or_withdraw(
-                    earlier, keep_on_cancel=self._connection_gone
-                )
-                return v2.PromptResponse(message_id=inserted_id)
             contents = session.convert_prompt(params.prompt)
             message_id = str(uuid.uuid4())
-            if queue.turn_running:
-                pending = PendingPrompt(
+            if (waiting := queue.pending_with_key(key)) is not None:
+                pass  # An earlier attempt is still waiting for its insertion
+            elif queue.turn_running:
+                waiting = PendingPrompt(
                     message_id=message_id,
                     raw_blocks=params.prompt,
                     contents=contents,
@@ -766,24 +784,25 @@ class AgentPoolACPAgent(V2Agent):
                 )
                 await queue.enqueue_busy(
                     session,
-                    pending,
+                    waiting,
                     requires_action=session.requires_action,
                     send_update=session.send_update,
                 )
-                inserted_id = await queue.wait_or_withdraw(
-                    pending, keep_on_cancel=self._connection_gone
-                )
-                return v2.PromptResponse(message_id=inserted_id)
-            session.begin_turn()  # Idle session: claim the turn slot before any await
-            try:
-                await session.send_update(
-                    v2.UserMessage(message_id=message_id, content=params.prompt)
-                )
-                await claim.record(message_id)
-            except BaseException:
-                session.abandon_turn()
-                raise
-        session.start_turns(contents, user_message_id=message_id)
+            else:
+                session.begin_turn()  # Idle session: claim the turn slot before any await
+                try:
+                    await session.send_update(
+                        v2.UserMessage(message_id=message_id, content=params.prompt)
+                    )
+                    await claim.record(message_id)
+                except BaseException:
+                    session.abandon_turn()
+                    raise
+        if waiting is not None:
+            message_id = await queue.wait_or_withdraw(waiting, keep_on_cancel=self._connection_gone)
+        else:
+            session.start_turns(contents, user_message_id=message_id)
+        await session.flushed(self)  # Its user_message comes first
         return v2.PromptResponse(message_id=message_id)
 
     async def cancel_tool_call(self, params: v2.CancelToolCallRequest) -> v2.CancelToolCallResponse:

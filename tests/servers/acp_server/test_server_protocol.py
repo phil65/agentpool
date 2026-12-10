@@ -473,6 +473,8 @@ async def test_background_events_are_sent_to_their_session(server: AgentPoolACPA
     session = server.session_manager.get_session(session_id)
     assert session is not None
     agent = session.agent
+    await session.tasks.complete_tasks()
+    await session.flushed(server)  # The session setup's updates are out
     _conn(server).notifications.clear()
     notice = NoticeEvent(title="Background task finished", description="3 files")
     background = BaseAgent.BackgroundEvent(
@@ -481,6 +483,7 @@ async def test_background_events_are_sent_to_their_session(server: AgentPoolACPA
     await agent.background_event.emit(background)
     other = BaseAgent.BackgroundEvent(agent_name=agent.name, session_id="other", event=notice)
     await agent.background_event.emit(other)
+    await session.flushed(server)
     notifications = _conn(server).notifications
     assert [n.session_id for n in notifications] == [session_id]
     assert "Background task finished" in str(notifications[0].update)

@@ -74,6 +74,7 @@ async def test_agent_command_runs_through_the_agent() -> None:
     )
     assert (commands, rest) == (["/deploy now"], [])
     await session.execute_slash_command("/deploy now")
+    await session.flushed(session.acp_agent)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
     assert "deployed" in "".join(output)
 
 

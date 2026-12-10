@@ -45,6 +45,7 @@ async def test_session_command_immediate_execution() -> None:
     """Test that command execution sends updates immediately."""
     session, captured = _make_session()
     await session.execute_slash_command("/help")
+    await session.flushed(session.acp_agent)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
     texts = [
         u.content.text
         for u, _ in captured
@@ -70,6 +71,7 @@ async def test_immediate_send_with_slow_command() -> None:
     session.command_store.register_command(slow_cmd)
 
     await session.execute_slash_command("/slow")
+    await session.flushed(session.acp_agent)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
 
     messages_with_time = [
         (u.content.text, t)
@@ -100,6 +102,7 @@ async def test_immediate_send_error_handling(caplog: pytest.LogCaptureFixture) -
     session.command_store.register_command(fail_cmd)
 
     await session.execute_slash_command("/fail")
+    await session.flushed(session.acp_agent)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
 
     texts = [
         u.content.text

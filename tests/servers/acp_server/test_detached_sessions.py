@@ -21,7 +21,10 @@ import pytest
 
 from agentpool import Agent, AgentPool, AgentsManifest
 from agentpool_config.storage import SQLStorageConfig, StorageConfig
+from agentpool_server.acp_server import client_link
 from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
+from agentpool_server.acp_server.delivery import PendingPrompt, SessionDeliveryQueue
+from agentpool_server.acp_server.session import SessionClosedError
 from agentpool_server.acp_server.session_manager import ACPSessionManager
 from tests.servers.acp_server.test_v2_delivery import _Reader, _user_texts, _Writer
 
@@ -36,6 +39,7 @@ if TYPE_CHECKING:
 
 TIMEOUT = 5.0
 INVALID_REQUEST = -32600
+REQUEST_CANCELLED = -32800
 
 
 class _Client(Client):
@@ -101,7 +105,10 @@ class _Server:
 
     @asynccontextmanager
     async def connect(
-        self, client: _Client | None = None
+        self,
+        client: _Client | None = None,
+        *,
+        capabilities: v2.ClientCapabilities | Any = MISSING,
     ) -> AsyncGenerator[tuple[ClientSideConnection, _Client]]:
         """A client connection; leaving the block disconnects it."""
         client = client or _Client()
@@ -116,7 +123,11 @@ class _Server:
         )
         client_conn = ClientSideConnection(client, _Writer(to_agent_send), _Reader(to_client_recv))
         await client_conn.initialize(
-            v2.InitializeRequest(protocol_version=2, info=v2.Implementation(name="t", version="1"))
+            v2.InitializeRequest(
+                protocol_version=2,
+                info=v2.Implementation(name="t", version="1"),
+                capabilities=capabilities,
+            )
         )
         try:
             yield client_conn, client
@@ -329,6 +340,10 @@ async def test_resume_mid_turn_without_replay_gets_state_and_live_updates(
 
 class _SlowHandler:
     """A connection whose first update (the history replay's) waits until released."""
+
+    closed = False
+    client_capabilities = v2.ClientCapabilities()
+    client_info = None
 
     def __init__(self) -> None:
         self.sent: list[v2.SessionUpdate] = []
@@ -646,3 +661,327 @@ async def test_acp_mcp_requests_fail_clearly_while_detached() -> None:
     async with transport.connect_session() as mcp_session:
         with pytest.raises(MCPError, match="not connected"):
             await mcp_session.list_tools()
+
+
+# --- Review fixes: slow clients, races with closing, lost requests ---------------------
+
+
+class _Handler:
+    """A connection a session can attach to, without a wire."""
+
+    client_info = None
+    debug_commands = False
+
+    def __init__(self, *, stall: bool = False, permission_error: Exception | None = None) -> None:
+        self.closed = False
+        self.client_capabilities = v2.ClientCapabilities()
+        self.sent: list[v2.SessionUpdate] = []
+        self.stall = stall
+        self.permission_error = permission_error
+
+    async def send_update(self, session_id: str, update: v2.SessionUpdate) -> None:
+        if self.stall:  # A client that stopped reading (sleeping laptop, half-open TCP)
+            await asyncio.Event().wait()
+        self.sent.append(update)
+
+    async def request_permission(self, params: Any) -> v2.RequestPermissionResponse:
+        if self.permission_error is not None:
+            raise self.permission_error
+        await asyncio.Event().wait()
+        raise AssertionError
+
+
+def _permission(session_id: str) -> v2.RequestPermissionRequest:
+    return v2.RequestPermissionRequest(
+        session_id=session_id,
+        title="Run it",
+        subject=v2.ToolCallPermissionSubject(
+            tool_call=v2.ToolCallUpdate(tool_call_id="t1", title="Run it")
+        ),
+        options=[
+            v2.PermissionOption(option_id="allow", name="Allow", kind="allow_once"),
+            v2.PermissionOption(option_id="deny", name="Deny", kind="reject_once"),
+        ],
+    )
+
+
+def _denied(response: v2.RequestPermissionResponse) -> bool:
+    return response.outcome == v2.SelectedPermissionOutcome(option_id="deny")
+
+
+async def _idle_detached(server: _Server, cwd: str) -> ACPSession:
+    async with server.connect() as (conn, _):
+        sid = (await conn.new_session(v2.NewSessionRequest(cwd=cwd))).session_id
+    return await server.detached(sid)
+
+
+async def test_a_stalled_client_blocks_neither_the_turn_nor_a_takeover(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(client_link, "SEND_TIMEOUT", 5.0)
+    async with _server(FunctionModel(stream_function=_Gated())) as server:
+        session = await _idle_detached(server, str(tmp_path))
+        stalled, good = _Handler(stall=True), _Handler()
+        attaching = asyncio.create_task(server.manager.attach(session, stalled))  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+        await _until(lambda: session.acp_agent is stalled)
+        chunk = v2.AgentMessageChunk(message_id="m", content=v2.TextContent(text="live"))
+        await asyncio.wait_for(session.send_update(chunk), 0.1)  # Doesn't wait for it
+        await asyncio.wait_for(server.manager.attach(session, good), 1)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+        assert session.acp_agent is good
+        assert isinstance(good.sent[-1], v2.IdleStateSessionUpdate)
+        await asyncio.wait_for(attaching, 1)  # Its writes were dropped with it
+        assert stalled.sent == []
+
+
+async def test_a_client_that_stalls_too_long_is_detached(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(client_link, "SEND_TIMEOUT", 0.1)
+    async with _server(FunctionModel(stream_function=_Gated())) as server:
+        session = await _idle_detached(server, str(tmp_path))
+        stalled = _Handler(stall=True)
+        await asyncio.wait_for(server.manager.attach(session, stalled), 1)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+        assert session.acp_agent is None  # Its disconnect may never come
+        assert session.session_id in server.manager._idle_timers
+
+
+async def test_a_steer_cancelled_while_handed_over_leaves_no_key_behind() -> None:
+    from types import SimpleNamespace
+
+    entered = asyncio.Event()
+
+    async def steer(*args: Any, **kwargs: Any) -> Any:
+        entered.set()
+        await asyncio.Event().wait()
+
+    agent = SimpleNamespace(capabilities=SimpleNamespace(native_steer=True), steer=steer)
+    session: Any = SimpleNamespace(agent=agent, _command_store_for=lambda name: None)
+    queue = SessionDeliveryQueue("s")
+    queue.turn_running = queue.agent_streaming = True
+
+    async def record(message_id: str) -> None:
+        pass
+
+    pending = PendingPrompt(
+        message_id="m",
+        raw_blocks=[v2.TextContent(text="hint")],
+        contents=["hint"],
+        delivery="steer",
+        record_claim=record,
+        idempotency_key="k",
+    )
+
+    async def send(update: v2.SessionUpdate) -> None:
+        pass
+
+    task = asyncio.create_task(
+        queue.enqueue_busy(session, pending, requires_action=False, send_update=send)
+    )
+    await asyncio.wait_for(entered.wait(), TIMEOUT)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert queue.pending_with_key("k") is None  # A retry inserts it instead of hanging
+
+
+async def test_attach_to_a_session_closed_meanwhile_fails(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with _server(FunctionModel(stream_function=_Gated())) as server:
+        session = await _idle_detached(server, str(tmp_path))
+        reading, release = asyncio.Event(), asyncio.Event()
+        history = session.history
+
+        async def slow_history() -> Any:
+            reading.set()
+            await release.wait()
+            return await history()
+
+        monkeypatch.setattr(session, "history", slow_history)
+        handler = _Handler()
+        attaching = asyncio.create_task(server.manager.attach(session, handler, replay=True))  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+        await asyncio.wait_for(reading.wait(), TIMEOUT)
+        await server.manager.close_session(session.session_id)
+        release.set()
+        with pytest.raises(SessionClosedError):
+            await attaching
+        assert session.acp_agent is None
+        assert handler.sent == []
+
+
+async def test_attach_stops_an_idle_timer_armed_while_it_waited(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with _server(FunctionModel(stream_function=_Gated())) as server:
+        session = await _idle_detached(server, str(tmp_path))
+        reading, release = asyncio.Event(), asyncio.Event()
+        history = session.history
+
+        async def slow_history() -> Any:
+            reading.set()
+            await release.wait()
+            return await history()
+
+        monkeypatch.setattr(session, "history", slow_history)
+        attaching = asyncio.create_task(server.manager.attach(session, _Handler(), replay=True))  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+        await asyncio.wait_for(reading.wait(), TIMEOUT)
+        server.manager.session_idle(session)  # As when its turn ends meanwhile
+        assert session.session_id in server.manager._idle_timers
+        release.set()
+        await asyncio.wait_for(attaching, TIMEOUT)
+        assert session.session_id not in server.manager._idle_timers
+
+
+async def test_close_refuses_the_requests_still_waiting(tmp_path: Any) -> None:
+    async with _server(FunctionModel(stream_function=_Gated())) as server:
+        session = await _idle_detached(server, str(tmp_path))
+        # Asked from outside the session's tasks, as an external agent's callback does
+        asking = asyncio.create_task(session.request_permission(_permission(session.session_id)))
+        await _until(lambda: session.requires_action)
+        await server.manager.close_session(session.session_id)
+        assert _denied(await asyncio.wait_for(asking, TIMEOUT))
+
+
+async def test_a_request_whose_write_fails_detaches_and_times_out(tmp_path: Any) -> None:
+    async with _server(FunctionModel(stream_function=_Gated()), request_timeout=0.05) as server:
+        session = await _idle_detached(server, str(tmp_path))
+        # A failed write; aclientp notices only EOF as a disconnect
+        broken = _Handler(permission_error=ConnectionError("Failed to write message"))
+        await server.manager.attach(session, broken)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+        response = await asyncio.wait_for(
+            session.request_permission(_permission(session.session_id)), TIMEOUT
+        )
+        assert _denied(response)
+        assert session.acp_agent is None
+
+
+async def test_reopening_waits_for_a_close_in_progress(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with _server(FunctionModel(stream_function=_Gated())) as server:
+        session = await _idle_detached(server, str(tmp_path))
+        sid = session.session_id
+        closing, release = asyncio.Event(), asyncio.Event()
+        close = session.close
+
+        async def slow_close() -> None:
+            closing.set()
+            await release.wait()
+            await close()
+
+        monkeypatch.setattr(session, "close", slow_close)
+        closed = asyncio.create_task(server.manager.close_session(sid))
+        await asyncio.wait_for(closing.wait(), TIMEOUT)
+        async with server.connect() as (conn, _):
+            resuming = asyncio.create_task(conn.resume_session(_resume(sid, str(tmp_path))))
+            await asyncio.sleep(0.1)
+            assert not resuming.done()  # Its close would remove the new one's pool session
+            release.set()
+            await asyncio.wait_for(closed, TIMEOUT)
+            await asyncio.wait_for(resuming, TIMEOUT)
+            reopened = server.session(sid)
+            assert reopened is not session
+            pool = server.agent.agent_pool
+            assert pool is not None
+            assert pool.sessions.get(sid) is not None
+
+
+async def test_a_retry_after_takeover_can_withdraw_the_waiting_prompt(tmp_path: Any) -> None:
+    from tests.servers.acp_server.test_v2_delivery import _send_prompt_with_id
+
+    model = _Gated()
+    async with (
+        _server(FunctionModel(stream_function=model)) as server,
+        server.connect() as (first_conn, _),
+    ):
+        sid = (await first_conn.new_session(v2.NewSessionRequest(cwd=str(tmp_path)))).session_id
+        await first_conn.prompt(_prompt(sid, "one"))
+        await asyncio.wait_for(model.first_part_sent.wait(), TIMEOUT)
+        first = asyncio.create_task(
+            first_conn.prompt(_prompt(sid, "two", delivery="queue", idempotency_key="k"))
+        )
+        await _until(lambda: bool(server.session(sid).delivery.waiting_queue))
+        async with server.connect() as (conn, _):  # The first one still holds the request
+            await conn.resume_session(_resume(sid, str(tmp_path), replay=False))
+            request_id, retry = await _send_prompt_with_id(
+                conn,
+                {
+                    "sessionId": sid,
+                    "delivery": "queue",
+                    "idempotencyKey": "k",
+                    "prompt": [{"type": "text", "text": "two"}],
+                },
+            )
+            await asyncio.sleep(0.05)
+            await conn.connection.cancel_request(request_id)
+            with pytest.raises(RequestError) as withdrawn:
+                await asyncio.wait_for(retry, TIMEOUT)
+            assert withdrawn.value.code == REQUEST_CANCELLED
+            with pytest.raises(RequestError):  # The first attempt ends with it
+                await asyncio.wait_for(first, TIMEOUT)
+            model.gate.set()
+            await _until(lambda: not server.session(sid).delivery.turn_running)
+    assert model.calls == [["one"]]  # Never inserted
+
+
+async def test_a_closed_connection_does_not_attach(tmp_path: Any) -> None:
+    async with _server(FunctionModel(stream_function=_Gated())) as server:
+        session = await _idle_detached(server, str(tmp_path))
+        gone = _Handler()
+        gone.closed = True  # Its disconnect ran while it was attaching
+        with pytest.raises(ConnectionError):
+            await server.manager.attach(session, gone)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+        assert session.acp_agent is None
+        assert session.session_id in server.manager._idle_timers
+        created = await server.manager.create_session(
+            agent=server.agent,
+            cwd=str(tmp_path),
+            acp_agent=gone,  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+        )
+        assert created.acp_agent is None
+
+
+async def test_prompts_queued_while_a_turn_was_claimed_run_if_it_does_not_start(
+    tmp_path: Any,
+) -> None:
+    model = _Gated()
+    model.gate.set()
+    async with _server(FunctionModel(stream_function=model)) as server:
+        session = await _idle_detached(server, str(tmp_path))
+        session.begin_turn()  # A prompt claimed the turn, then failed to record its key
+
+        async def record(message_id: str) -> None:
+            pass
+
+        queued = PendingPrompt(
+            message_id="m2",
+            raw_blocks=[v2.TextContent(text="queued")],
+            contents=["queued"],
+            delivery="queue",
+            record_claim=record,
+        )
+        session.delivery.waiting_queue.append(queued)  # Came meanwhile, found it busy
+        session.abandon_turn()
+        await asyncio.wait_for(queued.inserted.wait(), TIMEOUT)
+        await _until(lambda: not session.delivery.turn_running)
+    assert model.calls == [["queued"]]
+
+
+async def test_an_abandoned_turn_lets_a_detached_session_time_out(tmp_path: Any) -> None:
+    async with _server(FunctionModel(stream_function=_Gated())) as server:
+        session = await _idle_detached(server, str(tmp_path))
+        session.begin_turn()
+        server.manager._stop_idle_timer(session.session_id)
+        session.abandon_turn()
+        assert session.session_id in server.manager._idle_timers
+
+
+async def test_attach_takes_the_capabilities_of_the_attaching_client(tmp_path: Any) -> None:
+    elicitation = v2.ElicitationCapabilities(form=v2.ElicitationFormCapabilities())
+    async with _server(FunctionModel(stream_function=_Gated())) as server:
+        session = await _idle_detached(server, str(tmp_path))
+        assert not v2.is_set(session.client_capabilities.elicitation)
+        caps = v2.ClientCapabilities(elicitation=elicitation)
+        async with server.connect(capabilities=caps) as (conn, _):
+            await conn.resume_session(_resume(session.session_id, str(tmp_path), replay=False))
+            assert session.client_capabilities.elicitation == elicitation

@@ -61,6 +61,11 @@ class PendingPrompt:
     dropped: bool = False
     """Dropped because the session closed or backend did not insert a revoked steer."""
 
+    @property
+    def gone(self) -> bool:
+        """Withdrawn or dropped: it won't be inserted."""
+        return self.cancelled or self.dropped
+
 
 class SessionDeliveryQueue:
     """Coordinates active turns, mid-turn steers, and queued prompts for one ACP session."""
@@ -123,14 +128,21 @@ class SessionDeliveryQueue:
         if pending.delivery == "queue":
             self.waiting_queue.append(pending)
             return
-        # delivery == "steer": dispatch now only if streaming, not awaiting user, and steerable
-        if (
-            self.agent_streaming
-            and not requires_action
-            and (text := self._steerable_text(session, pending)) is not None
-            and await self._try_dispatch_steer(session, pending, text, send_update)
-        ):
-            return
+        try:
+            # delivery == "steer": dispatch now if streaming, not awaiting user, and steerable
+            if (
+                self.agent_streaming
+                and not requires_action
+                and (text := self._steerable_text(session, pending)) is not None
+                and await self._try_dispatch_steer(session, pending, text, send_update)
+            ):
+                return
+        except BaseException:
+            # Cancelled (or failed) while handing it to the backend: it is nowhere, so a
+            # retry with its key must not wait for it
+            if pending not in self.in_flight_steers.values() and not pending.inserted.is_set():
+                self._forget_key(pending)
+            raise
         self.waiting_steers.append(pending)
 
     async def _try_dispatch_steer(
@@ -300,26 +312,26 @@ class SessionDeliveryQueue:
         except asyncio.CancelledError:
             if keep_on_cancel():
                 raise
-            if pending.committing or (pending.inserted.is_set() and not pending.dropped):
+            if pending.committing or (pending.inserted.is_set() and not pending.gone):
                 # Lost the race: insertion already committed (or is committing now)
                 await asyncio.shield(pending.inserted.wait())
-                if not pending.dropped:
+                if not pending.gone:
                     if (task := asyncio.current_task()) is not None:
                         task.uncancel()
                     return pending.message_id
                 raise
-            if await self._withdraw_pending(pending):
+            if pending.gone or await self._withdraw_pending(pending):
                 raise
             # Backend could not revoke (e.g. Codex turn/steer already accepted): wait to
             # learn whether it inserts during the turn or misses and gets dropped at turn end
             pending.withdraw_requested = True
             await asyncio.shield(pending.inserted.wait())
-            if pending.dropped:
+            if pending.gone:
                 raise
             if (task := asyncio.current_task()) is not None:
                 task.uncancel()
             return pending.message_id
-        if pending.dropped:
+        if pending.gone:  # Another attempt of it (same key) withdrew it, or it was dropped
             raise asyncio.CancelledError
         return pending.message_id
 
@@ -327,13 +339,11 @@ class SessionDeliveryQueue:
         """Attempt to withdraw ``pending`` before insertion."""
         if pending in self.waiting_steers:
             self.waiting_steers.remove(pending)
-            pending.cancelled = True
-            self._forget_key(pending)
+            self._withdrawn(pending)
             return True
         if pending in self.waiting_queue:
             self.waiting_queue.remove(pending)
-            pending.cancelled = True
-            self._forget_key(pending)
+            self._withdrawn(pending)
             return True
         if (handle := pending.steer_handle) is not None:
             withdrawn = await asyncio.shield(handle.withdraw())
@@ -342,11 +352,15 @@ class SessionDeliveryQueue:
             if withdrawn:
                 self.in_flight_steers.pop(handle.steer_id, None)
                 pending.steer_handle = None
-                pending.cancelled = True
-                self._forget_key(pending)
+                self._withdrawn(pending)
                 return True
             return False
         return False
+
+    def _withdrawn(self, pending: PendingPrompt) -> None:
+        pending.cancelled = True
+        pending.inserted.set()  # Wakes another attempt of it (same key) waiting too
+        self._forget_key(pending)
 
     async def drop_all(self) -> None:
         """Drop every pending prompt (the session closes)."""

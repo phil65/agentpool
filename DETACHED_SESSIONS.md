@@ -86,7 +86,7 @@ Everything a session needs belongs to its connection:
 ## As built
 
 Modules: `session_manager.py` (`ACPSessionManager`: one per `ACPServer`, owns the sessions,
-the child-session registry, the idle timeout), `client_link.py` (`TurnBuffer`,
+the child-session registry, the idle timeout), `client_link.py` (`Outbox`, `TurnBuffer`,
 `ClientRequests`), `session.py` (`ACPSession.attach` / `detach`, `send_update`, the turn
 loop, `request_permission` / `create_elicitation`), `acp_agent.py` (per connection: request
 handlers, `aclose` detaches), `mcp_over_acp.py` (`AcpMcpTransport.attach` / `detach`).
@@ -94,6 +94,18 @@ handlers, `aclose` detaches), `mcp_over_acp.py` (`AcpMcpTransport.attach` / `det
 `serve-acp --detached-session-timeout / --detached-request-timeout`.
 
 Details the design left open:
+
+- **Sending never waits for the client.** `send_update` puts the update into the
+  session's `Outbox` for the attached connection (and into the buffer) and returns; one
+  task per attached connection writes in order. A client that stops reading (a sleeping
+  laptop, a half-open TCP connection) stalls only that task, not the turn, a takeover or
+  a detach. A write that fails, or takes longer than 60 s (`client_link.SEND_TIMEOUT`,
+  like aclientp's `max_output_stall`), counts as that connection gone: the session
+  detaches from it (requests wait for the next one, the idle timeout runs). Its updates
+  since then come from the buffer when it resumes. A takeover drops what the old
+  connection had not been written yet. A request's response waits until the updates sent
+  before it are written (`ACPSession.flushed`), so `user_message` / the replay still
+  arrive first; requests for the user wait for the same (the `requires_action` first).
 
 - **Which connection may act on a session.** The one it is attached to. `session/prompt`
   on an active session with no connection attaches it (without replay, like a prompt that
@@ -105,28 +117,36 @@ Details the design left open:
   `agent.load_session` (which would reload it under a running turn). The history gains a
   turn's messages shortly before the turn ends; the buffer remembers how many chat
   messages the history had when the turn started and the replay stops there, so a resume
-  in that window doesn't show the turn twice. History and buffer are read together, before
-  the first replayed update goes out: a turn that ends during a slow replay without
-  sending anything (it would wait for the replay) still comes from the buffer. The state
-  after `replay_complete` is read last; a change during the replay has its update queued
-  behind it.
+  in that window doesn't show the turn twice. After reading the history, `attach` does
+  not await until all is queued: history slice, buffer, current state and the switch to
+  the new connection fit together, every later update follows them.
 - **What the buffer keeps:** every update of the running turn (its own and its child
   sessions', also title / commands / config updates sent meanwhile) except the session's
   own `state_update`s: the attaching connection gets the current state after
   `replay_complete`. Updates of background runs between turns are not buffered (no turn).
   The current state after a reattach is sent with or without `replayFrom`; a resume that
   restores a session from storage sends none (as before).
-- **A send to the connection that fails** is logged and dropped (the session goes on).
+- **A write that fails for another reason** (e.g. an update that doesn't serialize) is
+  logged and dropped; the connection stays.
 - **Prompts of a vanished connection.** A cancelled `session/prompt` handler withdraws its
   prompt only while its connection is open (`$/cancel_request`); when the connection is
   gone the prompt stays queued. A retry with the same `idempotencyKey` on the next
   connection waits for that queued prompt (`SessionDeliveryQueue.pending_with_key`)
-  instead of inserting it again; once inserted, the stored key answers.
+  instead of inserting it again; once inserted, the stored key answers. The
+  `idempotencyKey` claim covers the decision and the queueing, not the wait: a retry
+  reaches the waiting prompt even while the old connection's request still waits
+  (half-open after a takeover), and its `$/cancel_request` withdraws it for both (the old
+  request ends with `-32800` too). A steer cancelled while being handed to the backend is
+  forgotten: a retry inserts it anew (if the backend had taken it, it may then appear
+  twice; not seen in practice).
 - **Refusing an unanswered request:** a permission request is answered with its
   `reject_once` option when it offers one (the turn goes on as after "deny"), else
   `cancelled`; an elicitation is declined; an elicitation asked as a permission request
   (clients without elicitation support) is `cancelled`, not answered "No". The timer runs
-  only while no connection is attached, and restarts on each detach.
+  only while no connection is attached, and restarts on each detach. A request whose
+  write fails detaches the session from that connection (aclientp reports only EOF as a
+  disconnect). Closing the session refuses the requests still waiting (an external
+  agent's callback waits outside the session's tasks).
 - **Takeover** cancels the old connection's outstanding requests for the session
   (`$/cancel_request`) and re-sends them on the new one after its `state_update`. A
   `session/prompt` the old connection is still waiting on is answered there when inserted.
@@ -135,15 +155,24 @@ Details the design left open:
   each at the new connection if its `mcpServers` names an `acp` server with the same name
   (its `serverId` may differ). Other MCP servers in the resume of an active session are
   ignored, as before.
-- **Idle close** takes the session out of the active set at once and closes it in the
-  background; a resume or prompt for it meanwhile waits for that close, then restores it
-  from storage.
+- **Closing** (idle timeout, `session/close` / `session/delete`, pool swap, server stop)
+  takes the session out of the active set at once; reopening the same ID (resume, prompt,
+  fork) waits until the close is done, since it removes the pool session, file changes and
+  permission callbacks of that ID. An attach that finds its session closed meanwhile
+  fails (`SessionClosedError`); `session/resume` and `session/prompt` then restore it
+  from storage. A timer armed while an attach waited is stopped once it attached.
+- **The attaching client's** `client_capabilities` and `client_info` replace the
+  previous ones (elicitation support, prompt suggestions follow the client now attached).
+- **A turn claimed but not started** (its `session/prompt` failed or was cancelled
+  between claiming the turn and recording its key) hands over to the prompts that came
+  meanwhile, or lets the idle timeout run.
 - **Subagents:** the child-session registry is the manager's (shared by its sessions); a
   closed session's children are dropped from it. A child's updates go through its root
   session's `send_update`, so they are buffered and routed like the parent's (no test of
   their own yet).
-- **A connection that drops while attaching** (its `aclose` ran meanwhile) is detached
-  again right after (`AgentPoolACPAgent.closed`).
+- **A connection that drops while attaching** (its `aclose` ran meanwhile) does not
+  attach: `attach` and `create_session` check `AgentPoolACPAgent.closed` in the same step
+  that would attach it.
 - **Without an `ACPServer`** (an `AgentPoolACPAgent` built alone, as many tests do) the
   connection has its own `ACPSessionManager` and closes it with the connection: no other
   connection could reach those sessions. Pass `sessions=` to share one.

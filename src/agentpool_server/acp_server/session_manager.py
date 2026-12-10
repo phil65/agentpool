@@ -74,7 +74,7 @@ class ACPSessionManager:
         self.tasks = TaskManager()
         """Closing of idle sessions without a connection."""
         self._idle_timers: dict[str, asyncio.TimerHandle] = {}
-        self._closing: dict[str, asyncio.Task[None]] = {}
+        self._closing: dict[str, asyncio.Future[None]] = {}
         """Idle sessions being closed: reopening one waits until it is."""
         pool.storage.metadata_generated.connect(self._on_metadata_generated)
         logger.info("Initialized ACP session manager")
@@ -109,26 +109,24 @@ class ACPSessionManager:
         replay: bool = False,
         mcp_servers: Sequence[v2.McpServer] = (),
     ) -> None:
-        """Attach ``handler``'s connection to an active session (see ``ACPSession.attach``)."""
+        """Attach ``handler``'s connection to an active session (see ``ACPSession.attach``).
+
+        Raises:
+            SessionClosedError: The session closed meanwhile
+            ConnectionError: ``handler``'s connection is gone
+        """
         self._stop_idle_timer(session.session_id)
         try:
             await session.attach(handler, replay=replay, mcp_servers=mcp_servers)
-        except BaseException:
-            self.session_idle(session)  # It may have lost its connection meanwhile
-            raise
-        await self._unless_gone(session, handler)
+        finally:
+            # A timer armed while it waited (its turn ended) is stale once attached, and
+            # one is due if it did not attach after all
+            self._stop_idle_timer(session.session_id)
+            self.session_idle(session)
 
-    async def _unless_gone(self, session: ACPSession, handler: AgentPoolACPAgent) -> None:
-        """Detach again from a connection that went away while attaching.
-
-        Its disconnect detached the sessions attached until then, not this one.
-        """
-        if handler.closed is True:
-            await self.detach(session, handler)
-
-    async def detach(self, session: ACPSession, handler: AgentPoolACPAgent) -> None:
+    def detach(self, session: ACPSession, handler: AgentPoolACPAgent) -> None:
         """``handler``'s connection went away: the session goes on without it."""
-        await session.detach(handler)
+        session.detach(handler)
         self.session_idle(session)
 
     def session_idle(self, session: ACPSession) -> None:
@@ -158,14 +156,34 @@ class ACPSessionManager:
         logger.info("Closing idle session without a connection", session=session_id)
         # Inactive at once: a resume from now on restores it from storage (once closed)
         del self._active[session_id]
-        task = self.tasks.create_task(session.close(), name=f"close-idle-{session_id}")
-        self._closing[session_id] = task
-        task.add_done_callback(lambda _: self._closing.pop(session_id, None))
+        self.tasks.create_task(self._close(session), name=f"close-idle-{session_id}")
+
+    def _closing_now(self, session_id: str) -> asyncio.Future[None]:
+        closed: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._closing[session_id] = closed
+        return closed
+
+    async def _close(self, session: ACPSession, closed: asyncio.Future[None] | None = None) -> None:
+        """Close an inactive session; reopening it waits until it is closed.
+
+        Its close removes what the session ID names in the pool (its pool session, file
+        changes, permission callbacks): a new session of the same ID must come after.
+        Closed in the caller's task: a session closed from its own turn (``/switch-pool``)
+        does not cancel the caller.
+        """
+        session_id = session.session_id
+        closed = closed or self._closing_now(session_id)
+        try:
+            await session.close()
+        finally:
+            closed.set_result(None)
+            if self._closing.get(session_id) is closed:
+                del self._closing[session_id]
 
     async def _closed(self, session_id: str) -> None:
-        """Wait until a session closing for its idle timeout is closed."""
-        if (task := self._closing.get(session_id)) is not None:
-            await asyncio.wait({task})
+        """Wait until a session being closed is closed."""
+        if (closing := self._closing.get(session_id)) is not None:
+            await asyncio.wait({closing})
 
     def _stop_idle_timer(self, session_id: str) -> None:
         if (timer := self._idle_timers.pop(session_id, None)) is not None:
@@ -248,8 +266,9 @@ class ACPSessionManager:
             await session.initialize()
             await session.initialize_mcp_servers()
             self._active[session_id] = session
+            if acp_agent.closed is True:  # Its disconnect detached the others already
+                self.detach(session, acp_agent)
             logger.info("Created ACP session", session_id=session_id, agent=agent.name)
-        await self._unless_gone(session, acp_agent)
         return session
 
     def get_session(self, session_id: str) -> ACPSession | None:
@@ -317,9 +336,9 @@ class ACPSessionManager:
             session = self._active.pop(session_id, None)
         self._stop_idle_timer(session_id)
         if session:
-            await session.close()
+            await self._close(session)
             logger.info("Closed ACP session", session_id=session_id)
-
+        await self._closed(session_id)  # Closing for its idle timeout, maybe
         if delete:
             await self.storage.delete_session(session_id)
             logger.info("Deleted session from store", session_id=session_id)
@@ -366,10 +385,11 @@ class ACPSessionManager:
             self._active.clear()
         for session_id in list(self._idle_timers):
             self._stop_idle_timer(session_id)
+        closing = [(session, self._closing_now(session.session_id)) for session in sessions]
         closed_count = 0
-        for session in sessions:
+        for session, closed in closing:
             try:
-                await session.close()
+                await self._close(session, closed)
                 closed_count += 1
             except Exception:
                 logger.exception("Error closing session", session=session.session_id)
@@ -393,8 +413,8 @@ class ACPSessionManager:
             self._command_update_task = None
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-        await self.tasks.complete_tasks()  # Idle sessions being closed
-        count = await self.close_all_sessions()
+        count = await self.close_all_sessions()  # Stops the idle timers first
+        await self.tasks.complete_tasks()  # Sessions closing for their idle timeout
         await self.client_mcp.close()
         logger.info("Closed all %d ACP sessions", count)
 
