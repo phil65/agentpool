@@ -151,12 +151,15 @@ def idle_state(
     """The ``idle`` state that ends a turn with this outcome."""
     usage = MISSING if session.last_usage is None else session.last_usage
     match outcome:
-        case TurnCompleted() if (exceeded := session.output.quota_exceeded) is not None:
+        case TurnCompleted() if (run_error := session.output.run_error) is not None:
+            # The run reported its failure as an event and ended its stream normally
+            error = (
+                to_quota_exceeded_error(run_error.quota_exceeded)
+                if run_error.quota_exceeded is not None
+                else v2.Error(code=INTERNAL_ERROR, message=run_error.message)
+            )
             return v2.IdleStateSessionUpdate(
-                stop_reason="error",
-                error=to_quota_exceeded_error(exceeded),
-                usage=usage,
-                background=background,
+                stop_reason="error", error=error, usage=usage, background=background
             )
         case TurnCompleted():
             return v2.IdleStateSessionUpdate(
