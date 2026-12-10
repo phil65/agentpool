@@ -28,8 +28,7 @@ SESSION = {
 RESET = datetime(2026, 12, 13, 13, tzinfo=UTC)
 
 # A Max account's get_usage (Claude Code 2.1.341, 2026-12-10; the many experimental null
-# fields left out). The rows' ``percent_precise`` is left out too: clawd-code-sdk does
-# not model it and rejects unknown fields under pytest.
+# fields left out)
 LIVE_RATE_LIMITS: dict[str, Any] = {
     "five_hour": None,
     "seven_day": {
@@ -49,12 +48,19 @@ LIVE_RATE_LIMITS: dict[str, Any] = {
         "currency": None,
         "decimal_places": None,
         "disabled_reason": None,
+        "user_disabled": False,
+        "spend_limit_reached": False,
+        "credits_can_pay": "no",
+        "credits_ever_enabled": False,
+        "daily": None,
+        "weekly": None,
     },
     "limits": [
         {
             "kind": "weekly_all",
             "group": "weekly",
             "percent": 10,
+            "percent_precise": 9.6,
             "severity": "normal",
             "resets_at": "2026-12-13T12:59:59.819703+00:00",
             "scope": None,
@@ -64,6 +70,7 @@ LIVE_RATE_LIMITS: dict[str, Any] = {
             "kind": "weekly_scoped",
             "group": "weekly",
             "percent": 0,
+            "percent_precise": 0,
             "severity": "normal",
             "resets_at": "2026-12-13T13:00:00+00:00",
             "scope": {"model": {"id": None, "display_name": "Fable"}, "surface": None},
@@ -240,6 +247,45 @@ def test_extra_usage_from_the_older_fields_in_cents() -> None:
         status, _event(overageStatus="rejected", overageDisabledReason="out_of_credits")
     )
     assert out_of_credits.pools[0].state == "exhausted"
+
+
+def test_extra_usage_amounts_follow_the_currencys_decimal_places() -> None:
+    extra = {
+        "is_enabled": True,
+        "monthly_limit": 5000,
+        "used_credits": 1240,
+        "utilization": 24.8,
+        "currency": "JPY",
+        "decimal_places": 0,
+    }
+    [pool] = to_quota_status(_usage({"extra_usage": extra})).pools
+    [cap] = pool.meters
+    assert (cap.used, cap.limit, cap.unit) == (1240, 5000, "JPY")
+
+
+def test_reached_spend_limit_exhausts_extra_usage() -> None:
+    extra = {
+        "is_enabled": True,
+        "monthly_limit": 5000,
+        "used_credits": 5000,
+        "utilization": 100,
+        "currency": "USD",
+        "spend_limit_reached": True,
+    }
+    [pool] = to_quota_status(_usage({"extra_usage": extra})).pools
+    assert pool.state == "exhausted"
+
+
+def test_the_poll_names_why_extra_usage_is_off() -> None:
+    def reason(**extra: Any) -> str | None:
+        off = {**LIVE_RATE_LIMITS["extra_usage"], **extra}
+        polled = to_quota_status(_usage({"extra_usage": off}))
+        return polled.pool("extra_usage").description
+
+    assert reason(disabled_reason="org_level_disabled") == "Disabled by your organization"
+    assert reason(disabled_reason="some_new_reason") == "Some new reason"
+    assert reason(user_disabled=True) == "Turned off"
+    assert reason() == "Not enabled"
 
 
 def test_named_windows_of_older_servers() -> None:

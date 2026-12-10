@@ -184,15 +184,24 @@ def _cap_from_spend(spend: UsageSpend) -> QuotaMeter:
 
 
 def _cap_from_extra(extra: UsageReportExtraUsage) -> QuotaMeter:
-    """From the older ``extra_usage`` fields: amounts in minor units (cents)."""
+    """From the ``extra_usage`` fields: amounts in minor units of the currency.
+
+    ``decimal_places`` says how many (servers that predate it: cents).
+    """
     currency = extra.currency
+    places = extra.decimal_places if extra.decimal_places is not None else 2
+    scale = 10**places
+
+    def major(amount: float | None) -> float | None:
+        # Without a currency the minor unit is unknown: then only the percentage
+        return amount / scale if currency and amount is not None else None
+
     return QuotaMeter(
         id=MONTHLY_CAP,
         label="Monthly spend limit",
         used_percent=extra.utilization,
-        # Without a currency the minor unit is unknown: then only the percentage
-        used=extra.used_credits / 100 if currency and extra.used_credits is not None else None,
-        limit=extra.monthly_limit / 100 if currency and extra.monthly_limit is not None else None,
+        used=major(extra.used_credits),
+        limit=major(extra.monthly_limit),
         unit=currency,
         window="P1M",
         status=_status(extra.utilization, None),
@@ -208,9 +217,19 @@ def _extra_usage_pool(limits: UsageRateLimits) -> QuotaPool | None:
         meter = _cap_from_spend(spend)
     elif extra is not None and extra.is_enabled:
         meter = _cap_from_extra(extra)
-    else:  # The reason comes with the rate limit events (see apply_rate_limit_event)
-        return replace(pool, state="unavailable", description="Not enabled")
-    return replace(pool, state=pool_state([meter]), meters=[meter])
+    else:  # Rate limit events refine the reason (see apply_rate_limit_event)
+        return replace(pool, state="unavailable", description=_not_enabled(extra))
+    state = "exhausted" if extra is not None and extra.spend_limit_reached else pool_state([meter])
+    return replace(pool, state=state, meters=[meter])
+
+
+def _not_enabled(extra: UsageReportExtraUsage | None) -> str:
+    """Why extra usage is off, as far as the usage poll says."""
+    if extra is not None and (reason := extra.disabled_reason):
+        return _DISABLED.get(reason) or reason.replace("_", " ").capitalize()
+    if extra is not None and extra.user_disabled:
+        return "Turned off"
+    return "Not enabled"
 
 
 def to_quota_status(usage: SDKControlGetUsageResponse) -> QuotaStatus:

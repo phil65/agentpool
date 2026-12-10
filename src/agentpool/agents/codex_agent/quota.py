@@ -1,8 +1,8 @@
 """ChatGPT plan usage of the Codex app-server as a ``QuotaStatus`` (ACP's quota RFD).
 
-Read with ``account/rateLimits/read`` (one snapshot per metered ``limitId``); the
-``account/rateLimits/updated`` notifications of each turn are sparse and are merged into
-those buckets (:func:`merge_snapshot`). Pools:
+Read with ``account/rateLimits/read`` (one snapshot per metered ``limitId``); codexed
+merges the sparse ``account/rateLimits/updated`` notifications of each turn into those
+buckets (``CodexAccount.rate_limits_by_limit_id``). Pools:
 
 - One per ``limitId`` (e.g. ``codex``), labelled with ``limitName``: meters ``primary``
   and ``secondary`` (usually 5 hours and a week; ``window`` says which).
@@ -10,9 +10,7 @@ those buckets (:func:`merge_snapshot`). Pools:
   ``spend_cap`` ("Monthly spend limit", the per-user spend limit).
 """
 
-from typing import TYPE_CHECKING, Any
-
-from pydantic import BaseModel
+from typing import TYPE_CHECKING
 
 from agentpool.agents.quota import (
     FULL_PERCENT,
@@ -46,30 +44,6 @@ CREDITS = "credits"
 def limit_id(snapshot: RateLimitSnapshot) -> str:
     """The bucket a snapshot is about (older servers send none: the ``codex`` bucket)."""
     return snapshot.limit_id or DEFAULT_LIMIT_ID
-
-
-def _merged[M: BaseModel](old: M | None, update: M) -> M:
-    """``old`` with the values ``update`` carries (absent and null values are kept)."""
-    if old is None:
-        return update
-    changed: dict[str, Any] = {}
-    for name in update.model_fields_set:
-        value = getattr(update, name)
-        if value is None:
-            continue
-        previous = getattr(old, name)
-        is_model = isinstance(value, BaseModel) and isinstance(previous, type(value))
-        changed[name] = _merged(previous, value) if is_model else value
-    return old.model_copy(update=changed)
-
-
-def merge_snapshot(old: RateLimitSnapshot | None, update: RateLimitSnapshot) -> RateLimitSnapshot:
-    """A bucket with the values a sparse ``account/rateLimits/updated`` carries.
-
-    Values the update leaves out (or sends as null: "unavailable in a rolling update")
-    are kept, also within a window.
-    """
-    return _merged(old, update)
 
 
 def _window_label(minutes: int | None) -> str | None:

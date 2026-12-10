@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 from typing import Any
 
+from codexed import CodexClient
 from codexed.exceptions import CodexRequestError
 from codexed.models import (
     AccountRateLimitsUpdatedMessage,
@@ -14,7 +15,6 @@ from codexed.models.v2_protocol import TurnError
 from agentpool.agents.codex_agent import CodexAgent
 from agentpool.agents.codex_agent.quota import (
     CODEX_USAGE_URL,
-    merge_snapshot,
     to_quota_status,
 )
 from agentpool.agents.quota import QuotaMeter, QuotaPool, QuotaStatus
@@ -137,60 +137,49 @@ def test_unlimited_credits_have_no_balance() -> None:
     assert (credit_pool.state, credit_pool.meters) == ("available", [])
 
 
-def test_sparse_updates_keep_the_values_they_leave_out() -> None:
-    old = RateLimitSnapshot.model_validate(CODEX_BUCKET)
-    update = RateLimitSnapshot.model_validate({
-        "limitId": "codex",
-        "primary": {"usedPercent": 55, "windowDurationMins": 300, "resetsAt": 1797166800},
-        "credits": None,  # Unavailable in a rolling update, not cleared
-    })
-    merged = merge_snapshot(old, update)
-    assert merged.primary is not None
-    assert merged.primary.used_percent == 55
-    assert merged.secondary == old.secondary
-    assert merged.credits == old.credits
-    assert merged.plan_type == "pro"
+class _Reads:
+    """A real codexed client whose account/rateLimits/read is answered locally."""
 
-
-class _Account:
     def __init__(self, error: Exception | None = None) -> None:
+        self.client = CodexClient()
         self.reads = 0
         self._error = error
 
-    async def rate_limits_read(self) -> GetAccountRateLimitsResponse:
-        self.reads += 1
-        if self._error is not None:
-            raise self._error
-        return READ
+        async def send_request(method: str, params: Any = None) -> Any:
+            assert method == "account/rateLimits/read"
+            self.reads += 1
+            if self._error is not None:
+                raise self._error
+            return READ.model_dump(mode="json", by_alias=True, exclude_none=True)
+
+        self.client.dispatch.send_request = send_request  # type: ignore[method-assign]  # ty:ignore[invalid-assignment]
 
 
-class _Client:
-    def __init__(self, account: _Account) -> None:
-        self.account = account
-
-
-def _agent(account: _Account) -> CodexAgent:
+def _agent(reads: _Reads) -> CodexAgent:
     agent = CodexAgent(name="codex")
-    agent._client = _Client(account)  # type: ignore[assignment]  # ty:ignore[invalid-assignment]
+    agent._client = reads.client
     return agent
 
 
-async def test_agent_reads_once_then_merges_updates() -> None:
-    account = _Account()
-    agent = _agent(account)
+async def test_agent_reads_once_then_follows_codexeds_merged_updates() -> None:
+    reads = _Reads()
+    agent = _agent(reads)
     seen: list[QuotaStatus] = []
     agent.quota_changed.connect(seen.append)
     first = await agent.get_quota_status()
     assert await agent.get_quota_status() == first
-    assert account.reads == 1  # Notifications keep the snapshot current in between
+    assert reads.reads == 1  # Notifications keep the snapshot current in between
 
     update = {"limitId": "codex", "secondary": {"usedPercent": 18, "windowDurationMins": 10080}}
     message = AccountRateLimitsUpdatedMessage.model_validate({
         "method": "account/rateLimits/updated",
         "params": {"rateLimits": update},
     })
-    await agent._on_codex_event(message)
-    await agent._on_codex_event(message)  # Unchanged: announced once
+    for _ in range(2):  # Unchanged the second time: announced once
+        # codexed merges the sparse update into its buckets, then tells the listeners
+        params = {"rateLimits": update}
+        await reads.client._handle_notification("account/rateLimits/updated", params)
+        await agent._on_codex_event(message)
     assert len(seen) == 2
     codex = seen[-1].pool("codex")
     assert codex is not None
@@ -204,12 +193,12 @@ async def test_agent_reads_once_then_merges_updates() -> None:
 
 async def test_api_key_accounts_have_no_pools() -> None:
     error = CodexRequestError(-32600, "chatgpt authentication required to read rate limits")
-    agent = _agent(_Account(error))
+    agent = _agent(_Reads(error))
     assert await agent.get_quota_status() == QuotaStatus()
 
 
 async def test_usage_limit_failures_name_the_exhausted_bucket() -> None:
-    agent = _agent(_Account())
+    agent = _agent(_Reads())
     await agent.get_quota_status()
     error = TurnError.model_validate({
         "message": "You've hit your usage limit.",
