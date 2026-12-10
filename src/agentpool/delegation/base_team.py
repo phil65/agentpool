@@ -283,8 +283,6 @@ class BaseTeam[TDeps, TResult](MessageNode[TDeps, TResult]):
 
     def get_structure_diagram(self) -> str:
         """Generate mermaid flowchart of node hierarchy."""
-        from agentpool.delegation.base_team import BaseTeam
-
         lines = ["flowchart TD"]
 
         def add_node(node: MessageNode[Any, Any], parent: str | None = None) -> None:
