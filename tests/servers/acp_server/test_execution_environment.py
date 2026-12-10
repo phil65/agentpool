@@ -30,9 +30,9 @@ async def _new_session(tmp_path: Path, agent: Agent) -> tuple[AgentPoolACPAgent,
     )
     await acp_agent.initialize(request)
     response = await acp_agent.new_session(v2.NewSessionRequest(cwd=str(tmp_path)))
-    await acp_agent.tasks.complete_tasks()
     session = acp_agent.session_manager.get_session(response.session_id)
     assert session is not None
+    await session.tasks.complete_tasks()  # Its setup runs in the background
     return acp_agent, session
 
 

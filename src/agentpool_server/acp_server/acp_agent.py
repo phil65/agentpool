@@ -3,10 +3,13 @@
 Serves ACP v2 clients directly and ACP v1 clients transparently through
 ``aclientp``'s agent-side v1 adapter (``RoutedAgentConnection`` / ``wrap_v1_client``).
 See ``ACP_V2_SERVER.md``.
+
+One ``AgentPoolACPAgent`` serves one connection. The sessions belong to the server's
+``ACPSessionManager``: the connection attaches to them, and when it goes away they go on
+without it (``DETACHED_SESSIONS.md``).
 """
 
 import contextlib
-from contextlib import asynccontextmanager
 from dataclasses import KW_ONLY, dataclass, field
 from importlib.metadata import version as _version
 from typing import TYPE_CHECKING, Any, assert_never
@@ -21,37 +24,24 @@ from pydantic import MISSING
 from agentpool.agents.exceptions import UnknownCategoryError, UnknownModeError
 from agentpool.log import get_logger
 from agentpool.sessions.environment import use_session_environment
-from agentpool.turns import (
-    TurnCancelled,
-    TurnCompleted,
-    TurnFailed,
-    TurnLimitReached,
-    TurnRefused,
-)
 from agentpool.utils.tasks import TaskManager
 from agentpool_server.acp_server.converters import (
     system_prompt_text,
     to_auth_status_response,
-    to_quota_exceeded_error,
     to_quota_pools,
     to_session_config_option,
     to_session_info,
 )
-from agentpool_server.acp_server.delivery import PendingPrompt, SessionDeliveryQueue
+from agentpool_server.acp_server.delivery import PendingPrompt
 from agentpool_server.acp_server.idempotency import idempotency_store
 from agentpool_server.acp_server.replay import model_messages_to_session_updates
-from agentpool_server.acp_server.session import (
-    get_all_commands,
-    infer_stop_reason,
-    merge_commands,
-)
+from agentpool_server.acp_server.session import get_all_commands, merge_commands
 from agentpool_server.acp_server.session_manager import ACPSessionManager
 from agentpool_server.acp_server.v2_output import acp_commands
-from agentpool_server.acp_server.v2_subagents import SubagentSessions
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+    from collections.abc import Awaitable, Callable
 
     from pydantic_ai import ModelMessage
 
@@ -59,15 +49,11 @@ if TYPE_CHECKING:
     from agentpool.agents.base_agent import BaseAgent
     from agentpool.agents.quota import QuotaStatus
     from agentpool.messaging import MessageHistory
-    from agentpool.storage.manager import SessionMetadataGeneratedEvent
-    from agentpool.turns import TurnOutcome
     from agentpool_server.acp_server.server import ACPServer
     from agentpool_server.acp_server.session import ACPSession
-    from agentpool_server.acp_server.v2_subagents import ChildSession
+    from agentpool_server.acp_server.v2_subagents import ChildSession, SubagentSessions
 
 logger = get_logger(__name__)
-
-INTERNAL_ERROR = -32603
 
 
 async def get_session_config_options(agent: BaseAgent[Any, Any]) -> list[v2.SessionConfigOption]:
@@ -125,74 +111,6 @@ def _validate_mcp_servers(
             })
 
 
-def _association_state(state: v2.StateSessionUpdate) -> v2.StateUpdate:
-    """A session's ``state_update`` as the state on its parent's ``subagent_update``."""
-    match state:
-        case v2.RequiresActionStateSessionUpdate():
-            return v2.RequiresActionStateUpdate(background=state.background)
-        case v2.RunningStateSessionUpdate():
-            return v2.RunningStateUpdate(background=state.background)
-        case v2.IdleStateSessionUpdate():
-            return v2.IdleStateUpdate(
-                stop_reason=state.stop_reason,
-                usage=state.usage,
-                background=state.background,
-            )
-        case _:
-            return v2.UnknownStateUpdate(background=state.background)
-
-
-def idle_state(
-    outcome: TurnOutcome,
-    session: ACPSession,
-    *,
-    background: Sequence[v2.BackgroundWork] | Any = MISSING,
-) -> v2.IdleStateSessionUpdate:
-    """The ``idle`` state that ends a turn with this outcome."""
-    usage = MISSING if session.last_usage is None else session.last_usage
-    match outcome:
-        case TurnCompleted() if (run_error := session.output.run_error) is not None:
-            # The run reported its failure as an event and ended its stream normally
-            error = (
-                to_quota_exceeded_error(run_error.quota_exceeded)
-                if run_error.quota_exceeded is not None
-                else v2.Error(code=INTERNAL_ERROR, message=run_error.message)
-            )
-            return v2.IdleStateSessionUpdate(
-                stop_reason="error", error=error, usage=usage, background=background
-            )
-        case TurnCompleted():
-            return v2.IdleStateSessionUpdate(
-                stop_reason="end_turn", usage=usage, background=background
-            )
-        case TurnCancelled():
-            return v2.IdleStateSessionUpdate(stop_reason="cancelled", background=background)
-        case TurnLimitReached(message=message):
-            return v2.IdleStateSessionUpdate(
-                stop_reason=infer_stop_reason(message), background=background
-            )
-        case TurnFailed(error=error):
-            failure = v2.Error(code=INTERNAL_ERROR, message=str(error))
-            return v2.IdleStateSessionUpdate(
-                stop_reason="error", error=failure, background=background
-            )
-        case TurnRefused():
-            return v2.IdleStateSessionUpdate(stop_reason="refusal", background=background)
-        case _ as unreachable:
-            assert_never(unreachable)
-
-
-def _permission_tool_call_id(params: v2.RequestPermissionRequest) -> str | None:
-    subject = params.subject if v2.is_set(params.subject) else None
-    match subject:
-        case v2.ToolCallPermissionSubject(tool_call=tc):
-            return tc.tool_call_id
-        case v2.CommandPermissionSubject(tool_call_id=tc_id):
-            return tc_id if v2.is_set(tc_id) else None
-        case _:
-            return None
-
-
 @dataclass
 class AgentPoolACPAgent(V2Agent):
     """ACP v2 Agent implementation for AgentPool.
@@ -222,22 +140,23 @@ class AgentPoolACPAgent(V2Agent):
     server: ACPServer | None = field(default=None)
     """Reference to the ACPServer for pool hot-switching."""
 
+    sessions: ACPSessionManager | None = None
+    """The sessions this connection attaches to: the server's (default), these, or (with
+    neither) its own, closed with the connection since no other connection reaches them."""
+
     def __post_init__(self) -> None:
         """Initialize derived attributes and setup after field assignment."""
         self.client_capabilities: v2.ClientCapabilities = v2.ClientCapabilities()
         self.client_info: v2.Implementation | None = None
-        self.session_manager = ACPSessionManager(pool=self.agent_pool)
+        manager = self.sessions or (self.server.session_manager if self.server else None)
+        self._owns_sessions = manager is None
+        self.session_manager = manager or ACPSessionManager(pool=self.agent_pool)
         self.tasks = TaskManager()
-        self.subagents = SubagentSessions()
-        """The connection's child sessions (subagent runs)."""
-        self._waiting: dict[str, int] = {}
-        """Requests waiting for the user (permissions, elicitations), per session."""
-        self._deliveries: dict[str, SessionDeliveryQueue] = {}
-        """Per-session active turn and pending steer/queue prompt delivery state."""
+        """The connection's own tasks (sessions run theirs: they outlive it)."""
         self._initialized = False
-        self._metadata_pool = self.agent_pool
-        self._metadata_pool.storage.metadata_generated.connect(self._on_metadata_generated)
         self._watching_connection = False
+        self.closed = False
+        """The client disconnected (``aclose``): sessions no longer attach here."""
         self.mcp_caller = McpOverAcpCaller(
             client_info={"name": "agentpool", "version": _version("agentpool")}
         )
@@ -258,24 +177,29 @@ class AgentPoolACPAgent(V2Agent):
             await self.aclose()
 
     async def aclose(self) -> None:
-        """The client disconnected: stop its turns, close its sessions, stop listening.
+        """The client disconnected: detach from its sessions, stop listening.
 
-        Turns are cancelled first (as ``session/close`` does), and the connection's
-        tasks (detached turns, rules loading, command updates) end before the sessions
-        release what those use.
+        The sessions go on without the connection: running turns end, queued prompts
+        follow, requests for the user wait for the next connection (see
+        ``ACPSessionManager``). Sessions only this connection could reach close.
         """
-        with contextlib.suppress(ValueError):
-            self._metadata_pool.storage.metadata_generated.disconnect(self._on_metadata_generated)
+        self.closed = True
         self._watch_quota(None)
-        # Drop pending prompts first so cancelling turns does not start follow-up turns
-        # for prompts belonging to the closed connection.
-        for queue in list(self._deliveries.values()):
-            await queue.drop_all()
-        self._deliveries.clear()
         for session in self.session_manager.active_sessions:
-            await session.cancel()
+            if session.acp_agent is self:
+                await self.session_manager.detach(session, self)
         await self.tasks.cancel_tasks()
-        await self.session_manager.__aexit__(None, None, None)
+        if self._owns_sessions:
+            await self.session_manager.__aexit__(None, None, None)
+
+    @property
+    def subagents(self) -> SubagentSessions:
+        """The child sessions (subagent runs) of the sessions."""
+        return self.session_manager.subagents
+
+    def _connection_gone(self) -> bool:
+        """Whether the client disconnected (a cancelled request is not withdrawn then)."""
+        return isinstance(self.conn, V2AgentSideConnection) and self.conn.connection.closed
 
     def _watch_quota(self, agent: BaseAgent[Any, Any] | None) -> None:
         """Forward ``agent``'s quota changes as ``quota/status_update`` (None: stop)."""
@@ -299,158 +223,30 @@ class AgentPoolACPAgent(V2Agent):
         except Exception:
             logger.warning("Failed to send quota/status_update", exc_info=True)
 
-    async def _on_metadata_generated(self, event: SessionMetadataGeneratedEvent) -> None:
-        """Handle metadata generation - notify active sessions of the update."""
-        session = self.session_manager.get_session(event.session_id)
-        if session is None:
-            logger.debug("Metadata generated for inactive session", session_id=event.session_id)
-            return
-        if event.metadata.title is None:
-            return
-        try:
-            await self.send_update(
-                event.session_id, v2.SessionInfoUpdate(title=event.metadata.title)
-            )
-            logger.info(
-                "Sent session info update",
-                session_id=event.session_id,
-                title=event.metadata.title,
-            )
-        except Exception:
-            logger.exception("Failed to send session info update", session_id=event.session_id)
-
     @property
     def agent_pool(self) -> AgentPool[Any]:
         """Get the agent pool from the default agent."""
         assert self.default_agent.agent_pool
         return self.default_agent.agent_pool
 
-    # --- Client-bound calls & state transitions --------------------------------------
+    # --- Client-bound calls (the attached sessions route theirs here) -----------------
 
     async def send_update(self, session_id: str, update: v2.SessionUpdate) -> None:
         """Send a v2 ``session/update`` notification to the client."""
         notification = v2.UpdateSessionNotification(session_id=session_id, update=update)
         await self.conn.session_update(notification)
 
-    async def _send_state(self, session_id: str, state: v2.StateSessionUpdate) -> None:
-        await self.send_update(session_id, state)
-        if (child := self.subagents.child(session_id)) is not None:  # Mirrored on the parent
-            mirror = v2.SubagentUpdate(session_id=child.session_id, state=_association_state(state))
-            await self.send_update(child.parent_id, mirror)
-
-    def _current_background(self, session_id: str) -> Any:
-        """Current background subagents of ``session_id`` (``MISSING`` when none)."""
-        bg = self.subagents.background_of(session_id)
-        return bg if bg else MISSING
-
-    def _delivery(self, session_id: str) -> SessionDeliveryQueue:
-        queue = self._deliveries.get(session_id)
-        if queue is None:
-            queue = self._deliveries[session_id] = SessionDeliveryQueue(session_id)
-        return queue
-
-    def _is_turn_running(self, session_id: str) -> bool:
-        queue = self._deliveries.get(session_id)
-        return queue is not None and queue.turn_running
-
-    async def on_agent_streaming(self, session: ACPSession) -> None:
-        """Mark the session's agent stream live and dispatch any steers waiting for it."""
-        if (queue := self._deliveries.get(session.session_id)) is None:
-            return
-        queue.agent_streaming = True
-        await queue.dispatch_waiting_steers(
-            session, self.send_update, requires_action=bool(self._waiting.get(session.session_id))
-        )
-
-    async def dispatch_waiting_steers(self, session: ACPSession) -> None:
-        """Try forwarding any waiting steers once the backend's turn is ready to accept them."""
-        if (queue := self._deliveries.get(session.session_id)) is None or not queue.waiting_steers:
-            return
-        await queue.dispatch_waiting_steers(
-            session, self.send_update, requires_action=bool(self._waiting.get(session.session_id))
-        )
-
-    async def on_steer_inserted(self, session_id: str, steer_id: str) -> None:
-        """Emit ``user_message`` and resolve the waiting ``session/prompt`` at its safe point."""
-        if (queue := self._deliveries.get(session_id)) is None:
-            return
-        await queue.on_steer_inserted(steer_id, self.send_update)
-
-    async def _drop_session_pending(self, session_id: str) -> None:
-        if (queue := self._deliveries.get(session_id)) is not None:
-            await queue.drop_all()
-
-    async def notify_background_changed(self, session_id: str) -> None:
-        """Emit a fresh ``state_update`` reflecting ``session_id``'s updated background work."""
-        if self.session_manager.get_session(session_id) is None:
-            return
-        bg: Sequence[v2.BackgroundWork] = self.subagents.background_of(session_id)
-        if self._waiting.get(session_id):
-            state: v2.StateSessionUpdate = v2.RequiresActionStateSessionUpdate(background=bg)
-        elif self._is_turn_running(session_id):
-            state = v2.RunningStateSessionUpdate(background=bg)
-        else:
-            state = v2.IdleStateSessionUpdate(background=bg)
-        await self._send_state(session_id, state)
-
-    @asynccontextmanager
-    async def _awaiting_user(self, session_id: str | None) -> AsyncGenerator[None]:
-        """The session ``requires_action`` while its first to last request waits for the user.
-
-        ``running`` again once none waits: the request came from the session's turn.
-        Steers that arrived during ``requires_action`` are dispatched once work resumes.
-        """
-        if session_id is None:
-            yield
-            return
-        self._waiting[session_id] = self._waiting.get(session_id, 0) + 1
-        try:  # Counted down however it ends (also when sending the state fails)
-            if self._waiting[session_id] == 1:
-                await self._send_state(
-                    session_id,
-                    v2.RequiresActionStateSessionUpdate(
-                        background=self._current_background(session_id)
-                    ),
-                )
-            yield
-        finally:
-            self._waiting[session_id] -= 1
-            if not self._waiting[session_id]:
-                del self._waiting[session_id]
-                await self._send_state(
-                    session_id,
-                    v2.RunningStateSessionUpdate(background=self._current_background(session_id)),
-                )
-                if (session := self.session_manager.get_session(session_id)) is not None:
-                    await self.dispatch_waiting_steers(session)
-
     async def request_permission(
         self, params: v2.RequestPermissionRequest
     ) -> v2.RequestPermissionResponse:
-        """Ask the client for permission, routing child tool calls and ``requires_action``."""
-        owner = self.subagents.session_of_tool_call(
-            _permission_tool_call_id(params), params.session_id
-        )
-        if owner != params.session_id:
-            params = params.model_copy(update={"session_id": owner})
-        async with self._awaiting_user(params.session_id):
-            return await self.conn.request_permission(params)
+        """Ask the client for permission."""
+        return await self.conn.request_permission(params)
 
     async def create_elicitation(
         self, params: v2.CreateElicitationRequest
     ) -> v2.CreateElicitationResponse:
-        """Ask the client for structured input, routing child tool calls and ``requires_action``."""
-        session_id: str | None = None
-        if isinstance(params, v2.FormElicitationRequest | v2.UrlElicitationRequest):
-            session_id = params.session_id if v2.is_set(params.session_id) else None
-            tool_call_id = params.tool_call_id if v2.is_set(params.tool_call_id) else None
-            if session_id is not None:
-                owner = self.subagents.session_of_tool_call(tool_call_id, session_id)
-                if owner != session_id:
-                    params = params.model_copy(update={"session_id": owner})
-                session_id = owner
-        async with self._awaiting_user(session_id):
-            return await self.conn.create_elicitation(params)
+        """Ask the client for structured input."""
+        return await self.conn.create_elicitation(params)
 
     async def complete_elicitation(self, params: v2.CompleteElicitationNotification) -> None:
         """Report completion of a forwarded URL elicitation."""
@@ -567,9 +363,26 @@ class AgentPoolACPAgent(V2Agent):
             raise RequestError.invalid_request({"details": "Connection not initialized"})
 
     def _require_session(self, session_id: str) -> ACPSession:
-        if session := self.session_manager.get_session(session_id):
-            return session
-        raise RequestError.resource_not_found(session_id)
+        """The active session, unless another connection holds it.
+
+        Raises:
+            RequestError: The session is not active (``resource_not_found``), or another
+                connection took it over (``invalid_request``)
+        """
+        if (session := self.session_manager.get_session(session_id)) is None:
+            raise RequestError.resource_not_found(session_id)
+        self._refuse_taken(session)
+        return session
+
+    def _refuse_taken(self, session: ACPSession) -> None:
+        """Reject a request for a session another connection is attached to.
+
+        Raises:
+            RequestError: Another connection holds the session (``invalid_request``)
+        """
+        if session.acp_agent is not None and session.acp_agent is not self:
+            details = f"Session {session.session_id!r} is attached to another connection"
+            raise RequestError.invalid_request({"details": details})
 
     def _stored_agent(self, agent_name: str) -> BaseAgent[Any, Any]:
         """The agent a stored session ran with (it may have switched), else the default."""
@@ -616,14 +429,12 @@ class AgentPoolACPAgent(V2Agent):
             await session.apply_initial_config_options(params.config_options)
         return session
 
-    async def _attach_stored_session(self, params: v2.ResumeSessionRequest) -> ACPSession:
-        """Return the active session, or recreate it from storage.
+    async def _open_stored_session(self, params: v2.ResumeSessionRequest) -> ACPSession:
+        """Recreate a session from storage, attached to this connection.
 
         Raises:
-            RequestError: The session exists neither in memory nor in storage.
+            RequestError: The session is not in storage.
         """
-        if session := self.session_manager.get_session(params.session_id):
-            return session
         if not (stored := await self.session_manager.storage.load_session(params.session_id)):
             raise RequestError.resource_not_found(params.session_id)
         agent = self._stored_agent(stored.agent_name)
@@ -650,16 +461,17 @@ class AgentPoolACPAgent(V2Agent):
             self._start_session_tasks(session, new=new)
 
     def _start_session_tasks(self, session: ACPSession, *, new: bool) -> None:
-        """Start the setup tasks of ``session``."""
+        """Start the setup tasks of ``session`` (its own: a turn may wait for them)."""
         session.open_acp_mcp_servers()  # The client knows the session from here on
-        self.tasks.create_task(session.send_available_commands_update())
-        self.tasks.create_task(session.register_mcp_prompts_as_commands())
+        tasks = session.tasks
+        tasks.create_task(session.send_available_commands_update())
+        tasks.create_task(session.register_mcp_prompts_as_commands())
         if new:
-            session.rules_loading = self.tasks.create_task(session.agent.read_rules(session.cwd))
+            session.rules_loading = tasks.create_task(session.agent.read_rules(session.cwd))
         if self.load_skills:
             coro = session.init_client_skills()
             name = f"init_client_skills_{session.session_id}"
-            session.skills_loading = self.tasks.create_task(coro, name=name)
+            session.skills_loading = tasks.create_task(coro, name=name)
 
     def _commands(self, session: ACPSession) -> list[v2.AvailableCommand]:
         """The slash commands of ``session`` for a session response."""
@@ -673,7 +485,7 @@ class AgentPoolACPAgent(V2Agent):
         session = await self._create_session(params)
         config_options = await session.config_options()
         self._schedule_session_setup(session, new=True)
-        self.tasks.create_task(session._register_prompt_hub_commands())
+        session.tasks.create_task(session._register_prompt_hub_commands())
         logger.info("Created session", session_id=session.session_id)
         return v2.NewSessionResponse(
             session_id=session.session_id,
@@ -682,13 +494,31 @@ class AgentPoolACPAgent(V2Agent):
         )
 
     async def resume_session(self, params: v2.ResumeSessionRequest) -> v2.ResumeSessionResponse:
-        """Resume an existing session; with ``replayFrom``, replay history + ``replay_complete``."""
+        """Resume a session; with ``replayFrom``, replay history + ``replay_complete``.
+
+        A session still active in this process (its turn may be running, another
+        connection may hold it) is attached to this connection: it gets the history, the
+        running turn's updates so far, ``replay_complete``, the current ``state_update``,
+        then the live updates. Another session is restored from storage.
+        """
         self._require_initialized()
         self._refuse_child(params.session_id, "session/resume")
         _validate_mcp_servers(params)
-        session = await self._attach_stored_session(params)
+        replay = v2.is_set(params.replay_from) and params.replay_from is not None
+        if (session := self.session_manager.get_session(params.session_id)) is not None:
+            mcp_servers = params.mcp_servers if v2.is_set(params.mcp_servers) else ()
+            await self.session_manager.attach(
+                session, self, replay=replay, mcp_servers=mcp_servers or ()
+            )
+            logger.info("Session reattached", session_id=params.session_id)
+            config_options = await session.config_options()
+            return v2.ResumeSessionResponse(
+                config_options=config_options if config_options else MISSING,
+                available_commands=self._commands(session),
+            )
+        session = await self._open_stored_session(params)
         conversation = await self._restore_session(session, "resume")
-        if v2.is_set(params.replay_from) and params.replay_from is not None:
+        if replay:
             model_messages: list[ModelMessage] = [
                 model_msg
                 for chat_msg in conversation.chat_messages
@@ -758,26 +588,22 @@ class AgentPoolACPAgent(V2Agent):
         return forked.session_id
 
     async def close_session(self, params: v2.CloseSessionRequest) -> v2.CloseSessionResponse:
-        """Close an active session and free its resources."""
+        """Close an active session (attached here or to no connection): stop its work."""
         self._refuse_child(params.session_id, "session/close")
+        if (session := self.session_manager.get_session(params.session_id)) is not None:
+            self._refuse_taken(session)
         logger.info("Stopping session", session_id=params.session_id)
-        await self._drop_session_pending(params.session_id)
-        if session := self.session_manager.get_session(params.session_id):
-            await session.cancel()
         await self.session_manager.close_session(params.session_id)
-        self._deliveries.pop(params.session_id, None)
         logger.info("Session stopped", session_id=params.session_id)
         return v2.CloseSessionResponse()
 
     async def delete_session(self, params: v2.DeleteSessionRequest) -> v2.DeleteSessionResponse:
         """Delete a session, closing it first if it is active."""
         self._refuse_child(params.session_id, "session/delete")
+        if (session := self.session_manager.get_session(params.session_id)) is not None:
+            self._refuse_taken(session)
         logger.info("Deleting session", session_id=params.session_id)
-        await self._drop_session_pending(params.session_id)
-        if session := self.session_manager.get_session(params.session_id):
-            await session.cancel()
         await self.session_manager.close_session(params.session_id, delete=True)
-        self._deliveries.pop(params.session_id, None)
         return v2.DeleteSessionResponse()
 
     async def list_sessions(self, params: v2.ListSessionsRequest) -> v2.ListSessionsResponse:
@@ -877,10 +703,16 @@ class AgentPoolACPAgent(V2Agent):
     async def session_for_prompt(self, session_id: str) -> ACPSession:
         """The active session, or the stored one recreated (e.g. after a pool swap).
 
+        An active session without a connection is attached to this one.
+
         Raises:
-            RequestError: The session exists neither in memory nor in storage.
+            RequestError: The session exists neither in memory nor in storage, or another
+                connection holds it.
         """
         if session := self.session_manager.get_session(session_id):
+            self._refuse_taken(session)
+            if session.acp_agent is None:
+                await self.session_manager.attach(session, self)
             return session
         return await self._recreate_session(session_id)
 
@@ -909,13 +741,20 @@ class AgentPoolACPAgent(V2Agent):
             if v2.is_set(params.delivery) and params.delivery is not None
             else "steer"
         )
+        key = params.idempotency_key if v2.is_set(params.idempotency_key) else None
+        queue = session.delivery
         store = idempotency_store(self.session_manager.storage)
         async with store.claim(params.session_id, params.idempotency_key) as claim:
             if claim.message_id is not None:  # A retry: the message is already in
                 return v2.PromptResponse(message_id=claim.message_id)
+            if (earlier := queue.pending_with_key(key)) is not None:
+                # Its connection went away before the answer: this retry waits for it
+                inserted_id = await queue.wait_or_withdraw(
+                    earlier, keep_on_cancel=self._connection_gone
+                )
+                return v2.PromptResponse(message_id=inserted_id)
             contents = session.convert_prompt(params.prompt)
             message_id = str(uuid.uuid4())
-            queue = self._delivery(params.session_id)
             if queue.turn_running:
                 pending = PendingPrompt(
                     message_id=message_id,
@@ -923,80 +762,29 @@ class AgentPoolACPAgent(V2Agent):
                     contents=contents,
                     delivery=delivery,
                     record_claim=claim.record,
+                    idempotency_key=key,
                 )
                 await queue.enqueue_busy(
                     session,
                     pending,
-                    requires_action=bool(self._waiting.get(params.session_id)),
-                    send_update=self.send_update,
+                    requires_action=session.requires_action,
+                    send_update=session.send_update,
                 )
-                inserted_id = await queue.wait_or_withdraw(pending)
+                inserted_id = await queue.wait_or_withdraw(
+                    pending, keep_on_cancel=self._connection_gone
+                )
                 return v2.PromptResponse(message_id=inserted_id)
-            # Idle session: claim the turn slot synchronously before any await
-            queue.turn_running = True
+            session.begin_turn()  # Idle session: claim the turn slot before any await
             try:
-                await self.send_update(
-                    params.session_id,
-                    v2.UserMessage(message_id=message_id, content=params.prompt),
+                await session.send_update(
+                    v2.UserMessage(message_id=message_id, content=params.prompt)
                 )
                 await claim.record(message_id)
             except BaseException:
-                queue.turn_running = False
-                if queue.empty:
-                    self._deliveries.pop(params.session_id, None)
+                session.abandon_turn()
                 raise
-        self.tasks.create_task(
-            self._run_turn(session, queue, contents, user_message_id=message_id),
-            name=f"acp-turn-{message_id[:8]}",
-        )
+        session.start_turns(contents, user_message_id=message_id)
         return v2.PromptResponse(message_id=message_id)
-
-    async def _run_turn(
-        self,
-        session: ACPSession,
-        queue: SessionDeliveryQueue,
-        contents: Sequence[Any],
-        *,
-        user_message_id: str | None = None,
-    ) -> None:
-        """Run one turn, report ``idle``, then start any waiting steers or queued prompts."""
-        session_id = session.session_id
-        current_contents: Sequence[Any] = contents
-        current_user_msg_id: str | None = user_message_id
-        try:
-            while True:
-                await self._send_state(
-                    session_id,
-                    v2.RunningStateSessionUpdate(background=self._current_background(session_id)),
-                )
-                session.output.new_turn()
-                try:
-                    outcome = await session.run_turn(
-                        current_contents,
-                        session.output.turn(),
-                        user_message_id=current_user_msg_id,
-                    )
-                except Exception as exc:  # Ends foreground work: clients wait for idle
-                    logger.exception("Turn failed outside the agent run")
-                    outcome = TurnFailed(error=exc)
-                queue.reclaim_uninserted_steers()
-                await self._send_state(
-                    session_id,
-                    idle_state(outcome, session, background=self._current_background(session_id)),
-                )
-                # Pick next turn synchronously: all waiting steers together, else one queued
-                batch = queue.pop_next_turn_batch()
-                if not batch:
-                    break
-                for pending in batch:
-                    await queue.commit_insert(pending, self.send_update)
-                current_contents = [c for p in batch for c in p.contents]
-                current_user_msg_id = batch[0].message_id if len(batch) == 1 else None
-        finally:
-            queue.agent_streaming = False
-            queue.turn_running = False
-            if queue.empty:
-                self._deliveries.pop(session_id, None)
 
     async def cancel_tool_call(self, params: v2.CancelToolCallRequest) -> v2.CancelToolCallResponse:
         """Cancel a tool call that offers it: stop the task it started.
@@ -1010,6 +798,7 @@ class AgentPoolACPAgent(V2Agent):
         session = self.session_manager.get_session(params.session_id)
         if session is None:
             raise RequestError.invalid_params({"details": f"No session {params.session_id!r}"})
+        self._refuse_taken(session)
         if (task_id := session.output.cancellable.task_of(params.tool_call_id)) is None:
             msg = f"Tool call {params.tool_call_id!r} can't be cancelled"
             raise RequestError.invalid_params({"details": msg})
@@ -1026,7 +815,10 @@ class AgentPoolACPAgent(V2Agent):
             return
         logger.info("Cancelling session", session_id=params.session_id)
         try:
-            if session := self.session_manager.get_session(params.session_id):
+            session = self.session_manager.get_session(params.session_id)
+            if session is not None and session.acp_agent not in (None, self):
+                logger.warning("Not cancelling a session of another connection")
+            elif session is not None:
                 await session.cancel()
                 logger.info("Cancelled operations", session_id=params.session_id)
             else:
@@ -1079,6 +871,7 @@ class AgentPoolACPAgent(V2Agent):
             raise RuntimeError(msg)
 
         logger.info("Swapping pool", config_path=config_path, agent=agent_name)
+        # The sessions of every connection: their agents belong to the old pool
         closed_count = await self.session_manager.close_all_sessions()
         logger.info("Closed sessions before pool swap", count=closed_count)
         new_agent = await self.server.swap_pool(config_path, agent_name)
@@ -1091,11 +884,7 @@ class AgentPoolACPAgent(V2Agent):
                 await self._on_quota_changed(QuotaStatus())
         pool = new_agent.agent_pool
         assert pool
-        self.session_manager._pool = pool
-        with contextlib.suppress(ValueError):  # Listen to the new pool's titles instead
-            self._metadata_pool.storage.metadata_generated.disconnect(self._on_metadata_generated)
-        self._metadata_pool = pool
-        pool.storage.metadata_generated.connect(self._on_metadata_generated)
+        self.session_manager.set_pool(pool)
         agent_names = list(pool.all_agents.keys())
         logger.info("Pool swap complete", agent_names=agent_names)
         return agent_names

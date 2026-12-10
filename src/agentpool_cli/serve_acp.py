@@ -159,6 +159,27 @@ def acp_command(  # noqa: PLR0915
             help='MCP servers configuration as JSON (format: {"mcpServers": {...}})',
         ),
     ] = None,
+    detached_session_timeout: Annotated[
+        float,
+        t.Option(
+            "--detached-session-timeout",
+            help=(
+                "Seconds a session whose client disconnected stays open once idle (its "
+                "running turn always finishes first; 0: close it as soon as it is idle). "
+                "Closed sessions stay resumable from storage"
+            ),
+        ),
+    ] = 1800,
+    detached_request_timeout: Annotated[
+        float,
+        t.Option(
+            "--detached-request-timeout",
+            help=(
+                "Seconds a permission request or question waits while no client is "
+                "connected, before it is refused"
+            ),
+        ),
+    ] = 86400,
 ) -> None:
     r"""Run agents as an ACP (Agent Client Protocol) server.
 
@@ -242,6 +263,8 @@ def acp_command(  # noqa: PLR0915
         agent=agent,
         load_skills=load_skills,
         transport=transport_config,
+        detached_session_timeout=detached_session_timeout,
+        detached_request_timeout=detached_request_timeout,
     )
 
     # Inject MCP servers from --mcp-config if provided

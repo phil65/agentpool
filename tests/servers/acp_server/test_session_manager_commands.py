@@ -3,6 +3,7 @@
 import asyncio
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
+from unittest.mock import Mock
 
 from agentpool_server.acp_server.session_manager import ACPSessionManager
 
@@ -14,7 +15,8 @@ if TYPE_CHECKING:
 async def test_command_updates_are_superseded_and_finished_on_exit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    manager = ACPSessionManager(pool=SimpleNamespace(storage=None))  # type: ignore[arg-type]
+    storage = SimpleNamespace(metadata_generated=Mock())
+    manager = ACPSessionManager(pool=SimpleNamespace(storage=storage))  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
 
     async def slow_update(*_args: Any) -> None:
         await asyncio.sleep(10)

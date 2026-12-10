@@ -342,7 +342,7 @@ class DebugSetPoolCommand(NodeCommand):
         if not session:
             raise RuntimeError("Session not available in command context")
 
-        if not session.acp_agent.server:
+        if (connection := session.acp_agent) is None or not connection.server:
             await ctx.output.print("❌ **Server reference not available - cannot switch pools**")
             return
 
@@ -367,7 +367,7 @@ class DebugSetPoolCommand(NodeCommand):
             else:
                 await ctx.output.print(f"🔄 **Switching pool to `{config_path}`...**")
 
-            agent_names = await session.acp_agent.swap_pool(config_path, agent)
+            agent_names = await connection.swap_pool(config_path, agent)
 
             await ctx.output.print("✅ **Pool switched successfully**")
             await ctx.output.print(f"**Agents:** {', '.join(f'`{n}`' for n in agent_names)}")

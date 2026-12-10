@@ -88,7 +88,7 @@ class _Task:
 
 @dataclass
 class SubagentSessions:
-    """The child sessions of one v2 connection."""
+    """The child sessions of the server's sessions (they move with their root session)."""
 
     children: dict[str, ChildSession] = field(default_factory=dict)
     _by_key: dict[tuple[str, str], str] = field(default_factory=dict)
@@ -229,6 +229,20 @@ class SubagentSessions:
             case _:
                 pass
         return pending
+
+    def forget(self, root_id: str) -> None:
+        """Root session ``root_id`` closed: drop its children."""
+        gone = {cid for cid, child in self.children.items() if child.root_id == root_id}
+        for child_id in gone:
+            del self.children[child_id]
+            self._announced.discard(child_id)
+        self._by_key = {k: v for k, v in self._by_key.items() if k[0] != root_id}
+        self._tasks = {k: v for k, v in self._tasks.items() if k[0] != root_id}
+        self._tool_calls = {k: v for k, v in self._tool_calls.items() if v not in gone}
+        for waiter_key in [k for k in self._waiters if k[0] == root_id]:
+            for fut in self._waiters.pop(waiter_key, ()):
+                if not fut.done():
+                    fut.set_result(None)
 
     def end_turn(self, root_id: str, *, cancelled: bool) -> Outgoing:
         """The parent's turn ended: its foreground children stop (cancelled) or go unknown."""

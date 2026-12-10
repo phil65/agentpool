@@ -116,7 +116,7 @@ class V2SessionOutput:
     async def send_to(self, outgoing: Outgoing) -> None:
         """Send v2 updates, each under its session (this one or a child of it)."""
         for session_id, update in outgoing:
-            await self._session.acp_agent.send_update(session_id, update)
+            await self._session.send_update(update, session_id=session_id)
 
     async def _resolve_child_context_window(
         self, child: ChildSession, inner: RichAgentStreamEvent[Any]
@@ -143,7 +143,7 @@ class V2SessionOutput:
         ``turn_converter`` (the running turn's) learns which of its tool calls show a
         child session, so their completion keeps that reference.
         """
-        registry = self._session.acp_agent.subagents
+        registry = self._session.subagents
         pending = registry.observe(
             self._session.session_id, event, converter=self._converter, cwd=self._session.cwd
         )
@@ -158,18 +158,18 @@ class V2SessionOutput:
         for announced_id in pending.announced:
             registry.mark_announced(announced_id)
         for parent_id in pending.background_changed:
-            await self._session.acp_agent.notify_background_changed(parent_id)
+            await self._session.notify_background_changed(parent_id)
         if (child := pending.child) is None or pending.inner is None:
             return False
         await self._resolve_child_context_window(child, pending.inner)
         async with closing(child.converter.convert(pending.inner)) as updates:
             async for update in updates:
-                await self._session.acp_agent.send_update(child.session_id, update)
+                await self._session.send_update(update, session_id=child.session_id)
         if pending.ends is not None:
             was_bg = child.active and child.background
             await self.send_to(registry.finish(child, pending.ends))
             if was_bg:
-                await self._session.acp_agent.notify_background_changed(child.parent_id)
+                await self._session.notify_background_changed(child.parent_id)
         return True
 
     def turn(self) -> V2TurnOutput:
@@ -323,18 +323,16 @@ class V2TurnOutput:
         if await self._output.subagents(event, self._converter):  # A child session's
             return
         if isinstance(event, SteerInsertedEvent):
-            await self._session.acp_agent.on_steer_inserted(
-                self._session.session_id, event.steer_id
-            )
+            await self._session.on_steer_inserted(event.steer_id)
             return
         if isinstance(event, RunStartedEvent):
-            await self._session.acp_agent.on_agent_streaming(self._session)
+            await self._session.on_agent_streaming()
         elif isinstance(event, RunErrorEvent):
             # The turn's idle reports it (stopReason "error"); no notice on top. Only a
             # background run's error, which has no idle, becomes a notice.
             self._output.run_error = event
         if not isinstance(event, RunStartedEvent | StreamCompleteEvent):
-            await self._session.acp_agent.dispatch_waiting_steers(self._session)
+            await self._session.dispatch_waiting_steers()
         if not isinstance(event, RunErrorEvent):
             async with closing(self._converter.convert(without_terminal_text(event))) as updates:
                 async for update in updates:
@@ -345,7 +343,7 @@ class V2TurnOutput:
         converter = self._converter
         assert converter is not None, "start() comes first"
         session = self._session
-        registry = session.acp_agent.subagents
+        registry = session.subagents
         is_cancelled = isinstance(outcome, TurnCancelled)
         await self._output.send_to(registry.end_turn(session.session_id, cancelled=is_cancelled))
         session.total_cost = converter.session_cost

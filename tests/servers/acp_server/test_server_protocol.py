@@ -393,7 +393,7 @@ async def test_prompt_of_only_commands_ends_without_running_the_agent(
 
 async def test_cancelled_permission_request_stops_the_turn() -> None:
     session = Mock(session_id="s")
-    session.acp_agent.request_permission = AsyncMock(
+    session.request_permission = AsyncMock(
         return_value=v2.RequestPermissionResponse(outcome=v2.CancelledPermissionOutcome())
     )
     provider = ACPInputProvider(session)
@@ -415,7 +415,7 @@ async def test_selected_permission_options_are_decisions(
     option_id: str, decision: ToolDecision
 ) -> None:
     session = Mock(session_id="s")
-    session.acp_agent.request_permission = AsyncMock(
+    session.request_permission = AsyncMock(
         return_value=v2.RequestPermissionResponse(
             outcome=v2.SelectedPermissionOutcome(option_id=option_id)
         )

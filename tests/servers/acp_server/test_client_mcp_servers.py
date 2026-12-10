@@ -243,9 +243,9 @@ async def test_pool_mcp_prompts_become_commands_without_client_servers() -> None
             )
         )
         response = await acp_agent.new_session(v2.NewSessionRequest(cwd="."))
-        await acp_agent.tasks.complete_tasks()
         session = acp_agent.session_manager.get_session(response.session_id)
         assert session is not None
+        await session.tasks.complete_tasks()  # Its setup runs in the background
         assert "greet" in {command.name for command in session.list_commands()}
         await acp_agent.session_manager.close_session(response.session_id)
 

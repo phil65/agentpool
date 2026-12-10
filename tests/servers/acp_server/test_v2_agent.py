@@ -703,14 +703,16 @@ async def test_permission_requests_report_requires_action() -> None:
         pool.register("a", agent)
         conn = _WaitingConnection()
         handler = AgentPoolACPAgent(conn, default_agent=agent)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+        session = acp_session.ACPSession(session_id="s", agent=agent, cwd="/tmp", acp_agent=handler)
         both = asyncio.gather(
-            handler.request_permission(request("t1")), handler.request_permission(request("t2"))
+            session.request_permission(request("t1")), session.request_permission(request("t2"))
         )
         await asyncio.sleep(0.05)
         assert conn.states == [("s", "requires_action")]  # Once, for both waiting requests
         conn.release.set()
         await asyncio.wait_for(both, TIMEOUT)
         assert conn.states == [("s", "requires_action"), ("s", "running")]
+        await session.close()
         await handler.aclose()
 
 

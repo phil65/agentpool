@@ -15,6 +15,10 @@ changes) work unchanged. Below the MCP client session it replaces the JSON-RPC d
   callback, the rest to the session, e.g. the ``subscriptions/listen`` stream's events);
 - cancelling a request (a cancelled turn, a timeout) sends ``$/cancel_request``.
 
+The server lives on the client's side of one connection: while the session has no
+connection (a detached session, ``DETACHED_SESSIONS.md``) its requests fail at once, and
+:meth:`AcpMcpTransport.attach` points them at the next connection that serves it.
+
 The binding speaks MCP 2026-07-28 only and has no handshake: the connection adopts that
 version without a ``server/discover`` round trip. No request is sent before the client
 was told about the session (``AcpMcpTransport.open``): its admit check may refuse
@@ -161,6 +165,12 @@ class _AcpDispatcher:
                     if transport.resolve_session is not None
                     else transport.session_id
                 )
+                if transport.connection is None:
+                    msg = (
+                        f"MCP server {transport.server_id!r} is provided by the client, "
+                        "which is not connected to this session"
+                    )
+                    raise MCPError(CONNECTION_CLOSED, msg)
                 outcome = await transport.caller.request(
                     transport.connection,
                     transport.server_id,
@@ -229,7 +239,8 @@ class AcpMcpTransport(ClientTransport):
                 tool call ID) to the session ID that owns the request (e.g. a child session)
         """
         self.caller = caller
-        self.connection = connection
+        self.connection: ConnectionLike | None = connection
+        """The connection to the client serving it; None while the session has none."""
         self.server_id = server_id
         self.session_id = session_id
         self.resolve_session = resolve_session
@@ -239,6 +250,14 @@ class AcpMcpTransport(ClientTransport):
     def open(self) -> None:
         """Let requests go out: the client was told about the session."""
         self.opened.set()
+
+    def attach(self, caller: McpOverAcpCaller, connection: ConnectionLike, server_id: str) -> None:
+        """Send the requests over another connection whose client serves the server."""
+        self.caller, self.connection, self.server_id = caller, connection, server_id
+
+    def detach(self) -> None:
+        """The connection went away: requests fail until :meth:`attach`."""
+        self.connection = None
 
     @contextlib.asynccontextmanager
     async def connect_session(

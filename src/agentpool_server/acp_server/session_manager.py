@@ -1,6 +1,13 @@
-"""ACP Session Manager - delegates to pool's SessionManager."""
+"""The ACP sessions of a server: they belong to it, connections attach to them.
+
+A session outlives the connection that opened it (``DETACHED_SESSIONS.md``): a connection
+that goes away detaches from its sessions, whose running turns go on. A session without a
+connection is closed (it stays in storage, resumable) once it has been idle for
+``idle_timeout`` seconds.
+"""
 
 import asyncio
+import contextlib
 from typing import TYPE_CHECKING, Any, Self
 
 from aclientp.schema import v2
@@ -8,7 +15,10 @@ from aclientp.schema import v2
 from agentpool.log import get_logger
 from agentpool.mcp_server.shared import SharedMCPConnections
 from agentpool.sessions import SessionData
+from agentpool.utils.tasks import TaskManager
+from agentpool_server.acp_server.client_link import DEFAULT_REQUEST_TIMEOUT
 from agentpool_server.acp_server.session import ACPSession
+from agentpool_server.acp_server.v2_subagents import SubagentSessions
 
 
 if TYPE_CHECKING:
@@ -16,11 +26,14 @@ if TYPE_CHECKING:
 
     from agentpool import AgentPool
     from agentpool.agents.base_agent import BaseAgent
-    from agentpool.storage.manager import StorageManager
+    from agentpool.storage.manager import SessionMetadataGeneratedEvent, StorageManager
     from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
 
 
 logger = get_logger(__name__)
+
+DEFAULT_IDLE_TIMEOUT = 1800.0
+"""Seconds an idle session without a connection stays open (30 minutes)."""
 
 
 class ACPSessionManager:
@@ -32,11 +45,21 @@ class ACPSessionManager:
     - Handles ACP-specific session initialization
     """
 
-    def __init__(self, pool: AgentPool[Any]) -> None:
+    def __init__(
+        self,
+        pool: AgentPool[Any],
+        *,
+        idle_timeout: float = DEFAULT_IDLE_TIMEOUT,
+        request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
+    ) -> None:
         """Initialize ACP session manager.
 
         Args:
             pool: Agent pool containing StorageManager for persistence
+            idle_timeout: Seconds an idle session without a connection stays open
+                (0: closed as soon as it is idle and detached)
+            request_timeout: Seconds a permission request or elicitation waits while
+                no connection is attached, before it is refused
         """
         self._pool = pool
         self._active: dict[str, ACPSession] = {}
@@ -44,7 +67,109 @@ class ACPSessionManager:
         self._command_update_task: asyncio.Task[None] | None = None
         self.client_mcp = SharedMCPConnections(name="client_mcp")
         """The MCP servers clients send with their sessions, shared by the sessions."""
+        self.idle_timeout = idle_timeout
+        self.request_timeout = request_timeout
+        self.subagents = SubagentSessions()
+        """The child sessions (subagent runs) of all sessions."""
+        self.tasks = TaskManager()
+        """Closing of idle sessions without a connection."""
+        self._idle_timers: dict[str, asyncio.TimerHandle] = {}
+        self._closing: dict[str, asyncio.Task[None]] = {}
+        """Idle sessions being closed: reopening one waits until it is."""
+        pool.storage.metadata_generated.connect(self._on_metadata_generated)
         logger.info("Initialized ACP session manager")
+
+    @property
+    def pool(self) -> AgentPool[Any]:
+        """The pool the sessions' agents belong to."""
+        return self._pool
+
+    def set_pool(self, pool: AgentPool[Any]) -> None:
+        """Serve the sessions of ``pool`` (after a pool swap closed the old pool's)."""
+        with contextlib.suppress(ValueError):
+            self._pool.storage.metadata_generated.disconnect(self._on_metadata_generated)
+        self._pool = pool
+        pool.storage.metadata_generated.connect(self._on_metadata_generated)
+
+    async def _on_metadata_generated(self, event: SessionMetadataGeneratedEvent) -> None:
+        """Tell the client of an active session its generated title."""
+        session = self.get_session(event.session_id)
+        if session is None or event.metadata.title is None:
+            return
+        await session.send_update(v2.SessionInfoUpdate(title=event.metadata.title))
+        logger.info("Sent session title", session_id=event.session_id, title=event.metadata.title)
+
+    # --- Connections ------------------------------------------------------------------
+
+    async def attach(
+        self,
+        session: ACPSession,
+        handler: AgentPoolACPAgent,
+        *,
+        replay: bool = False,
+        mcp_servers: Sequence[v2.McpServer] = (),
+    ) -> None:
+        """Attach ``handler``'s connection to an active session (see ``ACPSession.attach``)."""
+        self._stop_idle_timer(session.session_id)
+        try:
+            await session.attach(handler, replay=replay, mcp_servers=mcp_servers)
+        except BaseException:
+            self.session_idle(session)  # It may have lost its connection meanwhile
+            raise
+        await self._unless_gone(session, handler)
+
+    async def _unless_gone(self, session: ACPSession, handler: AgentPoolACPAgent) -> None:
+        """Detach again from a connection that went away while attaching.
+
+        Its disconnect detached the sessions attached until then, not this one.
+        """
+        if handler.closed is True:
+            await self.detach(session, handler)
+
+    async def detach(self, session: ACPSession, handler: AgentPoolACPAgent) -> None:
+        """``handler``'s connection went away: the session goes on without it."""
+        await session.detach(handler)
+        self.session_idle(session)
+
+    def session_idle(self, session: ACPSession) -> None:
+        """Start the idle timeout if ``session`` is idle and has no connection."""
+        session_id = session.session_id
+        if (
+            self._active.get(session_id) is not session
+            or session.acp_agent is not None
+            or session.delivery.turn_running
+            or session_id in self._idle_timers
+        ):
+            return
+        loop = asyncio.get_running_loop()
+        self._idle_timers[session_id] = loop.call_later(
+            self.idle_timeout, self._close_if_idle, session
+        )
+
+    def _close_if_idle(self, session: ACPSession) -> None:
+        session_id = session.session_id
+        self._idle_timers.pop(session_id, None)
+        if (
+            self._active.get(session_id) is not session
+            or session.acp_agent is not None
+            or session.delivery.turn_running
+        ):
+            return
+        logger.info("Closing idle session without a connection", session=session_id)
+        # Inactive at once: a resume from now on restores it from storage (once closed)
+        del self._active[session_id]
+        task = self.tasks.create_task(session.close(), name=f"close-idle-{session_id}")
+        self._closing[session_id] = task
+        task.add_done_callback(lambda _: self._closing.pop(session_id, None))
+
+    async def _closed(self, session_id: str) -> None:
+        """Wait until a session closing for its idle timeout is closed."""
+        if (task := self._closing.get(session_id)) is not None:
+            await asyncio.wait({task})
+
+    def _stop_idle_timer(self, session_id: str) -> None:
+        if (timer := self._idle_timers.pop(session_id, None)) is not None:
+            timer.cancel()
 
     @property
     def storage(self) -> StorageManager:
@@ -84,6 +209,8 @@ class ACPSessionManager:
         """
         from agentpool.utils.identifiers import generate_session_id
 
+        if session_id is not None:
+            await self._closed(session_id)
         async with self._lock:
             if session_id is None:
                 session_id = generate_session_id()
@@ -114,13 +241,16 @@ class ACPSessionManager:
                 client_capabilities=client_capabilities or v2.ClientCapabilities(),
                 client_info=client_info,
                 manager=self,
+                subagents=self.subagents,
+                request_timeout=self.request_timeout,
             )
             session.register_update_callback(self._on_commands_updated)
             await session.initialize()
             await session.initialize_mcp_servers()
             self._active[session_id] = session
             logger.info("Created ACP session", session_id=session_id, agent=agent.name)
-            return session
+        await self._unless_gone(session, acp_agent)
+        return session
 
     def get_session(self, session_id: str) -> ACPSession | None:
         """Get an active session by ID."""
@@ -144,6 +274,7 @@ class ACPSessionManager:
         Returns:
             Resumed ACPSession if found, None otherwise
         """
+        await self._closed(session_id)
         async with self._lock:
             if session_id in self._active:
                 return self._active[session_id]
@@ -166,6 +297,8 @@ class ACPSessionManager:
                 client_capabilities=client_capabilities or v2.ClientCapabilities(),
                 client_info=client_info,
                 manager=self,
+                subagents=self.subagents,
+                request_timeout=self.request_timeout,
             )
             session.register_update_callback(self._on_commands_updated)
             await session.initialize()
@@ -182,7 +315,7 @@ class ACPSessionManager:
         """
         async with self._lock:
             session = self._active.pop(session_id, None)
-
+        self._stop_idle_timer(session_id)
         if session:
             await session.close()
             logger.info("Closed ACP session", session_id=session_id)
@@ -231,7 +364,8 @@ class ACPSessionManager:
         async with self._lock:
             sessions = list(self._active.values())
             self._active.clear()
-
+        for session_id in list(self._idle_timers):
+            self._stop_idle_timer(session_id)
         closed_count = 0
         for session in sessions:
             try:
@@ -248,24 +382,21 @@ class ACPSessionManager:
 
     @property
     def active_sessions(self) -> list[ACPSession]:
-        """The sessions open on this connection."""
+        """The open sessions (attached to a connection or not)."""
         return list(self._active.values())
 
     async def __aexit__(self, *args: object) -> None:
         """Async context manager exit - close all active sessions."""
+        with contextlib.suppress(ValueError):
+            self._pool.storage.metadata_generated.disconnect(self._on_metadata_generated)
         if (task := self._command_update_task) is not None:
             self._command_update_task = None
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
-        sessions = list(self._active.values())
-        self._active.clear()
-        for session in sessions:
-            try:
-                await session.close()
-            except Exception:
-                logger.exception("Error closing session", session=session.session_id)
+        await self.tasks.complete_tasks()  # Idle sessions being closed
+        count = await self.close_all_sessions()
         await self.client_mcp.close()
-        logger.info("Closed all %d ACP sessions", len(sessions))
+        logger.info("Closed all %d ACP sessions", count)
 
     def _on_commands_updated(self) -> None:
         """Handle command updates by notifying all active sessions."""

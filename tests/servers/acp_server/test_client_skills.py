@@ -32,6 +32,7 @@ def _write_skill(root: Path, name: str) -> None:
 async def _skill_names(acp_agent: AgentPoolACPAgent, session_id: str) -> set[str]:
     session = acp_agent.session_manager.get_session(session_id)
     assert session is not None
+    await session.tasks.complete_tasks()  # Its skills are discovered in the background
     return {skill.name for skill in await session.workspace_skills.get_skills()}
 
 
@@ -60,7 +61,6 @@ async def test_session_loads_skills_from_cwd_and_additional_directories(
     await _init(acp_agent)
     request = v2.NewSessionRequest(cwd=str(project), additional_directories=[str(shared)])
     response = await acp_agent.new_session(request)
-    await acp_agent.tasks.complete_tasks()
 
     names = await _skill_names(acp_agent, response.session_id)
     assert {"project-skill", "shared-skill"} <= names
@@ -76,7 +76,6 @@ async def test_forked_session_loads_client_skills(
     source = await acp_agent.new_session(v2.NewSessionRequest(cwd=str(tmp_path)))
     request = v2.ForkSessionRequest(session_id=source.session_id, cwd=str(tmp_path))
     fork = await acp_agent.fork_session(request)
-    await acp_agent.tasks.complete_tasks()
 
     assert "fork-skill" in await _skill_names(acp_agent, fork.session_id)
 
@@ -94,7 +93,6 @@ async def test_client_skills_stay_in_their_session(
 
     a = await acp_agent.new_session(v2.NewSessionRequest(cwd=str(first)))
     b = await acp_agent.new_session(v2.NewSessionRequest(cwd=str(second)))
-    await acp_agent.tasks.complete_tasks()
 
     assert "first-skill" in await _skill_names(acp_agent, a.session_id)
     assert "first-skill" not in await _skill_names(acp_agent, b.session_id)

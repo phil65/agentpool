@@ -94,6 +94,8 @@ _KIND_DECISIONS: dict[str, ToolDecision] = {
     "reject_once": Deny(),
     "reject_always": Deny(scope="session"),
 }
+_NOT_ANSWERED = v2.RequestPermissionResponse(outcome=v2.CancelledPermissionOutcome())
+"""An elicitation asked as a permission request that nobody answered: not an answer."""
 _OPTION_DECISIONS = {o.option_id: _KIND_DECISIONS[o.kind] for o in DEFAULT_PERMISSION_OPTIONS}
 """The decision each of the offered permission options stands for."""
 
@@ -153,7 +155,9 @@ class ACPInputProvider(InputProvider):
         options: list[v2.PermissionOption],
         tool_name: str | None = None,
         raw_input: dict[str, Any] | None = None,
+        unanswered: v2.RequestPermissionResponse | None = None,
     ) -> v2.RequestPermissionResponse:
+        """Ask the user; ``unanswered``: the answer if no connection answers in time."""
         request = v2.RequestPermissionRequest(
             session_id=self.session.session_id,
             title=title,
@@ -167,7 +171,7 @@ class ACPInputProvider(InputProvider):
             ),
             options=options,
         )
-        return await self.session.acp_agent.request_permission(request)
+        return await self.session.request_permission(request, refusal=unanswered)
 
     async def get_tool_confirmation(
         self,
@@ -268,7 +272,7 @@ class ACPInputProvider(InputProvider):
         """
         try:
             if request := self._to_acp_elicitation(params, tool_call_id):
-                acp_response = await self.session.acp_agent.create_elicitation(request)
+                acp_response = await self.session.create_elicitation(request)
                 match acp_response:
                     case v2.AcceptElicitationResponse(content=raw_content):
                         if isinstance(request, v2.UrlElicitationRequest):
@@ -301,6 +305,7 @@ class ACPInputProvider(InputProvider):
                             tool_call_id=tc_id,
                             title=title,
                             options=options,
+                            unanswered=_NOT_ANSWERED,
                         )
                         return self._handle_boolean_elicitation_response(response, schema)
                     if (field := _enum_field(schema)) and (
@@ -310,6 +315,7 @@ class ACPInputProvider(InputProvider):
                             tool_call_id=tc_id,
                             title=title,
                             options=options,
+                            unanswered=_NOT_ANSWERED,
                         )
                         return _handle_enum_elicitation_response(response, *field)
 
@@ -323,6 +329,7 @@ class ACPInputProvider(InputProvider):
                         tool_call_id=tc_id,
                         title=title,
                         options=options,
+                        unanswered=_NOT_ANSWERED,
                     )
 
                     match response.outcome:
@@ -347,7 +354,7 @@ class ACPInputProvider(InputProvider):
             return
         self._pending_url_elicitations.discard(elicitation_id)
         notification = v2.CompleteElicitationNotification(elicitation_id=elicitation_id)
-        await self.session.acp_agent.complete_elicitation(notification)
+        await self.session.complete_elicitation(notification)
 
     def _handle_boolean_elicitation_response(
         self, response: v2.RequestPermissionResponse, schema: dict[str, Any]

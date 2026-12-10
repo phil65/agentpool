@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING, Any
 
 from aclientp.schema import v2
 from pydantic_ai.models.function import AgentInfo, FunctionModel
-import pytest
 
 from agentpool import Agent, AgentPool
 from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
@@ -62,15 +61,21 @@ class _FailingConnection:
 
 
 async def test_a_failed_requires_action_update_does_not_wedge_the_count() -> None:
-    """#60.3: the waiting count goes down when sending requires_action fails."""
+    """#60.3: the waiting count goes down when sending requires_action fails.
+
+    A failed send no longer raises at all: the session outlives its connection.
+    """
+    from agentpool_server.acp_server.session import ACPSession
+
     async with AgentPool() as pool:
         agent = Agent(name="a", model="test", agent_pool=pool)
         pool.register("a", agent)
         handler = AgentPoolACPAgent(_FailingConnection(), default_agent=agent)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
-        with pytest.raises(ConnectionError):
-            async with handler._awaiting_user("s"):
-                pass
-        assert handler._waiting == {}
+        session = ACPSession(session_id="s", agent=agent, cwd="/tmp", acp_agent=handler)
+        async with session._awaiting_user("s"):
+            assert session.requires_action
+        assert session._waiting == {}
+        await session.close()
         await handler.aclose()
 
 
@@ -99,13 +104,13 @@ async def test_swap_pool_rebinds_the_title_signal_and_new_connections_get_the_ne
             factories.update(v2=v2_agent)
 
         handler = AgentPoolACPAgent(conn=object(), default_agent=old_agent, server=server)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
-        callback = handler._on_metadata_generated
+        callback = server.session_manager._on_metadata_generated
         assert callback in old_pool.storage.metadata_generated._async_callbacks
         await handler.swap_pool("unused.yml")
         assert callback not in old_pool.storage.metadata_generated._async_callbacks
         assert callback in new_pool.storage.metadata_generated._async_callbacks
-        await handler.aclose()
-        assert callback not in new_pool.storage.metadata_generated._async_callbacks
+        await handler.aclose()  # The server's sessions (and their titles) outlive it
+        assert callback in new_pool.storage.metadata_generated._async_callbacks
 
         original = server_module.serve
         server_module.serve = fake_serve  # type: ignore[assignment]
@@ -116,6 +121,8 @@ async def test_swap_pool_rebinds_the_title_signal_and_new_connections_get_the_ne
         connection = factories["v2"](object())
         assert connection.default_agent is new_agent
         await asyncio.wait_for(connection.aclose(), TIMEOUT)
+        # The server stopped: its sessions closed, titles no longer followed
+        assert callback not in new_pool.storage.metadata_generated._async_callbacks
 
 
 async def test_command_tool_calls_carry_the_command_name() -> None:

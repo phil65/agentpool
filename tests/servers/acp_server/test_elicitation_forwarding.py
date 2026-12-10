@@ -20,7 +20,9 @@ FORM_SCHEMA = {
 def _provider(
     caps: v2.ClientCapabilities, response: v2.CreateElicitationResponse | None = None
 ) -> Any:
-    acp_agent = SimpleNamespace(
+    session: Any = SimpleNamespace(
+        session_id="sess-1",
+        client_capabilities=caps,
         create_elicitation=AsyncMock(return_value=response),
         request_permission=AsyncMock(
             return_value=v2.RequestPermissionResponse(
@@ -28,9 +30,6 @@ def _provider(
             )
         ),
         complete_elicitation=AsyncMock(),
-    )
-    session: Any = SimpleNamespace(
-        session_id="sess-1", client_capabilities=caps, acp_agent=acp_agent
     )
     return ACPInputProvider(session)
 
@@ -48,14 +47,12 @@ async def test_form_elicitation_is_forwarded() -> None:
     result = await provider.get_elicitation(params, tool_call_id="tc1")
 
     assert result == types.ElicitResult(action="accept", content={"name": "x", "count": 2})
-    request: v2.FormElicitationRequest = (
-        provider.session.acp_agent.create_elicitation.call_args.args[0]
-    )
+    request: v2.FormElicitationRequest = provider.session.create_elicitation.call_args.args[0]
     assert isinstance(request, v2.FormElicitationRequest)
     assert request.mode == "form"
     assert request.tool_call_id == "tc1"
     assert set(request.requested_schema.properties) == {"name", "count"}
-    provider.session.acp_agent.request_permission.assert_not_called()
+    provider.session.request_permission.assert_not_called()
 
 
 async def test_single_value_schema_is_forwarded_as_a_value_field() -> None:
@@ -66,12 +63,10 @@ async def test_single_value_schema_is_forwarded_as_a_value_field() -> None:
     result = await provider.get_elicitation(params, tool_call_id="tc1")
 
     assert result == types.ElicitResult(action="accept", content={"value": "blue"})
-    request: v2.FormElicitationRequest = (
-        provider.session.acp_agent.create_elicitation.call_args.args[0]
-    )
+    request: v2.FormElicitationRequest = provider.session.create_elicitation.call_args.args[0]
     assert list(request.requested_schema.properties) == ["value"]
     assert request.requested_schema.required == ["value"]
-    provider.session.acp_agent.request_permission.assert_not_called()
+    provider.session.request_permission.assert_not_called()
 
 
 async def test_url_elicitation_needs_url_capability() -> None:
@@ -87,9 +82,7 @@ async def test_url_elicitation_needs_url_capability() -> None:
     provider = _provider(caps, v2.DeclineElicitationResponse())
     result = await provider.get_elicitation(params)
     assert result == types.ElicitResult(action="decline")
-    request: v2.UrlElicitationRequest = (
-        provider.session.acp_agent.create_elicitation.call_args.args[0]
-    )
+    request: v2.UrlElicitationRequest = provider.session.create_elicitation.call_args.args[0]
     assert isinstance(request, v2.UrlElicitationRequest)
     assert (request.mode, request.elicitation_id, request.url) == (
         "url",
@@ -112,7 +105,7 @@ async def test_url_elicitation_completion_is_relayed() -> None:
     await provider.elicitation_complete("e1")
     await provider.elicitation_complete("e1")
 
-    complete = provider.session.acp_agent.complete_elicitation
+    complete = provider.session.complete_elicitation
     assert complete.call_count == 1
     assert complete.call_args.args[0].elicitation_id == "e1"
 
@@ -123,7 +116,7 @@ async def test_url_elicitation_without_client_support_is_declined() -> None:
         message="Log in", url="https://example.com", elicitation_id="e1"
     )
     assert await provider.get_elicitation(params) == types.ElicitResult(action="decline")
-    provider.session.acp_agent.request_permission.assert_not_called()
+    provider.session.request_permission.assert_not_called()
 
 
 async def test_unsupported_schema_falls_back_to_permission_options() -> None:
@@ -140,4 +133,4 @@ async def test_fallback_boolean_reports_declined_value() -> None:
     result = await provider.get_elicitation(params)
 
     assert result == types.ElicitResult(action="accept", content={"value": False})
-    provider.session.acp_agent.create_elicitation.assert_not_called()
+    provider.session.create_elicitation.assert_not_called()

@@ -9,7 +9,9 @@ Implements the ACP v2 prompt delivery rules (RFD #1261):
   followed by queued messages each in their own turn.
 - ``$/cancel_request`` withdraws a pending prompt before insertion (``-32800``, nothing
   inserted); after insertion begins, the prompt succeeds with its ``messageId``.
-- Closing a connection or session drops its pending prompts without inserting them.
+- Closing a session drops its pending prompts without inserting them. A connection that
+  goes away leaves them queued: they belong to the session, which outlives it; a retry
+  with the same ``idempotencyKey`` on the next connection waits for the same insertion.
 - While ``requires_action``, steers are held until work resumes, then dispatched.
 """
 
@@ -21,7 +23,6 @@ from typing import TYPE_CHECKING
 from aclientp.schema import v2
 
 from agentpool.log import get_logger
-from agentpool_server.acp_server.session import split_commands
 
 
 if TYPE_CHECKING:
@@ -36,7 +37,7 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-type SendUpdate = Callable[[str, v2.SessionUpdate], Awaitable[None]]
+type SendUpdate = Callable[[v2.SessionUpdate], Awaitable[None]]
 
 
 @dataclass
@@ -48,6 +49,7 @@ class PendingPrompt:
     contents: list[UserContent | PathReference]
     delivery: v2.PromptDelivery
     record_claim: Callable[[str], Awaitable[None]]
+    idempotency_key: str | None = None
     inserted: asyncio.Event = field(default_factory=asyncio.Event)
     steer_handle: SteerHandle | None = None
     committing: bool = False
@@ -57,7 +59,7 @@ class PendingPrompt:
     withdraw_requested: bool = False
     """Client requested withdrawal while backend could not revoke (e.g. Codex ``turn/steer``)."""
     dropped: bool = False
-    """Dropped because the connection/session closed or backend did not insert a revoked steer."""
+    """Dropped because the session closed or backend did not insert a revoked steer."""
 
 
 class SessionDeliveryQueue:
@@ -75,6 +77,8 @@ class SessionDeliveryQueue:
         """Queued prompts waiting to start their own turn one by one after ``idle``."""
         self.in_flight_steers: dict[str, PendingPrompt] = {}
         """Steers handed to the backend's ``steer()``, keyed by ``SteerHandle.steer_id``."""
+        self._keyed: dict[str, PendingPrompt] = {}
+        """Pending prompts with an ``idempotencyKey``, until inserted or dropped."""
 
     @property
     def empty(self) -> bool:
@@ -92,6 +96,8 @@ class SessionDeliveryQueue:
         Multimodal prompts, local slash commands, and backends without ``native_steer``
         wait in ``waiting_steers`` and start the next turn together after ``idle``.
         """
+        from agentpool_server.acp_server.session import split_commands
+
         if not session.agent.capabilities.native_steer:
             return None
         if not pending.contents or not all(isinstance(c, str) for c in pending.contents):
@@ -112,6 +118,8 @@ class SessionDeliveryQueue:
         send_update: SendUpdate,
     ) -> None:
         """Add ``pending`` to a busy session according to its ``delivery`` mode."""
+        if pending.idempotency_key is not None:
+            self._keyed[pending.idempotency_key] = pending
         if pending.delivery == "queue":
             self.waiting_queue.append(pending)
             return
@@ -187,13 +195,31 @@ class SessionDeliveryQueue:
         pending.committing = True
         try:
             await send_update(
-                self.session_id,
-                v2.UserMessage(message_id=pending.message_id, content=pending.raw_blocks),
+                v2.UserMessage(message_id=pending.message_id, content=pending.raw_blocks)
             )
             await pending.record_claim(pending.message_id)
         finally:
             pending.inserted.set()
+            self._forget_key(pending)
         return True
+
+    def _forget_key(self, pending: PendingPrompt) -> None:
+        key = pending.idempotency_key
+        if key is not None and self._keyed.get(key) is pending:
+            del self._keyed[key]
+
+    def pending_with_key(self, key: str | None) -> PendingPrompt | None:
+        """The prompt with ``idempotencyKey`` ``key`` still waiting for insertion, if any.
+
+        Its ``session/prompt`` came on a connection that went away before the answer; a
+        retry waits for it instead of inserting the message again.
+        """
+        if key is None or (pending := self._keyed.get(key)) is None:
+            return None
+        if pending.cancelled or pending.dropped or pending.inserted.is_set():
+            self._forget_key(pending)
+            return None
+        return pending
 
     async def on_steer_inserted(self, steer_id: str, send_update: SendUpdate) -> None:
         """Handle an inline ``SteerInsertedEvent`` from the running turn stream."""
@@ -251,18 +277,29 @@ class SessionDeliveryQueue:
         self.turn_running = False
         return []
 
-    async def wait_or_withdraw(self, pending: PendingPrompt) -> str:
+    async def wait_or_withdraw(
+        self, pending: PendingPrompt, *, keep_on_cancel: Callable[[], bool] = lambda: False
+    ) -> str:
         """Wait for ``pending`` to be inserted; handle ``$/cancel_request`` and drops.
+
+        Args:
+            pending: The prompt whose ``session/prompt`` waits
+            keep_on_cancel: True if a cancellation means the request's connection went
+                away: the prompt stays queued (it belongs to the session), else it is
+                withdrawn (``$/cancel_request``)
 
         Returns:
             ``pending.message_id`` once inserted.
 
         Raises:
-            asyncio.CancelledError: Withdrawn before insertion or dropped on close.
+            asyncio.CancelledError: Withdrawn before insertion, dropped on close, or the
+                connection went away.
         """
         try:
             await pending.inserted.wait()
         except asyncio.CancelledError:
+            if keep_on_cancel():
+                raise
             if pending.committing or (pending.inserted.is_set() and not pending.dropped):
                 # Lost the race: insertion already committed (or is committing now)
                 await asyncio.shield(pending.inserted.wait())
@@ -291,10 +328,12 @@ class SessionDeliveryQueue:
         if pending in self.waiting_steers:
             self.waiting_steers.remove(pending)
             pending.cancelled = True
+            self._forget_key(pending)
             return True
         if pending in self.waiting_queue:
             self.waiting_queue.remove(pending)
             pending.cancelled = True
+            self._forget_key(pending)
             return True
         if (handle := pending.steer_handle) is not None:
             withdrawn = await asyncio.shield(handle.withdraw())
@@ -304,12 +343,14 @@ class SessionDeliveryQueue:
                 self.in_flight_steers.pop(handle.steer_id, None)
                 pending.steer_handle = None
                 pending.cancelled = True
+                self._forget_key(pending)
                 return True
             return False
         return False
 
     async def drop_all(self) -> None:
-        """Drop every pending prompt (connection closed, ``session/close``, ``session/delete``)."""
+        """Drop every pending prompt (the session closes)."""
+        self._keyed.clear()
         steers, self.waiting_steers = self.waiting_steers, []
         queued = list(self.waiting_queue)
         self.waiting_queue.clear()

@@ -15,6 +15,8 @@ from agentpool.log import get_logger
 from agentpool.models.manifest import AgentsManifest
 from agentpool_server import BaseServer
 from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
+from agentpool_server.acp_server.client_link import DEFAULT_REQUEST_TIMEOUT
+from agentpool_server.acp_server.session_manager import DEFAULT_IDLE_TIMEOUT, ACPSessionManager
 
 
 if TYPE_CHECKING:
@@ -33,6 +35,10 @@ class ACPServer(BaseServer):
 
     Exposes AgentPool over ACP v2 via ``aclientp.serve(v2_agent=...)``;
     v1 clients are automatically adapted by ``aclientp.v1_adapter``.
+
+    The sessions belong to the server (``session_manager``), not to a connection: a
+    client that disconnects leaves its turns running and can resume them later
+    (``DETACHED_SESSIONS.md``).
     """
 
     def __init__(
@@ -47,6 +53,8 @@ class ACPServer(BaseServer):
         load_skills: bool = True,
         config_path: str | None = None,
         transport: Transport = "stdio",
+        detached_session_timeout: float = DEFAULT_IDLE_TIMEOUT,
+        detached_request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
     ) -> None:
         """Initialize ACP server with configuration.
 
@@ -60,8 +68,16 @@ class ACPServer(BaseServer):
             load_skills: Whether to load workspace skills from .claude/skills and .agents/skills
             config_path: Path to the configuration file (for tracking/hot-switching)
             transport: Transport configuration ("stdio", "websocket", "http", or transport object)
+            detached_session_timeout: Seconds an idle session without a connection stays
+                open (0: closed as soon as it is idle); it stays resumable from storage
+            detached_request_timeout: Seconds a permission request or elicitation waits
+                while no connection is attached, before it is refused
         """
         super().__init__(pool, name=name, raise_exceptions=True)
+        self.session_manager = ACPSessionManager(
+            pool, idle_timeout=detached_session_timeout, request_timeout=detached_request_timeout
+        )
+        """The sessions of all connections."""
         self.debug_messages = debug_messages
         self.debug_file = debug_file
         self.debug_commands = debug_commands
@@ -81,6 +97,8 @@ class ACPServer(BaseServer):
         agent: str | None = None,
         load_skills: bool = True,
         transport: Transport = "stdio",
+        detached_session_timeout: float = DEFAULT_IDLE_TIMEOUT,
+        detached_request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
     ) -> Self:
         """Create ACP server from configuration path or manifest.
 
@@ -92,6 +110,8 @@ class ACPServer(BaseServer):
             agent: Optional specific agent name to use (defaults to first agent)
             load_skills: Whether to load workspace skills from .claude/skills and .agents/skills
             transport: Transport configuration ("stdio", "websocket", "http", or transport object)
+            detached_session_timeout: Seconds an idle session without a connection stays open
+            detached_request_timeout: Seconds a request for the user waits without a connection
 
         Returns:
             Configured ACP server instance with agent pool
@@ -108,6 +128,8 @@ class ACPServer(BaseServer):
             load_skills=load_skills,
             config_path=config_path,
             transport=transport,
+            detached_session_timeout=detached_session_timeout,
+            detached_request_timeout=detached_request_timeout,
         )
         agent_names = list(server.pool.all_agents.keys())
 
@@ -171,6 +193,8 @@ class ACPServer(BaseServer):
             self.log.info("ACP server shutdown requested")
         except Exception:
             self.log.exception("ACP server error")
+        finally:
+            await self.session_manager.__aexit__(None, None, None)
 
     async def swap_pool(
         self, config_path: str, agent_name: str | None = None
