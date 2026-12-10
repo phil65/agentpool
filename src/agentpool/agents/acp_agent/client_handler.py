@@ -118,8 +118,11 @@ class ACPClientHandler(Client):
                 state.update_event.set()
 
             case UsageUpdate() as usage_update:
-                state.context_used = usage_update.used
-                state.context_size = usage_update.size
+                # A patch: an omitted field keeps the last value, None clears it.
+                if is_set(usage_update.used):
+                    state.context_used = usage_update.used
+                if is_set(usage_update.size):
+                    state.context_size = usage_update.size
                 if is_set(usage_update.cost):
                     state.session_cost = usage_update.cost
                 state.update_event.set()

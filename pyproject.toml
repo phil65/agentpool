@@ -30,7 +30,7 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
-  "aclientp[bridge,fastmcp,http2,tracing,websocket]>=0.14.0",  # 0.14.0: prompt delivery (steer / queue), v1 adapter without user message echo
+  "aclientp[bridge,fastmcp,http2,tracing,websocket]>=0.15.0",  # 0.15.0: usage_update patches, quota status (schema v2.0.0-beta.6)
   "alembic>=1.16.5",
   "anyenv[httpx2]>=3.0.0",
   "bashkit>=0.1.11",

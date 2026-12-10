@@ -109,6 +109,16 @@ async def test_session_info_usage_and_replay_complete_updates() -> None:
     assert (state.context_used, state.context_size) == (500, 10000)
     assert state.session_cost == Cost(amount=0.05, currency="USD")
 
+    # Usage is a patch too: omitted fields stay, None clears
+    await handler.session_update(
+        UpdateSessionNotification(session_id="acp-1", update=UsageUpdate(used=800))
+    )
+    assert (state.context_used, state.context_size) == (800, 10000)
+    await handler.session_update(
+        UpdateSessionNotification(session_id="acp-1", update=UsageUpdate(size=None, cost=None))
+    )
+    assert (state.context_used, state.context_size, state.session_cost) == (800, None, None)
+
     state.start_load()
     await handler.session_update(_chunk("acp-1", "replayed"))
     await handler.session_update(
