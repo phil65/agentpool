@@ -58,16 +58,19 @@ def test_buckets_and_credits_map_to_pools() -> None:
     codex, mini, credit_pool = status.pools
     assert codex == QuotaPool(
         id="codex",
+        label="Codex",
         state="available",
         meters=[
             QuotaMeter(
                 id="primary",
+                label="5-hour limit",
                 used_percent=42,
                 window="PT5H",
                 resets_at=datetime.fromtimestamp(1797166800, UTC),
             ),
             QuotaMeter(
                 id="secondary",
+                label="Weekly limit",
                 used_percent=17,
                 window="P7D",
                 resets_at=datetime.fromtimestamp(1797598800, UTC),
@@ -95,6 +98,34 @@ def test_buckets_and_credits_map_to_pools() -> None:
             ),
         ],
     )
+
+
+def test_free_plan_has_a_30_day_window_and_no_credits() -> None:
+    """A real free-plan read (2026-12-10): no credits on the account, so no credits pool."""
+    bucket = RateLimitSnapshot.model_validate({
+        "limitId": "codex",
+        "limitName": None,
+        "primary": {"usedPercent": 0, "windowDurationMins": 43200, "resetsAt": 1799514788},
+        "secondary": None,
+        "credits": {"hasCredits": False, "unlimited": False, "balance": None},
+        "individualLimit": None,
+        "spendControlReached": False,
+        "planType": "free",
+    })
+    status = to_quota_status({"codex": bucket})
+    [codex] = status.pools
+    assert (codex.label, codex.state) == ("Codex", "available")
+    [meter] = codex.meters
+    assert (meter.label, meter.window, meter.used_percent) == ("30-day limit", "P30D", 0)
+
+
+def test_spent_credits_stay_exhausted() -> None:
+    bucket = RateLimitSnapshot.model_validate({
+        "limitId": "codex",
+        "credits": {"hasCredits": False, "unlimited": False, "balance": "0"},
+    })
+    [_, credit_pool] = to_quota_status({"codex": bucket}).pools
+    assert credit_pool.state == "exhausted"
 
 
 def test_unlimited_credits_have_no_balance() -> None:

@@ -72,11 +72,25 @@ def merge_snapshot(old: RateLimitSnapshot | None, update: RateLimitSnapshot) -> 
     return _merged(old, update)
 
 
+def _window_label(minutes: int | None) -> str | None:
+    """A meter's label from its window: ``5-hour limit``, ``Weekly limit``, ``30-day limit``."""
+    if not minutes:
+        return None
+    if minutes == 7 * 24 * 60:
+        return "Weekly limit"
+    if minutes % (24 * 60) == 0:
+        return f"{minutes // (24 * 60)}-day limit"
+    if minutes % 60 == 0:
+        return f"{minutes // 60}-hour limit"
+    return f"{minutes}-minute limit"
+
+
 def _meter(meter_id: str, window: RateLimitWindow) -> QuotaMeter:
     percent = float(window.used_percent)
     minutes = window.window_duration_mins
     return QuotaMeter(
         id=meter_id,
+        label=_window_label(minutes),
         used_percent=percent,
         window=iso_duration(minutes) if minutes else None,
         resets_at=from_timestamp(window.resets_at) if window.resets_at else None,
@@ -92,7 +106,9 @@ def _bucket_pool(snapshot: RateLimitSnapshot) -> QuotaPool:
     ]
     # The limit-reached reason names the bucket whose limit stops requests
     state: QuotaPoolState = "exhausted" if snapshot.rate_limit_reached_type else pool_state(meters)
-    return QuotaPool(id=limit_id(snapshot), label=snapshot.limit_name, state=state, meters=meters)
+    key = limit_id(snapshot)
+    label = snapshot.limit_name or ("Codex" if key == DEFAULT_LIMIT_ID else None)
+    return QuotaPool(id=key, label=label, state=state, meters=meters)
 
 
 def _spend_cap(limit: SpendControlLimitSnapshot) -> QuotaMeter:
@@ -118,6 +134,13 @@ def _credits_pool(
 ) -> QuotaPool | None:
     if account is None and spend is None:
         return None
+    if (
+        spend is None
+        and account is not None
+        and not (account.has_credits or account.unlimited)
+        and account.balance is None
+    ):
+        return None  # No credits on this account (e.g. the free plan): nothing applies
     meters: list[QuotaMeter] = []
     if account is not None and not account.unlimited and account.balance is not None:
         meters.append(QuotaMeter(id="balance", remaining=float(account.balance), unit="credits"))
