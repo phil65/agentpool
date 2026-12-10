@@ -105,7 +105,11 @@ Details the design left open:
   `agent.load_session` (which would reload it under a running turn). The history gains a
   turn's messages shortly before the turn ends; the buffer remembers how many chat
   messages the history had when the turn started and the replay stops there, so a resume
-  in that window doesn't show the turn twice.
+  in that window doesn't show the turn twice. History and buffer are read together, before
+  the first replayed update goes out: a turn that ends during a slow replay without
+  sending anything (it would wait for the replay) still comes from the buffer. The state
+  after `replay_complete` is read last; a change during the replay has its update queued
+  behind it.
 - **What the buffer keeps:** every update of the running turn (its own and its child
   sessions', also title / commands / config updates sent meanwhile) except the session's
   own `state_update`s: the attaching connection gets the current state after

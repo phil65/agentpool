@@ -458,15 +458,22 @@ class ACPSession:
             if self.acp_agent is not None and self.acp_agent is not handler:
                 self._detach_locked()
             if history is not None:
+                # History and buffer in one step, before any await: the turn can end
+                # during the sends without sending anything (its messages join the
+                # history, its buffer goes), and must then come from one of them
                 finished = list(history.chat_messages)
                 if (mark := self.turn_buffer.history_mark) is not None:
                     finished = finished[:mark]  # The running turn is in the buffer
                 model_messages = [msg for chat in finished for msg in chat.messages]
-                for update in model_messages_to_session_updates(model_messages):
+                stored = list(model_messages_to_session_updates(model_messages))
+                running = self.turn_buffer.entries
+                for update in stored:
                     await handler.send_update(self.session_id, update)
-                for notification in self.turn_buffer.entries:
+                for notification in running:
                     await handler.send_update(notification.session_id, notification.update)
                 await handler.send_update(self.session_id, v2.ReplayComplete())
+            # The state now, not before the replay: a change meanwhile waits for the lock,
+            # its update follows this one
             await handler.send_update(self.session_id, self.current_state())
             self.acp_agent = handler
             self.requests.attached(handler)

@@ -327,6 +327,58 @@ async def test_resume_mid_turn_without_replay_gets_state_and_live_updates(
     assert client.text() == "second part."
 
 
+class _SlowHandler:
+    """A connection whose first update (the history replay's) waits until released."""
+
+    def __init__(self) -> None:
+        self.sent: list[v2.SessionUpdate] = []
+        self.replaying = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def send_update(self, session_id: str, update: v2.SessionUpdate) -> None:
+        if not self.sent and not self.release.is_set():
+            self.replaying.set()
+            await self.release.wait()
+        self.sent.append(update)
+
+
+async def test_a_turn_ending_during_a_slow_replay_is_replayed_once(tmp_path: Any) -> None:
+    """The turn ends while the history is sent, without sending anything itself.
+
+    Its messages join the history (beyond the mark) and its buffer is cleared: the
+    replay must still contain it once, from the buffer taken with the history.
+    """
+    model = _Gated()
+    async with _server(FunctionModel(stream_function=model)) as server:
+        model.gate.set()
+        async with server.connect() as (conn, client):
+            sid = (await conn.new_session(v2.NewSessionRequest(cwd=str(tmp_path)))).session_id
+            await conn.prompt(_prompt(sid, "one"))
+            await client.wait_for(lambda c: bool(c.of(v2.IdleStateSessionUpdate)))
+        session = await server.detached(sid)
+        history = await session.history()
+        # Turn "two" runs: the history is at the mark, the buffer has its updates
+        session.turn_buffer.start()
+        session.turn_buffer.history_mark = len(history.chat_messages)
+        two = v2.UserMessage(message_id="m2", content=[v2.TextContent(text="two")])
+        session.turn_buffer.add(v2.UpdateSessionNotification(session_id=sid, update=two))
+
+        handler = _SlowHandler()
+        attaching = asyncio.create_task(session.attach(handler, replay=True))  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+        await asyncio.wait_for(handler.replaying.wait(), TIMEOUT)
+        # Turn "two" ends meanwhile: its messages join the history, its buffer goes
+        history.chat_messages.extend(list(history.chat_messages))
+        session.turn_buffer.stop()
+        handler.release.set()
+        await asyncio.wait_for(attaching, TIMEOUT)
+
+    users = [
+        _user_text(u) for u in handler.sent if isinstance(u, v2.UserMessage | v2.UserMessageChunk)
+    ]
+    assert users == ["one", "two"]
+    assert isinstance(handler.sent[-1], v2.IdleStateSessionUpdate | v2.RunningStateSessionUpdate)
+
+
 # --- Idle timeout ----------------------------------------------------------------------
 
 
