@@ -97,7 +97,7 @@ All 178 operations of the pinned spec have a route (guarded by
   commands (slash commands), skills, MCP status/resources, shells, jobs (session shells and agent
   tasks such as subagent runs; see `tasks.py`; cancelled with `job.cancel`, changes published as
   `experimental.job.updated`), retries (`session.retry.scheduled`), usage limits
-  (the main agent's plan windows as OpenCode Go meters; see `usage_limits.py`), PTYs.
+  (the main agent's quota meters as OpenCode Go meters; see `quota.py`), PTYs.
 - **Answered with empty lists / typed `ServiceUnavailableError` (503)**, because AgentPool has no
   counterpart: plugins and plugin RPC (`RpcError`), integrations, credentials, text/image/video/
   decision generation, voice, client MCP, MCP add/remove, persistent PTYs, media/blobs,

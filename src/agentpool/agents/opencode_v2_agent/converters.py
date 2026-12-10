@@ -24,7 +24,7 @@ from pydantic_ai import (
     VideoUrl,
 )
 
-from agentpool.agents.usage_limits import UsageLimits, UsagePeriod, UsageWindow
+from agentpool.agents.quota import QuotaMeter, QuotaPool, QuotaStatus, from_timestamp, pool_state
 from agentpool.common_types import MCPServerStatus
 from agentpool.messaging import ChatMessage
 from agentpool.sessions import SessionData
@@ -551,34 +551,43 @@ def elicitation_to_form_answer(
     return answer
 
 
-def _meter_to_window(period: UsagePeriod, label: str, meter: UsageLimitsMeter) -> UsageWindow:
-    percent = float(meter.percent) if isinstance(meter.percent, (int, float)) else 0.0
-    resets_at = (
-        datetime.fromtimestamp(meter.resets_at / 1000.0, tz=UTC)
-        if isinstance(meter.resets_at, (int, float)) and meter.resets_at > 0
-        else None
-    )
-    return UsageWindow(
-        id=period,
+_GO_METERS = (
+    ("rolling", "Rolling limit", None),
+    ("weekly", "Weekly limit", "P7D"),
+    ("monthly", "Monthly limit", "P1M"),
+)
+"""OpenCode Go meter -> (label, window); the rolling window's length is not reported."""
+
+
+def _go_meter(meter_id: str, label: str, window: str | None, meter: UsageLimitsMeter) -> QuotaMeter:
+    resets_at = meter.resets_at / 1000.0 if meter.resets_at > 0 else None
+    return QuotaMeter(
+        id=meter_id,
         label=label,
-        period=period,
-        percent=percent,
-        limited=meter.limited,
-        resets_at=resets_at,
+        used_percent=float(meter.percent),
+        window=window,
+        resets_at=from_timestamp(resets_at) if resets_at is not None else None,
+        status="exceeded" if meter.limited else None,
     )
 
 
-def from_usage_info(info: UsageLimitsInfo | None) -> UsageLimits | None:
-    """Convert OpenCode V2 ``UsageLimitsInfo`` into AgentPool ``UsageLimits``."""
+def from_usage_info(info: UsageLimitsInfo | None) -> QuotaStatus:
+    """OpenCode V2 ``UsageLimitsInfo`` as a quota snapshot: the Go plan as pool ``go``."""
     if info is None or info.go is None:
-        return None
-    windows = [
-        _meter_to_window("session", "Session", info.go.rolling),
-        _meter_to_window("weekly", "Weekly", info.go.weekly),
-        _meter_to_window("monthly", "Monthly", info.go.monthly),
+        return QuotaStatus()
+    go = info.go
+    meters = [
+        _go_meter(meter_id, label, window, getattr(go, meter_id))
+        for meter_id, label, window in _GO_METERS
     ]
-    return UsageLimits(
+    pool = QuotaPool(
+        id="go",
+        label=info.workspace.name or "OpenCode Go",
+        state=pool_state(meters),
+        meters=meters,
+    )
+    return QuotaStatus(
+        pools=[pool],
         plan=info.workspace.name or None,
         usage_url=info.workspace.usage_url or None,
-        windows=windows,
     )

@@ -252,7 +252,13 @@ def test_mcp_and_usage_limits_converters() -> None:
         ),
         budgets=[],
     )
-    limits = from_usage_info(limits_info)
-    assert limits is not None
-    assert limits.plan == "Pro Plan"
-    assert [w.percent for w in limits.windows] == [25.0, 50.0, 10.0]
+    quota = from_usage_info(limits_info)
+    assert quota.plan == "Pro Plan"
+    [go] = quota.pools
+    assert (go.id, go.label, go.state) == ("go", "Pro Plan", "available")
+    assert [(m.id, m.used_percent, m.window) for m in go.meters] == [
+        ("rolling", 25.0, None),
+        ("weekly", 50.0, "P7D"),
+        ("monthly", 10.0, "P1M"),
+    ]
+    assert from_usage_info(None).pools == []

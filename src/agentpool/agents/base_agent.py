@@ -68,8 +68,8 @@ if TYPE_CHECKING:
         ModeCategoryId,
     )
     from agentpool.agents.prompt_injection import PromptInjectionManager, SteerHandle
+    from agentpool.agents.quota import QuotaStatus
     from agentpool.agents.staged_content import StagedContent
-    from agentpool.agents.usage_limits import UsageLimits
     from agentpool.common_types import (
         AgentName,
         AnyEventHandlerType,
@@ -166,6 +166,7 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         - agent_reset: Conversation and tool states were reset
         - state_updated: A config option (mode, model, ...) changed
         - background_event: An event arrived while no run was streaming
+        - quota_changed: The account's quota snapshot changed (``capabilities.quota``)
     """
 
     # Abstract class variable - subclasses must define this
@@ -228,6 +229,12 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
     state_updated: Signal[StateUpdate] = Signal()
     # Signal emitted when agent is interrupted
     interrupted: Signal[InterruptEvent] = Signal()
+    quota_changed: Signal[QuotaStatus] = Signal()
+    """The account's quota changed: the full new snapshot (see ``get_quota_status``).
+
+    Belongs to the backend's account, not to a session. Fires only when the snapshot
+    differs from the last one (``_set_quota``).
+    """
 
     def __init__(
         self,
@@ -285,6 +292,8 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
             storage=storage,
         )
         self._infinite = False
+        self._quota: QuotaStatus | None = None
+        """The last quota snapshot announced through ``quota_changed``."""
         self.deps_type = deps_type  # or type(None)
         self._background_task: asyncio.Task[ChatMessage[Any]] | None = None
         self._env: ExecutionEnvironment
@@ -1689,14 +1698,29 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
 
         return AuthStatus(state="not_required")
 
-    async def get_usage_limits(self) -> UsageLimits | None:
-        """Get the usage limits of the plan the backend runs on.
+    async def get_quota_status(self) -> QuotaStatus | None:
+        """Get the quota of the account the backend uses.
+
+        Backends with ``capabilities.quota`` answer with data at least as recent as the
+        last ``quota_changed`` (and announce a newer snapshot they read here).
 
         Returns:
-            The plan's windows, or None if the backend has no plan limits (API keys,
-            local models) or cannot report them.
+            A snapshot of the account's pools (empty for accounts without quota data,
+            e.g. API keys), or None if the backend has no quota source.
         """
         return None
+
+    @property
+    def last_quota(self) -> QuotaStatus | None:
+        """The last quota snapshot announced through ``quota_changed`` (None before any)."""
+        return self._quota
+
+    async def _set_quota(self, status: QuotaStatus) -> None:
+        """Keep ``status`` as the current snapshot; emit ``quota_changed`` if it changed."""
+        if status == self._quota:
+            return
+        self._quota = status
+        await self.quota_changed.emit(status)
 
     @overload
     async def set_mode(self, mode: ModeInfo) -> None: ...

@@ -14,6 +14,9 @@ class _FailingClient:
         self.closed = False
         _FailingClient.instances.append(self)
 
+    def add_event_listener(self, listener: Any) -> None:
+        pass
+
     async def __aenter__(self) -> Self:
         return self
 

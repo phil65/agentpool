@@ -89,8 +89,8 @@ if TYPE_CHECKING:
     from agentpool.agents.events import RichAgentStreamEvent
     from agentpool.agents.modes import ConfigOption
     from agentpool.agents.prompt_injection import SteerHandle
+    from agentpool.agents.quota import QuotaStatus
     from agentpool.agents.runtime import SessionRuntime
-    from agentpool.agents.usage_limits import UsageLimits
     from agentpool.common_types import (
         AnyEventHandlerType,
         SimpleJsonType,
@@ -146,7 +146,8 @@ TITLE_CONTEXT_CHARS = 1000
 MAX_PROMPT_TITLE = 60
 """Longest prompt that is its own session's title when the CLI finds it too short."""
 
-USAGE_LIMITS_TTL = 300.0
+QUOTA_TTL = 300.0
+"""Seconds a ``get_usage`` result serves ``get_quota_status`` (events update it)."""
 """Seconds a get_usage result is reused (rate limit events update it meanwhile)."""
 
 
@@ -188,6 +189,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         background_events=True,
         concurrent_sessions=True,  # A CLI process per session (see cli_process)
         session_instructions=True,  # The process's system prompt, changes with the next turn
+        quota=True,  # get_usage, kept current by the rate limit events of the stream
     )
     TITLES_OWN_SESSIONS: ClassVar = True
 
@@ -331,7 +333,10 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         """The CLI process of each session, by its key (``""``: the default session's)."""
         self._closing_tasks: set[asyncio.Task[None]] = set()
         """Closing idle processes beyond the limit (started when one goes idle)."""
-        self._usage_limits: tuple[float, UsageLimits | None] | None = None
+        self._quota_read_at = float("-inf")
+        """Monotonic time of the last ``get_usage`` (the quota snapshot's poll)."""
+        self._last_rate_limit: RateLimitInfo | None = None
+        """The latest ``rate_limit_event``: its extra usage state survives a poll."""
         self._server_info: ClaudeCodeServerInfo | None = None
         """What the CLI reported at connect: models, commands, account, fast mode state."""
         self._own_fast_mode: bool | None = None
@@ -1364,11 +1369,18 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         elif turn_error is not None:
             finish_reason = "error"
             final_metadata["error_code"] = turn_error.code
+            quota_exceeded = None
+            if adapter.rate_limited:  # The snapshot has the rejecting window by now
+                from agentpool.agents.quota import QuotaStatus
+
+                quota = self._quota if self._quota is not None else QuotaStatus()
+                quota_exceeded = quota.exceeded(turn_error.message)
             yield RunErrorEvent(
                 message=turn_error.message,
                 code=turn_error.code,
                 run_id=run_id,
                 agent_name=self.name,
+                quota_exceeded=quota_exceeded,
             )
         else:
             finish_reason = to_finish_reason(stop_reason) if stop_reason else "stop"
@@ -1511,32 +1523,40 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         server_info = await self._client.get_server_info() if self._client else None
         return to_auth_status(server_info.account if server_info else None)
 
-    async def get_usage_limits(self) -> UsageLimits | None:
-        """Get the Claude plan's rate-limit windows (None for API keys, Bedrock, Vertex).
+    async def get_quota_status(self) -> QuotaStatus:
+        """Get the Claude plan's quota (no pools for API keys, Bedrock, Vertex).
 
-        Read with ``get_usage`` at most every ``USAGE_LIMITS_TTL`` seconds; in between,
-        the ``rate_limit_event`` messages of each turn keep the windows current.
+        Read with ``get_usage`` at most every ``QUOTA_TTL`` seconds; in between, the
+        ``rate_limit_event`` messages of each turn keep the snapshot current.
         """
-        from agentpool.agents.claude_code_agent.usage_limits import to_usage_limits
+        from agentpool.agents.claude_code_agent.quota import apply_overage, to_quota_status
+        from agentpool.agents.quota import QuotaStatus
 
-        cached = self._usage_limits
-        if cached is not None and time.monotonic() - cached[0] < USAGE_LIMITS_TTL:
-            return cached[1]
+        if self._quota is not None and time.monotonic() - self._quota_read_at < QUOTA_TTL:
+            return self._quota
         await self.ensure_initialized()
         if self._client is None:
-            return None
-        limits = to_usage_limits(await self._client.get_usage())
-        self._usage_limits = (time.monotonic(), limits)
-        return limits
+            return self._quota or QuotaStatus()
+        status = to_quota_status(await self._client.get_usage())
+        if status.pools and self._last_rate_limit is not None:  # Only events say why
+            status = apply_overage(status, self._last_rate_limit)
+        self._quota_read_at = time.monotonic()
+        await self._set_quota(status)
+        return status
 
-    def record_rate_limit(self, info: RateLimitInfo) -> None:
-        """Update the cached usage limits from a ``rate_limit_event`` of the stream."""
-        from agentpool.agents.claude_code_agent.usage_limits import apply_rate_limit_event
+    async def record_rate_limit(self, info: RateLimitInfo) -> None:
+        """Update the quota snapshot from a ``rate_limit_event`` of the stream."""
+        from agentpool.agents.claude_code_agent.quota import (
+            CLAUDE_USAGE_URL,
+            apply_rate_limit_event,
+        )
+        from agentpool.agents.quota import QuotaStatus
 
         if self._idle_compaction is not None:
             self._idle_compaction.note_rate_limit(info.status)
-        if self._usage_limits is not None and (limits := self._usage_limits[1]) is not None:
-            self._usage_limits = (self._usage_limits[0], apply_rate_limit_event(limits, info))
+        self._last_rate_limit = info
+        base = self._quota if self._quota is not None else QuotaStatus(usage_url=CLAUDE_USAGE_URL)
+        await self._set_quota(apply_rate_limit_event(base, info))
 
     def _note_request(self, request_id: str, usage: BetaUsage) -> None:
         """A main-conversation request started (in a run or a turn of the CLI's own)."""

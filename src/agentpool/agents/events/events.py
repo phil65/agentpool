@@ -42,6 +42,7 @@ if TYPE_CHECKING:
 
     from pydantic_ai.messages import FinishReason
 
+    from agentpool.agents.quota import QuotaExceeded
     from agentpool.messaging import ChatMessage
     from agentpool.tools.base import ToolKind
     from agentpool.turns import Turn
@@ -118,6 +119,8 @@ class RunErrorEvent:
     """ID of the agent run that failed."""
     agent_name: str | None = None
     """Name of the agent that errored."""
+    quota_exceeded: QuotaExceeded | None = None
+    """Set when a quota limit stopped the run: which one and when it resets."""
     event_kind: Literal["run_error"] = "run_error"
     """Event type identifier."""
 

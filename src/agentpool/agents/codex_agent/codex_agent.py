@@ -33,7 +33,12 @@ from agentpool.agents.codex_agent.codex_converters import (
     user_content_to_codex,
 )
 from agentpool.agents.codex_agent.stream_adapter import CodexStreamedResponse
-from agentpool.agents.events import RunStartedEvent, SteerInsertedEvent, StreamCompleteEvent
+from agentpool.agents.events import (
+    RunErrorEvent,
+    RunStartedEvent,
+    SteerInsertedEvent,
+    StreamCompleteEvent,
+)
 from agentpool.agents.events.reconstructor import MessageReconstructor
 from agentpool.agents.exceptions import AgentNotInitializedError, UnsupportedOperationError
 from agentpool.agents.prompt_injection import SteerHandle
@@ -51,11 +56,14 @@ if TYPE_CHECKING:
 
     from codexed import CodexClient, Session
     from codexed.models import (
+        CodexEvent,
         HttpMcpServer,
         McpServerConfig,
         McpServerElicitationRequestParams,
+        RateLimitSnapshot,
         ToolRequestUserInputParams,
         ToolRequestUserInputResponse,
+        TurnError,
     )
     from codexed.request_handlers import ApprovalParams, ApprovalResponse
     from exxec import ExecutionEnvironment
@@ -66,7 +74,7 @@ if TYPE_CHECKING:
     from agentpool.agents.context import AgentContext
     from agentpool.agents.events import RichAgentStreamEvent
     from agentpool.agents.modes import ConfigOption
-    from agentpool.agents.usage_limits import UsageLimits
+    from agentpool.agents.quota import QuotaStatus
     from agentpool.common_types import AnyEventHandlerType, MCPServerStatus, StrPath
     from agentpool.delegation import AgentPool
     from agentpool.hooks import AgentHooks
@@ -83,7 +91,7 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-USAGE_LIMITS_TTL = 300.0
+QUOTA_TTL = 300.0
 """Seconds a rate limits read is reused (notifications update it meanwhile)."""
 
 
@@ -106,6 +114,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         native_fork=True,
         concurrent_sessions=True,
         session_instructions=True,  # The thread's developer instructions, changes per turn
+        quota=True,  # account/rateLimits/read, kept current by account/rateLimits/updated
     )
 
     def __init__(
@@ -193,6 +202,8 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         self._client: CodexClient | None = None
         self._rate_limits_read_at = float("-inf")
         """Monotonic time of the last account/rateLimits/read."""
+        self._rate_limit_buckets: dict[str, RateLimitSnapshot] = {}
+        """The account's rate limit buckets by limit ID (read, then merged updates)."""
         self._sdk_session_id = session_id
         self._sessions: dict[str, Session] = {}
         """Threads open in this client, by thread ID."""
@@ -430,6 +441,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             on_mcp_elicitation=self._on_mcp_elicitation,
             on_approval=self._on_approval,
         )
+        self._client.add_event_listener(self._on_codex_event)
         await self._client.__aenter__()
         cwd = str(self.env.cwd or Path.cwd())
         # Resume existing session or start new thread
@@ -681,6 +693,8 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
                 self.log.exception("Error closing Codex client")
             self._client = None
         self._sdk_session_id = None
+        self._rate_limit_buckets.clear()
+        self._rate_limits_read_at = float("-inf")
         self._sessions.clear()
         self._thread_routes.clear()
         self._adapters.clear()
@@ -807,7 +821,27 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             finish_reason=to_finish_reason(s) if (s := adapter._turn_status) else None,
         )
 
+        if adapter._turn_status == "failed" and (error := adapter.turn_error) is not None:
+            yield self._turn_error_event(error, run_id)
         yield StreamCompleteEvent[OutputDataT](message=complete_msg)
+
+    def _turn_error_event(self, error: TurnError, run_id: str) -> RunErrorEvent:
+        """The failure of a turn; ``usageLimitExceeded`` names the exhausted limit."""
+        from agentpool.agents.quota import QuotaStatus
+
+        info = error.codex_error_info
+        code = info if isinstance(info, str) else None
+        quota_exceeded = None
+        if info == "usageLimitExceeded":
+            quota = self._quota if self._quota is not None else QuotaStatus()
+            quota_exceeded = quota.exceeded(error.message)
+        return RunErrorEvent(
+            message=error.message,
+            code=code,
+            run_id=run_id,
+            agent_name=self.name,
+            quota_exceeded=quota_exceeded,
+        )
 
     @property
     def model_name(self) -> str:
@@ -994,30 +1028,52 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         else:
             return models
 
-    async def get_usage_limits(self) -> UsageLimits | None:
-        """Get the ChatGPT plan's rate-limit windows (None when signed in with an API key).
+    async def get_quota_status(self) -> QuotaStatus:
+        """Get the ChatGPT plan's quota (no pools when signed in with an API key).
 
-        Read from the app-server at most every ``USAGE_LIMITS_TTL`` seconds; in between,
-        its ``account/rateLimits/updated`` notifications keep the snapshot current.
+        Read from the app-server at most every ``QUOTA_TTL`` seconds; in between, its
+        ``account/rateLimits/updated`` notifications keep the snapshot current.
         """
         from codexed.exceptions import CodexRequestError
+        from codexed.models import RateLimitSnapshot
 
-        from agentpool.agents.codex_agent.usage_limits import to_usage_limits
+        from agentpool.agents.codex_agent.quota import limit_id, to_quota_status
+        from agentpool.agents.quota import QuotaStatus
 
         if not self._client:
-            return None
-        account = self._client.account
-        stale = time.monotonic() - self._rate_limits_read_at >= USAGE_LIMITS_TTL
-        if account.rate_limits is None or stale:
-            try:
-                await account.rate_limits_read()
-            except CodexRequestError as e:
-                # E.g. "chatgpt authentication required" for API keys: no plan limits
-                self.log.debug("Codex rate limits unavailable", error=str(e))
-                return None
-            self._rate_limits_read_at = time.monotonic()
-        snapshot = account.rate_limits
-        return to_usage_limits(snapshot) if snapshot is not None else None
+            return self._quota or QuotaStatus()
+        stale = time.monotonic() - self._rate_limits_read_at >= QUOTA_TTL
+        if self._quota is not None and not stale:
+            return self._quota
+        try:
+            response = await self._client.account.rate_limits_read()
+        except CodexRequestError as e:
+            # E.g. "chatgpt authentication required" for API keys: no plan quota
+            self.log.debug("Codex rate limits unavailable", error=str(e))
+            status = QuotaStatus()
+        else:
+            raw = response.rate_limits_by_limit_id or {}
+            buckets = {k: RateLimitSnapshot.model_validate(v) for k, v in raw.items()}
+            if not buckets:  # Older servers: one bucket
+                buckets = {limit_id(response.rate_limits): response.rate_limits}
+            self._rate_limit_buckets = buckets
+            status = to_quota_status(buckets)
+        self._rate_limits_read_at = time.monotonic()
+        await self._set_quota(status)
+        return status
+
+    async def _on_codex_event(self, event: CodexEvent) -> None:
+        """Merge ``account/rateLimits/updated`` (sparse) into the quota snapshot."""
+        from codexed.models import AccountRateLimitsUpdatedMessage
+
+        from agentpool.agents.codex_agent.quota import limit_id, merge_snapshot, to_quota_status
+
+        if not isinstance(event, AccountRateLimitsUpdatedMessage):
+            return
+        update = event.params.rate_limits
+        key = limit_id(update)
+        self._rate_limit_buckets[key] = merge_snapshot(self._rate_limit_buckets.get(key), update)
+        await self._set_quota(to_quota_status(self._rate_limit_buckets))
 
     async def get_auth_status(self) -> AuthStatus:
         """Get the account the Codex app-server is using."""

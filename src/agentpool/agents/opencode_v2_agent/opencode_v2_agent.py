@@ -76,7 +76,7 @@ if TYPE_CHECKING:
     from agentpool.agents.auth import AuthStatus
     from agentpool.agents.events import RichAgentStreamEvent
     from agentpool.agents.modes import ConfigOption
-    from agentpool.agents.usage_limits import UsageLimits
+    from agentpool.agents.quota import QuotaStatus
     from agentpool.common_types import AnyEventHandlerType, MCPServerStatus, StrPath
     from agentpool.delegation import AgentPool
     from agentpool.hooks import AgentHooks
@@ -135,6 +135,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         native_compaction=True,
         native_fork=True,
         background_events=True,
+        quota=True,  # The OpenCode Go plan's usage meters, read on request
     )
     TITLES_OWN_SESSIONS: ClassVar = True
 
@@ -1142,16 +1143,24 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             raise KeyError(msg)
         return self._client
 
-    async def get_usage_limits(self) -> UsageLimits | None:
-        """Return plan usage limits from ``GET /api/experimental/usage/limits``."""
+    async def get_quota_status(self) -> QuotaStatus:
+        """Get the OpenCode Go plan's quota from ``GET /api/experimental/usage/limits``.
+
+        Read on each call (OpenCode announces no changes); a changed snapshot is
+        announced through ``quota_changed``.
+        """
+        from agentpool.agents.quota import QuotaStatus
+
         if self._client is None:
-            return None
+            return self._quota or QuotaStatus()
         try:
             info = await self._client.usage_limits()
         except Exception:
             self.log.debug("OpenCode V2 usage limits unavailable", exc_info=True)
-            return None
-        return from_usage_info(info)
+            return self._quota or QuotaStatus()
+        status = from_usage_info(info)
+        await self._set_quota(status)
+        return status
 
     # --- Sessions ---------------------------------------------------------------------
 

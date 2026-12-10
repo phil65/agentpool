@@ -46,7 +46,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator
     from datetime import datetime
 
-    from codexed.models import CodexEvent, TurnStatus
+    from codexed.models import CodexEvent, TurnError, TurnStatus
 
     from agentpool.agents.events import RichAgentStreamEvent
 
@@ -61,6 +61,8 @@ class CodexStreamedResponse(StreamedResponse):
     turn_usage: RunUsage | None = None
     """Usage of the turn's model requests, summed (None until Codex reported one)."""
     _turn_status: TurnStatus | None = None
+    turn_error: TurnError | None = None
+    """Why the turn failed (``turn/completed`` with status ``failed``)."""
     _current_turn_id: str | None = None
     _pending_steers: deque[tuple[str, SteerHandle]] = field(default_factory=deque)
     """Steered messages submitted via ``turn/steer`` awaiting ``ThreadItemUserMessage``."""
@@ -116,6 +118,7 @@ class CodexStreamedResponse(StreamedResponse):
                     self._current_turn_id = data.turn.id
                 case TurnCompletedEvent(params=data):
                     self._turn_status = data.turn.status
+                    self.turn_error = data.turn.error
                 case ThreadTokenUsageUpdatedEvent(params=data):
                     # One update per model request (``last``); a repeated one (same
                     # thread total) reports no new request

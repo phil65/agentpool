@@ -116,7 +116,7 @@ from agentpool.utils.time_utils import get_now
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable, Iterator
+    from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
     from datetime import datetime
 
     from anthropic.types.beta import BetaRawContentBlockDelta, BetaUsage
@@ -265,7 +265,11 @@ class ClaudeCodeStreamedResponse(StreamedResponse):
     _model_name: str | None = None
     _result_message: ResultMessage | None = None
     """The SDK ResultMessage captured at end of stream (contains usage, cost, etc.)."""
-    on_rate_limit: Callable[[RateLimitInfo], None] | None = None
+    on_rate_limit: Callable[[RateLimitInfo], Awaitable[None]] | None = None
+    """Receives the rate limit windows reported during the stream."""
+    rate_limited: bool = False
+    """A rate limit rejected a request of the stream (a ``rejected`` rate limit event, or
+    an API error of kind ``rate_limit``): a failure of the turn is a quota failure."""
     rate_limit_notices: RateLimitNotices = field(default_factory=RateLimitNotices)
     """Shows each rate limit state once; pass the agent's to keep that across turns."""
     on_command_lifecycle: Callable[[CommandLifecycleMessage], SteerInsertedEvent | None] | None = (
@@ -273,10 +277,9 @@ class ClaudeCodeStreamedResponse(StreamedResponse):
     )
     """Called with the queue progress of the messages steered into the run."""
     on_commands_changed: Callable[[list[ClaudeCodeCommandInfo]], None] | None = None
+    """Called with the CLI's commands when they change (e.g. MCP prompts once connected)."""
     on_request: Callable[[str, BetaUsage], None] | None = None
     """Called when a main-conversation request starts, with its ID and usage."""
-    """Called with the CLI's commands when they change (e.g. MCP prompts once connected)."""
-    """Receives the rate limit windows reported during the stream."""
 
     async def _get_event_iterator(self) -> AsyncIterator[RichAgentStreamEvent[Any]]:  # noqa: PLR0915
         from anthropic.types.beta import (
@@ -326,6 +329,8 @@ class ClaudeCodeStreamedResponse(StreamedResponse):
                 case AssistantMessage(model=model):
                     if model:
                         self._model_name = model
+                    if message.error == "rate_limit":
+                        self.rate_limited = True
                     for e in self._assistant_blocks(state, message):
                         yield e
 
@@ -532,8 +537,10 @@ class ClaudeCodeStreamedResponse(StreamedResponse):
                     | RateLimitMessage()
                 ):
                     if isinstance(message, RateLimitMessage):
+                        if message.rate_limit_info.status == "rejected":
+                            self.rate_limited = True
                         if self.on_rate_limit is not None:
-                            self.on_rate_limit(message.rate_limit_info)
+                            await self.on_rate_limit(message.rate_limit_info)
                         notice = self.rate_limit_notices.notice(message.rate_limit_info)
                     else:
                         notice = message_notice(message)

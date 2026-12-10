@@ -15,7 +15,7 @@ from agentpool.agents.events import (
     TaskFinishedEvent,
     TaskStartedEvent,
 )
-from agentpool.agents.usage_limits import UsageLimits, UsageWindow
+from agentpool.agents.quota import QuotaMeter, QuotaPool, QuotaStatus
 from agentpool.messaging import ChatMessage
 from agentpool_server.opencode_v2_server.event_store import EventStore
 from agentpool_server.opencode_v2_server.session import V2Session
@@ -355,23 +355,29 @@ async def test_usage_limits(
     client: AsyncClient, state: ServerState, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     response = await client.get("/api/experimental/usage/limits")
-    assert response.json().get("data") is None  # Native agents have no plan limits
+    assert response.json().get("data") is None  # Native agents have no quota
 
     reset = datetime(2026, 11, 22, 13, tzinfo=UTC)
-    limits = UsageLimits(
-        windows=[
-            UsageWindow(id="session", label="Session", period="session", percent=66),
-            UsageWindow(id="weekly", label="Weekly", period="weekly", percent=35, resets_at=reset),
+    quota = QuotaStatus(
+        pools=[
+            QuotaPool(
+                id="plan",
+                meters=[
+                    QuotaMeter(id="five_hour", used_percent=66, window="PT5H"),
+                    QuotaMeter(id="seven_day", used_percent=35, window="P7D", resets_at=reset),
+                ],
+            ),
+            QuotaPool(id="extra_usage", state="unavailable"),
         ],
         plan="pro",
         usage_url="https://claude.ai/settings/usage",
     )
     agent = state.pool.main_agent
 
-    async def get_usage_limits() -> UsageLimits:
-        return limits
+    async def get_quota_status() -> QuotaStatus:
+        return quota
 
-    monkeypatch.setattr(agent, "get_usage_limits", get_usage_limits)
+    monkeypatch.setattr(agent, "get_quota_status", get_quota_status)
     data = (await client.get("/api/experimental/usage/limits")).json()["data"]
     assert data["workspace"] == {
         "id": agent.name,

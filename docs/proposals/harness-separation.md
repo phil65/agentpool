@@ -355,8 +355,8 @@ A reasonable shape for agentpool's usage events when limits come back.
 
 - **Limits (parked with policy):** turns, USD and tokens are different currencies. Use the
   harness's limit where it has one and let agentpool enforce the rest from usage events;
-  reject only where the harness reports no usage. agentpool's `agents/usage_limits.py`
-  `UsageLimits` (plan windows) clashes by name with pydantic-ai's `UsageLimits` (run limits).
+  reject only where the harness reports no usage. (Account quota, the plan windows, is
+  `agents/quota.py` `QuotaStatus`: no longer a name clash with pydantic-ai's `UsageLimits`.)
 - **Runtime changes:** `modes.py` lets clients switch model/mode at runtime. Should a later
   `autonomy` setting map to the same mode IDs, so config and runtime speak one vocabulary?
 - **Agent files:** markdown agent files (Claude / OpenCode frontmatter) as an input format
