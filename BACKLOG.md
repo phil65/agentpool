@@ -20,6 +20,11 @@ Open work, roughly in order. Design documents are linked where one exists.
   session's own tools on its route, so external agents (Claude Code, Codex, ACP) see them:
   then `serve-api` client function tools work for them (now HTTP 400), and so do an ACP
   client's MCP servers in Claude Code / Codex sessions.
+- **`serve_toolsets` for `serve-mcp`** (idea). The MCP server publishes agents
+  (`serve_nodes`), prompts, skills and events, but not configured toolsets as plain MCP tools
+  without an agent in between. An option like `serve_toolsets: [...]` on `MCPPoolServerConfig`
+  would cover what the archived mcp-server-llmling did (a YAML-declared MCP server: OpenAPI,
+  entry-point and import-path tools), built on the toolset providers agentpool already has.
 - **`agentpool serve`**: several servers (OpenCode, ACP over WebSocket, Open Responses) from
   one process and pool, on `AggregatingServer`; one secret for all; then the Docker image's
   default command. Check first whether ACP's network transport (aclientp) fits its
