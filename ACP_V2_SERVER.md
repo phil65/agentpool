@@ -38,15 +38,18 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
 
 ## Module layout (`src/agentpool_server/acp_server/`)
 
-- `acp_agent.py`: `AgentPoolACPAgent(aclientp.v2.agent.Agent)` — the single request handler.
+- `acp_agent.py`: `AgentPoolACPAgent(aclientp.v2.agent.Agent)` — the single request handler,
+  one per connection. The sessions are the server's (`ACPSessionManager`); the connection
+  attaches to them (`session/new`, `session/resume`, `session/fork`, a `session/prompt` on a
+  detached session) and detaches from them when it goes away (`aclose`).
   Implements `initialize`, `auth/login`, `auth/logout`, `auth/status`, `session/new`,
   `session/resume` (with `replayFrom` history replay + `replay_complete`), `session/fork`,
   `session/close`, `session/delete`, `session/list`, `session/status`, `session/options`,
   `session/set_title`, `session/set_config_option`, `session/prompt` (detached turn with
   `idempotencyKey`, mid-turn steering/queueing, `state_update` running → idle including
   `stopReason: "error"`), `session/cancel`, `tool_call/cancel`, and `mcp/message`
-  notifications. Owns connection-scoped `SubagentSessions`, `McpOverAcpCaller`, and
-  `requires_action` state tracking for permissions and elicitations.
+  notifications. Owns the connection's `McpOverAcpCaller` and quota watching; sends what an
+  attached session routes to it (`send_update`, `request_permission`, elicitations).
   Quota (unstable quota RFD): advertises `quota` when the default agent has
   `capabilities.quota` (Claude Code, Codex, OpenCode V2, an ACP agent that advertises it),
   answers `quota/status` from `BaseAgent.get_quota_status()`, forwards the agent's
@@ -60,14 +63,24 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
   steers via `BaseAgent.steer(..., fallback_to_queue=False)` (`SteerHandle` + inline
   `SteerInsertedEvent`), holds steers across `requires_action`, carries uninserted steers
   together into the next turn after `idle` (including after `session/cancel`), drains
-  queued prompts one turn each, handles `$/cancel_request` withdrawal (`-32800`), and drops
-  pending prompts on connection/session close.
+  queued prompts one turn each, handles `$/cancel_request` withdrawal (`-32800`), drops
+  pending prompts on session close, and keeps them when only their connection went away
+  (`pending_with_key`: a retry with the same `idempotencyKey` waits for the queued one).
 - `session.py`: `ACPSession` — per-session state, `LocalExecutionEnvironment` (tools always
   run on the server host; ACP v2 has no client-owned `fs/*` or `terminal/*`), workspace skills
   and rules loading, per-session MCP servers (including `"type": "acp"`), slash commands,
-  turn execution (`run_turn`), and plain v2 permission passthrough for nested `ACPAgent`s.
-- `session_manager.py`: `ACPSessionManager` — active session registry, storage delegation,
-  and shared client MCP connections.
+  turn execution (`run_turn`, the turn loop `start_turns` with `running` → `idle` and the
+  queued prompts after it, in the session's own `tasks`), its delivery queue, and plain v2
+  permission passthrough for nested `ACPAgent`s. Its link to the client: `acp_agent` (the
+  attached connection, None while detached), `attach` / `detach`, `send_update` (to the
+  attached connection and the running turn's buffer), `request_permission` /
+  `create_elicitation` (`requires_action` while they wait; they survive a disconnect).
+- `client_link.py`: `TurnBuffer` (the running turn's updates, for a connection attaching
+  mid-turn) and `ClientRequests` (requests for the user: re-sent to the next connection,
+  refused after the detached-request timeout).
+- `session_manager.py`: `ACPSessionManager` — the server's session registry (one per
+  `ACPServer`), storage delegation, shared client MCP connections, the child-session
+  registry, generated titles, attach / detach and the idle timeout of detached sessions.
 - `event_converter.py`: `ACPEventConverter` — converts agentpool stream events directly into
   `aclientp.schema.v2.SessionUpdate` objects (chunks with `messageId`, `tool_call_update`
   upserts with patch semantics, `Diff` with `git_patch`, 1-based locations, `PlanUpdate`,
@@ -98,9 +111,11 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
 - `idempotency.py`: `SessionStorageIdempotencyBackend` — persists `session/prompt`
   `idempotencyKey` → `messageId` mappings in session storage across restarts.
 - `mcp_over_acp.py`: `AcpMcpTransport` — FastMCP client transport for `"type": "acp"` MCP
-  servers over `mcp/message` (MCP 2026-07-28).
-- `server.py`: `ACPServer` — `BaseServer` wrapping `aclientp.serve(v2_agent=...)` and pool
-  hot-swapping (`swap_pool`).
+  servers over `mcp/message` (MCP 2026-07-28); `detach` / `attach` follow the session's
+  connection.
+- `server.py`: `ACPServer` — `BaseServer` wrapping `aclientp.serve(v2_agent=...)`, owning
+  the `ACPSessionManager` (options `detached_session_timeout`, `detached_request_timeout`),
+  and pool hot-swapping (`swap_pool`).
 - `commands/`: slash commands (`docs_commands/`, `debug_commands.py` on v2 updates).
 
 ## Behaviour highlights
@@ -142,7 +157,8 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
     never answer the pending interaction; steers wait until work resumes.
   - `$/cancel_request` withdraws a pending prompt before insertion (`-32800`, no
     `user_message`, idempotency key left unrecorded); after insertion starts it succeeds
-    with `messageId`. Closing a connection or session drops its pending prompts.
+    with `messageId`. Closing a session drops its pending prompts; a connection that goes
+    away leaves them queued (see below).
   - Holding `IdempotencyStore.claim()` across insertion ensures a retry of a pending
     prompt waits and returns the same `messageId` once inserted (or becomes fresh if the
     original was withdrawn before insertion).
@@ -153,6 +169,16 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
     non-empty, `codex-rs` (`on_task_finished`) still records the steer as a
     `ThreadItemUserMessage` in its rollout without answering it; the server counts that as
     inserted so the ACP transcript matches Codex's own.
+- **Disconnects (detached sessions, `DETACHED_SESSIONS.md`):** a connection that ends
+  detaches from its sessions; nothing is cancelled. A running turn finishes and is
+  stored, queued prompts run after it, its updates are buffered. A permission request or
+  elicitation waits for the next connection (sent after its `state_update`) and is refused
+  after `--detached-request-timeout` (default 24 h) without one. `session/resume` of a
+  session still active in this process attaches it: with `replayFrom` the stored turns,
+  the running turn's updates so far, `replay_complete`; then the current `state_update`,
+  then live updates. A resume from another connection takes the session over. An idle
+  session without a connection closes after `--detached-session-timeout` (default 30 min;
+  it stays resumable from storage). Over stdio the process ends with the client anyway.
 - **MCP-over-ACP:** Both v2 and v1 clients can declare `"type": "acp"` MCP servers (v2
   `session.mcp.acp`, v1 `mcpCapabilities.acp`); requests wait until `open_acp_mcp_servers`
   so the client's admit check knows the session.
@@ -163,7 +189,9 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
   handling, and nested `serve-acp` → `ACPAgent` → `serve-acp` end-to-end tests),
   `test_v2_terminals.py`, `test_mcp_over_acp.py`, `test_mcp_transport_validation.py`,
   `test_tool_call_snapshots.py` (v1 wire snapshots through `RoutedAgentConnection` +
-  `v1_adapter`), and `test_acp_via_acp_snapshots.py`.
+  `v1_adapter`), `test_acp_via_acp_snapshots.py`, and `test_detached_sessions.py`
+  (disconnect mid-turn, resume mid-turn, idle timeout, takeover, waiting permission
+  requests, retried prompts across connections).
 
 ## Open
 

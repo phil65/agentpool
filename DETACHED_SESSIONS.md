@@ -1,11 +1,12 @@
 # Detached sessions: turns that outlive the connection
 
-Status: decided 2026-12-10 (owner: default on, timeouts as below), being built.
+Status: built 2026-12-10 (owner: default on, timeouts as below). The design below is the
+current behaviour; "As built" lists where the code settled details the design left open.
 Why: an ACP server on another machine (`serve-acp --transport websocket` on the owner's
 server) as a worker that a client starts, leaves and comes back to; and the local daemon of
 `AGENT_DELEGATION.md` (`start` / `wait` / `reply`), which needs the same thing.
 
-## Today (2026-12-10, `ef7f710ff`)
+## Before (2026-12-10, `ef7f710ff`)
 
 Everything a session needs belongs to its connection:
 
@@ -82,11 +83,77 @@ Everything a session needs belongs to its connection:
    from start in `aclientp.v1_adapter`); their held `session/prompt` belongs to the
    connection that sent it and fails with it, the turn itself goes on.
 
+## As built
+
+Modules: `session_manager.py` (`ACPSessionManager`: one per `ACPServer`, owns the sessions,
+the child-session registry, the idle timeout), `client_link.py` (`TurnBuffer`,
+`ClientRequests`), `session.py` (`ACPSession.attach` / `detach`, `send_update`, the turn
+loop, `request_permission` / `create_elicitation`), `acp_agent.py` (per connection: request
+handlers, `aclose` detaches), `mcp_over_acp.py` (`AcpMcpTransport.attach` / `detach`).
+`ACPServer(detached_session_timeout=..., detached_request_timeout=...)`, CLI
+`serve-acp --detached-session-timeout / --detached-request-timeout`.
+
+Details the design left open:
+
+- **Which connection may act on a session.** The one it is attached to. `session/prompt`
+  on an active session with no connection attaches it (without replay, like a prompt that
+  recreates a stored session); `session/prompt`, `session/set_config_option`,
+  `tool_call/cancel`, `session/close` and `session/delete` for a session another
+  connection holds are refused with `-32600` (`session/cancel` is ignored). `session/close`
+  of a detached session works (and cancels its turn, drops its queued prompts).
+- **Replay of an active session** comes from the in-memory history, not from
+  `agent.load_session` (which would reload it under a running turn). The history gains a
+  turn's messages shortly before the turn ends; the buffer remembers how many chat
+  messages the history had when the turn started and the replay stops there, so a resume
+  in that window doesn't show the turn twice.
+- **What the buffer keeps:** every update of the running turn (its own and its child
+  sessions', also title / commands / config updates sent meanwhile) except the session's
+  own `state_update`s: the attaching connection gets the current state after
+  `replay_complete`. Updates of background runs between turns are not buffered (no turn).
+  The current state after a reattach is sent with or without `replayFrom`; a resume that
+  restores a session from storage sends none (as before).
+- **A send to the connection that fails** is logged and dropped (the session goes on).
+- **Prompts of a vanished connection.** A cancelled `session/prompt` handler withdraws its
+  prompt only while its connection is open (`$/cancel_request`); when the connection is
+  gone the prompt stays queued. A retry with the same `idempotencyKey` on the next
+  connection waits for that queued prompt (`SessionDeliveryQueue.pending_with_key`)
+  instead of inserting it again; once inserted, the stored key answers.
+- **Refusing an unanswered request:** a permission request is answered with its
+  `reject_once` option when it offers one (the turn goes on as after "deny"), else
+  `cancelled`; an elicitation is declined; an elicitation asked as a permission request
+  (clients without elicitation support) is `cancelled`, not answered "No". The timer runs
+  only while no connection is attached, and restarts on each detach.
+- **Takeover** cancels the old connection's outstanding requests for the session
+  (`$/cancel_request`) and re-sends them on the new one after its `state_update`. A
+  `session/prompt` the old connection is still waiting on is answered there when inserted.
+- **MCP over ACP:** on detach the session's `"type": "acp"` transports fail every request
+  at once ("... provided by the client, which is not connected"); `session/resume` points
+  each at the new connection if its `mcpServers` names an `acp` server with the same name
+  (its `serverId` may differ). Other MCP servers in the resume of an active session are
+  ignored, as before.
+- **Idle close** takes the session out of the active set at once and closes it in the
+  background; a resume or prompt for it meanwhile waits for that close, then restores it
+  from storage.
+- **Subagents:** the child-session registry is the manager's (shared by its sessions); a
+  closed session's children are dropped from it. A child's updates go through its root
+  session's `send_update`, so they are buffered and routed like the parent's (no test of
+  their own yet).
+- **A connection that drops while attaching** (its `aclose` ran meanwhile) is detached
+  again right after (`AgentPoolACPAgent.closed`).
+- **Without an `ACPServer`** (an `AgentPoolACPAgent` built alone, as many tests do) the
+  connection has its own `ACPSessionManager` and closes it with the connection: no other
+  connection could reach those sessions. Pass `sessions=` to share one.
+- **Pool swap** (`/switch-pool`) closes the sessions of every connection, since they run on
+  the old pool's agents.
+
 Not in scope: turns surviving a server restart (they live in the process; the stored session
 stays resumable); several connections on one session; a `_seq` replay cursor (only what was
 missed) — a natural follow-up once the buffer exists.
 
 ## Tests
+
+`tests/servers/acp_server/test_detached_sessions.py` (several connections on one
+`ACPSessionManager`):
 
 - Disconnect mid-turn: the turn finishes (stored), a new connection's `session/resume` with
   `replayFrom` gets history + the rest; resume mid-turn gets history, the buffered part of
