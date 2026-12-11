@@ -4,8 +4,9 @@ Listing endpoints answer with empty collections so clients render normally; muta
 endpoints answer with a typed ``ServiceUnavailableError`` (503). Covered: plugins,
 integrations, credentials, generation (text/image/video/decisions), voice, client MCP,
 persistent PTYs, media/blobs, automations, artifacts, references, web search, usage
-limits, plugin RPC, push notifications, spaces, the browser tunnel and debugging. Machines
-answer ``ForbiddenError`` (403), like an OpenCode server without the ``machines`` flag.
+limits, plugin RPC, push notifications, spaces, the browser tunnel and debugging. Machines,
+environment secrets and MCP Apps answer ``ForbiddenError`` (403), like an OpenCode server
+with those features off.
 Feature flags: none are on.
 """
 
@@ -194,6 +195,29 @@ MACHINES_DISABLED = "Machines are not supported by AgentPool (OpenCode's machine
 async def machines() -> Response:
     """Machines (linking other OpenCode servers): refused like a server with the flag off."""
     raise ApiError(403, ForbiddenErrorEncoded(message=MACHINES_DISABLED))
+
+
+# --- environment secrets and MCP Apps ------------------------------------------------------
+
+ENV_SECRETS_DISABLED = (
+    "Environment secrets are not supported by AgentPool (OpenCode's env_secrets flag is off)"
+)
+MCP_APPS_DISABLED = "MCP Apps are not enabled"
+
+
+@router.get("/api/experimental/secret")
+@router.put("/api/experimental/secret")
+@router.delete("/api/experimental/secret")
+async def env_secrets() -> Response:
+    """Environment secrets: refused like a server with the ``env_secrets`` flag off."""
+    raise ApiError(403, ForbiddenErrorEncoded(message=ENV_SECRETS_DISABLED))
+
+
+@router.post("/api/experimental/mcp/{server}/app/resource")
+@router.post("/api/experimental/mcp/{server}/app/call")
+async def mcp_app(server: str) -> Response:
+    """MCP App views (``ui://`` resources, app tool calls): refused like OpenCode without apps."""
+    raise ApiError(403, ForbiddenErrorEncoded(message=MCP_APPS_DISABLED))
 
 
 # --- unsupported mutations -----------------------------------------------------------------

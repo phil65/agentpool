@@ -1,4 +1,4 @@
-"""OpenCode V2 HTTP API models (generated from opencode v2.4.5, do not edit)."""
+"""OpenCode V2 HTTP API models (generated from opencode v2.5.1, do not edit)."""
 
 from __future__ import annotations
 from typing import Annotated, Any, Literal
@@ -24,6 +24,7 @@ class ArtifactCreateInput(BaseModel):
     files: dict[str, str]
     entry: str | None = None
     provider: str | None = None
+    visibility: Literal["local", "private", "public"] | None = None
     session_id: Annotated[str | None, Field(alias="sessionID", pattern="^ses")] = None
 
 
@@ -40,7 +41,13 @@ class ArtifactProvider(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     id: str
     name: str
-    capabilities: list[Literal["static", "server-code", "sqlite", "durable-objects"]]
+    capabilities: list[
+        Literal["static", "spa", "server-code", "sqlite", "kv", "blob", "cron", "durable-objects"]
+    ]
+    audiences: list[Literal["local", "private", "public"]]
+    default_audience: Annotated[
+        Literal["local", "private", "public"], Field(alias="defaultAudience")
+    ]
     default: bool
 
 
@@ -75,7 +82,7 @@ class AutomationCodeActionInput(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     type: Literal["code"] = "code"
     code: Annotated[str, Field(min_length=1)]
-    '\n    Code Mode JavaScript run on each trigger with no model (32 KB output cap). Call tools statically as tools.<ns>.<tool>(...) or tools["ns-name"].tool(...); each is authorized once at creation to run unattended. A shell command still running at its timeout is stopped and the call throws; it never moves to the background. Receives input = { state, now, runs, args } (also globals): state starts null, now is epoch ms, runs counts earlier runs. Event triggers also receive input.event = { id, timestamp, data }; data follows the event type\'s payloadSchema. Return nothing, or { state?, done?, send? }. JSON state is kept for the next run; done: true stops. lastOutput shows the delivery target and any logs. Return at most one send per run. { send: { prompt } } steers the creating session; { send: { prompt, to: { subagent } } } starts a permitted child that does not report back. No session IDs. Omit send to stay quiet. A rejected send commits neither state nor done. Example code string: if (runs < 2) return; return { done: true, send: { prompt: "Three checks elapsed. Review the build." } }\n    '
+    '\n    Code Mode JavaScript run on each trigger with no model (32 KB output cap). Call tools statically as tools.<ns>.<tool>(...) or tools["ns-name"].tool(...); each is authorized once at creation to run unattended. A shell command still running at its timeout is stopped and the call throws; it never moves to the background. Receives input = { state, now, runs, args } (also globals): state starts null, now is epoch ms, runs counts earlier runs. Event triggers also receive input.event = { id, timestamp, data }; data follows the event type\'s payloadSchema. Return nothing, or { state?, done?, send? }. JSON state is kept for the next run; done: true stops. lastOutput shows the delivery target and any logs. Return at most one send per run. { send: { prompt } } steers the creating session; { send: { prompt, to: { subagent, model? } } } starts a permitted child that does not report back, where model "providerID/modelID" (or "providerID/modelID#variant") picks the child\'s model. No session IDs. Omit send to stay quiet. A rejected send commits neither state nor done. Example code string: if (runs < 2) return; return { done: true, send: { prompt: "Three checks elapsed. Review the build." } }\n    '
     args: Any | None = None
 
 
@@ -105,12 +112,15 @@ class AutomationTargetVariant0(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     session: Annotated[str, Field(pattern="^ses")]
     subagent: Any | None = None
+    model: Any | None = None
 
 
 class AutomationTargetVariant1(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     subagent: str
     session: Any | None = None
+    model: Annotated[str | None, Field(pattern="^[^/#]+\\/[^#]+(?:#[^#]+)?$")] = None
+    '\n    A model written "providerID/modelID", or "providerID/modelID#variant" to include a variant.\n    '
 
 
 class AutomationTriggerAt(BaseModel):
@@ -256,6 +266,32 @@ class ConfigFormatterEntryEncoded(BaseModel):
     extensions: list[str] | None = None
 
 
+class ConfigIdentityCommandEncoded(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    type: Literal["command"] = "command"
+    name: str
+    "\n    Name shown in messages, such as Acme SSO.\n    "
+    command: list[str]
+    '\n    Program and arguments that print a token: either the bare token, or JSON with "token" and an optional "expires_at" (ISO 8601 or Unix seconds). Runs on the machine running the opencode server.\n    '
+
+
+class ConfigIdentityOidcEncoded(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    type: Literal["oidc"] = "oidc"
+    name: str
+    '\n    Name of the sign-in, such as Acme SSO. Providers offer it as "Sign in with <name>" in /connect.\n    '
+    issuer: str
+    "\n    OpenID Connect issuer URL. Its endpoints are discovered from /.well-known/openid-configuration.\n    "
+    client_id: str
+    "\n    Client ID registered with the identity provider.\n    "
+    client_secret: str | None = None
+    scope: str | None = None
+    token: Literal["access", "id"] | None = None
+    '\n    Which token to send: "access" (default), the access token, or "id", the OpenID Connect ID token, for gateways that validate ID tokens.\n    '
+    callback_port: Annotated[int | None, Field(ge=1, le=65535)] = None
+    redirect_uri: str | None = None
+
+
 class ConfigInfoEncodedCompactionKeep(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     tokens: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
@@ -280,6 +316,7 @@ class ConfigInfoEncodedExperimentalPoliciesItem(BaseModel):
         "tool.use",
         "experimental.tool.auto",
         "experimental.permission.save",
+        "experimental.server.pair",
         "integration.connect",
         "integration.use",
         "mcp.use",
@@ -332,6 +369,7 @@ class ConfigInfoEncodedPoliciesItem(BaseModel):
         "tool.use",
         "experimental.tool.auto",
         "experimental.permission.save",
+        "experimental.server.pair",
         "integration.connect",
         "integration.use",
         "mcp.use",
@@ -393,9 +431,15 @@ class ConfigModelReasoningVariant1Budget(BaseModel):
     max: Annotated[int | None, Field(ge=-9007199254740991, le=9007199254740991)] = None
 
 
-class ConfigPatchAgentsTitle(BaseModel):
+class ConfigPatchAgentsValue(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     model: str | None = None
+
+
+class ConfigPatchExperimental(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    mcp_apps: bool | None = None
+    env_secrets: bool | None = None
 
 
 class ConfigPluginEntryEncoded(BaseModel):
@@ -448,6 +492,11 @@ class ConflictErrorEncoded(BaseModel):
     field_tag: Annotated[Literal["ConflictError"], Field(alias="_tag")] = "ConflictError"
     message: str
     resource: str | None = None
+
+
+class ConnectionCredentialInfoExperimental(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    identity: str | None = None
 
 
 class ConnectionStatus(BaseModel):
@@ -513,6 +562,34 @@ class DebugHeapDumpResponseMemory(BaseModel):
     ]
 
 
+class EnvSecretSetInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    name: Annotated[str, Field(max_length=128, min_length=1)]
+    "\n    POSIX-style uppercase environment variable name (e.g. ELEVENLABS_API_KEY).\n    "
+    value: Annotated[str, Field(max_length=65536, min_length=1)]
+    scope: Literal["global", "project"]
+    project_id: Annotated[str | None, Field(alias="projectID")] = None
+
+
+class EnvSecretSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    id: Annotated[str, Field(pattern="^sec_")]
+    name: Annotated[str, Field(max_length=128, min_length=1)]
+    "\n    POSIX-style uppercase environment variable name (e.g. ELEVENLABS_API_KEY).\n    "
+    scope: Literal["global", "project"]
+    project_id: Annotated[str | None, Field(alias="projectID")] = None
+    time_created: Annotated[int, Field(alias="timeCreated", ge=0, le=9007199254740991)]
+    time_updated: Annotated[int, Field(alias="timeUpdated", ge=0, le=9007199254740991)]
+
+
+class EnvSecretUpdatedData(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    name: Annotated[str, Field(max_length=128, min_length=1)]
+    "\n    POSIX-style uppercase environment variable name (e.g. ELEVENLABS_API_KEY).\n    "
+    scope: Literal["global", "project"]
+    project_id: Annotated[str | None, Field(alias="projectID")] = None
+
+
 class EventLogSynced(BaseModel):
     """
     Marker emitted once when a log read reaches its captured watermark. The reader holds every event committed at or below seq.
@@ -541,6 +618,29 @@ class ExperimentalIntegrationWellknownAddBody(BaseModel):
     url: str
 
 
+class SessionId(BaseModel):
+    pass
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class Name(BaseModel):
+    pass
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class ExperimentalMcpAppCallBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    session_id: Annotated[SessionId, Field(alias="sessionID")]
+    name: Name
+    arguments: dict[str, Any] | None = None
+
+
+class ExperimentalMcpAppResourceBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    session_id: Annotated[SessionId, Field(alias="sessionID")]
+    uri: str
+
+
 class ExperimentalMcpEventData(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     id: str
@@ -551,6 +651,16 @@ class ExperimentalMcpEventData(BaseModel):
     data: Any
     cursor: str | None = None
     truncated: bool | None = None
+
+
+class ExperimentalSecretListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    data: list[EnvSecretSummary]
+
+
+class ExperimentalSecretSetResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    data: EnvSecretSummary
 
 
 class ExperimentalSessionInstructionsEntryPutBody(BaseModel):
@@ -1089,6 +1199,7 @@ class MachineFileTicket(BaseModel):
 class MachineInviteReachItemIroh(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     type: Literal["iroh"] = "iroh"
+    relays: list[str] | None = None
 
 
 class MachineNotFoundErrorEncoded(BaseModel):
@@ -1158,6 +1269,14 @@ class MachineUpdateResult(BaseModel):
     ] = None
 
 
+class McpAppCallResult(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    is_error: Annotated[bool, Field(alias="isError")]
+    content: list[dict[str, Any]]
+    structured_content: Annotated[Any | None, Field(alias="structuredContent")] = None
+    field_meta: Annotated[dict[str, Any] | None, Field(alias="_meta")] = None
+
+
 class McpLocalConfigEncodedTimeout(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     startup: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
@@ -1189,6 +1308,24 @@ class McpResource(BaseModel):
     uri: str
     description: str | None = None
     mime_type: Annotated[str | None, Field(alias="mimeType")] = None
+
+
+class McpResourceContentPartBlob(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    type: Literal["blob"] = "blob"
+    uri: str
+    blob: str
+    mime_type: Annotated[str | None, Field(alias="mimeType")] = None
+    field_meta: Annotated[dict[str, Any] | None, Field(alias="_meta")] = None
+
+
+class McpResourceContentPartText(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    type: Literal["text"] = "text"
+    uri: str
+    text: str
+    mime_type: Annotated[str | None, Field(alias="mimeType")] = None
+    field_meta: Annotated[dict[str, Any] | None, Field(alias="_meta")] = None
 
 
 class McpResourceTemplate(BaseModel):
@@ -1295,6 +1432,12 @@ class ModelNotFoundErrorEncoded(BaseModel):
     provider_id: Annotated[str, Field(alias="providerID")]
     model_id: Annotated[str, Field(alias="modelID")]
     message: str
+
+
+class ModelPromotion(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    factor: float
+    until: str
 
 
 class ModelRef(BaseModel):
@@ -1647,6 +1790,11 @@ class ProviderCompatibility(BaseModel):
     )
 
 
+class ProviderInfoExperimental(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    identity: str | None = None
+
+
 class ProviderNotFoundErrorEncoded(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     field_tag: Annotated[Literal["ProviderNotFoundError"], Field(alias="_tag")] = (
@@ -1989,6 +2137,119 @@ class SessionCompactionStartedDurable(BaseModel):
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
+
+
+class SessionContextUsageCacheTokens(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    input: Annotated[int, Field(ge=0, le=9007199254740991)]
+    cache_read: Annotated[int, Field(alias="cacheRead", ge=0, le=9007199254740991)]
+    cache_write: Annotated[int, Field(alias="cacheWrite", ge=0, le=9007199254740991)]
+
+
+class SessionContextUsageItemRef(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    kind: Literal["system", "tools", "instruction", "message", "part", "compaction"]
+    source: str | None = None
+    message_id: Annotated[str | None, Field(alias="messageID", pattern="^msg_")] = None
+    part_id: Annotated[str | None, Field(alias="partID")] = None
+    index: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
+    name: str | None = None
+    tool_name: Annotated[str | None, Field(alias="toolName")] = None
+
+
+class SessionContextUsageMediaDim(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    width: Annotated[int, Field(ge=0, le=9007199254740991)]
+    height: Annotated[int, Field(ge=0, le=9007199254740991)]
+    mime: str
+
+
+class SessionContextUsagePromptPart(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    label: str
+    source: str
+    chars: Annotated[int, Field(ge=0, le=9007199254740991)]
+    tokens: Annotated[int, Field(ge=0, le=9007199254740991)]
+    text: str | None = None
+
+
+class SessionContextUsageRawPart(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    index: Annotated[int, Field(ge=0, le=9007199254740991)]
+    slot: Literal["system", "tools", "messages"]
+    wire: str
+    role: Literal["system", "tools", "user", "assistant", "tool"]
+    category: Literal[
+        "codemode",
+        "files",
+        "shell",
+        "agents",
+        "media",
+        "compaction",
+        "notices",
+        "skills",
+        "agents_global",
+        "agents_local",
+        "mcp",
+        "cm_catalog",
+        "baseline",
+        "reasoning",
+        "chat",
+    ]
+    title: str
+    chars: Annotated[int, Field(ge=0, le=9007199254740991)]
+    tokens: Annotated[int, Field(ge=0, le=9007199254740991)]
+    offset_tokens: Annotated[int, Field(alias="offsetTokens", ge=0, le=9007199254740991)]
+    meta: str | None = None
+    ref: SessionContextUsageItemRef | None = None
+    text: str | None = None
+
+
+class SessionContextUsageStep(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    seq: Annotated[int, Field(ge=0, le=9007199254740991)]
+    message_id: Annotated[str, Field(alias="messageID", pattern="^msg_")]
+    prompt: Annotated[int, Field(ge=0, le=9007199254740991)]
+    input: Annotated[int, Field(ge=0, le=9007199254740991)]
+    output: Annotated[int, Field(ge=0, le=9007199254740991)]
+    reasoning: Annotated[int, Field(ge=0, le=9007199254740991)]
+    cache_read: Annotated[int, Field(alias="cacheRead", ge=0, le=9007199254740991)]
+    cache_write: Annotated[int, Field(alias="cacheWrite", ge=0, le=9007199254740991)]
+    delta: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
+    primary: (
+        Literal[
+            "codemode",
+            "files",
+            "shell",
+            "agents",
+            "media",
+            "compaction",
+            "notices",
+            "skills",
+            "agents_global",
+            "agents_local",
+            "mcp",
+            "cm_catalog",
+            "baseline",
+            "reasoning",
+            "chat",
+        ]
+        | None
+    ) = None
+    label: str
+
+
+class SessionContextUsageWindow(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    measured: Annotated[int, Field(ge=0, le=9007199254740991)]
+    limit: Annotated[int, Field(ge=0, le=9007199254740991)]
+    compaction_trigger: Annotated[
+        int | None, Field(alias="compactionTrigger", ge=0, le=9007199254740991)
+    ] = None
+    reserve: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
+    last_output: Annotated[int, Field(alias="lastOutput", ge=0, le=9007199254740991)]
+    last_reasoning: Annotated[int, Field(alias="lastReasoning", ge=0, le=9007199254740991)]
+    model: ModelRef | None = None
 
 
 class SessionCreatedDurable(BaseModel):
@@ -3119,11 +3380,6 @@ class TuiPromptAppendData(BaseModel):
     text: str
 
 
-class SessionId(BaseModel):
-    pass
-    model_config = ConfigDict(populate_by_name=True)
-
-
 class TuiSessionSelectData(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     session_id: Annotated[SessionId, Field(alias="sessionID")]
@@ -3428,6 +3684,7 @@ class ArtifactInfo(BaseModel):
     title: str
     entry: str
     url: str
+    visibility: Literal["local", "private", "public"] | None = None
     time: ArtifactTime
 
 
@@ -3585,9 +3842,11 @@ class ConfigModelReasoningVariant1(BaseModel):
     budget: ConfigModelReasoningVariant1Budget | None = None
 
 
-class ConfigPatchAgents(BaseModel):
+class ConfigPatch(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
-    title: ConfigPatchAgentsTitle | None = None
+    shell: str | None = None
+    agents: dict[str, ConfigPatchAgentsValue] | None = None
+    experimental: ConfigPatchExperimental | None = None
 
 
 class ConfigUpdated(BaseModel):
@@ -3607,6 +3866,7 @@ class ConnectionCredentialInfo(BaseModel):
     label: str
     method: Literal["key", "oauth", "external"]
     status: ConnectionStatus | None = None
+    experimental: ConnectionCredentialInfoExperimental | None = None
 
 
 class ConnectionEnvInfo(BaseModel):
@@ -3670,6 +3930,16 @@ class DebugHeapDumpResponse(BaseModel):
     memory: DebugHeapDumpResponseMemory
 
 
+class EnvSecretUpdated(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    id: Annotated[str, Field(pattern="^evt_")]
+    created: float
+    metadata: dict[str, Any] | None = None
+    type: Literal["env_secret.updated"] = "env_secret.updated"
+    location: LocationRef | None = None
+    data: EnvSecretUpdatedData
+
+
 class ExperimentalArtifactsCreateResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     location: LocationPublicRef
@@ -3731,6 +4001,12 @@ class ExperimentalMachineFileTicketResponse(BaseModel):
 class ExperimentalMachineUpdateResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     data: MachineUpdateResult
+
+
+class ExperimentalMcpAppCallResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    location: LocationPublicRef
+    data: McpAppCallResult
 
 
 class ExperimentalMcpClientTokenResponse(BaseModel):
@@ -4396,6 +4672,7 @@ class McpRemoteConfigEncoded(BaseModel):
     url: str
     headers: dict[str, str] | None = None
     oauth: McpOAuthConfigEncoded | Literal[False] | None = None
+    identity: str | None = None
     disabled: bool | None = None
     codemode: bool | None = None
     timeout: McpRemoteConfigEncodedTimeout | None = None
@@ -4491,6 +4768,7 @@ class ModelCost(BaseModel):
 class ModelInfoExperimental(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     speed: ModelSpeed | None = None
+    promotion: ModelPromotion | None = None
 
 
 class PermissionReplied(BaseModel):
@@ -4794,6 +5072,48 @@ class SessionCompactionStarted(BaseModel):
     durable: SessionCompactionStartedDurable
     location: LocationRef | None = None
     data: SessionCompactionStartedData
+
+
+class SessionContextUsageBucketItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    id: str
+    label: str
+    tokens: Annotated[int, Field(ge=0, le=9007199254740991)]
+    chars: Annotated[int, Field(ge=0, le=9007199254740991)]
+    ref: SessionContextUsageItemRef | None = None
+    in_tok: Annotated[int | None, Field(alias="inTok", ge=0, le=9007199254740991)] = None
+    out_tok: Annotated[int | None, Field(alias="outTok", ge=0, le=9007199254740991)] = None
+
+
+class SessionContextUsageCache(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    last: SessionContextUsageCacheTokens
+    session: SessionContextUsageCacheTokens
+    misses: Annotated[int, Field(ge=0, le=9007199254740991)]
+
+
+class SessionContextUsageMedia(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    count: Annotated[int, Field(ge=0, le=9007199254740991)]
+    bytes: Annotated[int, Field(ge=0, le=9007199254740991)]
+    dims: list[SessionContextUsageMediaDim] | None = None
+
+
+class SessionContextUsagePrompt(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    source: Literal["live", "estimated"]
+    system: list[SessionContextUsagePromptPart]
+    tools: list[SessionContextUsagePromptPart]
+
+
+class SessionContextUsageRawInfo(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
+    through_seq: Annotated[int, Field(alias="throughSeq", ge=0, le=9007199254740991)]
+    source: Literal["live", "estimated"]
+    model: ModelRef | None = None
+    measured_prompt: Annotated[int, Field(alias="measuredPrompt", ge=0, le=9007199254740991)]
+    parts: list[SessionContextUsageRawPart]
 
 
 class SessionCreateBody(BaseModel):
@@ -5658,6 +5978,8 @@ class ArtifactContent(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     info: ArtifactInfo
     files: dict[str, str]
+    omitted: dict[str, float]
+    source: Literal["live", "snapshot"]
 
 
 class AutomationActionPrompt(BaseModel):
@@ -5690,8 +6012,10 @@ class ConfigInfoEncodedExperimental(BaseModel):
     media_blob: bool | None = None
     artifacts: bool | None = None
     console_watches: bool | None = None
+    model_promotions: bool | None = None
     model_speeds: bool | None = None
     full_codemode: bool | None = None
+    codemode_repl: bool | None = None
     codemode_agents: bool | None = None
     machines: bool | None = None
     home_memory: bool | None = None
@@ -5700,13 +6024,18 @@ class ConfigInfoEncodedExperimental(BaseModel):
     mcp_skills: bool | None = None
     compaction_jobs: bool | None = None
     sqlite_fts: bool | None = None
-    google_ai_plan: bool | None = None
+    litellm: bool | None = None
     browser_stream_tunnel: bool | None = None
+    identities: bool | None = None
+    rich_media: bool | None = None
+    mcp_apps: bool | None = None
+    env_secrets: bool | None = None
     video_generate: bool | ConfigInfoEncodedExperimentalVideoGenerateVariant1 | None = None
     part_rows: bool | None = None
     image_generate: bool | ConfigInfoEncodedExperimentalImageGenerateVariant1 | None = None
     subagent_depth: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
     location_idle_timeout: str | Literal[False] | None = None
+    machine_relays: list[str] | Literal[False] | None = None
     policies: list[ConfigInfoEncodedExperimentalPoliciesItem] | None = None
 
 
@@ -5722,12 +6051,6 @@ class ConfigModelVariantSettings(BaseModel):
         ProviderCompactionSummary | ProviderCompactionNative | None, Field(discriminator="type")
     ] = None
     encoding: Literal["zstd", "gzip", "none"] | None = None
-
-
-class ConfigPatch(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-    shell: str | None = None
-    agents: ConfigPatchAgents | None = None
 
 
 class CredentialCreateResponse(BaseModel):
@@ -5799,6 +6122,11 @@ class ExperimentalPushDeviceUpdateResponse(BaseModel):
 class ExperimentalPushGetResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     data: PushInfo
+
+
+class ExperimentalSessionContextRawResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    data: SessionContextUsageRawInfo
 
 
 class ExperimentalSpaceSyncResponse(BaseModel):
@@ -6056,6 +6384,17 @@ class McpListResponse(BaseModel):
     data: list[McpServer]
 
 
+class McpResourceContent(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    server: str
+    uri: str
+    contents: list[
+        Annotated[
+            McpResourceContentPartText | McpResourceContentPartBlob, Field(discriminator="type")
+        ]
+    ]
+
+
 class ModelVariantSettings(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
     compaction: Annotated[
@@ -6195,6 +6534,47 @@ class SessionCompactionFailedData(BaseModel):
     input_id: Annotated[str | None, Field(alias="inputID", pattern="^msg_")] = None
     cost: float | None = None
     tokens: TokenUsageInfo | None = None
+
+
+class SessionContextUsageBucket(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    id: Literal[
+        "codemode",
+        "files",
+        "shell",
+        "agents",
+        "media",
+        "compaction",
+        "notices",
+        "skills",
+        "agents_global",
+        "agents_local",
+        "mcp",
+        "cm_catalog",
+        "baseline",
+        "reasoning",
+        "chat",
+    ]
+    tokens: Annotated[int, Field(ge=0, le=9007199254740991)]
+    count: Annotated[int, Field(ge=0, le=9007199254740991)]
+    items: list[SessionContextUsageBucketItem]
+    in_tok: Annotated[int | None, Field(alias="inTok", ge=0, le=9007199254740991)] = None
+    out_tok: Annotated[int | None, Field(alias="outTok", ge=0, le=9007199254740991)] = None
+
+
+class SessionContextUsageInfo(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
+    through_seq: Annotated[int, Field(alias="throughSeq", ge=0, le=9007199254740991)]
+    compacted: bool
+    compaction_count: Annotated[int, Field(alias="compactionCount", ge=0, le=9007199254740991)]
+    estimated_total: Annotated[int, Field(alias="estimatedTotal", ge=0, le=9007199254740991)]
+    window: SessionContextUsageWindow
+    cache: SessionContextUsageCache
+    media: SessionContextUsageMedia
+    prompt: SessionContextUsagePrompt
+    buckets: list[SessionContextUsageBucket]
+    steps: list[SessionContextUsageStep]
 
 
 class SessionCreated(BaseModel):
@@ -6564,6 +6944,7 @@ class AutomationInfo(BaseModel):
         Field(alias="lastOutcome"),
     ] = None
     last_output: Annotated[str | None, Field(alias="lastOutput")] = None
+    running: bool | None = None
     state: Any | None = None
     time: AutomationInfoTime
 
@@ -6649,9 +7030,20 @@ class ExperimentalJobUpdatedData(BaseModel):
     info: JobShell | JobSubagent | JobImage | JobVideo | JobCodeMode
 
 
+class ExperimentalMcpAppResourceResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    location: LocationPublicRef
+    data: McpResourceContent
+
+
 class ExperimentalPersistentPtyReadResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
     data: PersistentPtyReadResult | None = None
+
+
+class ExperimentalSessionContextUsageResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    data: SessionContextUsageInfo
 
 
 class ExperimentalSessionImportBody(BaseModel):
@@ -6786,6 +7178,7 @@ class ProviderInfo(BaseModel):
     settings: ProviderSettings | None = None
     headers: dict[str, str] | None = None
     body: dict[str, Any] | None = None
+    experimental: ProviderInfoExperimental | None = None
 
 
 class ProviderListResponse(BaseModel):
@@ -7096,6 +7489,7 @@ class ConfigProviderEncoded(BaseModel):
     settings: ConfigProviderSettings | None = None
     headers: dict[str, str] | None = None
     body: dict[str, Any] | None = None
+    identity: str | None = None
     models: dict[str, ConfigModelEncoded] | None = None
 
 
@@ -7324,6 +7718,7 @@ class ConfigInfoEncoded(BaseModel):
     worktree: ConfigWorktree | None = None
     warming: bool | ConfigWarmingEncoded | None = None
     providers: dict[str, ConfigProviderEncoded] | None = None
+    identities: dict[str, ConfigIdentityOidcEncoded | ConfigIdentityCommandEncoded] | None = None
     experimental: ConfigInfoEncodedExperimental | None = None
 
 
@@ -7647,6 +8042,7 @@ class V2Event(
         | WebsearchUpdated
         | ExperimentalPushUpdated
         | ArtifactUpdated
+        | EnvSecretUpdated
         | SessionStatusUpdated
         | SessionIdle
         | TuiPromptAppend
@@ -7757,6 +8153,7 @@ class V2Event(
         | WebsearchUpdated
         | ExperimentalPushUpdated
         | ArtifactUpdated
+        | EnvSecretUpdated
         | SessionStatusUpdated
         | SessionIdle
         | TuiPromptAppend
@@ -7977,6 +8374,9 @@ type MachineStatus = Annotated[
 type MachineTransport = Annotated[
     MachineTransportWebsocket | MachineTransportIroh, Field(discriminator="type")
 ]
+type McpResourceContentPart = Annotated[
+    McpResourceContentPartText | McpResourceContentPartBlob, Field(discriminator="type")
+]
 type ModelReasoningField = Literal["reasoning", "reasoning_content", "reasoning_text"] | str
 type ModelType = (
     Literal["chat", "decision", "image", "video", "realtime", "embedding", "transcription"] | str
@@ -8050,9 +8450,12 @@ type VoiceTransportInput = Annotated[
 type AbsolutePath = str
 type AgentColor = str
 type AgentID = str
-type ArtifactCapability = Literal["static", "server-code", "sqlite", "durable-objects"]
+type ArtifactCapability = Literal[
+    "static", "spa", "server-code", "sqlite", "kv", "blob", "cron", "durable-objects"
+]
 type ArtifactID = str
 type ArtifactProviderIDEncoded = str
+type ArtifactVisibility = Literal["local", "private", "public"]
 type AutomationDuration = str
 type AutomationID = str
 type AutomationOutcome = Literal["fired", "late", "skipped", "disabled", "failed", "expired"]
@@ -8060,8 +8463,12 @@ type AutomationStatus = Literal["active", "paused", "done"]
 type BlobID = str
 type BlobListCursor = str
 type ConfigCompactionPercent = str
+type ConfigIdentityToken = Literal["access", "id"]
 type ConfigModelShort = str
 type CredentialID = str
+type EnvSecretID = str
+type EnvSecretName = str
+type EnvSecretScope = Literal["global", "project"]
 type EventID = str
 type EventSeq = int
 type EventVersionEncodedC3ea984aceae = Literal[2]
@@ -8108,6 +8515,29 @@ type RelativePath = str
 type SessionID = str
 type SessionInboxDelivery = Literal["steer", "queue"]
 type SessionMessageID = str
+type SessionContextUsageBucketID = Literal[
+    "codemode",
+    "files",
+    "shell",
+    "agents",
+    "media",
+    "compaction",
+    "notices",
+    "skills",
+    "agents_global",
+    "agents_local",
+    "mcp",
+    "cm_catalog",
+    "baseline",
+    "reasoning",
+    "chat",
+]
+type SessionContextUsageItemRefKind = Literal[
+    "system", "tools", "instruction", "message", "part", "compaction"
+]
+type SessionContextUsagePromptSource = Literal["live", "estimated"]
+type SessionContextUsageRawRole = Literal["system", "tools", "user", "assistant", "tool"]
+type SessionContextUsageRawSlot = Literal["system", "tools", "messages"]
 type SessionLogItemEncoded = str
 type SessionsCursor = str
 type ShellID = str

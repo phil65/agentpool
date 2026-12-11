@@ -57,7 +57,7 @@ def test_every_spec_operation_has_a_route(app: FastAPI) -> None:
 
 
 def test_pinned_version_matches_spec() -> None:
-    assert OPENCODE_VERSION == "2.4.5"
+    assert OPENCODE_VERSION == "2.5.1"
     assert len(json.loads(SPEC.read_text())["paths"]) > 100
 
 

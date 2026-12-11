@@ -19,12 +19,13 @@ takes either the password or a single-use ticket from `connect-token` (which nee
 
 | | |
 |---|---|
-| Pinned OpenCode tag | **v2.4.5** (`opencode_v2_sdk/_version.py`) |
+| Pinned OpenCode tag | **v2.5.1** (`opencode_v2_sdk/_version.py`) |
 | Spec | `schema/opencode-v2/openapi.json` (copy of `packages/protocol/openapi.json` at that tag) |
 | Models | `src/opencode_v2_sdk/models.py`, generated, **do not edit** |
 
 The spec calls itself experimental and changes often: routes were renamed between v2.3.0 and
-v2.3.2, v2.4.0 added job cancelling, `experimental.job.updated` and machines, v2.4.4 a blob API.
+v2.3.2, v2.4.0 added job cancelling, `experimental.job.updated` and machines, v2.4.4 a blob API,
+v2.5.1 context usage, environment secrets and MCP Apps.
 Stay on a pinned tag and bump on purpose (see "Upgrading to a new OpenCode version").
 
 ## Design
@@ -88,12 +89,13 @@ HTTP route ──► V2Session.emit(EventClass, data)
 
 ## What is and isn't supported
 
-All 178 operations of the pinned spec have a route (guarded by
+All 212 operations of the pinned spec have a route (guarded by
 `test_every_spec_operation_has_a_route`).
 
 - **Implemented:** sessions (CRUD, agent/model switch, prompt, synthetic, interrupt, inbox,
   messages, context, durable log, fork, move, compact, revert, diff, generate, environment,
-  instructions, stats, export/import), permissions + saved rules, forms, fs, vcs (git), worktrees,
+  instructions, stats, export/import, context usage: measured steps with an estimated breakdown,
+  see `context_usage.py`), permissions + saved rules, forms, fs, vcs (git), worktrees,
   commands (slash commands), skills, MCP status/resources, shells, jobs (session shells and agent
   tasks such as subagent runs; see `tasks.py`; cancelled with `job.cancel`, changes published as
   `experimental.job.updated`), retries (`session.retry.scheduled`), usage limits
@@ -103,7 +105,9 @@ All 178 operations of the pinned spec have a route (guarded by
   decision generation, voice, client MCP, MCP add/remove, persistent PTYs, media/blobs,
   automations, artifacts, references, web search, pairing, fs watch, heap dumps.
 - **Machines** (`/api/experimental/machine*`) answer `ForbiddenError` (403), like an OpenCode server
-  without the `machines` flag; the CLI then says machines are disabled.
+  without the `machines` flag; the CLI then says machines are disabled. Environment secrets
+  (`/api/experimental/secret`, flag `env_secrets`) and MCP Apps (`/api/experimental/mcp/{server}/app/*`)
+  answer 403 the same way.
 - Unknown routes answer `404` **without a JSON body**, like OpenCode. Clients use that to detect
   older servers.
 
@@ -136,7 +140,7 @@ where to adapt).
 ## Testing against a real client
 
 - Get the client binary for the pinned tag:
-  `gh release download v2.4.5 -R anomalyco/opencode -p opencode-linux-x64.tar.gz`.
+  `gh release download v2.5.1 -R anomalyco/opencode -p opencode-linux-x64.tar.gz`.
 - Non-interactive: `opencode run --server http://127.0.0.1:PORT "hello"`,
   `opencode session list --server …`, `opencode models --server …`.
 - TUI: `opencode --server http://127.0.0.1:PORT`. To see which endpoints the TUI calls, run uvicorn

@@ -7,6 +7,13 @@ from fastapi import APIRouter, Query
 from fastapi.responses import Response, StreamingResponse
 
 from agentpool_server.opencode_v2_server.bus import sse_frame
+from agentpool_server.opencode_v2_server.catalog import model_ref_key
+from agentpool_server.opencode_v2_server.context_usage import (
+    DEFAULT_TOP_ITEMS,
+    context_raw,
+    context_usage,
+    input_window,
+)
 from agentpool_server.opencode_v2_server.deps import (
     DirectoryDep,
     SessionDep,
@@ -29,6 +36,8 @@ from agentpool_server.opencode_v2_server.prompt_input import AttachmentError, ad
 from agentpool_server.opencode_v2_server.state import SessionNotFoundError
 from opencode_v2_sdk.models import (
     EventLogSynced,
+    ExperimentalSessionContextRawResponse,
+    ExperimentalSessionContextUsageResponse,
     SessionActive,
     SessionActiveResponse,
     SessionAgentSelected,
@@ -488,6 +497,73 @@ async def session_context(session: SessionDep) -> Response:
         if message.type == "compaction":
             start = index
     return ok(SessionContextResponse(data=messages[start:]))
+
+
+MAX_TOP_ITEMS = 50
+
+
+def _flag(value: str | None, name: str) -> bool:
+    if value in {None, "false"}:
+        return False
+    if value == "true":
+        return True
+    raise invalid_request(f"{name} must be true or false", field=name)
+
+
+@router.get("/api/experimental/session/{session_id}/context/usage")
+async def session_context_usage(
+    session: SessionDep,
+    state: StateDep,
+    top_items: str | None = Query(default=None, alias="topItems"),
+    include_text: str | None = Query(default=None, alias="includeText"),
+) -> Response:
+    """Context occupancy of the active epoch: measured steps and an estimated breakdown.
+
+    ``includeText`` is accepted; there is no system prompt or tool text to include
+    (``prompt`` stays empty, see ``context_usage``).
+    """
+    _flag(include_text, "includeText")
+    count = DEFAULT_TOP_ITEMS
+    if top_items is not None:
+        try:
+            count = int(top_items)
+        except ValueError:
+            count = 0
+        if not 1 <= count <= MAX_TOP_ITEMS:
+            raise invalid_request("topItems must be an integer from 1 to 50", field="topItems")
+    info = context_usage(
+        session.id,
+        session.seq,
+        session.projection.messages,
+        session.log,
+        default_model=session.info.model,
+        top_items=count,
+    )
+    if (model := info.window.model) is not None:
+        key = model_ref_key(model)
+        for candidate in await state.catalog.all_models():
+            if (candidate.provider_id, candidate.id) == key:
+                window = info.window.model_copy(update={"limit": input_window(candidate.limit)})
+                info = info.model_copy(update={"window": window})
+                break
+    return ok(ExperimentalSessionContextUsageResponse(data=info))
+
+
+@router.get("/api/experimental/session/{session_id}/context/raw")
+async def session_context_raw(
+    session: SessionDep,
+    include_prompt: str | None = Query(default=None, alias="includePrompt"),
+) -> Response:
+    """Estimated request parts of the active epoch in request order (no system/tool parts)."""
+    _flag(include_prompt, "includePrompt")
+    info = context_raw(
+        session.id,
+        session.seq,
+        session.projection.messages,
+        session.log,
+        default_model=session.info.model,
+    )
+    return ok(ExperimentalSessionContextRawResponse(data=info))
 
 
 @router.get("/api/experimental/session/{session_id}/log")
