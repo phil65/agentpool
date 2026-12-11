@@ -71,7 +71,7 @@ dependencies = [
   "sqlmodel>=0.0.22",
   "structlog>=25.5.0",
   "sublime-search>=0.5.2",  # First release with Python 3.15 wheels
-  "tokonomics>=1.5.1",
+  "tokonomics>=1.5.3",
   "typer",
   "upathtools[httpx2]>=1.26.2",  # 1.26.2: no brotli (keeps the GIL off on free-threaded Python)
   "uvicorn[standard]",

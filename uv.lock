@@ -288,7 +288,7 @@ requires-dist = [
     { name = "structlog", specifier = ">=25.5.0" },
     { name = "sublime-search", specifier = ">=0.5.2" },
     { name = "tiktoken", marker = "extra == 'tiktoken'" },
-    { name = "tokonomics", specifier = ">=1.5.1" },
+    { name = "tokonomics", specifier = ">=1.5.3" },
     { name = "tree-sitter", marker = "extra == 'coding'", specifier = ">=0.25.2" },
     { name = "tree-sitter-c", marker = "extra == 'coding'", specifier = ">=0.24.1" },
     { name = "tree-sitter-cpp", marker = "extra == 'coding'", specifier = ">=0.23.0" },
@@ -5816,16 +5816,16 @@ wheels = [
 
 [[package]]
 name = "tokonomics"
-version = "1.5.2"
+version = "1.5.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyenv", extra = ["httpx2"] },
     { name = "pydantic" },
     { name = "schemez" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/3a/1f/4a941bb5ae9dc838250e21cc3fb0ec5bb8aee7ab94901d2f820eb242e1df/tokonomics-1.5.2.tar.gz", hash = "sha256:3444c182d26f9b50ee238569568203a41cb6cb13954747eac7a77abde4903dce", size = 105766, upload-time = "2026-11-26T18:36:15.185Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b4/53/0dcadbb514e189eccac81c35f3cee859e68ea4d19bbc593f3cb6ac22e01c/tokonomics-1.5.3.tar.gz", hash = "sha256:7d0c639fcdcd0c08489bc530af6eea14e973afeeec6d8d46bc5fb6310fd131ae", size = 106216, upload-time = "2026-12-11T16:38:47.803Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9b/fb/9475f4c394a0de02b2a96442af4bcc666e9d4ec26037d62281410ef71d3d/tokonomics-1.5.2-py3-none-any.whl", hash = "sha256:d784dce1997bba7456c5b04d101cff64e20f2081c31559dc280fc7f630166c20", size = 135538, upload-time = "2026-11-26T18:36:13.742Z" },
+    { url = "https://files.pythonhosted.org/packages/be/0b/d8f03e9b419a33656f7c89b3068a29132529ee26c46adce3be66b44de7b9/tokonomics-1.5.3-py3-none-any.whl", hash = "sha256:f7ffc9bb04e9dbc1d6443653f565c005ed7780ca1bbfaee5ac222970d63acd96", size = 135990, upload-time = "2026-12-11T16:38:46.524Z" },
 ]
 
 [[package]]
