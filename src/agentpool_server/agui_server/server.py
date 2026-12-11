@@ -60,19 +60,32 @@ class AGUIServer(HTTPServer):
         port: int = DEFAULT_PORT,
         raise_exceptions: bool = False,
         wait_timeout: float = DEFAULT_TIMEOUT,
+        token: str | None = None,
     ) -> None:
         """Initialize AG-UI server.
 
         Args:
             pool: AgentPool containing available agents
             name: Optional server name (auto-generated if None)
-            host: Host to bind server to
+            host: Host to bind server to. A non-loopback host requires ``token``.
             port: Port to bind server to
             raise_exceptions: Whether to raise exceptions during server start
             wait_timeout: Seconds a turn waits for the application (results of its tools,
                 its user's approvals and input) before it is cancelled
+            token: Token clients must send as ``Authorization: Bearer <token>``. None:
+                no authentication (only allowed on a loopback host).
+
+        Raises:
+            ValueError: A non-loopback host without a token
         """
-        super().__init__(pool, name=name, host=host, port=port, raise_exceptions=raise_exceptions)
+        super().__init__(
+            pool,
+            name=name,
+            host=host,
+            port=port,
+            raise_exceptions=raise_exceptions,
+            token=token,
+        )
         self.wait_timeout = wait_timeout
         self._runs: ThreadRuns | None = None
 
