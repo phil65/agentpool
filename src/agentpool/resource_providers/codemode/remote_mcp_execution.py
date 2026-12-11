@@ -65,10 +65,9 @@ class RemoteMCPExecutor:
     def get_tool_description(self) -> str:
         """Get comprehensive description of available tools."""
         # For code generation mode, provide import-based usage instructions
-        tool_names = [gen.name for gen in self.toolset_generator.generators]
         desc = self.toolset_generator.generate_tool_description()
         desc += "Usage:\n"
-        for name in tool_names:
+        for name in self.toolset_generator.python_names():  # Tool names as identifiers
             desc += f"  from tools.{name} import {name}\n"
             desc += f"  result = await {name}(...)\n"
         return desc
