@@ -4,12 +4,13 @@
 
 """Example of structured responses defined both in code and YAML."""
 
+import asyncio
 import os
+from pathlib import Path
 
 from schemez import Schema
 
 from agentpool import Agent, AgentPool, AgentsManifest
-from agentpool.docs.utils import get_config_path, is_pyodide, run
 
 
 # set your OpenAI API key here
@@ -41,7 +42,7 @@ async def run_example() -> None:
     # Example 2: YAML-defined structure
     # NOTE: this is not recommended for programmatic usage and is just a demo. Use this
     # only for complete YAML workflows, otherwise your linter wont like what you are doin.
-    config_path = get_config_path(None if is_pyodide() else __file__)
+    config_path = Path(__file__).parent / "config.yml"
     manifest = AgentsManifest.from_file(config_path)
     async with AgentPool(manifest) as pool:
         analyzer = pool.get_agent("analyzer")
@@ -56,4 +57,4 @@ async def run_example() -> None:
 
 
 if __name__ == "__main__":
-    run(run_example())
+    asyncio.run(run_example())

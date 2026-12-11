@@ -14,13 +14,14 @@ This example demonstrates:
 - Storage providers: SQLite and pretty-printed text files
 """
 
+import asyncio
 from dataclasses import dataclass
 import os
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from agentpool import AgentPool, AgentsManifest, Team, TeamRun
 from agentpool.agents.events import RichAgentStreamEvent
-from agentpool.docs.utils import get_config_path, is_pyodide, run
 
 
 if TYPE_CHECKING:
@@ -63,7 +64,7 @@ class CheerProgress:
 
 async def run_example() -> None:
     # Load config from YAML
-    config_path = get_config_path(None if is_pyodide() else __file__)
+    config_path = Path(__file__).parent / "config.yml"
     manifest = AgentsManifest.from_file(config_path)
 
     async def event_handler(ctx: AgentContext[Any], event: RichAgentStreamEvent[Any]) -> None:
@@ -105,4 +106,4 @@ async def run_example() -> None:
 
 
 if __name__ == "__main__":
-    run(run_example())
+    asyncio.run(run_example())

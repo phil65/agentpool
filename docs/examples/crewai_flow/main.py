@@ -4,10 +4,11 @@
 
 """Adaption of a CrewAI-like flow."""
 
+import asyncio
 import os
+from pathlib import Path
 
 from agentpool import Agent, AgentsManifest
-from agentpool.docs.utils import get_config_path, is_pyodide, run
 from agentpool.running import node_function, run_nodes_async
 
 
@@ -31,7 +32,7 @@ async def generate_fun_fact(fact_finder: Agent[None], generate_city: str) -> str
 
 async def run_example() -> None:
     """Run the CrewAI-like flow example."""
-    config_path = get_config_path(None if is_pyodide() else __file__)
+    config_path = Path(__file__).parent / "config.yml"
     manifest = AgentsManifest.from_file(config_path)
     results = await run_nodes_async(manifest)
     print(f"City: {results['generate_city']}")
@@ -39,4 +40,4 @@ async def run_example() -> None:
 
 
 if __name__ == "__main__":
-    run(run_example())
+    asyncio.run(run_example())

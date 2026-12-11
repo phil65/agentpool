@@ -11,14 +11,14 @@ This example shows:
 3. Chained tool calls.
 """
 
+import asyncio
 import os
 from pathlib import Path
 
 from mypy import api
 import rich
 
-from agentpool import AgentPool, AgentsManifest, Agent
-from agentpool.docs.utils import run
+from agentpool import Agent, AgentPool, AgentsManifest
 
 
 # set your OpenAI API key here
@@ -62,4 +62,4 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    run(main())
+    asyncio.run(main())

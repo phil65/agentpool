@@ -4,8 +4,9 @@
 
 """Example: Two agents working together to explore git commit history."""
 
+import asyncio
+
 from agentpool import Agent, Team
-from agentpool.docs.utils import run
 
 
 PICKER = """
@@ -45,7 +46,7 @@ async def run_example() -> None:
 
 
 if __name__ == "__main__":
-    run(run_example())
+    asyncio.run(run_example())
 
 
 """

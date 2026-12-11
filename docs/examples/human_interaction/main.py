@@ -11,10 +11,11 @@ This example demonstrates:
 - The pool's input provider collecting the answer (the console here)
 """
 
+import asyncio
 import os
+from pathlib import Path
 
 from agentpool import AgentPool, AgentsManifest
-from agentpool.docs.utils import get_config_path, is_pyodide, run
 
 
 # set your OpenAI API key here
@@ -30,7 +31,7 @@ If you don't know, ask me.
 
 async def run_example() -> None:
     # Load config from YAML
-    config_path = get_config_path(None if is_pyodide() else __file__)
+    config_path = Path(__file__).parent / "config.yml"
     manifest = AgentsManifest.from_file(config_path)
 
     async with AgentPool(manifest) as pool:
@@ -45,4 +46,4 @@ async def run_example() -> None:
 
 
 if __name__ == "__main__":
-    run(run_example())
+    asyncio.run(run_example())

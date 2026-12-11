@@ -5,9 +5,9 @@
 """Run round-robin example demonstrating cyclic communication pattern."""
 
 import os
+from pathlib import Path
 
 from agentpool_cli.run import run_command
-from agentpool.docs.utils import get_config_path, is_pyodide
 
 
 # set your OpenAI API key here
@@ -15,8 +15,7 @@ os.environ["OPENAI_API_KEY"] = os.environ.get("OPENAI_API_KEY", "your_api_key_he
 
 
 if __name__ == "__main__":
-    # Use utils to get config path that works in both environments
-    config_path = get_config_path(None if is_pyodide() else __file__)
+    config_path = Path(__file__).parent / "config.yml"
 
     run_command(
         node_name="player1",

@@ -13,10 +13,11 @@ This example demonstrates:
 - Function result handling
 """
 
+import asyncio
 import os
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentpool.docs.utils import get_config_path, is_pyodide, run
 from agentpool.running import node_function, run_nodes_async
 
 
@@ -56,7 +57,7 @@ async def summarize_analysis(writer: Agent, analyze_data: str) -> str:
 async def run_example() -> None:
     """Run the analysis pipeline."""
     # Load config and run nodes
-    config_path = get_config_path(None if is_pyodide() else __file__)
+    config_path = Path(__file__).parent / "config.yml"
     results = await run_nodes_async(config_path, parallel=True)
 
     # Print results
@@ -65,4 +66,4 @@ async def run_example() -> None:
 
 
 if __name__ == "__main__":
-    run(run_example())
+    asyncio.run(run_example())
