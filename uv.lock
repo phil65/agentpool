@@ -264,7 +264,7 @@ requires-dist = [
     { name = "model2vec", marker = "extra == 'mcp-discovery'", specifier = ">=0.11.0" },
     { name = "pillow", specifier = ">=11.3.0" },
     { name = "platformdirs" },
-    { name = "promptantic", specifier = ">=1.1.3" },
+    { name = "promptantic", specifier = ">=2.1.0" },
     { name = "promptlayer", marker = "extra == 'promptlayer'" },
     { name = "psygnal", specifier = ">=0.11.1" },
     { name = "pydantic", specifier = ">=2.10.0" },
@@ -3990,17 +3990,18 @@ wheels = [
 
 [[package]]
 name = "promptantic"
-version = "2.0.1"
+version = "2.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "jsonschema" },
     { name = "prompt-toolkit" },
     { name = "pydantic" },
+    { name = "pydantic-core" },
     { name = "schemez" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/30/63/16fd95fa1a8d629867988451885d7708d5a7051cb339c7d09742b48976a7/promptantic-2.0.1.tar.gz", hash = "sha256:8890fb5dbe1fb68cc39835417ab57d4c226348cdc91a4bcf54ec46875d5a18b1", size = 32011, upload-time = "2026-11-26T18:36:39.993Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/0b/cd/d8ca4f2e9e3b02b0993393f9fee3393d1364f8a97d6ca88676fe315592b9/promptantic-2.1.0.tar.gz", hash = "sha256:08117c82786aff7e8fd298d1d93b3a42b0bff3ac91ee51d863099eead0cafb59", size = 33853, upload-time = "2026-12-11T02:48:03.419Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/60/8b/c63d985b803cf2d207296a2edf960262b68940b20f0b5a307fdf6eb3da50/promptantic-2.0.1-py3-none-any.whl", hash = "sha256:9599cc5e55f7222b0f2410a0d0b05719ab3756e5a4910ddc2a3f1e312e487cce", size = 35136, upload-time = "2026-11-26T18:36:38.753Z" },
+    { url = "https://files.pythonhosted.org/packages/1c/61/ad637420602aed4892c80a610d5b5382922e43296a907b8f1d0f38298fb4/promptantic-2.1.0-py3-none-any.whl", hash = "sha256:bee6b725028ea6e5edc956c298642cae3e7d23e340ac56bfc022e3b00fc070cc", size = 37242, upload-time = "2026-12-11T02:48:02.112Z" },
 ]
 
 [[package]]

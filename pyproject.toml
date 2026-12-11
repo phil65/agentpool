@@ -52,7 +52,7 @@ dependencies = [
   "mcp>=2.0.0",
   "pillow>=11.3.0",
   "platformdirs",
-  "promptantic>=1.1.3",
+  "promptantic>=2.1.0",
   "psygnal>=0.11.1",
   "pydantic>=2.10.0",
   "pydantic-ai-slim[openai,google,anthropic,mistral,retries]>=2.77.0",
