@@ -30,6 +30,14 @@ agentpool serve-agui config.yml --host 0.0.0.0 --port 8002
 
 See [`serve-agui`](../cli/serve-agui.md) for all CLI options.
 
+!!! warning "No authentication"
+    The AG-UI server (like the A2A server) has no auth: whoever reaches its address runs
+    the agents and their tools. Keep it on `localhost`, or put a proxy with auth in front of
+    it. Browser requests sent by a page of another origin (an `Origin` other than the
+    server's own, or a cross-site navigation) are refused with `403`, so a web page can't
+    drive a local server through your browser; a frontend calls it from its own backend or
+    from a page the same origin serves.
+
 ## Programmatic Usage
 
 ```python

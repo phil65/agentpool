@@ -94,9 +94,18 @@ class HTTPServer(BaseServer):
             Starlette application instance
         """
         from starlette.applications import Starlette
+        from starlette.middleware import Middleware
+
+        from agentpool_server.cross_site import RefuseCrossSite
 
         routes = await self.get_routes()
-        app = Starlette(debug=False, routes=list(routes), lifespan=self.app_lifespan)
+        app = Starlette(
+            debug=False,
+            routes=list(routes),
+            lifespan=self.app_lifespan,
+            # No auth: another site's page in the user's browser must not run the agents
+            middleware=[Middleware(RefuseCrossSite)],
+        )
         self.log.info(
             "Created HTTP app",
             route_count=len(routes),
