@@ -6,6 +6,8 @@ still sends a ``no-cors`` request (a POST with a plain-text body needs no prefli
 a server that parses the body as JSON whatever its content type runs it. Browsers say
 where a request comes from (``Origin``, ``Sec-Fetch-Site``); scripts, SDKs and CLIs send
 neither and pass.
+
+With a token (``RequireBearerToken``), every request must carry it as well.
 """
 
 from typing import TYPE_CHECKING
@@ -49,5 +51,36 @@ class RefuseCrossSite:
 
                 error = {"error": "Cross-site requests are not allowed"}
                 await JSONResponse(error, status_code=403)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+class RequireBearerToken:
+    """ASGI middleware: requests without ``Authorization: Bearer <token>`` get ``401``.
+
+    The comparison takes constant time. The token travels only in the header: query
+    parameters end up in logs and browser history.
+    """
+
+    def __init__(self, app: ASGIApp, *, token: str) -> None:
+        self.app = app
+        self.expected = f"Bearer {token}".encode()
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] in {"http", "websocket"}:
+            import hmac
+
+            from starlette.datastructures import Headers
+
+            given = Headers(scope=scope).get("authorization", "").encode()
+            if not hmac.compare_digest(given, self.expected):
+                if scope["type"] == "websocket":
+                    await send({"type": "websocket.close", "code": 4401})
+                    return
+                from starlette.responses import JSONResponse
+
+                headers = {"WWW-Authenticate": "Bearer"}
+                error = {"error": "Missing or invalid bearer token"}
+                await JSONResponse(error, status_code=401, headers=headers)(scope, receive, send)
                 return
         await self.app(scope, receive, send)

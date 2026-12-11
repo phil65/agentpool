@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Self
 
 from agentpool.log import get_logger
-from agentpool_server.base import BaseServer
+from agentpool_server.base import BaseServer, is_loopback_host
 
 
 if TYPE_CHECKING:
@@ -53,19 +53,31 @@ class HTTPServer(BaseServer):
         host: str = "localhost",
         port: int = DEFAULT_HTTP_PORT,
         raise_exceptions: bool = False,
+        token: str | None = None,
     ) -> None:
         """Initialize HTTP server.
 
         Args:
             pool: AgentPool containing available agents
             name: Optional server name (auto-generated if None)
-            host: Host to bind server to
+            host: Host to bind server to. A non-loopback host requires ``token``.
             port: Port to bind server to
             raise_exceptions: Whether to raise exceptions during server start
+            token: Token clients must send as ``Authorization: Bearer <token>`` (401
+                otherwise). None: no authentication (only allowed on a loopback host).
+
+        Raises:
+            ValueError: A non-loopback host without a token, or an empty token
         """
+        if token == "":
+            raise ValueError("The token must not be empty")
+        if token is None and not is_loopback_host(host):
+            msg = f"{type(self).__name__} on non-loopback host {host!r} requires a token"
+            raise ValueError(msg)
         super().__init__(pool, name=name, raise_exceptions=raise_exceptions)
         self.host = host
         self.port = port
+        self.token = token
 
     @abstractmethod
     async def get_routes(self) -> Sequence[BaseRoute]:
@@ -96,15 +108,19 @@ class HTTPServer(BaseServer):
         from starlette.applications import Starlette
         from starlette.middleware import Middleware
 
-        from agentpool_server.cross_site import RefuseCrossSite
+        from agentpool_server.cross_site import RefuseCrossSite, RequireBearerToken
 
         routes = await self.get_routes()
+        # Another site's page in the user's browser must not run the agents (no auth on
+        # a loopback host, and a browser could hold the token)
+        middleware = [Middleware(RefuseCrossSite)]
+        if self.token is not None:
+            middleware.append(Middleware(RequireBearerToken, token=self.token))
         app = Starlette(
             debug=False,
             routes=list(routes),
             lifespan=self.app_lifespan,
-            # No auth: another site's page in the user's browser must not run the agents
-            middleware=[Middleware(RefuseCrossSite)],
+            middleware=middleware,
         )
         self.log.info(
             "Created HTTP app",
@@ -154,14 +170,16 @@ class HTTPServer(BaseServer):
         host: str = "localhost",
         port: int = DEFAULT_HTTP_PORT,
         raise_exceptions: bool = False,
+        token: str | None = None,
     ) -> Self:
         """Create HTTP server from configuration file.
 
         Args:
             config_path: Path to agentpool YAML config file
-            host: Host to bind server to
+            host: Host to bind server to (a non-loopback host requires ``token``)
             port: Port to bind server to
             raise_exceptions: Whether to raise exceptions during server start
+            token: Bearer token clients must send (see ``__init__``)
 
         Returns:
             Configured server instance with agent pool from config
@@ -171,7 +189,7 @@ class HTTPServer(BaseServer):
 
         manifest = AgentsManifest.from_file(config_path)
         pool = AgentPool(manifest=manifest)
-        server = cls(pool, host=host, port=port, raise_exceptions=raise_exceptions)
+        server = cls(pool, host=host, port=port, raise_exceptions=raise_exceptions, token=token)
         agent_names = list(server.pool.all_agents.keys())
         server.log.info("Created HTTP server from config", agent_names=agent_names)
         return server

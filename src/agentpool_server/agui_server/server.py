@@ -56,17 +56,30 @@ class AGUIServer(HTTPServer):
         host: str = "localhost",
         port: int = DEFAULT_PORT,
         raise_exceptions: bool = False,
+        token: str | None = None,
     ) -> None:
         """Initialize AG-UI server.
 
         Args:
             pool: AgentPool containing available agents
             name: Optional server name (auto-generated if None)
-            host: Host to bind server to
+            host: Host to bind server to. A non-loopback host requires ``token``.
             port: Port to bind server to
             raise_exceptions: Whether to raise exceptions during server start
+            token: Token clients must send as ``Authorization: Bearer <token>``. None:
+                no authentication (only allowed on a loopback host).
+
+        Raises:
+            ValueError: A non-loopback host without a token
         """
-        super().__init__(pool, name=name, host=host, port=port, raise_exceptions=raise_exceptions)
+        super().__init__(
+            pool,
+            name=name,
+            host=host,
+            port=port,
+            raise_exceptions=raise_exceptions,
+            token=token,
+        )
 
     async def get_routes(self) -> list[Route]:
         """Get Starlette routes for AG-UI protocol.
