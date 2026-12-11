@@ -7,6 +7,7 @@ through ``aclientp``'s agent-side v1 adapter).
 
 import asyncio
 from typing import TYPE_CHECKING, Any, Self
+import weakref
 
 from aclientp import serve
 
@@ -78,6 +79,8 @@ class ACPServer(BaseServer):
             pool, idle_timeout=detached_session_timeout, request_timeout=detached_request_timeout
         )
         """The sessions of all connections."""
+        self.connections: weakref.WeakSet[AgentPoolACPAgent] = weakref.WeakSet()
+        """The open connections (a pool swap gives each the new default agent)."""
         self.debug_messages = debug_messages
         self.debug_file = debug_file
         self.debug_commands = debug_commands

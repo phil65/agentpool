@@ -106,7 +106,12 @@ async def test_swap_pool_rebinds_the_title_signal_and_new_connections_get_the_ne
         handler = AgentPoolACPAgent(conn=object(), default_agent=old_agent, server=server)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
         callback = server.session_manager._on_metadata_generated
         assert callback in old_pool.storage.metadata_generated._async_callbacks
+        other = AgentPoolACPAgent(conn=object(), default_agent=old_agent, server=server)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
         await handler.swap_pool("unused.yml")
+        # Every open connection follows: the old pool's agent is closed
+        assert handler.default_agent is new_agent
+        assert other.default_agent is new_agent
+        await other.aclose()
         assert callback not in old_pool.storage.metadata_generated._async_callbacks
         assert callback in new_pool.storage.metadata_generated._async_callbacks
         await handler.aclose()  # The server's sessions (and their titles) outlive it

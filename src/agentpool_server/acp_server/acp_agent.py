@@ -115,7 +115,7 @@ def _validate_mcp_servers(
             })
 
 
-@dataclass
+@dataclass(eq=False)  # Connections compare (and hash) by identity
 class AgentPoolACPAgent(V2Agent):
     """ACP v2 Agent implementation for AgentPool.
 
@@ -173,6 +173,8 @@ class AgentPoolACPAgent(V2Agent):
         """The last snapshot sent on this connection (result or update), to skip repeats."""
         self._answering_quota = 0
         """``quota/status`` requests in progress: their results carry the newest snapshot."""
+        if self.server is not None:  # A pool swap from any connection reaches this one
+            self.server.connections.add(self)
 
     async def _close_when_disconnected(self, wait_closed: Callable[[], Awaitable[Any]]) -> None:
         try:
@@ -188,6 +190,8 @@ class AgentPoolACPAgent(V2Agent):
         ``ACPSessionManager``). Sessions only this connection could reach close.
         """
         self.closed = True
+        if self.server is not None:
+            self.server.connections.discard(self)
         self._watch_quota(None)
         for session in self.session_manager.active_sessions:
             if session.acp_agent is self:
@@ -872,6 +876,16 @@ class AgentPoolACPAgent(V2Agent):
 
     # --- Pool hot-swapping ------------------------------------------------------------
 
+    async def _use_default_agent(self, agent: BaseAgent[Any, Any]) -> None:
+        """New sessions use ``agent`` (the new pool's, after a swap); follow its quota."""
+        self.default_agent = agent
+        if self._quota_advertised:  # Follow the new agent's account
+            self._watch_quota(agent if agent.capabilities.quota else None)
+            if self._quota_agent is None:  # Its quota is unknown: no pools apply
+                from agentpool.agents.quota import QuotaStatus
+
+                await self._on_quota_changed(QuotaStatus())
+
     async def swap_pool(self, config_path: str, agent_name: str | None = None) -> list[str]:
         """Swap the agent pool with a new one from configuration.
 
@@ -895,16 +909,12 @@ class AgentPoolACPAgent(V2Agent):
         closed_count = await self.session_manager.close_all_sessions()
         logger.info("Closed sessions before pool swap", count=closed_count)
         new_agent = await self.server.swap_pool(config_path, agent_name)
-        self.default_agent = new_agent
-        if self._quota_advertised:  # Follow the new agent's account
-            self._watch_quota(new_agent if new_agent.capabilities.quota else None)
-            if self._quota_agent is None:  # Its quota is unknown: no pools apply
-                from agentpool.agents.quota import QuotaStatus
-
-                await self._on_quota_changed(QuotaStatus())
         pool = new_agent.agent_pool
         assert pool
         self.session_manager.set_pool(pool)
+        # Every open connection: their next session/new must not use the closed pool
+        for connection in {self, *self.server.connections}:
+            await connection._use_default_agent(new_agent)
         agent_names = list(pool.all_agents.keys())
         logger.info("Pool swap complete", agent_names=agent_names)
         return agent_names
