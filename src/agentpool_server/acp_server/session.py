@@ -701,6 +701,7 @@ class ACPSession:
     def abandon_turn(self) -> None:
         """The claimed turn did not start: the prompts that came meanwhile go on without it."""
         self.turn_buffer.stop()
+        self._cancelled = False  # A cancel meant the abandoned turn, not the next one
         # They found the session busy and wait for its turn: theirs comes now
         if batch := self.delivery.pop_next_turn_batch():  # Else not running any more
             self.turn_buffer.start()
@@ -749,6 +750,7 @@ class ACPSession:
                 except Exception as exc:  # Ends foreground work: clients wait for idle
                     self.log.exception("Turn failed outside the agent run")
                     outcome = TurnFailed(error=exc)
+                self._cancelled = False  # A cancel from now on is for the next turn
                 self.turn_buffer.stop()  # Stored: a replay finds the turn in the history
                 queue.reclaim_uninserted_steers()
                 await self.send_state(
@@ -762,6 +764,7 @@ class ACPSession:
                 self.turn_buffer.start()
                 current_contents, current_user_msg_id = await self._insert(batch)
         finally:
+            self._cancelled = False
             self.turn_buffer.stop()
             queue.agent_streaming = False
             queue.turn_running = False
@@ -1118,9 +1121,18 @@ class ACPSession:
         This actively interrupts the running agent by calling its interrupt() method,
         which handles protocol-specific cancellation (e.g., sending CancelSessionNotification
         for ACP agents, calling SDK interrupt for ClaudeCodeAgent, etc.).
+
+        A turn claimed but not streaming yet (its slash commands, waiting for the rules
+        or skills, its agent run starting) is cancelled too: the flag stays set until the
+        turn ends, and the turn checks it before the agent runs. While idle, a cancel
+        has no turn to stop and leaves the next one alone.
         """
-        self._cancelled = True
+        if self.delivery.turn_running:
+            self._cancelled = True
         self.log.info("Session cancelled, interrupting agent")
+        await self._interrupt_agent()
+
+    async def _interrupt_agent(self) -> None:
         try:  # Actively interrupt the agent's stream (only this session's turn)
             await self.agent.interrupt(session_id=self.session_id)
         except Exception:
@@ -1183,10 +1195,13 @@ class ACPSession:
         *,
         user_message_id: str | None = None,
     ) -> TurnOutcome:
-        """The commands, then the prompt of a turn (with the turn lock held)."""
-        # Reset only once the previous turn is over, it may still be cancelling
-        self._cancelled = False
+        """The commands, then the prompt of a turn (with the turn lock held).
+
+        A ``session/cancel`` that came before the agent started ends the turn here.
+        """
         for command in commands:
+            if self._cancelled:
+                return TurnCancelled()
             self.log.info("Processing slash command", command=command)
             with self.agent.use_session(await self.pool_session()):
                 await self.execute_slash_command(command)
@@ -1195,6 +1210,8 @@ class ACPSession:
         self.log.debug("Processing prompt", content_items=len(non_command_content))
         await self._wait_for_skills()
         await self._wait_for_rules()
+        if self._cancelled:  # Before the agent runs: nothing of it to interrupt yet
+            return TurnCancelled()
         if staged := await self.staged.consume_as_context():
             non_command_content = [*non_command_content, staged]
         await output.start()  # After the commands: they may switch model or agent
@@ -1249,6 +1266,7 @@ class ACPSession:
     ) -> TurnOutcome:
         event_count = 0
         outcome: TurnOutcome | None = None  # The agent turn's own (its final event's)
+        interrupted = False
         try:  # Use the session's persistent input provider
             pool_session = await self.pool_session()
             # Bypass anyenv's AsyncIteratorExecutor when it has no observers: its
@@ -1279,6 +1297,11 @@ class ACPSession:
             ):
                 async for event in stream:
                     if self._cancelled:
+                        if not interrupted and not self.delivery.agent_streaming:
+                            # The cancel came while the run was starting, with nothing to
+                            # interrupt yet (a run resets its cancellation when it starts)
+                            interrupted = True
+                            await self._interrupt_agent()
                         # Interrupted agents end their stream: let it end here instead of
                         # leaving it to the garbage collector, whose cleanup in another
                         # task cancels this one through the run's cancel scopes
