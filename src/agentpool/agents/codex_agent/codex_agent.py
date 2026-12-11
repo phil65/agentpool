@@ -42,7 +42,7 @@ from agentpool.agents.events import (
 from agentpool.agents.events.reconstructor import MessageReconstructor
 from agentpool.agents.exceptions import AgentNotInitializedError, UnsupportedOperationError
 from agentpool.agents.prompt_injection import SteerHandle
-from agentpool.agents.runtime import activate
+from agentpool.agents.runtime import activate, active_runtime
 from agentpool.log import get_logger
 from agentpool.mcp_server.tool_bridge import DEFAULT_ROUTE
 from agentpool.messaging import ChatMessage
@@ -757,7 +757,11 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             output_schema=None if self._output_type in (str, None) else self._output_type,
             personality=self._current_personality,
         )
-        adapter = CodexStreamedResponse(provider_name="codex", stream=raw_stream)
+        adapter = CodexStreamedResponse(
+            provider_name="codex", stream=raw_stream, interrupt=session.turn_interrupt
+        )
+        if (runtime := active_runtime(self)) is not None and runtime.cancelled:
+            await adapter.request_interrupt()  # Interrupted while the thread started
         self._adapters[thread_id] = adapter
         bridge_context = self._tool_bridge.set_run_context(
             run_context, prompt=prompts, route=self._route
@@ -990,17 +994,12 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         return forked
 
     async def _interrupt(self) -> None:
-        """Call Codex turn_interrupt if there's an active turn."""
+        """Interrupt the session's Codex turn (``turn/interrupt``), also one not started yet."""
         thread_id = self._sdk_session_id  # Of the session being interrupted
-        if (
-            self._client
-            and thread_id
-            and (adapter := self._adapters.get(thread_id))
-            and (turn_id := adapter._current_turn_id)
-        ):
+        if self._client and thread_id and (adapter := self._adapters.get(thread_id)):
             try:
-                await self._sessions[thread_id].turn_interrupt(turn_id)
-                self.log.info("Codex turn interrupted", sdk_session_id=thread_id, turn_id=turn_id)
+                await adapter.request_interrupt()
+                self.log.info("Codex turn interrupted", sdk_session_id=thread_id)
             except Exception:
                 self.log.exception("Failed to interrupt Codex turn")
 

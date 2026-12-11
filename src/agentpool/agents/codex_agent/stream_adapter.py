@@ -43,7 +43,7 @@ from agentpool.utils.todos import PlanEntry
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Awaitable, Callable
     from datetime import datetime
 
     from codexed.models import CodexEvent, TurnError, TurnStatus
@@ -68,6 +68,21 @@ class CodexStreamedResponse(StreamedResponse):
     """Steered messages submitted via ``turn/steer`` awaiting ``ThreadItemUserMessage``."""
     _initial_user_seen: bool = False
     """Whether the turn's initial prompt ``ThreadItemUserMessage`` has been observed."""
+    interrupt: Callable[[str], Awaitable[Any]] | None = None
+    """Sends ``turn/interrupt`` for a turn ID (the thread's ``turn_interrupt``)."""
+    _interrupt_pending: bool = False
+    """Interrupted before ``turn/started`` named the turn: interrupt it once it does."""
+
+    async def request_interrupt(self) -> None:
+        """Interrupt the turn: now if Codex named it already, else once it does.
+
+        Codex names the turn only in ``turn/started``; an interrupt before that would
+        find no turn and leave it running for nobody.
+        """
+        if self._current_turn_id is not None and self.interrupt is not None:
+            await self.interrupt(self._current_turn_id)
+        else:
+            self._interrupt_pending = True
 
     def register_steer(self, text: str) -> SteerHandle:
         """Register a mid-turn steer (Codex has no ``turn/unsteer`` RPC, so withdraw is False)."""
@@ -116,6 +131,9 @@ class CodexStreamedResponse(StreamedResponse):
             match event:
                 case TurnStartedEvent(params=data):
                     self._current_turn_id = data.turn.id
+                    if self._interrupt_pending and self.interrupt is not None:
+                        self._interrupt_pending = False
+                        await self.interrupt(data.turn.id)
                 case TurnCompletedEvent(params=data):
                     self._turn_status = data.turn.status
                     self.turn_error = data.turn.error
