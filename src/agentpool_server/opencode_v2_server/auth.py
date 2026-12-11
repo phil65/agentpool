@@ -3,6 +3,11 @@
 import base64
 import hmac
 import re
+from typing import TYPE_CHECKING
+
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
 AUTH_USERNAME = "opencode"
@@ -46,3 +51,23 @@ def is_allowed_origin(origin: str | None, host: str | None) -> bool:
     if host and origin.partition("://")[2] == host:
         return True
     return re.match(CORS_ORIGIN_REGEX, origin) is not None
+
+
+def is_cross_site_api_request(path: str, headers: Mapping[str, str]) -> bool:
+    """Whether a browser sends an API request for another site (OpenCode's request-site).
+
+    API routes are called by scripts and native clients, not opened as pages from other
+    sites. Browsers label requests with ``Sec-Fetch-Site`` and ``Sec-Fetch-Mode``: another
+    site may not navigate to the API, and may call it only from an allowed origin. CORS
+    alone keeps such a page from reading the answer, not from sending the request (a
+    ``no-cors`` POST with a plain body needs no preflight). Clients that send no
+    ``Sec-Fetch`` headers (CLI, TUI, SDK) and same-origin or typed-in requests pass.
+    """
+    if headers.get("sec-fetch-site") not in {"cross-site", "same-site"}:
+        return False
+    if path != "/api" and not path.startswith("/api/"):
+        return False
+    if headers.get("sec-fetch-mode") == "navigate":
+        return True
+    origin = headers.get("origin")
+    return origin is not None and not is_allowed_origin(origin, headers.get("host"))

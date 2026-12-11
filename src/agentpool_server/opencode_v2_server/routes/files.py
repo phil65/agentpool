@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 from typing import Literal
+from urllib.parse import quote
 
 import anyio
 from fastapi import APIRouter, Query, Request
@@ -51,6 +52,37 @@ MAX_FIND_LIMIT = 1000
 IGNORED_DIRS = frozenset({".git", "node_modules", "__pycache__", ".venv", ".mypy_cache"})
 
 
+CONTENT_SECURITY_POLICY = "default-src 'none'; img-src 'self'; media-src 'self'; sandbox"
+"""Media elements still load the bytes; a browser opening one as a page gets an inert,
+sandboxed document."""
+_ACTIVE_CONTENT = re.compile(
+    r"^(text/html|text/javascript|application/(x-)?javascript)\b|[/+]xml\b", re.IGNORECASE
+)
+
+
+def download_headers(name: str, mime: str) -> dict[str, str]:
+    """Headers for raw file bytes: a download, never a page on the server's origin.
+
+    Like OpenCode's ``ContentHeaders.download``: a served HTML (or SVG, script) file
+    would otherwise run on the API's own origin. Clients read such files as text and
+    pick their own type from the path.
+    """
+    return {
+        "content-type": "text/plain; charset=utf-8" if _ACTIVE_CONTENT.search(mime) else mime,
+        "content-disposition": _disposition(name),
+        "content-security-policy": CONTENT_SECURITY_POLICY,
+        "x-content-type-options": "nosniff",
+    }
+
+
+def _disposition(name: str) -> str:
+    """RFC 6266: an ASCII file name for older clients plus the exact UTF-8 one."""
+    if not name:
+        return "attachment"
+    fallback = re.sub(r'[^\x20-\x7e]|["\\%]', "_", name)
+    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(name, safe='')}"
+
+
 def resolve_path(directory: str, path: str) -> Path:
     """Resolve an absolute or location-relative path."""
     candidate = Path(path).expanduser()
@@ -72,7 +104,7 @@ async def fs_read(path: str, directory: DirectoryDep) -> Response:
         raise file_not_found(path)
     data = await anyio.Path(target).read_bytes()
     mime = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-    return Response(content=data, media_type=mime)
+    return Response(content=data, headers=download_headers(target.name, mime))
 
 
 @router.get("/api/fs/list")

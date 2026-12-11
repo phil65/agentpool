@@ -26,8 +26,14 @@ from agentpool_server.opencode_v2_server.auth import (
     AUTH_TOKEN_QUERY,
     CORS_ORIGIN_REGEX,
     is_authorized,
+    is_cross_site_api_request,
 )
-from agentpool_server.opencode_v2_server.errors import ApiError, invalid_request, unauthorized
+from agentpool_server.opencode_v2_server.errors import (
+    ApiError,
+    forbidden,
+    invalid_request,
+    unauthorized,
+)
 from agentpool_server.opencode_v2_server.events import dump_model
 from agentpool_server.opencode_v2_server.routes import (
     agents,
@@ -115,6 +121,15 @@ def create_app(
     )
     app.state.v2_state = state
     app.state.v2_password = secret  # the websocket routes check it themselves
+
+    @app.middleware("http")
+    async def refuse_cross_site(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        if is_cross_site_api_request(request.url.path, request.headers):
+            error = forbidden("Cross-site requests to the API are not allowed")
+            return JSONResponse(dump_model(error.body), status_code=error.status_code)
+        return await call_next(request)
 
     @app.middleware("http")
     async def basic_auth(

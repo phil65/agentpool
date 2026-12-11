@@ -14,6 +14,12 @@ header or base64-encoded in the `auth_token` query parameter. Without a password
 PTY websocket (`auth.py`, checked in the route, since the HTTP middleware does not see websockets)
 takes either the password or a single-use ticket from `connect-token` (which needs the
 `x-opencode-ticket: 1` header), and refuses foreign `Origin`s, like OpenCode.
+Like OpenCode's request-site check, a browser request to `/api` that another site sends
+(`Sec-Fetch-Site` cross-site or same-site: a navigation, or a foreign `Origin`) is refused with
+`403 ForbiddenError`, password or not: CORS stops such a page from reading answers, not from
+sending a `no-cors` POST. `GET /api/fs/read` answers as a download (`Content-Disposition:
+attachment`, sandboxing CSP, `nosniff`; HTML, scripts and XML as `text/plain`), so a served file
+never runs as a page on the server's origin.
 
 ## Protocol version
 
