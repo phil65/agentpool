@@ -156,11 +156,8 @@ class TokenCost:
                 price_data = calc_price(usage, model_ref=model_ref, provider_id=provider_id)
                 price = price_data.total_price
             except Exception:  # noqa: BLE001
-                cost = await tokonomics.calculate_token_cost(
-                    model,
-                    usage.input_tokens,
-                    usage.output_tokens,
-                )
+                # Cache reads and writes at their own prices, not the input price
+                cost = await tokonomics.calculate_pydantic_cost(model, usage)
                 price = Decimal(cost.total_cost if cost else 0)
 
         return cls(total_cost=price)

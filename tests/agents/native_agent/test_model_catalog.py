@@ -129,6 +129,7 @@ async def test_function_model_usage_is_not_priced(monkeypatch: pytest.MonkeyPatc
         pytest.fail("pydantic-ai local models must not be looked up")
 
     monkeypatch.setattr(tokonomics, "calculate_token_cost", fail)
+    monkeypatch.setattr(tokonomics, "calculate_pydantic_cost", fail)
     usage = RunUsage(input_tokens=10, output_tokens=5)
     cost = await TokenCost.from_usage(usage, "function::stream")
     assert cost is not None
