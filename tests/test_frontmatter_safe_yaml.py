@@ -1,4 +1,4 @@
-"""Front matter of skills, agent files and synced docs is untrusted: no Python tags."""
+"""Untrusted YAML (front matter, model-written configs) must not construct Python objects."""
 
 import pytest
 
@@ -30,3 +30,14 @@ def test_plain_frontmatter_still_parses():
     metadata, body = parse_frontmatter("---\nname: x\ndate: 2026-01-01\n---\nbody\n")
     assert metadata["name"] == "x"
     assert body.strip() == "body"
+
+
+async def test_config_creation_rejects_python_tags(tmp_path):
+    from agentpool_toolsets.config_creation import ConfigCreationTools
+
+    schema = tmp_path / "schema.json"
+    schema.write_text('{"type": "object"}')
+    tools = ConfigCreationTools(schema_path=schema)
+    result = await tools.create_config("a: !!python/object/apply:os.getpid []\n")
+    assert result.startswith("Failed to parse YAML")
+    assert "valid" in await tools.create_config("a: 1\n")

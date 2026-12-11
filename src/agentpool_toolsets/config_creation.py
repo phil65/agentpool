@@ -96,7 +96,11 @@ class ConfigCreationTools(StaticResourceProvider):
 
         schema = self._load_schema()
         try:
-            data = yamling.load(content, self._markup, verify_type=dict)
+            # The content comes from the model: never let it construct Python objects.
+            if self._markup == "yaml":
+                data = yamling.load_yaml(content, mode="safe", verify_type=dict)
+            else:
+                data = yamling.load(content, self._markup, verify_type=dict)
         except Exception as e:  # noqa: BLE001
             return f"Failed to parse {self._markup.upper()}: {e}"
 
