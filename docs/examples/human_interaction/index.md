@@ -9,7 +9,7 @@ hide:
 # Human Interaction
 
 /// mknodes
-{{ ['docs/examples/human_interaction/main.py', 'docs/examples/human_interaction/config.yml'] | pydantic_playground }}
+{{ ['docs/examples/human_interaction/main.py', 'docs/examples/human_interaction/config.yml'] | example_files }}
 ///
 
 

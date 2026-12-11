@@ -9,7 +9,7 @@ hide:
 # PyTest-Style Functions
 
 /// mknodes
-{{ ['docs/examples/pytest_style/main.py', 'docs/examples/pytest_style/config.yml'] | pydantic_playground }}
+{{ ['docs/examples/pytest_style/main.py', 'docs/examples/pytest_style/config.yml'] | example_files }}
 ///
 
 # PyTest-Style Agent Functions

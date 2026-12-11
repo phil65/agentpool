@@ -9,7 +9,7 @@ hide:
 # Download Agents
 
 /// mknodes
-{{ ['docs/examples/download_agents/main.py', 'docs/examples/download_agents/config.yml'] | pydantic_playground }}
+{{ ['docs/examples/download_agents/main.py', 'docs/examples/download_agents/config.yml'] | example_files }}
 ///
 
 ## Multi-Agent Download System with Cheerleader

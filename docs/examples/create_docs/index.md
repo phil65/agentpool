@@ -7,7 +7,7 @@ hide:
 ---
 
 /// mknodes
-{{ ['docs/examples/create_docs/main.py', 'docs/examples/create_docs/config.yml'] | pydantic_playground }}
+{{ ['docs/examples/create_docs/main.py', 'docs/examples/create_docs/config.yml'] | example_files }}
 ///
 
 # Multi-Agent Documentation System

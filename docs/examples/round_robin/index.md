@@ -9,7 +9,7 @@ hide:
 # Round-Robin Communication
 
 /// mknodes
-{{ ['docs/examples/round_robin/main.py', 'docs/examples/round_robin/config.yml'] | pydantic_playground }}
+{{ ['docs/examples/round_robin/main.py', 'docs/examples/round_robin/config.yml'] | example_files }}
 ///
 
 This example demonstrates how to set up a cyclic communication pattern between agents using AgentPool's connection system.

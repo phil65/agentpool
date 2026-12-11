@@ -9,5 +9,5 @@ hide:
 # Model Comparison
 
 /// mknodes
-{{ ['docs/examples/model_comparison/main.py', 'docs/examples/model_comparison/config.yml'] | pydantic_playground }}
+{{ ['docs/examples/model_comparison/main.py', 'docs/examples/model_comparison/config.yml'] | example_files }}
 ///

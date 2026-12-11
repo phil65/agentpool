@@ -9,5 +9,5 @@ hide:
 # CrewAI-Style Flow
 
 /// mknodes
-{{ ['docs/examples/crewai_flow/main.py', 'docs/examples/crewai_flow/config.yml'] | pydantic_playground }}
+{{ ['docs/examples/crewai_flow/main.py', 'docs/examples/crewai_flow/config.yml'] | example_files }}
 ///

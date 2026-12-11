@@ -7,7 +7,7 @@ hide:
 ---
 
 /// mknodes
-{{ ['docs/examples/mcp_elicitation/demo.py', 'docs/examples/mcp_elicitation/server.py'] | pydantic_playground }}
+{{ ['docs/examples/mcp_elicitation/demo.py', 'docs/examples/mcp_elicitation/server.py'] | example_files }}
 ///
 
 This example shows a FastMCP server that asks the user for input in the middle of a tool call,

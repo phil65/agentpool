@@ -16,10 +16,7 @@ EXPECTED_FILTERS = {
     "pick_one",
     "get_structured",
     "get_structured_multiple",
-    "pydantic_playground",
-    "pydantic_playground_url",
-    "pydantic_playground_iframe",
-    "pydantic_playground_link",
+    "example_files",
     "config_fields_table",
     "config_union_table",
     "cli_command_table",
@@ -55,8 +52,20 @@ def test_filters_resolve_on_first_use():
     env = jinjarope.Environment()
     agentpool_jinja.setup_env(env)
     assert set(env.filters) >= EXPECTED_FILTERS
-    url_filter = env.filters["pydantic_playground_url"]
-    assert getattr(url_filter, "jinja_pass_arg", None) is _PassArg.ENVIRONMENT
+    files_filter = env.filters["example_files"]
+    assert getattr(files_filter, "jinja_pass_arg", None) is _PassArg.ENVIRONMENT
     table = env.from_string("{{ model | config_fields_table }}").render(model=Example)
     assert "The name." in table
     assert env.globals["agent"].from_callback  # The Agent class, behind the lazy global
+
+
+def test_example_files_shows_each_file_in_a_tab():
+    from types import SimpleNamespace
+
+    from agentpool.jinja_filters import example_files
+
+    files = ["docs/examples/round_robin/main.py", "docs/examples/round_robin/config.yml"]
+    markdown = example_files(SimpleNamespace(node=None), [ROOT / f for f in files])
+    assert '===! "main.py"' in markdown  # first tab selected
+    assert '=== "config.yml"' in markdown
+    assert (ROOT / files[0]).read_text().splitlines()[0] in markdown

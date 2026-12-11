@@ -9,7 +9,7 @@ hide:
 # Structured Responses
 
 /// mknodes
-{{ ['docs/examples/structured_response/main.py', 'docs/examples/structured_response/config.yml'] | pydantic_playground }}
+{{ ['docs/examples/structured_response/main.py', 'docs/examples/structured_response/config.yml'] | example_files }}
 ///
 
 : Python vs YAML
