@@ -784,9 +784,18 @@ class ACPSession:
                 self.manager.session_idle(self)
 
     async def _insert(self, batch: Sequence[PendingPrompt]) -> tuple[list[Any], str | None]:
-        """Insert the prompts of the next turn: its content and user message ID."""
-        for pending in batch:
-            await self.delivery.commit_insert(pending, self.send_update)
+        """Insert the prompts of the next turn: its content and user message ID.
+
+        If the insertion stops (the session closes while a prompt's record is written, or
+        the write fails), the turn won't run: every prompt of the batch is dropped, so
+        each ``session/prompt`` gets its answer instead of waiting forever.
+        """
+        try:
+            for pending in batch:
+                await self.delivery.commit_insert(pending, self.send_update)
+        except BaseException:
+            self.delivery.drop(batch)
+            raise
         contents = [c for p in batch for c in p.contents]
         return contents, batch[0].message_id if len(batch) == 1 else None
 

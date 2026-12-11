@@ -379,6 +379,13 @@ class SessionDeliveryQueue:
         pending.inserted.set()  # Wakes another attempt of it (same key) waiting too
         self._forget_key(pending)
 
+    def drop(self, batch: Sequence[PendingPrompt]) -> None:
+        """Drop prompts taken for a turn that won't run (they are in no queue any more)."""
+        for pending in batch:
+            pending.dropped = True
+            pending.inserted.set()
+            self._forget_key(pending)
+
     async def drop_all(self) -> None:
         """Drop every pending prompt (the session closes)."""
         self._keyed.clear()
