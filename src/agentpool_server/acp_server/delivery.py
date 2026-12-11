@@ -84,6 +84,8 @@ class SessionDeliveryQueue:
         """Steers handed to the backend's ``steer()``, keyed by ``SteerHandle.steer_id``."""
         self._keyed: dict[str, PendingPrompt] = {}
         """Pending prompts with an ``idempotencyKey``, until inserted or dropped."""
+        self.turns_ended = 0
+        """Turns ended so far: a steer handed over meanwhile missed the one it was for."""
 
     @property
     def empty(self) -> bool:
@@ -152,7 +154,11 @@ class SessionDeliveryQueue:
         text: str,
         send_update: SendUpdate,
     ) -> bool:
-        """Hand a steer to the backend; returns True if accepted as in-flight."""
+        """Hand a steer to the backend; returns True if accepted as in-flight.
+
+        False: it waits for the next turn (the caller keeps it in ``waiting_steers``).
+        """
+        turns_ended = self.turns_ended
         handle = await session.agent.steer(
             text, session_id=self.session_id, fallback_to_queue=False
         )
@@ -166,6 +172,16 @@ class SessionDeliveryQueue:
             # Withdrawn while awaiting agent.steer()
             await handle.withdraw()
             return True
+        if self.turns_ended != turns_ended:
+            # The turn ended while the backend took it, past ``reclaim_uninserted_steers``:
+            # nothing reports its insertion any more. Like a steer that missed its safe
+            # point it goes into the next turn, unless the client withdrew it meanwhile
+            if pending.withdraw_requested:
+                pending.dropped = True
+                pending.inserted.set()
+                self._forget_key(pending)
+                return True
+            return False
         pending.steer_handle = handle
         self.in_flight_steers[handle.steer_id] = pending
         return True
@@ -250,6 +266,7 @@ class SessionDeliveryQueue:
         instead of carried over to the next turn.
         """
         self.agent_streaming = False
+        self.turns_ended += 1
         if not self.in_flight_steers:
             return
         carry: list[PendingPrompt] = []

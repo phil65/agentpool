@@ -709,6 +709,18 @@ class ACPSession:
         elif self.manager is not None:
             self.manager.session_idle(self)
 
+    def start_waiting_turns(self) -> None:
+        """Start a turn for prompts that wait while none runs.
+
+        A steer handed to the backend while the turn ended (``turn/steer`` over the wire)
+        comes back after the turn loop picked its last batch: no turn would take it.
+        """
+        if self.closed or self.delivery.turn_running:
+            return
+        if batch := self.delivery.pop_next_turn_batch():
+            self.begin_turn()
+            self.tasks.create_task(self._run_turns(batch=batch), name="acp-turn-waiting")
+
     def start_turns(self, contents: Sequence[Any], *, user_message_id: str) -> None:
         """Run the claimed turn, then the prompts that wait for it, in the background."""
         coro = self._run_turns(contents, user_message_id=user_message_id)

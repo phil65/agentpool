@@ -788,6 +788,7 @@ class AgentPoolACPAgent(V2Agent):
                     requires_action=session.requires_action,
                     send_update=session.send_update,
                 )
+                session.start_waiting_turns()  # The turn may have ended meanwhile
             else:
                 session.begin_turn()  # Idle session: claim the turn slot before any await
                 try:
