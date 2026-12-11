@@ -277,7 +277,7 @@ requires-dist = [
     { name = "rich" },
     { name = "ripgrep-rs", specifier = ">=0.4.3" },
     { name = "rustworkx", marker = "extra == 'coding'", specifier = ">=0.17.1" },
-    { name = "schemez", extras = ["codegen"], specifier = ">=2.5.0" },
+    { name = "schemez", extras = ["codegen"], specifier = ">=2.8.0" },
     { name = "searchly", extras = ["all"], specifier = ">=2.0.1" },
     { name = "slack-sdk", marker = "extra == 'bot'", specifier = ">=3.26.0" },
     { name = "slackify-markdown", marker = "extra == 'bot'", specifier = ">=0.2.0" },
@@ -330,7 +330,7 @@ docs = [
     { name = "json-schema-for-humans", specifier = ">=1.0.0" },
     { name = "mkdocstrings", extras = ["python"] },
     { name = "mknodes", specifier = ">=6.0.0" },
-    { name = "schemez", extras = ["markdown"], specifier = ">=2.6.1" },
+    { name = "schemez", extras = ["markdown"], specifier = ">=2.8.0" },
 ]
 lint = [
     { name = "ruff" },
@@ -1416,7 +1416,7 @@ wheels = [
 
 [[package]]
 name = "datamodel-code-generator"
-version = "0.107.0"
+version = "0.111.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "argcomplete" },
@@ -1429,9 +1429,9 @@ dependencies = [
     { name = "pyyaml" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/cf/bc/5554aa60974ab3afedc74ed6184e3e63c1098472654b1bfd595fe30e4b18/datamodel_code_generator-0.107.0.tar.gz", hash = "sha256:67dc1840b470850984ecdb0bed1f64aaa9c44c47e834904e080553b725104b75", size = 14592698, upload-time = "2026-12-02T08:19:29.841Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/41/78/42de8df239620b40005bc69c95ef7f723a641ffd932b22e99e4430fbb889/datamodel_code_generator-0.111.0.tar.gz", hash = "sha256:8c9f65b72fadd1fa5485bb4ef566be9649958ab5fe4b453ad330be34ec1d1e1a", size = 15582083, upload-time = "2026-12-10T01:54:14.284Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4b/e4/cde339a7cba2027141d72b68ebec4062aaafe6e4061fbc38f3af92ad4a53/datamodel_code_generator-0.107.0-py3-none-any.whl", hash = "sha256:3f4db44d66b73d7096f87170b36e99c8587be5344796d73ba6e08fb2baf9bbf8", size = 2697581, upload-time = "2026-12-02T08:19:27.531Z" },
+    { url = "https://files.pythonhosted.org/packages/cd/de/0bcb3da0f9d885d0852fdc99ba763a5f82adcf353f16eebf670d1ce14795/datamodel_code_generator-0.111.0-py3-none-any.whl", hash = "sha256:657a7670805d60ef8c0bc1cf3cce7a8634ef017c6e59398283e1ef685e63ed3b", size = 2782298, upload-time = "2026-12-10T01:54:11.195Z" },
 ]
 
 [package.optional-dependencies]
@@ -5353,7 +5353,7 @@ wheels = [
 
 [[package]]
 name = "schemez"
-version = "2.6.1"
+version = "2.8.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "docstring-parser" },
@@ -5364,9 +5364,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "universal-pathlib" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/6b/5d/96b1ed8b2d4160c14a72cec1d32a5ebc3954bf4c8ae1cbced9fdbe679b7f/schemez-2.6.1.tar.gz", hash = "sha256:f9197e8ee80db15843ad8c65cff72729f51cd54cfac4ff94102317fb3c4c13b6", size = 94347, upload-time = "2026-12-03T16:26:57.362Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c9/1f/b68f6240c3d87fd647ca179f183654b74c6dcbdd23f42f45c0d567641a13/schemez-2.8.0.tar.gz", hash = "sha256:d8a21065cc40c6cec44739e1a6073474f613d5f56814a88dfb40956d722041f9", size = 98038, upload-time = "2026-12-11T00:10:01.802Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/bb/de/61bc5a49e328e9f6b3446be0d4be461442ed454400f63f6a0ad84c1e09a6/schemez-2.6.1-py3-none-any.whl", hash = "sha256:31006794fd9eda6fc65687092f05a0259d63f9b6d1b93165d7b593fbedd47c36", size = 106428, upload-time = "2026-12-03T16:26:55.848Z" },
+    { url = "https://files.pythonhosted.org/packages/8d/6a/4270284d717d9b150c3e171d0abb82eec3ada388b32dc50bf4aa1c122d8c/schemez-2.8.0-py3-none-any.whl", hash = "sha256:319ca95990fa593427e8b98a89e19322d2a97e7602ea289a2e82de6f3417f969", size = 110539, upload-time = "2026-12-11T00:09:59.998Z" },
 ]
 
 [package.optional-dependencies]

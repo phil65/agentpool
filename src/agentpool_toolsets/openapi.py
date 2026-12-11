@@ -116,14 +116,29 @@ class OpenAPITools(ResourceProvider):
         path: str,
         params: dict[str, Any],
         body: dict[str, Any] | None,
+        headers: dict[str, Any] | None = None,
+        cookies: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Perform HTTP request to the API."""
+        """Perform HTTP request to the API.
+
+        `headers` and `cookies` carry the operation's header / cookie parameters. Cookies
+        go out as a `Cookie` header (httpx2 deprecates per-request `cookies=`).
+        """
         if not self._client:
             import httpx2
 
             self._client = httpx2.AsyncClient(base_url=self.base_url, headers=self.headers)
 
-        response = await self._client.request(method=method, url=path, params=params, json=body)
+        request_headers = {name: str(value) for name, value in (headers or {}).items()}
+        if cookies:
+            request_headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
+        response = await self._client.request(
+            method=method,
+            url=path,
+            params=params,
+            json=body,
+            headers=request_headers or None,
+        )
         response.raise_for_status()
         if not response.content:  # e.g. 204 No Content
             return {}

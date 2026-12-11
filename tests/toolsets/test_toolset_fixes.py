@@ -177,6 +177,39 @@ async def test_openapi_empty_response_and_close():
     assert provider._client is None
 
 
+async def test_openapi_request_sends_header_and_cookie_params():
+    """Header / cookie parameters from schemez reach the HTTP request."""
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(200, json={"ok": True})
+
+    provider = OpenAPITools(
+        spec="unused.yaml", base_url="https://api.example.com", headers={"X-Base": "b"}
+    )
+    provider._client = httpx2.AsyncClient(
+        transport=httpx2.MockTransport(handler),
+        base_url="https://api.example.com",
+        headers=provider.headers,
+    )
+    async with provider:
+        result = await provider._make_request(
+            "GET",
+            "/pet/1",
+            {"q": "x"},
+            None,
+            headers={"X-Request-Id": 7},
+            cookies={"session": "abc", "lang": "de"},
+        )
+    assert result == {"ok": True}
+    [request] = seen
+    assert request.headers["X-Request-Id"] == "7"
+    assert request.headers["X-Base"] == "b"
+    assert request.headers["Cookie"] == "session=abc; lang=de"
+    assert request.url.params["q"] == "x"
+
+
 async def test_cron_job_runs_prompt_on_agent(tmp_path: Path):
     """A fired cron job sends its message to the agent the toolset belongs to (#63.1b)."""
     prompts: list[str] = []
