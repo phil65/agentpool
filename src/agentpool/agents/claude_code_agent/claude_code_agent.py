@@ -1245,6 +1245,10 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
                 await fork_client.connect()
                 client = steering.client = fork_client
             await client.query(*claude_prompts, uuid=prompt_uuid)
+            if self._cancelled:
+                # Interrupted before the prompt went out (the CLI ignores an interrupt
+                # while it runs no query): stop the query it starts now
+                await client.interrupt(cancel_queued=True)
             self._steering = steering
             # Up to the result that answers the prompt (background work may run on)
             stream = run_messages(client, steering)
