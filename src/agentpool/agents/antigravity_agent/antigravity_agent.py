@@ -931,6 +931,10 @@ class AntigravityAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputD
         try:
             async with self._tool_bridge.set_run_context(run_context, prompt=prompts):
                 await conversation.send(sdk_content)
+                if self._cancelled:
+                    # Interrupted before the prompt went out (``send`` resets what a
+                    # cancel on the idle conversation left): stop the turn it starts now
+                    await self._interrupt()
                 async for step in conversation.receive_steps():
                     await self._sync_sdk_session_id(conversation.conversation_id)
                     for event in tracker.process_step(step):

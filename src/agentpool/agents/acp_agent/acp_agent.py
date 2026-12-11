@@ -825,6 +825,10 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         )
 
         try:
+            if self._cancelled:
+                # Interrupted before the prompt went out: the cancel reached an idle remote
+                # agent and did nothing there, so don't start its turn at all
+                raise asyncio.CancelledError  # noqa: TRY301 (the cancel path below)
             self.log.debug("Starting streaming prompt", num_blocks=len(final_blocks))
             initial_resp = await self._connection.prompt(
                 PromptRequest(

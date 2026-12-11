@@ -554,3 +554,39 @@ async def test_missing_optional_dependency_raises_helpful_error(
     with pytest.raises(ImportError, match=r"agentpool\[antigravity\]"):
         async with agent:
             pass
+
+
+async def test_interrupt_before_the_send_cancels_the_turn_it_starts(tmp_path: Path) -> None:
+    """An interrupt before the prompt went out still stops the turn.
+
+    The SDK's ``send`` resets the cancellation a ``cancel()`` on an idle conversation left:
+    the turn started right after the interrupt ran to its end for nobody.
+    """
+    calls: list[str] = []
+
+    class _Recording(_StubConversation):
+        async def send(self, prompt: Any, **kwargs: Any) -> None:
+            calls.append("send")
+            await super().send(prompt, **kwargs)
+
+        async def cancel(self) -> None:
+            calls.append("cancel")
+            await super().cancel()
+
+    def factory(cfg: SDKAgentConfig) -> Any:
+        stub = _StubSDKAgent(cfg, [[]])
+        stub.conversation = _Recording(turns=[[]], sdk_config=cfg)
+        return stub
+
+    agent = AntigravityAgent(
+        name="test-agy",
+        api_key="test-key",
+        save_dir=str(tmp_path),
+        enable_logging=False,
+        sdk_agent_factory=factory,
+    )
+    async with agent:
+        async for event in agent.run_stream("hi"):
+            if isinstance(event, RunStartedEvent):
+                await agent.interrupt()  # Before the prompt went out: nothing runs yet
+    assert calls == ["cancel", "send", "cancel"]

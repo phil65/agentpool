@@ -886,7 +886,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             fallback_to_queue=fallback_to_queue,
         )
 
-    async def _stream_events(
+    async def _stream_events(  # noqa: PLR0915
         self,
         prompts: list[UserContent],
         *,
@@ -935,6 +935,10 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         try:
             async with self._tool_bridge.set_run_context(run_context, prompt=prompts):
                 await client.send_prompt(v2_session_id, prompt_body)
+                if self._cancelled:
+                    # Interrupted before the prompt went out (OpenCode's interrupt only
+                    # stops a running execution): stop the one it starts now
+                    await self._interrupt()
                 while not tracker.done:
                     item = await queue.get()
                     if item is _STREAM_CLOSED:

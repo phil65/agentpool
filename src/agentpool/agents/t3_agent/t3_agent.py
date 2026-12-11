@@ -475,6 +475,9 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
         thread_id = self._sdk_session_id
         assert thread_id is not None
         self._runs[thread_id] = run_id
+        if self._cancelled:
+            # Interrupted while the run started (no run ID to interrupt yet): stop it now
+            await self._interrupt()
         yield RunStartedEvent(session_id=run_session_id, run_id=run_id, agent_name=self.name)
         tracker = ItemTracker(agent_name=self.name, message_id=reply_id)
         provider = input_provider or self._input_provider

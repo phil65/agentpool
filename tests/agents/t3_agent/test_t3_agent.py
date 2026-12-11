@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 import json
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 import httpx2
 from mcp import types
@@ -187,3 +188,37 @@ async def test_project_folder_must_exist() -> None:
     with pytest.raises(RuntimeError, match="No T3 project"):
         async with client, agent:
             pass
+
+
+async def test_interrupt_while_the_run_starts_interrupts_it() -> None:
+    """An interrupt before the run had an ID (launch or send in flight) still stops it.
+
+    ``_interrupt`` needs the run ID, which the launch answers with: an interrupt that came
+    meanwhile did nothing, and the run went on to its end for nobody.
+    """
+    from pyt3client.models.tools import THREAD_INTERRUPT
+
+    interrupted: list[str] = []
+
+    async def call(tool: Any, arguments: Any) -> None:
+        if tool is THREAD_INTERRUPT:
+            interrupted.append(arguments.run_id)
+
+    client = MagicMock()
+    client.call = call
+    agent = T3Agent(project="/work/proj", client=client, enable_logging=False)
+    agent._project_id = "proj"
+
+    async def start_run(client: Any, text: str) -> str:
+        agent._sdk_session_id = "thread-1"
+        await agent.interrupt()  # The run has no ID yet: nothing to interrupt
+        return "run-1"
+
+    async def read_items(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("stop here")  # The turn's first read: far enough
+
+    agent._start_run = start_run  # type: ignore[method-assign]
+    agent._read_items = read_items  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError, match="stop here"):
+        await _run(agent, "hi")
+    assert interrupted == ["run-1"]
