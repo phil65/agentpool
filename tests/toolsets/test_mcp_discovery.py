@@ -4,7 +4,6 @@ Tests that the toolset properly wires up elicitation and progress
 reporting through the MCPClient wrapper.
 """
 
-import inspect
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from mcp.types import ElicitResult
@@ -13,6 +12,7 @@ import pytest
 
 from agentpool.agents.context import AgentContext
 from agentpool.mcp_server.client import MCPClient
+from agentpool.utils.inspection import get_argument_key
 from agentpool_config.mcp_server import StdioMCPServerConfig
 from agentpool_toolsets.mcp_discovery.toolset import MCPDiscoveryToolset
 
@@ -108,8 +108,8 @@ async def test_mcp_client_call_tool_with_elicitation():
         assert "test elicit" in str(agent_ctx.handle_elicitation.call_args)
 
 
-async def test_converted_tool_has_both_contexts():
-    """Test that tools converted from MCP schema include both RunContext and AgentContext."""
+async def test_converted_tool_takes_agent_context_and_keeps_schema():
+    """A converted MCP tool takes the AgentContext and keeps the server's input schema."""
     client = MCPClient(config=TEST_SERVER_CONFIG)
 
     async with client:
@@ -117,9 +117,6 @@ async def test_converted_tool_has_both_contexts():
         test_tool = next(t for t in mcp_tools if t.name == "test_progress")
         tool = client.convert_tool(test_tool)
 
-        # Check signature includes both contexts
-        sig = inspect.signature(tool.fn)
-        params = list(sig.parameters.keys())
-        assert "ctx" in params  # RunContext
-        assert "agent_ctx" in params  # AgentContext
-        assert "message" in params  # Original parameter
+        assert get_argument_key(tool.fn, AgentContext)
+        assert not get_argument_key(tool.fn, RunContext)
+        assert tool.schema["function"]["parameters"] == test_tool.input_schema

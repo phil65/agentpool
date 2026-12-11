@@ -21,15 +21,13 @@ from typing import TYPE_CHECKING, Any, Self, assert_never
 
 import anyio
 from pydantic_ai import RunContext, ToolReturn
-from schemez import FunctionSchema
 
-from agentpool.agents.context import AgentContext
+from agentpool.agents.context import AgentContext  # noqa: TC001  # resolved at runtime (tool signatures)
 from agentpool.log import get_logger
 from agentpool.mcp_server.constants import MCP_TO_LOGGING
 from agentpool.mcp_server.helpers import extract_text_content, mcp_tool_to_input_schema
 from agentpool.mcp_server.message_handler import MCPMessageHandler
 from agentpool.tools.base import FunctionTool
-from agentpool.utils.signatures import create_modified_signature
 from agentpool_config.mcp_server import (
     AcpMCPServerConfig,
     SSEMCPServerConfig,
@@ -69,6 +67,9 @@ if TYPE_CHECKING:
 
 
 logger = get_logger(__name__)
+
+MCP_OUTPUT_SCHEMA = "mcp_output_schema"
+"""Tool meta key of an MCP tool's output schema (code mode stubs show its return type)."""
 
 MAX_LISTEN_RECONNECTS = 5
 """Times a lost change stream is reopened in a row before giving up."""
@@ -620,46 +621,39 @@ class MCPClient:
             raise RuntimeError(f"Failed to get prompt {name!r}: {e}") from e
 
     def convert_tool(self, tool: MCPTool) -> FunctionTool:
-        """Create a properly typed callable from MCP tool schema."""
+        """Wrap an MCP tool as a FunctionTool that keeps the tool's own input schema.
+
+        The model sees the server's input schema unchanged (as the tool's schema override)
+        and the arguments go to the server unchanged: parameter names need not be Python
+        identifiers (``from``, ``max-results``). Only ``null`` for an optional parameter is
+        left out, so the server applies its default.
+        """
         from agentpool_config.tools import ToolHints
 
-        async def tool_callable(
-            ctx: RunContext, agent_ctx: AgentContext[Any], **kwargs: Any
-        ) -> str | Any | ToolReturn:
-            """Dynamically generated MCP tool wrapper."""
-            # Filter out None values for optional params
-            schema_props = tool.input_schema.get("properties", {})
-            required_props = set(tool.input_schema.get("required", []))
-            filtered_kwargs = {
-                k: v
-                for k, v in kwargs.items()
-                if k in required_props or (k in schema_props and v is not None)
-            }
-            return await self.call_tool(tool.name, ctx, filtered_kwargs, agent_ctx)
-
-        # Set proper signature and annotations with both RunContext and AgentContext
         schema = mcp_tool_to_input_schema(tool)
-        fn_schema = FunctionSchema.from_dict(schema, output_schema=tool.output_schema)
-        sig = fn_schema.to_python_signature()
-        tool_callable.__signature__ = create_modified_signature(  # type: ignore[attr-defined]  # ty:ignore[missing-attribute]
-            sig, inject={"ctx": RunContext, "agent_ctx": AgentContext}
-        )
-        annotations = fn_schema.get_annotations()
-        annotations["ctx"] = RunContext
-        annotations["agent_ctx"] = AgentContext
-        # Update return annotation to support multiple types
-        if not tool.output_schema:
-            annotations["return"] = str | Any | ToolReturn  # type: ignore[assignment]  # ty:ignore[invalid-assignment]
-        tool_callable.__annotations__ = annotations
-        tool_callable.__name__ = tool.name
-        tool_callable.__doc__ = tool.description or "No description provided."
+        required = set(schema.get("parameters", {}).get("required", []))
+
+        async def call_mcp_tool(*, _agentpool_agent_ctx: AgentContext[Any], **kwargs: Any) -> Any:
+            arguments = {k: v for k, v in kwargs.items() if v is not None or k in required}
+            return await self.call_tool(
+                tool.name, arguments=arguments, agent_ctx=_agentpool_agent_ctx
+            )
+
+        call_mcp_tool.__name__ = tool.name
         hints = ToolHints.from_mcp(tool.annotations) if tool.annotations else None
-        return FunctionTool.from_callable(tool_callable, source="mcp", hints=hints)
+        return FunctionTool.from_callable(
+            call_mcp_tool,
+            description_override=schema["description"] or "No description provided.",
+            schema_override=schema,
+            source="mcp",
+            hints=hints,
+            meta={MCP_OUTPUT_SCHEMA: tool.output_schema} if tool.output_schema else None,
+        )
 
     async def call_tool(  # noqa: PLR0915
         self,
         name: str,
-        run_context: RunContext,
+        run_context: RunContext | None = None,
         arguments: dict[str, Any] | None = None,
         agent_ctx: AgentContext[Any] | None = None,
     ) -> ToolReturn | str | Any:

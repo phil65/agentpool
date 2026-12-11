@@ -1,7 +1,7 @@
 """Prepare LLM output to be in proper shape and executable."""
 
 import ast
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from agentpool.log import get_logger
 
@@ -52,6 +52,11 @@ def tools_to_codegen(
 ) -> ToolsetCodeGenerator:
     """Create a ToolsetCodeGenerator from a sequence of Tools.
 
+    A tool's schema override (an MCP tool's input schema) is its signature. A tool whose
+    parameters can't be Python parameters (``from``, ``max-results``, ``model_config``) is
+    left out, with a
+    warning: generated code could not pass them.
+
     Args:
         tools: Tools to generate code for
         include_docstrings: Include function docstrings in documentation
@@ -60,22 +65,42 @@ def tools_to_codegen(
         ToolsetCodeGenerator instance
     """
     from pydantic_ai import RunContext
-    from schemez import ToolCodeGenerator, ToolsetCodeGenerator, create_schema
+    from schemez import FunctionSchema, ToolCodeGenerator, ToolsetCodeGenerator, create_schema
 
     from agentpool.agents.context import AgentContext
+    from agentpool.mcp_server.client import MCP_OUTPUT_SCHEMA
 
-    generators = [
-        ToolCodeGenerator(
-            schema=create_schema(
-                t.get_callable(),
+    generators = []
+    for t in tools:
+        fn = t.get_callable()
+        if t.schema_override:
+            schema = FunctionSchema.from_dict({**t.schema_override, "name": t.name})
+            if MCP_OUTPUT_SCHEMA in t.meta:
+                returns = _mcp_return_schema(t.meta[MCP_OUTPUT_SCHEMA])
+                schema = schema.model_copy(update={"returns": returns})
+        else:
+            schema = create_schema(
+                fn,
                 name_override=t.name,
                 description_override=t.description,
                 mode="openai",
                 exclude_types=[AgentContext, RunContext],
-            ),
-            callable=t.get_callable(),
-            name_override=t.name,
-        )
-        for t in tools
-    ]
+            )
+        try:
+            schema.to_python_signature()
+        except (ValueError, TypeError) as e:  # e.g. `from`, `max-results`, `model_config`
+            logger.warning("Tool left out of code mode", tool=t.name, reason=str(e))
+            continue
+        generators.append(ToolCodeGenerator(schema=schema, callable=fn, name_override=t.name))
     return ToolsetCodeGenerator(generators, include_docstrings)
+
+
+def _mcp_return_schema(output_schema: dict[str, Any]) -> dict[str, Any]:
+    """Schema of what calling an MCP tool with this output schema returns.
+
+    FastMCP wraps a result that isn't an object as ``{"result": ...}`` and its client
+    unwraps it again.
+    """
+    if output_schema.get("x-fastmcp-wrap-result"):
+        return output_schema.get("properties", {}).get("result", {})
+    return output_schema
