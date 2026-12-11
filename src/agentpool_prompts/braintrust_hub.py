@@ -1,9 +1,12 @@
 """Braintrust prompt provider implementation."""
 
+from collections.abc import Mapping
 import contextlib
 from dataclasses import dataclass
 from datetime import datetime
+import json
 import os
+import re
 from typing import Any
 
 from braintrust import init_logger, load_prompt
@@ -100,6 +103,27 @@ class BraintrustPromptMetadata:
         )
 
 
+_VARIABLE = re.compile(r"\{\{\{\s*([\w.-]+)\s*\}\}\}|\{\{\s*([\w.-]+)\s*\}\}")
+
+
+def fill_variables(template: str, variables: Mapping[str, Any]) -> str:
+    """Replace the Mustache variables of ``template`` (``{{name}}``, ``{{a.b}}``).
+
+    Like Braintrust: no HTML escaping, values that are not strings as JSON, unknown names
+    empty. Sections and other tags stay as they are: nothing in the text is evaluated.
+    """
+
+    def value(match: re.Match[str]) -> str:
+        current: Any = variables
+        for part in (match.group(1) or match.group(2)).split("."):
+            if not isinstance(current, Mapping) or part not in current:
+                return ""
+            current = current[part]
+        return current if isinstance(current, str) else json.dumps(current, default=str)
+
+    return _VARIABLE.sub(value, template)
+
+
 class BraintrustPromptHub(BasePromptProvider):
     """Braintrust prompt provider implementation."""
 
@@ -117,15 +141,18 @@ class BraintrustPromptHub(BasePromptProvider):
         version: str | None = None,
         variables: dict[str, Any] | None = None,
     ) -> str:
-        """Get and optionally compile a prompt from Braintrust."""
-        import jinjarope
+        """Get a prompt from Braintrust, with ``variables`` filled in if given.
 
-        env = jinjarope.Environment()
+        The text is data from the Braintrust project, so it is not run as a template
+        (Jinja reaches Python): its Mustache variables (``{{name}}``, ``{{a.b}}``,
+        ``{{{name}}}``), Braintrust's own template syntax, are replaced, nothing else.
+        """
         prompt = load_prompt(slug=name, version=version, project=self.config.project)
-        assert prompt.prompt
-        string = prompt.prompt.messages[0].content  # type: ignore
+        block = prompt.prompt
+        assert block is not None
+        string = block.content if block.type == "completion" else block.messages[0].content  # type: ignore[union-attr]
         assert isinstance(string, str)
-        return env.render_string(string, **(variables or {}))
+        return fill_variables(string, variables) if variables else string
 
     async def list_prompts(self) -> list[str]:
         """List available prompts from Braintrust with pagination support."""
@@ -143,11 +170,13 @@ class BraintrustPromptHub(BasePromptProvider):
                 headers = {"Authorization": f"Bearer {self.api_key}"}
                 response = await client.get(url, headers=headers, params=params)
                 match response.status_code:
+                    case 200:
+                        pass
                     case 401:
                         raise RuntimeError("Unauthorized: Check your Braintrust API key")
                     case 403:
                         raise RuntimeError("Forbidden: no permission to list prompts")
-                    case 200:
+                    case _:
                         msg = f"Failed to list prompts: {response.status_code} - {response.text}"
                         raise RuntimeError(msg)
                 try:
