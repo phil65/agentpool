@@ -39,7 +39,7 @@ class MarkdownSyncParser:
             return None
 
         try:
-            frontmatter = yamling.load_yaml(match.group(1))
+            frontmatter = yamling.load_yaml(match.group(1), mode="safe")
         except yamling.YAMLError:
             return None
 

@@ -420,7 +420,7 @@ def parse_frontmatter(content: str) -> tuple[dict[str, Any], str]:
     if len(parts) < 3:  # noqa: PLR2004
         raise ValueError("SKILL.md frontmatter not properly closed with ---")
     try:
-        metadata = yamling.load_yaml(parts[1])
+        metadata = yamling.load_yaml(parts[1], mode="safe")
     except yamling.YAMLError as e:
         raise ValueError(f"Invalid YAML in frontmatter: {e}") from e
 

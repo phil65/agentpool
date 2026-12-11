@@ -77,7 +77,7 @@ def extract_frontmatter(content: str, file_path: str) -> tuple[dict[str, Any], s
         raise ValueError(f"No YAML frontmatter found in {file_path}")
 
     try:
-        metadata = yamling.load_yaml(frontmatter_match.group(1))
+        metadata = yamling.load_yaml(frontmatter_match.group(1), mode="safe")
     except yamling.YAMLError as e:
         raise ValueError(f"Invalid YAML frontmatter in {file_path}: {e}") from e
 
