@@ -14,7 +14,7 @@ from agentpool_server.opencode_v2_server.interactions import (
     schema_to_field,
 )
 from opencode_v2_sdk.models import FormMultiselectField, FormStringField
-from tests.servers.opencode_v2_server.conftest import create_session, wait_for
+from tests.servers.opencode_v2_server.conftest import create_session, messages, wait_for
 
 
 if TYPE_CHECKING:
@@ -221,3 +221,65 @@ async def test_single_question_message_is_not_repeated(
     assert "tool" not in form["metadata"]  # not asked from a tool call
     await client.delete(f"/api/session/{sid}/form/{form['id']}")
     assert await task == types.ElicitResult(action="cancel")
+
+
+# --- the question tool's part --------------------------------------------------------------
+
+
+async def test_answered_question_part_carries_the_answers(client: AsyncClient, pool: Any) -> None:
+    """OpenCode's TUI lists the answers (``metadata.answers``), else "Asked 2 questions"."""
+    import json
+
+    from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
+
+    from agentpool.tool_impls.question import create_question_tool
+
+    questions = [
+        {"question": "Which database?", "header": "Database", "options": [{"label": "Postgres"}]},
+        {
+            "question": "Which features?",
+            "header": "Features",
+            "options": [{"label": "Auth"}, {"label": "Billing"}],
+            "multiple": True,
+        },
+    ]
+
+    async def stream(messages: list[Any], info: AgentInfo) -> Any:
+        if len(messages) == 1:
+            args = json.dumps({"questions": questions})
+            yield {0: DeltaToolCall(name="question", json_args=args, tool_call_id="c1")}
+        else:
+            yield "done"
+
+    agent = pool.all_agents["other"]
+    agent.tools.register_tool(create_question_tool())
+    agent._model = FunctionModel(stream_function=stream)
+    sid = await create_session(client, agent="other")
+    await client.post(f"/api/session/{sid}/prompt", json={"text": "ask"})
+
+    async def asked() -> bool:
+        return bool((await client.get(f"/api/session/{sid}/form")).json()["data"])
+
+    await wait_for(asked)
+    form = (await client.get(f"/api/session/{sid}/form")).json()["data"][0]
+    answer = {"q0": "MariaDB", "q1": ["Auth", "Payments"]}
+    reply = await client.post(
+        f"/api/session/{sid}/form/{form['id']}/reply", json={"answer": answer}
+    )
+    assert reply.status_code == 204, reply.text
+    await client.post(f"/api/experimental/session/{sid}/wait")
+
+    parts = [
+        part
+        for item in await messages(client, sid)
+        if item["type"] == "assistant"
+        for part in item["content"]
+        if part["type"] == "tool" and part["name"] == "question"
+    ]
+    (part,) = parts
+    assert part["state"]["status"] == "completed"
+    assert [q["question"] for q in part["state"]["input"]["questions"]] == [
+        "Which database?",
+        "Which features?",
+    ]
+    assert part["state"]["metadata"]["answers"] == [["MariaDB"], ["Auth", "Payments"]]

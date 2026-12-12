@@ -881,7 +881,11 @@ agent's review, largely matching §3–§10).
    list_directory emit it, and so do Claude Code's Glob/Grep results and the OpenCode V2 agent's
    grep/glob metadata. OpenCode V2 shows it as `matches` / `count` / `truncated` ("grep x (3
    matches)"); ACP skips it (no place for counts, and a text line would repeat the tool's own
-   text and grep's title); AG-UI and the OpenAI API server don't see tool progress at all. A
+   text and grep's title); AG-UI and the OpenAI API server don't see tool progress at all.
+   `AnswersContentItem` (2026-12-12): the user's answers to a call's questions, one list per
+   question (the question tool, Claude Code's AskUserQuestion result, the OpenCode V2 agent's
+   question metadata). OpenCode V2 shows it as `metadata.answers` (its question part lists the
+   answers); ACP skips it (the tool's text gives them). A
    server's `match` over the items lists every type, so a new item is a deliberate decision per
    server.
 7. **ACP v2 as the core of the ACP server** once Zed speaks v2 (`ACP_V2_SERVER.md`, Open).

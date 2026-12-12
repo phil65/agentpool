@@ -17,6 +17,7 @@ from pydantic_ai import (
 import pytest
 
 from agentpool.agents.events import (
+    AnswersContentItem,
     StatsContentItem,
     TextContentItem,
     ToolCallProgressEvent,
@@ -190,3 +191,17 @@ async def test_result_stats_are_not_shown_in_acp() -> None:
     updates = await collect_updates(converter, stats_only)
     assert all(u.content is MISSING for u in updates if isinstance(u, v2.ToolCallSessionUpdate))
     assert not converter._tool_states["t2"].has_content
+
+
+@pytest.mark.anyio
+async def test_question_answers_are_not_shown_in_acp() -> None:
+    """The question tool's text gives the answers: the answers item adds no ACP content."""
+    converter = ACPEventConverter()
+    start = ToolCallStartEvent(tool_call_id="q1", tool_name="question", title="q", raw_input={})
+    answered = ToolCallProgressEvent(
+        tool_call_id="q1", items=[AnswersContentItem(answers=[["MariaDB"]])]
+    )
+    await collect_updates(converter, start)
+    updates = await collect_updates(converter, answered)
+    assert all(u.content is MISSING for u in updates if isinstance(u, v2.ToolCallSessionUpdate))
+    assert not converter._tool_states["q1"].has_content

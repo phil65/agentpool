@@ -31,6 +31,7 @@ from pydantic_ai.messages import (
 )
 
 from agentpool.agents.events import (
+    AnswersContentItem,
     CommandCompleteEvent,
     CommandOutputEvent,
     CompactionEvent,
@@ -203,7 +204,13 @@ def _content_item_text(item: ToolCallContentItem) -> str:
             return text
         case FileContentItem(content=content):
             return content
-        case LocationContentItem() | DiffContentItem() | TerminalContentItem() | StatsContentItem():
+        case (
+            LocationContentItem()
+            | DiffContentItem()
+            | TerminalContentItem()
+            | StatsContentItem()
+            | AnswersContentItem()
+        ):
             return ""
 
 
@@ -229,6 +236,8 @@ class _ToolState:
     todos: list[dict[str, Any]] | None = None
     stats: StatsContentItem | None = None
     """The latest result stats (OpenCode's grep / glob counts)."""
+    answers: list[list[str]] | None = None
+    """The user's answers to the call's questions (OpenCode's question renderer)."""
 
 
 @dataclass
@@ -581,6 +590,8 @@ class RunEventConverter:
             if stats.files is not None:
                 metadata["count"] = stats.files
             metadata["truncated"] = stats.truncated
+        if tool.answers is not None:
+            metadata["answers"] = tool.answers
         if (link := self.child_links.get(tool.call_id)) is not None:
             metadata.update(link)
         return metadata
@@ -848,6 +859,8 @@ class RunEventConverter:
                     self._record_diff(tool, item)
                 case StatsContentItem():
                     tool.stats = item
+                case AnswersContentItem(answers=answers):
+                    tool.answers = answers
         if (process := event.process) is not None:
             if process.exit_code is not None:
                 tool.exit = process.exit_code

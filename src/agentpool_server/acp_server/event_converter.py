@@ -28,6 +28,7 @@ from pydantic_ai import (
 
 from agentpool.acp_utils import generate_tool_title, infer_tool_kind, to_acp_content_blocks
 from agentpool.agents.events import (
+    AnswersContentItem,
     CompactionEvent,
     DiffContentItem,
     FileContentItem,
@@ -350,6 +351,9 @@ class ACPEventConverter:
                             # ACP has no place for counts. A text line would repeat what
                             # the tool's text (and grep's title) already says, and content
                             # appends: skipped.
+                            pass
+                        case AnswersContentItem():
+                            # The tool's text result already gives the answers: skipped
                             pass
 
                 effective_title = title

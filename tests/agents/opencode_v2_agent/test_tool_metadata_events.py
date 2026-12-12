@@ -3,6 +3,7 @@
 from typing import Any
 
 from agentpool.agents.events import (
+    AnswersContentItem,
     DiffContentItem,
     PlanUpdateEvent,
     StatsContentItem,
@@ -101,3 +102,10 @@ def test_grep_and_glob_counts_become_result_stats() -> None:
     assert _stats(tool_metadata_events("t", "glob", {}, glob)) == StatsContentItem(
         files=100, truncated=True
     )
+
+
+def test_question_answers_are_kept() -> None:
+    metadata = {"answers": [["Postgres"], ["Auth", "Billing"], []]}
+    [event] = tool_metadata_events("t", "question", {}, metadata)
+    assert isinstance(event, ToolCallProgressEvent)
+    assert event.items == [AnswersContentItem(answers=[["Postgres"], ["Auth", "Billing"], []])]

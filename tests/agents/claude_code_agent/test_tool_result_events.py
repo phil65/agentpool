@@ -6,6 +6,7 @@ import pytest
 
 from agentpool.agents.claude_code_agent.converters import tool_result_events
 from agentpool.agents.events import (
+    AnswersContentItem,
     DiffContentItem,
     PlanUpdateEvent,
     StatsContentItem,
@@ -173,3 +174,18 @@ def test_glob_reports_how_many_files_it_found(
 )
 def test_grep_reports_its_counts(result: dict[str, Any], expected: StatsContentItem) -> None:
     assert _stats(tool_result_events("t1", "Grep", result)) == expected
+
+
+def test_ask_user_question_reports_the_answers_per_question() -> None:
+    """Answers keyed by question text become one list per question, in the order asked."""
+    result = {
+        "questions": [
+            {"question": "Which database?", "header": "DB", "options": [], "multiSelect": False},
+            {"question": "Which features?", "header": "F", "options": [], "multiSelect": True},
+            {"question": "Skipped?", "header": "S", "options": [], "multiSelect": False},
+        ],
+        "answers": {"Which features?": "Auth, Payments", "Which database?": "MariaDB"},
+    }
+    [event] = tool_result_events("t1", "AskUserQuestion", result)
+    assert isinstance(event, ToolCallProgressEvent)
+    assert event.items == [AnswersContentItem(answers=[["MariaDB"], ["Auth, Payments"], []])]

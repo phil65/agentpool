@@ -7,6 +7,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 import pytest
 
 from agentpool.agents.events import (
+    AnswersContentItem,
     DiffContentItem,
     PlanUpdateEvent,
     StatsContentItem,
@@ -442,3 +443,19 @@ async def test_a_shell_permission_is_a_shell_action(client: AsyncClient, pool: A
     request = await _permission_request(client, pool, bash, "Bash", {"command": "echo hi"})
     assert request["action"] == "shell"
     assert request["resources"] == ["echo hi"]
+
+
+@pytest.mark.parametrize("tool", ["question", "AskUserQuestion"])
+def test_question_answers_go_to_the_question_renderer(tool: str) -> None:
+    """OpenCode's question part lists ``metadata.answers`` (else "Asked N questions")."""
+    converter, emitted = _converter()
+    args = {"questions": [{"question": "Which database?", "header": "DB", "options": []}]}
+    answers = ToolCallProgressEvent(
+        tool_call_id="c1", items=[AnswersContentItem(answers=[["MariaDB"]])]
+    )
+    _run_tool(converter, tool, args, answers)
+    (started,) = [d for cls, d in emitted if cls is models.SessionToolInputStarted]
+    assert started.name == "question"
+    success = _success(emitted)
+    assert success.metadata is not None
+    assert success.metadata["answers"] == [["MariaDB"]]

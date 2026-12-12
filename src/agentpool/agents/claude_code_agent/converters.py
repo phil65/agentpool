@@ -11,6 +11,7 @@ import re
 from typing import TYPE_CHECKING, Any, assert_never, cast
 
 from clawd_code_sdk.models import (
+    AskUserQuestionOutput,
     BashOutput,
     EditOutput,
     GlobOutput,
@@ -44,6 +45,7 @@ from pydantic_ai import (
 )
 
 from agentpool.agents.events import (
+    AnswersContentItem,
     DiffContentItem,
     PlanUpdateEvent,
     StatsContentItem,
@@ -351,6 +353,7 @@ def tool_result_events(  # noqa: PLR0911
     - TodoWrite: the todo list, as the plan.
     - Read of part of a file: which lines, in the title.
     - Glob, Grep: what they found (files, matching lines), as result stats.
+    - AskUserQuestion: the answers per question.
     """
     if not isinstance(tool_use_result, Mapping):
         return []
@@ -385,6 +388,14 @@ def tool_result_events(  # noqa: PLR0911
         case "grep", {"numFiles": int()}:
             stats = _grep_stats(cast(GrepOutput, tool_use_result))
             return [ToolCallProgressEvent(tool_call_id=tc_id, tool_name=tool_name, items=[stats])]
+        case "askuserquestion", {"questions": list(), "answers": dict()}:
+            asked = cast(AskUserQuestionOutput, tool_use_result)
+            # Claude Code joins multi-select answers with ", "; kept as one answer (labels
+            # may contain commas)
+            given = asked["answers"]
+            answers = [[a] if (a := given.get(q["question"])) else [] for q in asked["questions"]]
+            item = AnswersContentItem(answers=answers)
+            return [ToolCallProgressEvent(tool_call_id=tc_id, tool_name=tool_name, items=[item])]
         case _:
             return []
 

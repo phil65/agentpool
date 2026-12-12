@@ -17,6 +17,7 @@ they do through events while they run, and the V2 server derives OpenCode's tool
 | `ProcessSignal` exit / kill | `metadata.exit`, `metadata.killed` |
 | `PlanUpdateEvent` of the call | `metadata.todos`; for a tool not shown as `todowrite`, also an extra `todowrite` part after it |
 | `StatsContentItem` (latest of the call) | `metadata.matches` (matching lines), `metadata.count` (files / entries), `metadata.truncated`: the grep and glob renderers show "(N matches)" |
+| `AnswersContentItem` (question tool, Claude Code `AskUserQuestion`, OpenCode V2 agent's `question`) | `metadata.answers` (one list per question): the question renderer lists the answers ("# Questions") instead of "Asked N questions" |
 | text items, process output | `metadata.output` (the web client shows it while the call runs) |
 | progress title | `metadata.title` (V2 has no title field; kept for other readers) |
 | `TaskStartedEvent` / `SubAgentEvent` of the call | `metadata.sessionID`, `metadata.status` (`running`, then `completed`, `error` or `cancelled`; a background task's stays `running`) |

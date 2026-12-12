@@ -63,6 +63,7 @@ TOOL_DISPLAYS: dict[str, ToolDisplay] = {
     "Agent": ToolDisplay("subagent", {"subagent_type": "agent"}),
     "Skill": ToolDisplay("skill", {"skill": "id"}),
     "TodoWrite": ToolDisplay("todowrite"),
+    "AskUserQuestion": ToolDisplay("question"),
     # Codex tools
     "web_search": ToolDisplay("websearch"),
 }

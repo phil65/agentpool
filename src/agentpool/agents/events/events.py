@@ -247,6 +247,22 @@ class StatsContentItem:
     """Whether the result stopped at a limit (there is more than reported)."""
 
 
+@dataclass(kw_only=True)
+class AnswersContentItem:
+    """The user's answers to the questions a tool asked (question tool, AskUserQuestion).
+
+    Display only: the tool's text result says the same for the model. Servers map it onto
+    their protocol where a question call can show its answers (OpenCode:
+    ``metadata.answers``) and skip it otherwise (ACP).
+    """
+
+    type: Literal["answers"] = "answers"
+    """Content type identifier."""
+    answers: list[list[str]]
+    """One list per question, in the order asked: the chosen options or own answers
+    (empty: unanswered)."""
+
+
 # Union type for all tool call content items
 ToolCallContentItem = (
     TerminalContentItem
@@ -255,6 +271,7 @@ ToolCallContentItem = (
     | TextContentItem
     | FileContentItem
     | StatsContentItem
+    | AnswersContentItem
 )
 
 

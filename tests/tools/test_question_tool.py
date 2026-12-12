@@ -5,6 +5,7 @@ from typing import Any, cast
 from mcp import types
 import pytest
 
+from agentpool.agents.events import AnswersContentItem, ToolCallProgressEvent
 from agentpool.tool_impls.question import (
     Question,
     QuestionOption,
@@ -26,9 +27,16 @@ from agentpool_config.agentpool_tools import QuestionToolConfig
 class _Ctx:
     """Stands in for the AgentContext: records the elicitation, returns a set result."""
 
+    tool_call_id = "call_1"
+    tool_name = "question"
+
     def __init__(self, result: types.ElicitResult | types.ErrorData) -> None:
         self.result = result
         self.params: list[types.ElicitRequestParams] = []
+        self.events: list[Any] = []
+
+    async def emit_event(self, event: Any) -> None:
+        self.events.append(event)
 
     async def handle_elicitation(
         self, params: types.ElicitRequestParams
@@ -112,6 +120,22 @@ async def test_answers_are_formatted_for_the_model() -> None:
     text, _ = await _ask(types.ElicitResult(action="accept", content=content), DB, FEATURES)
     assert '"Which database should I use?"="MariaDB"' in text
     assert '"Which features?"="Auth, Billing"' in text
+
+
+async def test_answers_are_reported_per_question() -> None:
+    """The answers go out as an answers item (OpenCode's question part shows them)."""
+    ctx = _Ctx(types.ElicitResult(action="accept", content={"q1": ["Auth", "Billing"]}))
+    await create_question_tool()._execute(cast(Any, ctx), [DB, FEATURES])
+    [event] = ctx.events
+    assert isinstance(event, ToolCallProgressEvent)
+    assert event.tool_call_id == "call_1"
+    assert event.items == [AnswersContentItem(answers=[[], ["Auth", "Billing"]])]
+
+
+async def test_no_answers_reported_without_answers() -> None:
+    ctx = _Ctx(types.ElicitResult(action="cancel"))
+    await create_question_tool()._execute(cast(Any, ctx), [DB])
+    assert ctx.events == []
 
 
 @pytest.mark.parametrize(

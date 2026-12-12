@@ -95,18 +95,26 @@ def questions_form(
     return ElicitRequestFormParams(message=message, requested_schema=schema)
 
 
+def answer_lists(questions: Sequence[Question], content: dict[str, Any]) -> list[list[str]]:
+    """The answers per question, in order (OpenCode's ``answers``; empty: unanswered)."""
+    answers: list[list[str]] = []
+    for i in range(len(questions)):
+        match content.get(question_key(i)):
+            case None | "":
+                answers.append([])
+            case list() as chosen:
+                answers.append([str(v) for v in chosen])
+            case value:
+                answers.append([str(value)])
+    return answers
+
+
 def format_answers(questions: Sequence[Question], content: dict[str, Any]) -> str:
     """The answers for the model, OpenCode style: ``"question"="answer", ...``."""
-    pairs = []
-    for i, q in enumerate(questions):
-        match content.get(question_key(i)):
-            case None | "" | []:
-                answer = "Unanswered"
-            case list() as chosen:
-                answer = ", ".join(str(v) for v in chosen)
-            case value:
-                answer = str(value)
-        pairs.append(f'"{q.question}"="{answer}"')
+    pairs = [
+        f'"{q.question}"="{", ".join(answer) if answer else "Unanswered"}"'
+        for q, answer in zip(questions, answer_lists(questions, content), strict=True)
+    ]
     return (
         f"User has answered your questions: {', '.join(pairs)}. "
         "You can now continue with the user's answers in mind."
@@ -146,12 +154,24 @@ class QuestionTool(Tool[ToolResult]):
         """
         from mcp.types import ElicitResult, ErrorData
 
+        from agentpool.agents.events import AnswersContentItem, ToolCallProgressEvent
+
         if not questions:
             return ToolResult(content="Error: no questions given")
         params = questions_form(questions, allow_custom=self.allow_custom)
         match await ctx.handle_elicitation(params):
             case ElicitResult(action="accept", content=content):
-                return ToolResult(content=format_answers(questions, content or {}))
+                content = content or {}
+                # For clients that show the answers with the call (OpenCode's question part)
+                answers = AnswersContentItem(answers=answer_lists(questions, content))
+                await ctx.emit_event(
+                    ToolCallProgressEvent(
+                        tool_call_id=ctx.tool_call_id or "",
+                        tool_name=ctx.tool_name,
+                        items=[answers],
+                    )
+                )
+                return ToolResult(content=format_answers(questions, content))
             case ElicitResult(action="cancel"):
                 return ToolResult(content="The user dismissed the questions.")
             case ElicitResult():
