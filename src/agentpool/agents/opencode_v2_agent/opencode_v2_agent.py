@@ -1215,6 +1215,18 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             return []
         return [to_session_data(info, agent_name=self.name) for info in page.data]
 
+    async def has_backend_session(self, session_id: str) -> bool:
+        """Whether the OpenCode V2 server has a session ``session_id``."""
+        if self._client is None:
+            return False
+        try:
+            await self._client.get_session(session_id)
+        except OpenCodeV2Error as exc:
+            if exc.status_code is not None and 400 <= exc.status_code < 500:  # noqa: PLR2004
+                return False  # 404, or 400 for an ID that isn't one of the server's
+            raise
+        return True
+
     async def load_session(self, session_id: str) -> SessionData | None:
         """Bind to an existing OpenCode V2 session and restore its conversation history."""
         if self._client is None:

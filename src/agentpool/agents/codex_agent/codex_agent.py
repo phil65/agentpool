@@ -1109,6 +1109,18 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
                 result = [s for s in result if s.cwd == cwd]
             return result
 
+    async def has_backend_session(self, session_id: str) -> bool:
+        """Whether the Codex server has a thread ``session_id`` (read, not resumed)."""
+        from codexed.exceptions import CodexRequestError
+
+        if not self._client:
+            return False
+        try:
+            await self._client.thread_read(session_id)
+        except CodexRequestError:  # No such thread (or not a thread ID)
+            return False
+        return True
+
     async def load_session(self, session_id: str) -> SessionData | None:
         """Load and resume a thread from Codex server.
 

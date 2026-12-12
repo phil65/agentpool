@@ -5,8 +5,10 @@ import itertools
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock
 
+from aclientp import RequestError
 from aclientp.schema import v2
 import httpx2
+import pytest
 
 from agentpool import AgentPool
 from agentpool.agents.events import RunStartedEvent, StreamCompleteEvent
@@ -86,6 +88,44 @@ async def test_new_session_shows_the_configured_model() -> None:
         assert agent.model_name == "openai/gpt-5"
         await agent.set_model("anthropic/claude-sonnet-4-5")
         assert agent.model_name == "anthropic/claude-sonnet-4-5"
+
+
+async def test_listed_server_session_can_be_resumed() -> None:
+    """#5: every ID ``session/list`` advertises can be resumed, and gets a storage record."""
+    server = _FakeV2Server()
+    http, client = _client(server)
+    pool = AgentPool()
+    agent = OpenCodeV2Agent(name="oc", client=client, agent_pool=pool)
+    pool.register("oc", agent)
+    async with http, pool, agent:
+        acp, _ = await _acp(agent)
+        listed = await acp.list_sessions(v2.ListSessionsRequest())
+        assert [s.session_id for s in listed.sessions] == ["ses_1"]
+        await acp.resume_session(v2.ResumeSessionRequest(session_id="ses_1", cwd="/work"))
+        assert agent._sdk_session_id == "ses_1"
+        assert [m.content for m in agent.conversation.chat_messages] == [
+            "Earlier question",
+            "Earlier answer",
+        ]
+        stored = await pool.storage.load_session("ses_1")
+        assert stored is not None
+        assert stored.sdk_session_id == "ses_1"
+
+
+async def test_unknown_session_still_not_found() -> None:
+    """#5: an ID neither storage nor the server knows stays ``resource_not_found``."""
+    server = _FakeV2Server()
+    http, client = _client(server)
+    pool = AgentPool()
+    agent = OpenCodeV2Agent(name="oc", client=client, agent_pool=pool)
+    pool.register("oc", agent)
+    async with http, pool, agent:
+        assert not await agent.has_backend_session("ses_404")
+        acp, _ = await _acp(agent)
+        with pytest.raises(RequestError) as exc_info:
+            await acp.resume_session(v2.ResumeSessionRequest(session_id="ses_404", cwd="/work"))
+        assert exc_info.value.code == -32002  # resource_not_found
+        assert await pool.storage.load_session("ses_404") is None
 
 
 async def test_external_turn_streams_to_resumed_idle_session() -> None:

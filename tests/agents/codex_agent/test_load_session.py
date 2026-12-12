@@ -47,3 +47,23 @@ async def test_load_session_of_a_codex_thread_resumes_it_directly() -> None:
     await agent.load_session("019a-thread")
 
     assert client.resumed == ["019a-thread"]
+
+
+class _ThreadsClient:
+    """Knows one thread; reading another fails like the Codex app-server does."""
+
+    async def thread_read(self, thread_id: str, *, include_turns: bool = False) -> Any:
+        from codexed.exceptions import InvalidRequestError
+
+        if thread_id == "019a-thread":
+            return object()
+        raise InvalidRequestError(-32600, f"no rollout found for thread id {thread_id}")
+
+
+async def test_has_backend_session_reads_the_thread() -> None:
+    """A thread `list_sessions` lists from the server is one ACP `session/resume` can bind."""
+    agent = CodexAgent(name="cx", agent_pool=_pool())
+    agent._client = _ThreadsClient()  # type: ignore[assignment]  # ty:ignore[invalid-assignment]
+
+    assert await agent.has_backend_session("019a-thread")
+    assert not await agent.has_backend_session("ses_pool")

@@ -1791,6 +1791,16 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         """
         ...
 
+    async def has_backend_session(self, session_id: str) -> bool:
+        """Whether ``session_id`` is a session of the agent's backend, by its own ID.
+
+        Such an ID (one :meth:`list_sessions` lists from the backend, e.g. a session
+        another client of an OpenCode server made) has no record in agentpool's storage,
+        but :meth:`load_session` can bind it. Checked without binding it. Agents whose
+        sessions are agentpool's own have none.
+        """
+        return False
+
     @abstractmethod
     async def load_session(self, session_id: str) -> SessionData | None:
         """Load and restore a session by ID.

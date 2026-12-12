@@ -440,13 +440,25 @@ class AgentPoolACPAgent(V2Agent):
     async def _open_stored_session(self, params: v2.ResumeSessionRequest) -> ACPSession:
         """Recreate a session from storage, attached to this connection.
 
+        A session of the default agent's backend without a record in storage (one
+        ``session/list`` lists from the backend, e.g. made by another client of an
+        OpenCode server) gets one, bound to the backend session by its ID.
+
         Raises:
-            RequestError: The session is not in storage.
+            RequestError: Neither storage nor the default agent's backend has the session.
         """
-        if not (stored := await self.session_manager.storage.load_session(params.session_id)):
-            raise RequestError.resource_not_found(params.session_id)
-        agent = self._stored_agent(stored.agent_name)
-        return await self._create_session(params, session_id=params.session_id, agent=agent)
+        session_id = params.session_id
+        storage = self.session_manager.storage
+        if stored := await storage.load_session(session_id):
+            agent = self._stored_agent(stored.agent_name)
+            return await self._create_session(params, session_id=session_id, agent=agent)
+        agent = self.default_agent
+        if not await agent.has_backend_session(session_id):
+            raise RequestError.resource_not_found(session_id)
+        logger.info("Opening a backend session", session_id=session_id, agent=agent.name)
+        session = await self._create_session(params, session_id=session_id, agent=agent)
+        await storage.update_sdk_session_id(session_id, session_id)
+        return session
 
     async def _restore_session(self, session: ACPSession, action: str) -> MessageHistory:
         """Have the agent restore ``session`` (its history, its backend session).
