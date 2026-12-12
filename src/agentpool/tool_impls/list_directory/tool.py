@@ -170,14 +170,16 @@ class ListDirectoryTool(Tool[ToolResult]):
 
             await ctx.events.file_operation("list", path=path, success=True)
             result = format_directory_listing(path, dirs, files, pattern)
-            if len(files) + len(dirs) >= self.max_items:  # The listing stopped at the limit
+            entries = len(files) + len(dirs)
+            if truncated := entries >= self.max_items:  # The listing stopped at the limit
                 result += f"\n\n[Listing truncated at {self.max_items} items]"
             # Emit formatted content for UI display
-            from agentpool.agents.events import TextContentItem
+            from agentpool.agents.events import StatsContentItem, TextContentItem
 
+            stats = StatsContentItem(files=entries, truncated=truncated)
             await ctx.events.tool_call_progress(
                 title=f"Listed: {path}",
-                items=[TextContentItem(text=result)],
+                items=[TextContentItem(text=result), stats],
                 replace_content=True,
             )
         except (OSError, ValueError, FileNotFoundError) as e:

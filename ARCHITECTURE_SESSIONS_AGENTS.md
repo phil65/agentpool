@@ -874,4 +874,14 @@ agent's review, largely matching §3–§10).
    diffs and reverts cover external agents' edits too. Plans have a `cancelled` status (ACP,
    which lacks it, gets `completed`). Fixed on the way: fsspec's write reported an overwritten
    file as new (old text ""), so a revert emptied it instead of restoring it.
+   The content items (`agents/events/events.py`, union `ToolCallContentItem`): `TextContentItem`,
+   `FileContentItem` (content with its path and line range), `DiffContentItem`,
+   `TerminalContentItem`, `LocationContentItem`, and (2026-12-12) `StatsContentItem`: how much a
+   search or listing found (`matches`, `files`, `truncated`; the latest per call wins). grep and
+   list_directory emit it, and so do Claude Code's Glob/Grep results and the OpenCode V2 agent's
+   grep/glob metadata. OpenCode V2 shows it as `matches` / `count` / `truncated` ("grep x (3
+   matches)"); ACP skips it (no place for counts, and a text line would repeat the tool's own
+   text and grep's title); AG-UI and the OpenAI API server don't see tool progress at all. A
+   server's `match` over the items lists every type, so a new item is a deliberate decision per
+   server.
 7. **ACP v2 as the core of the ACP server** once Zed speaks v2 (`ACP_V2_SERVER.md`, Open).

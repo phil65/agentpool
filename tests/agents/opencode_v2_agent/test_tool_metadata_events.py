@@ -2,7 +2,12 @@
 
 from typing import Any
 
-from agentpool.agents.events import DiffContentItem, PlanUpdateEvent, ToolCallProgressEvent
+from agentpool.agents.events import (
+    DiffContentItem,
+    PlanUpdateEvent,
+    StatsContentItem,
+    ToolCallProgressEvent,
+)
 from agentpool.agents.opencode_v2_agent.events import tool_metadata_events
 from agentpool.utils.todos import PlanEntry
 
@@ -78,3 +83,21 @@ def test_todos_become_the_plan_with_their_priority_and_status() -> None:
 def test_other_metadata_shows_nothing_more() -> None:
     assert tool_metadata_events("t", "bash", {}, {"output": "ok", "exit": 0}) == []
     assert tool_metadata_events("t", "read", {}, None) == []
+
+
+def _stats(events: list[Any]) -> StatsContentItem:
+    [event] = events
+    assert isinstance(event, ToolCallProgressEvent)
+    assert not event.replace_content  # The output stays
+    [item] = event.items
+    assert isinstance(item, StatsContentItem)
+    return item
+
+
+def test_grep_and_glob_counts_become_result_stats() -> None:
+    grep = {"matches": 5, "truncated": False}
+    glob = {"count": 100, "truncated": True}
+    assert _stats(tool_metadata_events("t", "grep", {}, grep)) == StatsContentItem(matches=5)
+    assert _stats(tool_metadata_events("t", "glob", {}, glob)) == StatsContentItem(
+        files=100, truncated=True
+    )

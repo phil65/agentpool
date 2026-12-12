@@ -41,6 +41,7 @@ from agentpool.agents.events import (
     PlanUpdateEvent,
     RetryEvent,
     RunErrorEvent,
+    StatsContentItem,
     StepCompletedEvent,
     StepStartedEvent,
     StreamCompleteEvent,
@@ -204,7 +205,7 @@ def _content_item_text(item: ToolCallContentItem) -> str:
             return text
         case FileContentItem(content=content):
             return content
-        case LocationContentItem() | DiffContentItem() | TerminalContentItem():
+        case LocationContentItem() | DiffContentItem() | TerminalContentItem() | StatsContentItem():
             return ""
 
 
@@ -226,6 +227,8 @@ class _ToolState:
     exit: int | None = None
     killed: bool = False
     todos: list[dict[str, Any]] | None = None
+    stats: StatsContentItem | None = None
+    """The latest result stats (OpenCode's grep / glob counts)."""
 
 
 @dataclass
@@ -568,6 +571,13 @@ class RunEventConverter:
             metadata["killed"] = True
         if tool.todos is not None:
             metadata["todos"] = tool.todos
+        if (stats := tool.stats) is not None:
+            # OpenCode's grep sends ``matches``, glob ``count`` (files), both ``truncated``
+            if stats.matches is not None:
+                metadata["matches"] = stats.matches
+            if stats.files is not None:
+                metadata["count"] = stats.files
+            metadata["truncated"] = stats.truncated
         return metadata
 
     def _tool_progress(self, tool: _ToolState, extra: dict[str, Any] | None = None) -> None:
@@ -804,8 +814,11 @@ class RunEventConverter:
         elif text:
             tool.output += text
         for item in event.items:
-            if isinstance(item, DiffContentItem):
-                self._record_diff(tool, item)
+            match item:
+                case DiffContentItem():
+                    self._record_diff(tool, item)
+                case StatsContentItem():
+                    tool.stats = item
         if (process := event.process) is not None:
             if process.exit_code is not None:
                 tool.exit = process.exit_code

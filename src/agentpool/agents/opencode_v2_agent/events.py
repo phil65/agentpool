@@ -16,6 +16,7 @@ from agentpool.agents.events import (
     PlanUpdateEvent,
     RetryEvent,
     RunErrorEvent,
+    StatsContentItem,
     SteerInsertedEvent,
     StepCompletedEvent,
     StepStartedEvent,
@@ -126,9 +127,16 @@ def tool_metadata_events(
     """What OpenCode's metadata of a finished tool shows beyond its output.
 
     Changed files (edit, multiedit, apply_patch; write of a new file) as diffs: the turn
-    records them as file changes. Todos (todowrite, todoread) as the plan. Diagnostics are in
-    the output already (OpenCode adds them for the model).
+    records them as file changes. Todos (todowrite, todoread) as the plan. grep / glob counts
+    as result stats. Diagnostics are in the output already (OpenCode adds them for the model).
     """
+    match name, metadata:
+        case "grep", {"matches": int(matches)}:
+            stats = StatsContentItem(matches=matches, truncated=metadata.get("truncated") is True)
+            return [ToolCallProgressEvent(tool_call_id=call_id, tool_name=name, items=[stats])]
+        case "glob", {"count": int(count)}:
+            stats = StatsContentItem(files=count, truncated=metadata.get("truncated") is True)
+            return [ToolCallProgressEvent(tool_call_id=call_id, tool_name=name, items=[stats])]
     match metadata:
         case {"todos": list(todos)}:
             entries = [entry for todo in todos if (entry := _plan_entry(todo)) is not None]

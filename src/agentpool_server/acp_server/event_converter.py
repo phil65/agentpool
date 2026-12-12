@@ -37,6 +37,7 @@ from agentpool.agents.events import (
     PromptSuggestionEvent,
     RetryEvent,
     RunErrorEvent,
+    StatsContentItem,
     StreamCompleteEvent,
     TaskFinishedEvent,
     TaskStartedEvent,
@@ -345,6 +346,11 @@ class ACPEventConverter:
                             state.has_content = True
                         case LocationContentItem(path=loc_path, line=loc_line):
                             locations.append(_location(loc_path, loc_line))
+                        case StatsContentItem():
+                            # ACP has no place for counts. A text line would repeat what
+                            # the tool's text (and grep's title) already says, and content
+                            # appends: skipped.
+                            pass
 
                 effective_title = title
                 if not effective_title and (progress is not None or message):

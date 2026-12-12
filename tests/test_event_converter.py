@@ -5,6 +5,7 @@ no mocks needed, just assert on the yielded ACP v2 session updates.
 """
 
 from aclientp.schema import v2
+from pydantic import MISSING
 from pydantic_ai import (
     PartDeltaEvent,
     PartStartEvent,
@@ -15,7 +16,12 @@ from pydantic_ai import (
 )
 import pytest
 
-from agentpool.agents.events import ToolCallProgressEvent, ToolCallStartEvent
+from agentpool.agents.events import (
+    StatsContentItem,
+    TextContentItem,
+    ToolCallProgressEvent,
+    ToolCallStartEvent,
+)
 from agentpool_server.acp_server.event_converter import ACPEventConverter
 
 
@@ -161,3 +167,26 @@ async def test_progress_with_final_input_sends_it_as_raw_input() -> None:
     assert isinstance(update, v2.ToolCallSessionUpdate)
     assert update.raw_input == {"command": "echo hi"}
     assert update.title == "`echo hi`"
+
+
+@pytest.mark.anyio
+async def test_result_stats_are_not_shown_in_acp() -> None:
+    """ACP has no place for counts: the stats item is skipped, the tool's text is kept.
+
+    A stats-only progress adds no content, so the final result still fills the call.
+    """
+    converter = ACPEventConverter()
+    start = ToolCallStartEvent(tool_call_id="t1", tool_name="grep", title="grep", raw_input={})
+    found = ToolCallProgressEvent(
+        tool_call_id="t1",
+        items=[TextContentItem(text="Found 3 matches"), StatsContentItem(matches=3)],
+    )
+    stats_only = ToolCallProgressEvent(tool_call_id="t2", items=[StatsContentItem(files=2)])
+    await collect_updates(converter, start)
+    [update] = await collect_updates(converter, found)
+    assert isinstance(update, v2.ToolCallSessionUpdate)
+    assert update.content == [v2.Content(content=v2.TextContent(text="Found 3 matches"))]
+
+    updates = await collect_updates(converter, stats_only)
+    assert all(u.content is MISSING for u in updates if isinstance(u, v2.ToolCallSessionUpdate))
+    assert not converter._tool_states["t2"].has_content

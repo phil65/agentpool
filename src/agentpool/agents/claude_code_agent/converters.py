@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Any, assert_never, cast
 from clawd_code_sdk.models import (
     BashOutput,
     EditOutput,
+    GlobOutput,
+    GrepOutput,
     McpHttpServerConfig,
     McpSSEServerConfig,
     McpStdioServerConfig,
@@ -41,7 +43,12 @@ from pydantic_ai import (
     VideoUrl,
 )
 
-from agentpool.agents.events import DiffContentItem, PlanUpdateEvent, ToolCallProgressEvent
+from agentpool.agents.events import (
+    DiffContentItem,
+    PlanUpdateEvent,
+    StatsContentItem,
+    ToolCallProgressEvent,
+)
 from agentpool.common_types import MCPServerStatus
 from agentpool.tools.decisions import Approve, Deny
 from agentpool.utils.todos import PlanEntry
@@ -343,6 +350,7 @@ def tool_result_events(  # noqa: PLR0911
       snippet), as a diff; the turn records it as a file change (diffs, reverts).
     - TodoWrite: the todo list, as the plan.
     - Read of part of a file: which lines, in the title.
+    - Glob, Grep: what they found (files, matching lines), as result stats.
     """
     if not isinstance(tool_use_result, Mapping):
         return []
@@ -369,8 +377,33 @@ def tool_result_events(  # noqa: PLR0911
                 return []
             title = f"Read {path} (lines {first}-{first + max(count, 1) - 1} of {total})"
             return [ToolCallProgressEvent(tool_call_id=tc_id, tool_name=tool_name, title=title)]
+        case "glob", {"numFiles": int(), "truncated": bool()}:
+            glob = cast(GlobOutput, tool_use_result)
+            truncated = glob["truncated"] or glob.get("timedOut", False)
+            stats = StatsContentItem(files=glob["numFiles"], truncated=truncated)
+            return [ToolCallProgressEvent(tool_call_id=tc_id, tool_name=tool_name, items=[stats])]
+        case "grep", {"numFiles": int()}:
+            stats = _grep_stats(cast(GrepOutput, tool_use_result))
+            return [ToolCallProgressEvent(tool_call_id=tc_id, tool_name=tool_name, items=[stats])]
         case _:
             return []
+
+
+def _grep_stats(grep: GrepOutput) -> StatsContentItem:
+    """Matching files, and lines (content mode) or matches (count mode); totals are pre-limit."""
+    files = grep["numFiles"]
+    match grep.get("mode", "files_with_matches"):
+        case "content":
+            matches = grep.get("numLines")
+            truncated = grep.get("totalLines", 0) > (matches or 0)
+        case "count":
+            matches = grep.get("numMatches")
+            truncated = False
+        case _:
+            matches = None
+            truncated = grep.get("totalFiles", 0) > files
+    truncated = truncated or grep.get("timedOut", False)
+    return StatsContentItem(matches=matches, files=files, truncated=truncated)
 
 
 def _apply_edit(original: str, old: str, new: str, replace_all: bool) -> str:

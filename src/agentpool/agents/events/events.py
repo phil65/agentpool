@@ -227,9 +227,34 @@ class FileContentItem:
     """Ending line number (1-based) if showing a range."""
 
 
+@dataclass(kw_only=True)
+class StatsContentItem:
+    """How much a search or listing found, for clients that show counts ("grep x (3 matches)").
+
+    Display only: the tool's text result says the same for the model. Servers map it onto
+    their protocol where it has a place for counts (OpenCode: ``matches``, ``count``,
+    ``truncated`` in the tool metadata) and skip it otherwise (ACP). The latest item of a
+    call wins.
+    """
+
+    type: Literal["stats"] = "stats"
+    """Content type identifier."""
+    matches: int | None = None
+    """Matching lines (content searches)."""
+    files: int | None = None
+    """Files (or directory entries) found or listed."""
+    truncated: bool = False
+    """Whether the result stopped at a limit (there is more than reported)."""
+
+
 # Union type for all tool call content items
 ToolCallContentItem = (
-    TerminalContentItem | DiffContentItem | LocationContentItem | TextContentItem | FileContentItem
+    TerminalContentItem
+    | DiffContentItem
+    | LocationContentItem
+    | TextContentItem
+    | FileContentItem
+    | StatsContentItem
 )
 
 

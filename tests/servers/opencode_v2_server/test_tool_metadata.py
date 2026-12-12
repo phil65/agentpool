@@ -4,10 +4,13 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
+import pytest
 
 from agentpool.agents.events import (
     DiffContentItem,
     PlanUpdateEvent,
+    StatsContentItem,
+    TextContentItem,
     ToolCallCompleteEvent,
     ToolCallProgressEvent,
     ToolCallStartEvent,
@@ -229,3 +232,46 @@ async def test_an_edit_permission_shows_the_diff(
         f"/api/session/{sid}/permission/{request['id']}/reply", json={"decision": "reject"}
     )
     await client.post(f"/api/experimental/session/{sid}/wait")
+
+
+@pytest.mark.parametrize(
+    ("tool", "stats", "expected"),
+    [
+        ("grep", StatsContentItem(matches=3), {"matches": 3, "truncated": False}),
+        ("Glob", StatsContentItem(files=7, truncated=True), {"count": 7, "truncated": True}),
+        ("list_directory", StatsContentItem(files=2), {"count": 2, "truncated": False}),
+    ],
+)
+def test_result_stats_become_the_counts_opencode_renders(
+    tool: str, stats: StatsContentItem, expected: dict[str, Any]
+) -> None:
+    """The grep renderer reads ``metadata.matches``, glob ``metadata.count`` ("(3 matches)")."""
+    converter, emitted = _converter()
+    found = ToolCallProgressEvent(
+        tool_call_id="c1", items=[TextContentItem(text="found"), stats], replace_content=True
+    )
+    _run_tool(converter, tool, {"pattern": "x"}, found)
+    converter.finish()
+
+    metadata = _success(emitted).metadata or {}
+    assert {k: metadata[k] for k in ("matches", "count", "truncated") if k in metadata} == expected
+    assert metadata["output"] == "found"  # The item adds no text
+
+
+def test_the_latest_result_stats_win() -> None:
+    converter, emitted = _converter()
+    first = ToolCallProgressEvent(tool_call_id="c1", items=[StatsContentItem(matches=1)])
+    second = ToolCallProgressEvent(tool_call_id="c1", items=[StatsContentItem(matches=4)])
+    _run_tool(converter, "grep", {"pattern": "x"}, first, second)
+    converter.finish()
+
+    assert (_success(emitted).metadata or {})["matches"] == 4
+
+
+def test_tools_without_result_stats_send_no_counts() -> None:
+    converter, emitted = _converter()
+    _run_tool(converter, "grep", {"pattern": "x"})
+    converter.finish()
+
+    metadata = _success(emitted).metadata or {}
+    assert not {"matches", "count", "truncated"} & metadata.keys()

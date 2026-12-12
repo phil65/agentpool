@@ -5,7 +5,12 @@ from typing import Any
 import pytest
 
 from agentpool.agents.claude_code_agent.converters import tool_result_events
-from agentpool.agents.events import DiffContentItem, PlanUpdateEvent, ToolCallProgressEvent
+from agentpool.agents.events import (
+    DiffContentItem,
+    PlanUpdateEvent,
+    StatsContentItem,
+    ToolCallProgressEvent,
+)
 from agentpool.utils.todos import PlanEntry
 
 
@@ -105,3 +110,66 @@ def test_a_whole_read_shows_nothing_more() -> None:
 def test_results_without_more_to_show(result: Any) -> None:
     assert tool_result_events("t1", "Edit", result) == []
     assert tool_result_events("t1", "Grep", {"filenames": []}) == []
+
+
+def _stats(events: list[Any]) -> StatsContentItem:
+    [event] = events
+    assert isinstance(event, ToolCallProgressEvent)
+    assert not event.replace_content  # The result text stays
+    [item] = event.items
+    assert isinstance(item, StatsContentItem)
+    return item
+
+
+@pytest.mark.parametrize(
+    ("result", "expected"),
+    [
+        (
+            {"durationMs": 1, "numFiles": 4, "filenames": [], "truncated": False},
+            StatsContentItem(files=4),
+        ),
+        (
+            {"durationMs": 1, "numFiles": 100, "filenames": [], "truncated": True},
+            StatsContentItem(files=100, truncated=True),
+        ),
+    ],
+)
+def test_glob_reports_how_many_files_it_found(
+    result: dict[str, Any], expected: StatsContentItem
+) -> None:
+    assert _stats(tool_result_events("t1", "Glob", result)) == expected
+
+
+@pytest.mark.parametrize(
+    ("result", "expected"),
+    [
+        (  # Default mode: the matching files
+            {"mode": "files_with_matches", "numFiles": 3, "filenames": []},
+            StatsContentItem(files=3),
+        ),
+        (
+            {"mode": "content", "numFiles": 2, "filenames": [], "content": "", "numLines": 9},
+            StatsContentItem(matches=9, files=2),
+        ),
+        (
+            {
+                "mode": "content",
+                "numFiles": 2,
+                "filenames": [],
+                "numLines": 9,
+                "totalLines": 40,
+            },
+            StatsContentItem(matches=9, files=2, truncated=True),
+        ),
+        (
+            {"mode": "count", "numFiles": 2, "filenames": [], "numMatches": 12},
+            StatsContentItem(matches=12, files=2),
+        ),
+        (
+            {"numFiles": 1, "filenames": [], "timedOut": True},
+            StatsContentItem(files=1, truncated=True),
+        ),
+    ],
+)
+def test_grep_reports_its_counts(result: dict[str, Any], expected: StatsContentItem) -> None:
+    assert _stats(tool_result_events("t1", "Grep", result)) == expected

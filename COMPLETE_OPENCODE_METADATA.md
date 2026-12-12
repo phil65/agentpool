@@ -16,6 +16,7 @@ they do through events while they run, and the V2 server derives OpenCode's tool
 | `DiffContentItem` (`file_edit_progress`) | `metadata.files`: one `FileDiff` per file (`{file, patch, additions, deletions, status}`), first to latest content; the step's `snapshot.files`; a `filesystem.changed` event |
 | `ProcessSignal` exit / kill | `metadata.exit`, `metadata.killed` |
 | `PlanUpdateEvent` of the call | `metadata.todos` |
+| `StatsContentItem` (latest of the call) | `metadata.matches` (matching lines), `metadata.count` (files / entries), `metadata.truncated`: the grep and glob renderers show "(N matches)" |
 | text items, process output | `metadata.output` (the web client shows it while the call runs) |
 | progress title | `metadata.title` (V2 has no title field; kept for other readers) |
 | tool result | `state.content` (text) |
@@ -39,7 +40,7 @@ the generic line `name [arg=value, ...]`. The web client additionally renders `l
 | `read` | `input.path/offset/limit`; `metadata.loaded` | `read`, `Read` |
 | `edit` | `input.path`; `metadata.files[0]` (diff), `metadata.diagnostics` | `edit` (also `edit_batch`), `regex_replace_lines`, `Edit` |
 | `write` | `input.path`, `input.content`; `metadata.diagnostics` | `write`, `Write` |
-| `grep` / `glob` | `input.pattern/path/include`; `metadata.matches` / `metadata.count` | `grep`, `Grep`, `Glob` (no counts: tools don't report them) |
+| `grep` / `glob` | `input.pattern/path/include`; `metadata.matches` / `metadata.count` (0 is not shown) | `grep` (matches), `Grep` (matches in content and count mode; its default files mode has only a file count, which the grep renderer doesn't show), `Glob` (count) |
 | `list` (web only) | `input.path` | `list_directory`, `LS` (TUI: generic line) |
 | `todowrite` | `input.todos` (`{content, status}`): checklist, TUI sidebar, web todo dock | `set_plan` (`entries` -> `todos`), Claude Code `TodoWrite` |
 | `skill` | `metadata.name` or `input.id` | `load_skill`, `Skill` |
