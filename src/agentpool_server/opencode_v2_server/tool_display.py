@@ -26,7 +26,7 @@ class ToolDisplay:
     """Argument renames (agent argument -> OpenCode argument)."""
 
 
-_EDIT = {"old_string": "oldString", "new_string": "newString"}
+_EDIT = {"old_string": "oldString", "new_string": "newString", "replace_all": "replaceAll"}
 _FILE = {"file_path": "path"}
 
 TOOL_DISPLAYS: dict[str, ToolDisplay] = {
@@ -37,9 +37,11 @@ TOOL_DISPLAYS: dict[str, ToolDisplay] = {
     "read": ToolDisplay("read", {"line": "offset"}),
     "write": ToolDisplay("write"),
     "edit": ToolDisplay("edit", _EDIT),
+    "regex_replace_lines": ToolDisplay("edit"),
     "grep": ToolDisplay("grep", {"file_pattern": "include"}),
     "list_directory": ToolDisplay("list"),
-    "load_skill": ToolDisplay("skill", {"skill_name": "name"}),
+    "load_skill": ToolDisplay("skill", {"skill_name": "id"}),
+    "set_plan": ToolDisplay("todowrite", {"entries": "todos"}),
     "task": ToolDisplay("subagent", {"agent_or_team": "agent"}),
     # Claude Code tools
     "Bash": ToolDisplay("shell"),
@@ -53,7 +55,8 @@ TOOL_DISPLAYS: dict[str, ToolDisplay] = {
     "WebSearch": ToolDisplay("websearch"),
     "Task": ToolDisplay("subagent", {"subagent_type": "agent"}),
     "Agent": ToolDisplay("subagent", {"subagent_type": "agent"}),
-    "Skill": ToolDisplay("skill", {"skill": "name"}),
+    "Skill": ToolDisplay("skill", {"skill": "id"}),
+    "TodoWrite": ToolDisplay("todowrite"),
     # Codex tools
     "web_search": ToolDisplay("websearch"),
 }

@@ -1,0 +1,164 @@
+"""Tool metadata the OpenCode clients render (diffs, exit codes, todos, changed files)."""
+
+from typing import Any
+
+from agentpool.agents.events import (
+    DiffContentItem,
+    PlanUpdateEvent,
+    ToolCallCompleteEvent,
+    ToolCallProgressEvent,
+    ToolCallStartEvent,
+)
+from agentpool.utils.todos import PlanEntry
+from agentpool_server.opencode_v2_server.events import new_session_id
+from agentpool_server.opencode_v2_server.run_converter import RunEventConverter
+from agentpool_server.opencode_v2_server.tool_display import display_input, display_name
+from opencode_v2_sdk import models
+
+
+def _converter() -> tuple[RunEventConverter, list[tuple[type[Any], Any]]]:
+    emitted: list[tuple[type[Any], Any]] = []
+    converter = RunEventConverter(
+        session_id=new_session_id(),
+        agent_id="a",
+        model_ref=models.ModelRef.model_validate({"id": "m", "providerID": "p"}),
+        emit=lambda cls, data: emitted.append((cls, data)),
+        clock=lambda: 1000,
+    )
+    return converter, emitted
+
+
+def _run_tool(
+    converter: RunEventConverter,
+    name: str,
+    args: dict[str, Any],
+    *progress: Any,
+    result: Any = "ok",
+) -> None:
+    converter.handle(
+        ToolCallStartEvent(tool_call_id="c1", tool_name=name, title=name, raw_input=args)
+    )
+    for event in progress:
+        converter.handle(event)
+    converter.handle(
+        ToolCallCompleteEvent(
+            tool_call_id="c1",
+            tool_name=name,
+            tool_input=args,
+            tool_result=result,
+            agent_name="a",
+            message_id="",
+        )
+    )
+
+
+def _success(emitted: list[tuple[type[Any], Any]]) -> models.SessionToolSuccessData:
+    (data,) = [data for cls, data in emitted if cls is models.SessionToolSuccess]
+    assert isinstance(data, models.SessionToolSuccessData)
+    return data
+
+
+def _diff(path: str, old: str | None, new: str) -> ToolCallProgressEvent:
+    return ToolCallProgressEvent(
+        tool_call_id="c1", items=[DiffContentItem(path=path, old_text=old, new_text=new)]
+    )
+
+
+def test_an_edit_carries_its_diff_as_file_diffs() -> None:
+    """The edit renderers show ``metadata.files[0].patch`` (FileDiff records, not paths)."""
+    converter, emitted = _converter()
+    before = "def f():\n    return 1\n"
+    after = "def f():\n    return 2\n"
+    args = {"path": "/w/a.py", "old_string": "return 1", "new_string": "return 2"}
+    _run_tool(converter, "edit", args, _diff("/w/a.py", before, after))
+    converter.finish()
+
+    metadata = _success(emitted).metadata or {}
+    (file,) = metadata["files"]
+    models.FileDiffInfo.model_validate(file)
+    assert file["file"] == "/w/a.py"
+    assert (file["status"], file["additions"], file["deletions"]) == ("modified", 1, 1)
+    assert "-    return 1" in file["patch"]
+    assert "+    return 2" in file["patch"]
+
+
+def test_repeated_diffs_of_a_file_are_one_diff_from_first_to_last() -> None:
+    converter, emitted = _converter()
+    _run_tool(
+        converter,
+        "write",
+        {"path": "/w/new.txt", "content": "b\n"},
+        _diff("/w/new.txt", None, "a\n"),
+        _diff("/w/new.txt", "a\n", "b\n"),
+    )
+    converter.finish()
+
+    (file,) = (_success(emitted).metadata or {})["files"]
+    assert (file["status"], file["additions"], file["deletions"]) == ("added", 1, 0)
+    assert "+b" in file["patch"]
+
+
+def test_a_shell_call_reports_its_exit_code() -> None:
+    converter, emitted = _converter()
+    exited = ToolCallProgressEvent.process_exit(
+        tool_call_id="c1", process_id="p1", exit_code=3, final_output="boom\n"
+    )
+    _run_tool(converter, "bash", {"command": "exit 3"}, exited)
+    converter.finish()
+
+    assert (_success(emitted).metadata or {})["exit"] == 3
+
+
+def test_a_killed_shell_call_says_so() -> None:
+    converter, emitted = _converter()
+    killed = ToolCallProgressEvent.process_killed(tool_call_id="c1", process_id="p1")
+    _run_tool(converter, "bash", {"command": "sleep 99"}, killed)
+    converter.finish()
+
+    assert (_success(emitted).metadata or {})["killed"] is True
+
+
+def test_the_plan_of_a_tool_call_stays_in_its_final_metadata() -> None:
+    """Terminal tool events replace the running metadata, so the todos must be in them."""
+    converter, emitted = _converter()
+    entries = [PlanEntry(content="Fix", status="in_progress", priority="high")]
+    plan = PlanUpdateEvent(entries=entries, tool_call_id="c1")
+    _run_tool(converter, "set_plan", {"entries": [{"content": "Fix"}]}, plan)
+    converter.finish()
+
+    todos = (_success(emitted).metadata or {})["todos"]
+    assert todos == [{"content": "Fix", "status": "in_progress", "priority": "high"}]
+
+
+def test_a_step_lists_the_files_its_tools_changed() -> None:
+    """``snapshot.files`` feeds the web client's changed-files row of a turn."""
+    converter, emitted = _converter()
+    _run_tool(converter, "edit", {"path": "/w/a.py"}, _diff("/w/a.py", "a\n", "b\n"))
+    converter.finish()
+
+    (ended,) = [data for cls, data in emitted if cls is models.SessionStepEnded]
+    assert ended.files == ["/w/a.py"]
+
+
+def test_plan_tools_use_the_todo_renderer() -> None:
+    """OpenCode renders ``todowrite`` from ``input.todos``."""
+    entries = [{"content": "Fix", "status": "pending"}]
+    assert display_name("set_plan") == "todowrite"
+    assert display_input("set_plan", {"entries": entries}) == {"todos": entries}
+    assert display_name("TodoWrite") == "todowrite"
+
+
+def test_skill_calls_name_the_skill_by_id() -> None:
+    """OpenCode's skill renderers read ``input.id`` (or ``metadata.name``)."""
+    assert display_input("load_skill", {"skill_name": "pdf"}) == {"id": "pdf"}
+    assert display_input("Skill", {"skill": "pdf"}) == {"id": "pdf"}
+
+
+def test_edit_arguments_use_opencode_names() -> None:
+    args = {"path": "a.py", "old_string": "x", "new_string": "y", "replace_all": True}
+    assert display_input("edit", args) == {
+        "path": "a.py",
+        "oldString": "x",
+        "newString": "y",
+        "replaceAll": True,
+    }

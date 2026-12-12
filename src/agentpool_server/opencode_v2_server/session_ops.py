@@ -12,13 +12,13 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import TypeAdapter
 
 from agentpool.log import get_logger
+from agentpool_server.opencode_v2_server.diffs import file_diff
 from agentpool_server.opencode_v2_server.events import (
     DurableSessionEvent,
     dump_model,
     new_event_id,
 )
 from agentpool_server.opencode_v2_server.projector import SessionProjection
-from agentpool_server.opencode_v2_server.routes.files import parse_unified_diff
 from opencode_v2_sdk.models import (
     FileDiffInfo,
     SessionAgentSelected,
@@ -326,33 +326,12 @@ def changes_of_turns(
 
 def changes_to_diffs(changes: Sequence[FileChange]) -> list[FileDiffInfo]:
     """Per-file diffs of a sequence of changes (first old content -> last new content)."""
-    from agentpool.utils.diffs import compute_unified_diff
-
     first: dict[str, str | None] = {}
     last: dict[str, str | None] = {}
     for change in changes:
         first.setdefault(change.path, change.old_content)
         last[change.path] = change.new_content
-    diffs: list[FileDiffInfo] = []
-    for path, before in first.items():
-        after = last[path]
-        patch = compute_unified_diff(
-            before or "", after or "", fromfile=f"a/{path}", tofile=f"b/{path}"
-        )
-        header = f"diff --git a/{path} b/{path}\n"
-        if before is None:
-            header += "new file mode 100644\n"
-        elif after is None:
-            header += "deleted file mode 100644\n"
-        parsed = parse_unified_diff(header + patch)
-        if parsed:
-            diffs.append(parsed[0])
-        else:
-            status: Literal["added", "deleted", "modified"] = (
-                "added" if before is None else "deleted" if after is None else "modified"
-            )
-            diffs.append(FileDiffInfo(file=path, patch="", additions=0, deletions=0, status=status))
-    return diffs
+    return [file_diff(path, before, last[path]) for path, before in first.items()]
 
 
 def revert_operations(changes: Sequence[FileChange]) -> list[tuple[str, str | None]]:

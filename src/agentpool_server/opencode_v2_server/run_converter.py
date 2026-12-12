@@ -53,6 +53,7 @@ from agentpool.agents.events import (
 )
 from agentpool.log import get_logger
 from agentpool.utils.time_utils import now_ms
+from agentpool_server.opencode_v2_server.diffs import file_diff
 from agentpool_server.opencode_v2_server.events import new_message_id
 from agentpool_server.opencode_v2_server.tool_display import (
     ORIGINAL_TOOL_KEY,
@@ -116,7 +117,7 @@ from opencode_v2_sdk.models import (
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable
 
     from pydantic import BaseModel
     from pydantic_ai import RunUsage
@@ -194,19 +195,15 @@ def map_finish_reason(reason: str | None) -> FinishReason:
             return "unknown"
 
 
-def _content_item_text(item: ToolCallContentItem) -> tuple[str, str | None]:
-    """Text contribution and affected path of a tool progress content item."""
+def _content_item_text(item: ToolCallContentItem) -> str:
+    """Text contribution of a tool progress content item."""
     match item:
         case TextContentItem(text=text):
-            return text, None
-        case FileContentItem(content=content, path=path):
-            return content, path
-        case LocationContentItem(path=path):
-            return "", path
-        case DiffContentItem(path=path):
-            return "", path
-        case TerminalContentItem():
-            return "", None
+            return text
+        case FileContentItem(content=content):
+            return content
+        case LocationContentItem() | DiffContentItem() | TerminalContentItem():
+            return ""
 
 
 @dataclass
@@ -220,7 +217,13 @@ class _ToolState:
     finished: bool = False
     title: str | None = None
     output: str = ""
-    files: list[str] = field(default_factory=list)
+    diffs: dict[str, tuple[str | None, str | None]] = field(default_factory=dict)
+    """Changed files: path -> (content before the call, latest content)."""
+    file_diffs: list[dict[str, Any]] | None = None
+    """``diffs`` as OpenCode ``FileDiff`` records (cached until a diff arrives)."""
+    exit: int | None = None
+    killed: bool = False
+    todos: list[dict[str, Any]] | None = None
 
 
 @dataclass
@@ -230,6 +233,8 @@ class _Step:
     text_ordinal: int = 0
     reasoning_ordinal: int = 0
     tools_called: bool = False
+    files: list[str] = field(default_factory=list)
+    """Files changed by the step's tools (``snapshot.files``: the web client's changed files)."""
     tokens: TokenUsageInfo | None = None
     """Usage reported by ``StepCompletedEvent`` (explicit steps only)."""
     cost: float | None = None
@@ -333,6 +338,7 @@ class RunEventConverter:
                 finish=finish,
                 cost=cost,
                 tokens=tokens or zero_tokens(),
+                files=list(step.files) or None,
             ),
         )
         self.step = None
@@ -547,8 +553,19 @@ class RunEventConverter:
             metadata["title"] = tool.title
         if tool.output:
             metadata["output"] = tool.output
-        if tool.files:
-            metadata["files"] = list(tool.files)
+        if tool.diffs:
+            if tool.file_diffs is None:
+                tool.file_diffs = [
+                    file_diff(path, before, after).model_dump(exclude_none=True)
+                    for path, (before, after) in tool.diffs.items()
+                ]
+            metadata["files"] = tool.file_diffs
+        if tool.exit is not None:
+            metadata["exit"] = tool.exit
+        if tool.killed:
+            metadata["killed"] = True
+        if tool.todos is not None:
+            metadata["todos"] = tool.todos
         return metadata
 
     def _tool_progress(self, tool: _ToolState, extra: dict[str, Any] | None = None) -> None:
@@ -703,7 +720,8 @@ class RunEventConverter:
                     for e in entries
                 ]
                 if call_id and (tool := self.tools.get(call_id)) is not None:
-                    self._tool_progress(tool, {"todos": todos})
+                    tool.todos = todos
+                    self._tool_progress(tool)
             case SubAgentEvent(
                 source_name=source_name, event=inner, parent_tool_call_id=parent_call_id
             ):
@@ -778,14 +796,18 @@ class RunEventConverter:
             self._call_tool(tool, event.tool_input or {})
         if event.title:
             tool.title = event.title
-        text, paths = _collect_items(event.items)
+        text = "".join(_content_item_text(item) for item in event.items)
         if event.replace_content:
             tool.output = text
         elif text:
             tool.output += text
-        for path in paths:
-            if path not in tool.files:
-                tool.files.append(path)
+        for item in event.items:
+            if isinstance(item, DiffContentItem):
+                self._record_diff(tool, item)
+        if (process := event.process) is not None:
+            if process.exit_code is not None:
+                tool.exit = process.exit_code
+            tool.killed = tool.killed or process.killed
         extra: dict[str, Any] = {}
         if event.message:
             extra["message"] = event.message
@@ -794,6 +816,15 @@ class RunEventConverter:
             if event.total is not None:
                 extra["total"] = event.total
         self._tool_progress(tool, extra)
+
+    def _record_diff(self, tool: _ToolState, item: DiffContentItem) -> None:
+        """Keep the content before the call and the latest content of a changed file."""
+        before = tool.diffs[item.path][0] if item.path in tool.diffs else item.old_text
+        tool.diffs[item.path] = (before, item.new_text)
+        tool.file_diffs = None
+        step = self.step
+        if step is not None and step.message_id == tool.message_id and item.path not in step.files:
+            step.files.append(item.path)
 
     def _on_compaction(
         self, phase: str, trigger: Literal["auto", "manual"], error: str | None
@@ -892,17 +923,6 @@ class RunEventConverter:
                 self._finish_tool(tool, None, "Interrupted")
         if self.step is not None:
             self._end_step("unknown")
-
-
-def _collect_items(items: Sequence[ToolCallContentItem]) -> tuple[str, list[str]]:
-    text = ""
-    paths: list[str] = []
-    for item in items:
-        item_text, path = _content_item_text(item)
-        text += item_text
-        if path is not None:
-            paths.append(path)
-    return text, paths
 
 
 def _result_error(result: Any) -> str | None:
