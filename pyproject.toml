@@ -40,7 +40,7 @@ dependencies = [
   "docler-rs>=0.5.2",  # 0.5.2: PDF images referenced only on the pages that paint them
   "docstring-parser>=0.17.0",
   "evented>=1.3.0",
-  "exxec>=0.10.1",  # 0.10.1: killing a process ends its tree on Windows too
+  "exxec>=0.13.0",  # 0.13.0: process output streams as raw chunks (bash/execute_code rely on it)
   "fastapi",
   "fastmcp[events]>=4.2.6",  # 4.2.6: MCP Events in fastmcp-events (model-based server API)
   "fsspec",

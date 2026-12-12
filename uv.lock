@@ -246,7 +246,7 @@ requires-dist = [
     { name = "docstring-parser", specifier = ">=0.17.0" },
     { name = "evented", specifier = ">=1.3.0" },
     { name = "evented", extras = ["all"], marker = "extra == 'events'" },
-    { name = "exxec", specifier = ">=0.10.1" },
+    { name = "exxec", specifier = ">=0.13.0" },
     { name = "fasta2a", marker = "extra == 'a2a'" },
     { name = "fastapi" },
     { name = "fastmcp", extras = ["events"], specifier = ">=4.2.6" },
@@ -575,17 +575,18 @@ wheels = [
 
 [[package]]
 name = "anyenv"
-version = "3.1.1"
+version = "4.2.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aioitertools" },
     { name = "anyio" },
     { name = "appdirs" },
+    { name = "tomli-w" },
     { name = "universal-pathlib" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4a/ba/1ee4ab75127f32725eb25fc60c2828a001c9fce75c6ae0d13f12ad0dc241/anyenv-3.1.1.tar.gz", hash = "sha256:37460a3167715ccc2088f0567f5af7c3090b1fdd543fad83eb27e94cf27866ca", size = 117139, upload-time = "2026-12-06T17:29:59.434Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b9/b4/f4139d500b70bf832beda39baf305e822557087692b86ba8c47869c80d85/anyenv-4.2.1.tar.gz", hash = "sha256:80c9e70df9abd6fa8ad47a5d59d4ccc43532a11ae810b344c0b81af718878cbc", size = 120675, upload-time = "2026-12-11T15:55:15.473Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e6/66/ed92289ebc1ebe8816de0eafa46c91d2be99cf0943e340b8b9214c8afda3/anyenv-3.1.1-py3-none-any.whl", hash = "sha256:c0731863032253c8d24374158cc9b4ab38256e7ab5e52d0db6da30f9e5fb2bf9", size = 166514, upload-time = "2026-12-06T17:29:57.99Z" },
+    { url = "https://files.pythonhosted.org/packages/48/09/df17a62877fe0891b35d12ddf3e14ef8235f70842b384a31952bb40a469a/anyenv-4.2.1-py3-none-any.whl", hash = "sha256:68c6971ab291a5ac4cdb3748a91ae6dafa2f7e92d4caf6b8240bc6239b9f3ea4", size = 170218, upload-time = "2026-12-11T15:55:14.157Z" },
 ]
 
 [package.optional-dependencies]
@@ -1598,7 +1599,7 @@ wheels = [
 
 [[package]]
 name = "exxec"
-version = "0.10.2"
+version = "0.13.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyenv" },
@@ -1608,9 +1609,9 @@ dependencies = [
     { name = "schemez" },
     { name = "upathtools" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e9/f1/30db2a3836c0f773133aa48e677578775161f3e9e26d5ac45096c9a8bf2d/exxec-0.10.2.tar.gz", hash = "sha256:6b097a5b53cc5437b15f06e83f0e6ad997831126260de95346dc1e11edfd5280", size = 121334, upload-time = "2026-11-26T18:19:18.935Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/58/24/a269d56c7837cf987365f17f3dff654e9d64dc4e0497d2d1d621712ca991/exxec-0.13.0.tar.gz", hash = "sha256:cf10daab32a1d0fd9a79a91266cd6c931768c67d65158d5094cecc4ea951bc84", size = 120387, upload-time = "2026-12-12T08:31:19.243Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3d/30/b8f342ca51e9c579a31fff819e83082b00e9cc46be5aa84f0092609b9c63/exxec-0.10.2-py3-none-any.whl", hash = "sha256:7eb21813e1d5be81e3642fd71b316cd94f865f72e1c87eaac0d6de4bd92e1325", size = 152942, upload-time = "2026-11-26T18:19:17.354Z" },
+    { url = "https://files.pythonhosted.org/packages/b9/29/f3f1e37c345233ac20dd1003f9ffc442274da9767dda1ebbfdd9bb1b1606/exxec-0.13.0-py3-none-any.whl", hash = "sha256:d37ffb50b3c2333ec52b71ad41935c930e0923ef62fe0679bc183060dde65f2e", size = 147166, upload-time = "2026-12-12T08:31:17.501Z" },
 ]
 
 [[package]]
@@ -2097,15 +2098,15 @@ wheels = [
 
 [[package]]
 name = "hishel"
-version = "2.0.0"
+version = "2.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "msgpack" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/13/83/e8c4e482b6f5e9c2f9d1c7a1503137eed81b689d358ae0df6ac50d79f172/hishel-2.0.0.tar.gz", hash = "sha256:f043c88acf9b476fdbf203986253cd4e27e2468a3319b43c3946a641e1cb7696", size = 902409, upload-time = "2026-11-05T14:10:42.119Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9e/a6/00261a4ced2fb73c66de99fc99e8394ffa75207ebd40d23a904078d4f3d9/hishel-2.1.0.tar.gz", hash = "sha256:78fac1794f96e7bb3b352b15e11183bbd9391097f0ecbf3522c74b96b62f0501", size = 905062, upload-time = "2026-12-05T15:04:55.255Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/01/9e/3657bc96268326f911952e2b6d67494344ef0c49220db342f1d625cb2cf3/hishel-2.0.0-py3-none-any.whl", hash = "sha256:3e96613d05a13d08d4ee22621dff3aebcdffbe41472efc2b5d4d01d6bd254983", size = 81878, upload-time = "2026-11-05T14:10:40.115Z" },
+    { url = "https://files.pythonhosted.org/packages/19/f6/2d6d2cb39a45b65d4fc5d4915bff6d56529cec859e8747d469ec5410b5a1/hishel-2.1.0-py3-none-any.whl", hash = "sha256:4cd9d1666779aa31a4be7194e28db3e723778a9aab2be42cb9b7c4f5ef7fbe7b", size = 82506, upload-time = "2026-12-05T15:04:53.714Z" },
 ]
 
 [package.optional-dependencies]
@@ -2139,15 +2140,15 @@ wheels = [
 
 [[package]]
 name = "httpcore2"
-version = "2.17.0"
+version = "2.18.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "h11" },
     { name = "truststore" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ae/c2/5ceabefc58023fb8d40d16f35e389d6ce1f0641e07852e20b10a17723ada/httpcore2-2.17.0.tar.gz", hash = "sha256:cf652b1f8e892ada4ab189b395c444ca3afbea4cb9a05f9a8359431228c0d040", size = 71463, upload-time = "2026-11-30T15:51:48.882Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5b/0a/1876043c01e3b70e99f7191e7ee27d7814ce78c53bbd45192fe49b4b1f1d/httpcore2-2.18.1.tar.gz", hash = "sha256:102fedc5041ea203b7776445c5a3a41566d8225b030a4bb33cd9c7486645cd5e", size = 72736, upload-time = "2026-12-07T12:51:55.224Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ec/0b/617a09b1d9c80717d1ab0c48184504504fa39ec784ee070b0f4aa2107f0a/httpcore2-2.17.0-py3-none-any.whl", hash = "sha256:72e3674317e5d6bdfc4ca5ea52e4b05302b0b185f95eecfb7dd9399230c51a6f", size = 86100, upload-time = "2026-11-30T15:51:45.914Z" },
+    { url = "https://files.pythonhosted.org/packages/3a/99/f09b0debe5548a1c72bda118309d664b281d463670d7afc54094e21784ab/httpcore2-2.18.1-py3-none-any.whl", hash = "sha256:7efa2a2bb6ee1c499859276252e65083b7ac434f9781a96c9a6d7178b9eec252", size = 87299, upload-time = "2026-12-07T12:51:52.188Z" },
 ]
 
 [[package]]
@@ -2232,7 +2233,7 @@ socks = [
 
 [[package]]
 name = "httpx2"
-version = "2.17.0"
+version = "2.18.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio", marker = "sys_platform != 'emscripten'" },
@@ -2241,9 +2242,9 @@ dependencies = [
     { name = "idna" },
     { name = "truststore", marker = "sys_platform != 'emscripten'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/65/39/26097287d6ff579ce0e74e5d2e0559bc38cbfe193aa6b816d922ae8ec4c2/httpx2-2.17.0.tar.gz", hash = "sha256:807d9eb393c8d8c20accf33a6a596343dfda6c7cdbcb972ed4163c900dcdf89f", size = 106759, upload-time = "2026-11-30T15:51:50.129Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/07/34/15ac43ec1628a2528169ae86189ebdfa59bf7987e75fe3060a858f3c0902/httpx2-2.18.1.tar.gz", hash = "sha256:f88c9d269efd0b6ee4a8e646a58d2729e91deca8573c99b735de5c9623cb58d6", size = 106142, upload-time = "2026-12-07T12:51:56.39Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a6/3c/6112b7c372a84a332db85f208ba31fccf9287d6ca67d6107c454e00ba4f3/httpx2-2.17.0-py3-none-any.whl", hash = "sha256:4345a932391496a082b65929f72260dbc9ce5cd2d21bcb28d00f0569935a6eb1", size = 100259, upload-time = "2026-11-30T15:51:47.481Z" },
+    { url = "https://files.pythonhosted.org/packages/ec/bc/be583006efe6a5bd50d64d3bbbea90d2bd42a5541868eda4d13359e17d18/httpx2-2.18.1-py3-none-any.whl", hash = "sha256:72412b3d2491b60287ed0d261b197e3b1b884212a2054925cc486a8f3d878372", size = 99428, upload-time = "2026-12-07T12:51:53.786Z" },
 ]
 
 [package.optional-dependencies]
@@ -6263,7 +6264,7 @@ wheels = [
 
 [[package]]
 name = "upathtools"
-version = "1.26.2"
+version = "1.29.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiofile" },
@@ -6272,9 +6273,9 @@ dependencies = [
     { name = "ripgrep-rs" },
     { name = "universal-pathlib" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ab/1d/134778b363226406623f9705b318b596fcdff058b0e693e7eb3a2dd7bfb6/upathtools-1.26.2.tar.gz", hash = "sha256:8b7c317c58e6226fea525c6a89cd58b28b604812b0321d74100f4227d1ce099b", size = 231074, upload-time = "2026-12-06T23:45:26.303Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/42/09/2c3e3ddfa7fb254d7b3456566107f15860b20db6ed7d15d0773f9f7b73ad/upathtools-1.29.2.tar.gz", hash = "sha256:baeedb158f64e754feaedac7f8d19b6c441367e054c56475efb4fba84acc25d0", size = 237506, upload-time = "2026-12-12T06:07:27.093Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/36/b3/0670e76a35b7cdfe70048a5b0ebab3a16ad19046a0320d4e24d636e9ad76/upathtools-1.26.2-py3-none-any.whl", hash = "sha256:2222f49807461e88fca71b133159f3e54fa79bf7f91e331b482a967105f1ba58", size = 287736, upload-time = "2026-12-06T23:45:24.614Z" },
+    { url = "https://files.pythonhosted.org/packages/8e/ae/8d15a7a6cbdd369802b378f733d9935082059d08ef7a667166ca2c7d5515/upathtools-1.29.2-py3-none-any.whl", hash = "sha256:fd62840f5cae56ead5ff5e5de0e5ab23edf5a3868cb5899749fefb50d785cd41", size = 294270, upload-time = "2026-12-12T06:07:25.442Z" },
 ]
 
 [package.optional-dependencies]
