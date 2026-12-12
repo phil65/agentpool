@@ -126,7 +126,7 @@ async def test_stats_by_model(provider: ClaudeStorageProvider) -> None:
         usage.cache_read_tokens,
         usage.cache_write_tokens,
     ) == (
-        11,
+        120,  # pydantic-ai's convention: incl. the cache reads and writes
         4,
         101,
         8,

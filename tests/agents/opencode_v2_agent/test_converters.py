@@ -114,8 +114,9 @@ def test_to_tokonomics_model_info_and_usage() -> None:
         cache=TokenUsageInfoCache(read=30, write=10),
     )
     usage = to_run_usage(tokens)
-    assert usage.input_tokens == 100
-    assert usage.output_tokens == 40
+    assert usage.input_tokens == 140  # pydantic-ai: incl. cache read and write
+    assert usage.output_tokens == 55  # pydantic-ai: incl. reasoning
+    assert usage.output_reasoning_tokens == 15
     assert usage.cache_read_tokens == 30
     assert usage.cache_write_tokens == 10
     assert usage.details == {"reasoning_tokens": 15}

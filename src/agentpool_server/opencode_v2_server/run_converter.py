@@ -146,15 +146,22 @@ class EventSink(Protocol):
 
 
 def usage_to_tokens(usage: RunUsage | RequestUsage | None) -> TokenUsageInfo:
-    """Convert pydantic-ai usage into V2 token usage."""
+    """Convert pydantic-ai usage into V2 token usage.
+
+    pydantic-ai counts cache reads and writes inside ``input_tokens`` and reasoning inside
+    ``output_tokens``; OpenCode's ``input`` and ``output`` exclude them.
+    """
     if usage is None:
         return zero_tokens()
-    reasoning = usage.details.get("reasoning_tokens", 0) if usage.details else 0
+    details_reasoning = usage.details.get("reasoning_tokens", 0) if usage.details else 0
+    reasoning = usage.output_reasoning_tokens or details_reasoning
+    cache_read = usage.cache_read_tokens
+    cache_write = usage.cache_write_tokens
     return TokenUsageInfo(
-        input=usage.input_tokens,
-        output=usage.output_tokens,
+        input=max(usage.input_tokens - cache_read - cache_write, 0),
+        output=max(usage.output_tokens - reasoning, 0),
         reasoning=reasoning,
-        cache=TokenUsageInfoCache(read=usage.cache_read_tokens, write=usage.cache_write_tokens),
+        cache=TokenUsageInfoCache(read=cache_read, write=cache_write),
     )
 
 

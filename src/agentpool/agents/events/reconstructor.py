@@ -27,6 +27,7 @@ from pydantic_ai import (
     ModelResponse,
     PartDeltaEvent,
     PartStartEvent,
+    RequestUsage,
     TextPart,
     TextPartDelta,
     ThinkingPart,
@@ -37,7 +38,12 @@ from pydantic_ai import (
     UserPromptPart,
 )
 
-from agentpool.agents.events.events import ToolCallCompleteEvent, ToolCallStartEvent
+from agentpool.agents.events.events import (
+    StepCompletedEvent,
+    StepStartedEvent,
+    ToolCallCompleteEvent,
+    ToolCallStartEvent,
+)
 
 
 if TYPE_CHECKING:
@@ -83,6 +89,12 @@ class MessageReconstructor:
     _provider_name: str | None = field(default=None)
     """Provider name to attach to ModelResponse objects."""
 
+    _step_usage: RequestUsage | None = field(default=None)
+    """Usage of the step whose parts are still pending (attached when they are flushed)."""
+
+    _step_start: int = field(default=0)
+    """Index in ``model_messages`` where the current step's responses begin."""
+
     def __init__(
         self,
         *,
@@ -105,6 +117,8 @@ class MessageReconstructor:
         self._thinking_chunks = []
         self._model_name = model_name
         self._provider_name = provider_name
+        self._step_usage = None
+        self._step_start = 0
 
         if initial_prompts is not None:
             initial_request = ModelRequest(parts=[UserPromptPart(content=initial_prompts)])
@@ -163,6 +177,15 @@ class MessageReconstructor:
                 return_part = ToolReturnPart(tool_name=name, content=content, tool_call_id=tc_id)
                 self.model_messages.append(ModelRequest(parts=[return_part]))
 
+            # --- Steps (model requests): their usage goes on their response ---
+            case StepStartedEvent():
+                if self._step_usage is not None:  # Parts of the previous step
+                    self._flush_response()
+                self._step_start = len(self.model_messages)
+
+            case StepCompletedEvent(usage=usage):
+                self._complete_step(usage)
+
             case _:
                 pass  # Ignore events not relevant to message reconstruction
 
@@ -206,18 +229,41 @@ class MessageReconstructor:
         self.all_response_parts.clear()
         self._text_chunks.clear()
         self._thinking_chunks.clear()
+        self._step_usage = None
+        self._step_start = 0
 
     # ------------------------------------------------------------------
     # Private helpers
     # ------------------------------------------------------------------
+
+    def _complete_step(self, usage: RequestUsage) -> None:
+        """Attach a finished step's usage to the response holding its parts.
+
+        Still pending parts take it when they are flushed (a tool result may follow the
+        step's end). Otherwise the step's last response was flushed already (its tool
+        calls completed before the step ended) and gets it now.
+        """
+        if self.current_response_parts:
+            self._step_usage = usage
+            return
+        start = self._step_start
+        for index in range(len(self.model_messages) - 1, start - 1, -1):
+            message = self.model_messages[index]
+            if isinstance(message, ModelResponse):
+                if not message.usage.total_tokens:
+                    self.model_messages[index] = replace(message, usage=usage)
+                break
+        self._step_start = len(self.model_messages)
 
     def _flush_response(self, *, finish_reason: FinishReason | None = None) -> None:
         """Flush ``current_response_parts`` into a ``ModelResponse`` if non-empty."""
         if not self.current_response_parts:
             return
         parts = list(self.current_response_parts)
+        usage, self._step_usage = self._step_usage, None
         response = ModelResponse(
             parts=parts,
+            usage=usage or RequestUsage(),
             model_name=self._model_name,
             provider_name=self._provider_name,
             finish_reason=finish_reason,
@@ -225,6 +271,8 @@ class MessageReconstructor:
         self.model_messages.append(response)
         self.all_response_parts.extend(parts)
         self.current_response_parts.clear()
+        if usage is not None:  # The step is complete: later responses belong to the next
+            self._step_start = len(self.model_messages)
 
     def _merge_text_delta(self, delta: str) -> None:
         """Merge a text delta into the last TextPart, or create a new one."""

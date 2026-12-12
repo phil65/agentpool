@@ -323,7 +323,8 @@ def _session_stats(paths: list[Path], filters: StatsFilters) -> dict[str, dict[s
         entry = stats[key]
         entry["messages"] += int(row["messages"])
         entry["usage"] += RunUsage(
-            input_tokens=int(row["input"]),
+            # pydantic-ai's input_tokens includes the cache reads and writes, Anthropic's doesn't
+            input_tokens=int(row["input"]) + int(row["cache_read"]) + int(row["cache_write"]),
             output_tokens=int(row["output"]),
             cache_read_tokens=int(row["cache_read"]),
             cache_write_tokens=int(row["cache_write"]),

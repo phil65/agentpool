@@ -122,18 +122,18 @@ def to_finish_reason(status: TurnStatus) -> FinishReason:
 
 
 def to_run_usage(usage: TokenUsageBreakdown) -> RunUsage:
-    return RunUsage(
-        input_tokens=usage.input_tokens,
-        output_tokens=usage.output_tokens,
-        cache_read_tokens=usage.cached_input_tokens,
-    )
+    """Usage of one model request (Codex's ``last``) as a run of that request."""
+    return RunUsage(requests=1) + to_request_usage(usage)
 
 
 def to_request_usage(usage: TokenUsageBreakdown) -> RequestUsage:
+    # OpenAI's convention matches pydantic-ai's: cached input is inside ``input_tokens``,
+    # reasoning inside ``output_tokens``
     return RequestUsage(
         input_tokens=usage.input_tokens,
         output_tokens=usage.output_tokens,
         cache_read_tokens=usage.cached_input_tokens,
+        output_reasoning_tokens=usage.reasoning_output_tokens,
     )
 
 

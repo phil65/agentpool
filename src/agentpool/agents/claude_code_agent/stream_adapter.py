@@ -77,9 +77,9 @@ from clawd_code_sdk.models import (
     WorkerShuttingDownMessage,
 )
 from pydantic_ai import PartEndEvent, TextPart
-from pydantic_ai.usage import RequestUsage
 
 from agentpool.agents.claude_code_agent.converters import (
+    anthropic_request_usage,
     structured_results,
     to_bash_display,
     tool_result_events,
@@ -124,6 +124,7 @@ if TYPE_CHECKING:
     from clawd_code_sdk.models import ClaudeCodeCommandInfo, StopReason
     from clawd_code_sdk.models.messages import RateLimitInfo
     from pydantic_ai.messages import FinishReason
+    from pydantic_ai.usage import RequestUsage
 
     from agentpool.agents.events import RichAgentStreamEvent, SteerInsertedEvent
     from agentpool.agents.events.events import TaskKind, ToolCallContentItem
@@ -147,8 +148,22 @@ class _Step:
 
     step_id: str
     model_name: str
-    usage: RequestUsage
+    input_tokens: int
+    """Anthropic's count: without the cache reads and writes."""
+    cache_read: int
+    cache_write: int
+    output_tokens: int
     finish_reason: FinishReason | None = None
+
+    @property
+    def usage(self) -> RequestUsage:
+        """The step's usage in pydantic-ai's convention (input incl. cache)."""
+        return anthropic_request_usage(
+            input_tokens=self.input_tokens,
+            output_tokens=self.output_tokens,
+            cache_read=self.cache_read,
+            cache_write=self.cache_write,
+        )
 
 
 def _finish_reason(stop_reason: str | None) -> FinishReason | None:
@@ -280,6 +295,8 @@ class ClaudeCodeStreamedResponse(StreamedResponse):
     """Called with the CLI's commands when they change (e.g. MCP prompts once connected)."""
     on_request: Callable[[str, BetaUsage], None] | None = None
     """Called when a main-conversation request starts, with its ID and usage."""
+    requests: int = 0
+    """Main-conversation model requests completed in the stream (one step each)."""
 
     async def _get_event_iterator(self) -> AsyncIterator[RichAgentStreamEvent[Any]]:  # noqa: PLR0915
         from anthropic.types.beta import (
@@ -370,12 +387,10 @@ class ClaudeCodeStreamedResponse(StreamedResponse):
                     state.step = _Step(
                         step_id=api_message.id,
                         model_name=api_message.model,
-                        usage=RequestUsage(
-                            input_tokens=usage.input_tokens,
-                            cache_read_tokens=usage.cache_read_input_tokens or 0,
-                            cache_write_tokens=usage.cache_creation_input_tokens or 0,
-                            output_tokens=usage.output_tokens,
-                        ),
+                        input_tokens=usage.input_tokens,
+                        cache_read=usage.cache_read_input_tokens or 0,
+                        cache_write=usage.cache_creation_input_tokens or 0,
+                        output_tokens=usage.output_tokens,
                     )
                     yield StepStartedEvent(
                         step_id=state.step.step_id, model_name=state.step.model_name
@@ -383,11 +398,16 @@ class ClaudeCodeStreamedResponse(StreamedResponse):
                 case StreamEvent(event=MessageDeltaEvent(delta=delta, usage=delta_usage)):
                     if (step := state.step) is not None:
                         step.finish_reason = _finish_reason(delta.stop_reason)
-                        step.usage.output_tokens = delta_usage.output_tokens
+                        step.output_tokens = delta_usage.output_tokens
                         if delta_usage.input_tokens is not None:
-                            step.usage.input_tokens = delta_usage.input_tokens
+                            step.input_tokens = delta_usage.input_tokens
+                        if delta_usage.cache_read_input_tokens is not None:
+                            step.cache_read = delta_usage.cache_read_input_tokens
+                        if delta_usage.cache_creation_input_tokens is not None:
+                            step.cache_write = delta_usage.cache_creation_input_tokens
                 case StreamEvent(event=MessageStopEvent()):
                     if (step := state.step) is not None:
+                        self.requests += 1
                         yield StepCompletedEvent(
                             step_id=step.step_id,
                             usage=step.usage,

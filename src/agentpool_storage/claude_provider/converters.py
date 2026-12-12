@@ -77,11 +77,14 @@ def chat_message_to_entry(
             is_sidechain=False,
         )
     # Assistant message
+    # pydantic-ai's input_tokens includes the cache reads and writes, Anthropic's doesn't
+    cache_read = message.usage.cache_read_tokens
+    cache_write = message.usage.cache_write_tokens
     usage = ClaudeUsage(
-        input_tokens=message.usage.input_tokens,
+        input_tokens=max(message.usage.input_tokens - cache_read - cache_write, 0),
         output_tokens=message.usage.output_tokens,
-        cache_read_input_tokens=message.usage.cache_read_tokens,
-        cache_creation_input_tokens=message.usage.cache_write_tokens,
+        cache_read_input_tokens=cache_read,
+        cache_creation_input_tokens=cache_write,
     )
     assistant_msg = ClaudeApiMessage(
         model=message.model_name or "unknown",
@@ -316,7 +319,10 @@ def build_pydantic_message(
 
     resp_parts: list[TextPart | ToolCallPart | ThinkingPart] = []
     usage = RequestUsage(
-        input_tokens=message.usage.input_tokens,
+        # pydantic-ai's input_tokens includes the cache reads and writes, Anthropic's doesn't
+        input_tokens=message.usage.input_tokens
+        + message.usage.cache_read_input_tokens
+        + message.usage.cache_creation_input_tokens,
         output_tokens=message.usage.output_tokens,
         cache_read_tokens=message.usage.cache_read_input_tokens,
         cache_write_tokens=message.usage.cache_creation_input_tokens,

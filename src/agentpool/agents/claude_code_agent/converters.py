@@ -182,22 +182,33 @@ def to_prompt_input(content: Sequence[UserContent]) -> Iterator[UserPrompt]:
 
 
 def to_run_usage(usage: Usage) -> RunUsage:
-    """Convert SDK Usage to RunUsage."""
-    return RunUsage(
-        input_tokens=usage.input_tokens,
-        output_tokens=usage.output_tokens,
-        cache_read_tokens=usage.cache_read_input_tokens,
-        cache_write_tokens=usage.cache_creation_input_tokens,
-    )
+    """Convert SDK Usage to RunUsage (``requests`` is up to the caller)."""
+    return RunUsage() + to_request_usage(usage)
 
 
 def to_request_usage(usage: Usage) -> RequestUsage:
     """Convert SDK Usage to RequestUsage."""
-    return RequestUsage(
+    return anthropic_request_usage(
         input_tokens=usage.input_tokens,
         output_tokens=usage.output_tokens,
-        cache_read_tokens=usage.cache_read_input_tokens,
-        cache_write_tokens=usage.cache_creation_input_tokens,
+        cache_read=usage.cache_read_input_tokens,
+        cache_write=usage.cache_creation_input_tokens,
+    )
+
+
+def anthropic_request_usage(
+    *, input_tokens: int, output_tokens: int, cache_read: int, cache_write: int
+) -> RequestUsage:
+    """pydantic-ai usage from Anthropic's counts.
+
+    Anthropic's ``input_tokens`` excludes the cache reads and writes; pydantic-ai's
+    ``input_tokens`` includes them.
+    """
+    return RequestUsage(
+        input_tokens=input_tokens + cache_read + cache_write,
+        output_tokens=output_tokens,
+        cache_read_tokens=cache_read,
+        cache_write_tokens=cache_write,
     )
 
 

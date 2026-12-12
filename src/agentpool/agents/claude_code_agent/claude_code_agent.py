@@ -1356,6 +1356,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
             turn_sdk_session_id = result_message.session_id
             self._learn_context_windows(result_message)
             run_usage = to_run_usage(client.query_usage)
+            run_usage.requests = adapter.requests
             total_cost = Decimal(str(client.query_cost))
             cost_info = TokenCost(total_cost=total_cost)
             stop_reason = result_message.stop_reason

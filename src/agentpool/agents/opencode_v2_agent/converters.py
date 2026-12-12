@@ -162,34 +162,39 @@ def to_tokonomics_model_info(model: ModelInfo) -> TokoModelInfo:
 
 
 def to_run_usage(tokens: TokenUsageInfo | None) -> RunUsage:
-    """Convert OpenCode V2 ``TokenUsageInfo`` to pydantic-ai ``RunUsage``."""
+    """Convert OpenCode V2 ``TokenUsageInfo`` (one model request) to pydantic-ai ``RunUsage``.
+
+    OpenCode's ``input`` excludes the cache reads and writes and its ``output`` excludes
+    reasoning; pydantic-ai counts both inside ``input_tokens`` / ``output_tokens``.
+    """
     if tokens is None:
         return RunUsage()
-    input_tokens = int(tokens.input) if isinstance(tokens.input, (int, float)) else 0
-    output_tokens = int(tokens.output) if isinstance(tokens.output, (int, float)) else 0
-    reasoning = int(tokens.reasoning) if isinstance(tokens.reasoning, (int, float)) else 0
-    cache_read = int(tokens.cache.read) if isinstance(tokens.cache.read, (int, float)) else 0
-    cache_write = int(tokens.cache.write) if isinstance(tokens.cache.write, (int, float)) else 0
-    details = {"reasoning_tokens": reasoning} if reasoning else {}
-    return RunUsage(
-        input_tokens=input_tokens,
-        output_tokens=output_tokens,
-        cache_read_tokens=cache_read,
-        cache_write_tokens=cache_write,
-        details=details,
-    )
+    return RunUsage(requests=1, **_usage_fields(tokens))
 
 
 def to_request_usage(tokens: TokenUsageInfo | None) -> RequestUsage:
     """Convert OpenCode V2 ``TokenUsageInfo`` to pydantic-ai ``RequestUsage``."""
-    run = to_run_usage(tokens)
-    return RequestUsage(
-        input_tokens=run.input_tokens,
-        output_tokens=run.output_tokens,
-        cache_read_tokens=run.cache_read_tokens,
-        cache_write_tokens=run.cache_write_tokens,
-        details=dict(run.details),
-    )
+    if tokens is None:
+        return RequestUsage()
+    return RequestUsage(**_usage_fields(tokens))
+
+
+def _usage_fields(tokens: TokenUsageInfo) -> dict[str, Any]:
+    def count(value: object) -> int:
+        return int(value) if isinstance(value, (int, float)) else 0
+
+    reasoning = count(tokens.reasoning)
+    cache_read = count(tokens.cache.read)
+    cache_write = count(tokens.cache.write)
+    return {
+        "input_tokens": count(tokens.input) + cache_read + cache_write,
+        "output_tokens": count(tokens.output) + reasoning,
+        "output_reasoning_tokens": reasoning,
+        "cache_read_tokens": cache_read,
+        "cache_write_tokens": cache_write,
+        # Read by the ACP server (``thought_tokens``)
+        "details": {"reasoning_tokens": reasoning} if reasoning else {},
+    }
 
 
 _FINISH_REASON_MAP: dict[str, FinishReason] = {

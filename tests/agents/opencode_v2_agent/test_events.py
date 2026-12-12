@@ -163,8 +163,10 @@ def test_full_turn_event_translation() -> None:
     assert tracker.failed is False
     assert tracker.finish_reason == "stop"
     assert tracker.total_cost == Decimal("0.0025")
-    assert tracker.total_usage.input_tokens == 20
-    assert tracker.total_usage.output_tokens == 10
+    # pydantic-ai's convention: input incl. cache, output incl. reasoning
+    assert tracker.total_usage.input_tokens == 24
+    assert tracker.total_usage.output_tokens == 15
+    assert tracker.total_usage.requests == 1
     assert emitted[2].kind == "execute"
     assert emitted[2].title == "`echo hi`"
     assert emitted[4].tool_result == "hi\n"

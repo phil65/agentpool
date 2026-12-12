@@ -433,13 +433,7 @@ class V2EventTracker:
                 )
 
     def _accumulate_usage(self, usage: RunUsage, cost: float) -> None:
-        self.total_usage.input_tokens += usage.input_tokens
-        self.total_usage.output_tokens += usage.output_tokens
-        self.total_usage.cache_read_tokens += usage.cache_read_tokens
-        self.total_usage.cache_write_tokens += usage.cache_write_tokens
-        if usage.details:
-            for key, val in usage.details.items():
-                self.total_usage.details[key] = self.total_usage.details.get(key, 0) + val
+        self.total_usage.incr(usage)  # One request per step (``requests`` included)
         if cost:
             self.total_cost += Decimal(str(cost))
 
