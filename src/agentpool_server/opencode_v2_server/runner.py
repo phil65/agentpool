@@ -163,6 +163,7 @@ class AgentBinder:
                     pool_session.overrides = pool_session.overrides.model_copy(
                         update={"model": override}
                     )
+                    await agent._save_session_overrides(pool_session)  # Kept across a restart
             if model.variant and (category := await variant_category(agent)):
                 with agent.use_session(pool_session):  # This session's, not the agent's
                     await agent.set_mode(model.variant, category_id=category)
