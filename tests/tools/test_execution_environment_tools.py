@@ -1,5 +1,6 @@
 """End-to-end tests for execution environment tools."""
 
+import os
 import re
 import sys
 from typing import TYPE_CHECKING, Any
@@ -197,7 +198,8 @@ class TestCodeExecution:
             ctx=agent_ctx, command=f'"{sys.executable}" -c "{script}"'
         )
 
-        assert "first\nsecond" in result
+        # Raw output: Windows processes write "\r\n" themselves, and that is kept.
+        assert "first" + os.linesep + "second" in result
 
     @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
     async def test_partial_lines_are_not_split(self, agent_ctx: AgentContext):
