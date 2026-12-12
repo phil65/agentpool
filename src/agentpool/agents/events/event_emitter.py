@@ -1,5 +1,6 @@
 """Event emitter delegate for AgentContext with fluent API."""
 
+import copy
 from typing import TYPE_CHECKING, Any, Literal
 
 from agentpool.agents.events import (
@@ -294,8 +295,9 @@ class StreamEventEmitter:
         Args:
             entries: Current plan entries
         """
+        # Copies: the tracker changes its entries in place, and the event must keep this state
         event = PlanUpdateEvent(
-            entries=list(entries),
+            entries=[copy.copy(entry) for entry in entries],
             tool_call_id=self._context.tool_call_id,
         )
         await self._emit(event)
