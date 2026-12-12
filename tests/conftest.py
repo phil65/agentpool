@@ -1,8 +1,14 @@
 """Test configuration and shared fixtures."""
 
+import os
+
+
+# Before opencode_v2_sdk is imported: strict models (extra="forbid") catch drift from the
+# pinned OpenCode spec in test payloads; users get lenient models (see `_strict.py`).
+os.environ["OPENCODE_V2_SDK_STRICT_MODELS"] = "1"
+
 import annotationlib
 import inspect
-import os
 from typing import Any
 
 from pydantic_ai.models import Model

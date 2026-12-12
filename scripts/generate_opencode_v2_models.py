@@ -29,6 +29,9 @@ SPEC_FILE = PROJECT_ROOT / "schema" / "opencode-v2" / "openapi.json"
 OUTPUT_FILE = PROJECT_ROOT / "src" / "opencode_v2_sdk" / "models.py"
 VERSION_FILE = PROJECT_ROOT / "src" / "opencode_v2_sdk" / "_version.py"
 
+CLOSED_CONFIG = re.compile(r"""ConfigDict\(extra=["']forbid["']""")
+EXTRA_IMPORT = "from opencode_v2_sdk._strict import CLOSED_EXTRA\n"
+
 
 def pinned_version() -> str:
     """Return the pinned OpenCode version (``OPENCODE_VERSION`` in ``_version.py``)."""
@@ -36,6 +39,21 @@ def pinned_version() -> str:
     if match is None:
         raise SystemExit(f"No OPENCODE_VERSION in {VERSION_FILE}")
     return match.group(1)
+
+
+def use_closed_extra(source: str) -> str:
+    """Point closed models (``additionalProperties: false``) at the shared ``CLOSED_EXTRA``.
+
+    ``CLOSED_EXTRA`` is ``"forbid"`` with ``OPENCODE_V2_SDK_STRICT_MODELS=1`` (AgentPool's
+    tests) and ``"ignore"`` otherwise, so users tolerate fields newer than the pinned spec.
+    """
+    source, count = CLOSED_CONFIG.subn("ConfigDict(extra=CLOSED_EXTRA", source)
+    if not count:
+        raise SystemExit("No closed models (extra='forbid') in the generated output")
+    anchor = "from pydantic import "
+    head, sep, rest = source.partition(anchor)
+    line_end = rest.index("\n") + 1
+    return head + sep + rest[:line_end] + EXTRA_IMPORT + rest[line_end:]
 
 
 def generate(version: str) -> None:
@@ -47,6 +65,7 @@ def generate(version: str) -> None:
             f'"""OpenCode V2 HTTP API models (generated from opencode v{version}, do not edit)."""'
         ),
         temp_prefix="opencode-v2-",
+        transform=use_closed_extra,
     )
     VERSION_FILE.write_text(
         '"""Pinned OpenCode version the V2 models were generated from."""\n\n'

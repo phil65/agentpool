@@ -3,23 +3,24 @@
 from __future__ import annotations
 from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, RootModel
+from opencode_v2_sdk._strict import CLOSED_EXTRA
 
 
 class AgentInfoInstructionsVariant1(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     selected: str
     unselected: str
 
 
 class AgentNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["AgentNotFoundError"], Field(alias="_tag")] = "AgentNotFoundError"
     agent_id: Annotated[str, Field(alias="agentID")]
     message: str
 
 
 class ArtifactCreateInput(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     title: str
     files: dict[str, str]
     entry: str | None = None
@@ -29,7 +30,7 @@ class ArtifactCreateInput(BaseModel):
 
 
 class ArtifactNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["ArtifactNotFoundError"], Field(alias="_tag")] = (
         "ArtifactNotFoundError"
     )
@@ -38,7 +39,7 @@ class ArtifactNotFoundErrorEncoded(BaseModel):
 
 
 class ArtifactProvider(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     name: str
     capabilities: list[
@@ -52,13 +53,13 @@ class ArtifactProvider(BaseModel):
 
 
 class ArtifactTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
     updated: float
 
 
 class ArtifactUpdateInput(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     title: str | None = None
     files: dict[str, str]
     entry: str | None = None
@@ -66,20 +67,20 @@ class ArtifactUpdateInput(BaseModel):
 
 
 class AutomationActionCode(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["code"] = "code"
     code: str
     args: Any | None = None
 
 
 class AutomationActionShell(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["shell"] = "shell"
     command: Annotated[str, Field(min_length=1)]
 
 
 class AutomationCodeActionInput(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["code"] = "code"
     code: Annotated[str, Field(min_length=1)]
     '\n    Code Mode JavaScript run on each trigger with no model (32 KB output cap). Call tools statically as tools.<ns>.<tool>(...) or tools["ns-name"].tool(...); each is authorized once at creation to run unattended. A shell command still running at its timeout is stopped and the call throws; it never moves to the background. Receives input = { state, now, runs, args } (also globals): state starts null, now is epoch ms, runs counts earlier runs. Event triggers also receive input.event = { id, timestamp, data }; data follows the event type\'s payloadSchema. Return nothing, or { state?, done?, send? }. JSON state is kept for the next run; done: true stops. lastOutput shows the delivery target and any logs. Return at most one send per run. { send: { prompt } } steers the creating session; { send: { prompt, to: { subagent, model? } } } starts a permitted child that does not report back, where model "providerID/modelID" (or "providerID/modelID#variant") picks the child\'s model. No session IDs. Omit send to stay quiet. A rejected send commits neither state nor done. Example code string: if (runs < 2) return; return { done: true, send: { prompt: "Three checks elapsed. Review the build." } }\n    '
@@ -87,13 +88,13 @@ class AutomationCodeActionInput(BaseModel):
 
 
 class AutomationInfoTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
     updated: float
 
 
 class AutomationNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["AutomationNotFoundError"], Field(alias="_tag")] = (
         "AutomationNotFoundError"
     )
@@ -102,21 +103,21 @@ class AutomationNotFoundErrorEncoded(BaseModel):
 
 
 class AutomationShellActionInput(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["shell"] = "shell"
     command: Annotated[str, Field(min_length=1)]
     "\n    The fixed shell command to run on each trigger without a model.\n    "
 
 
 class AutomationTargetVariant0(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session: Annotated[str, Field(pattern="^ses")]
     subagent: Any | None = None
     model: Any | None = None
 
 
 class AutomationTargetVariant1(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     subagent: str
     session: Any | None = None
     model: Annotated[str | None, Field(pattern="^[^/#]+\\/[^#]+(?:#[^#]+)?$")] = None
@@ -124,7 +125,7 @@ class AutomationTargetVariant1(BaseModel):
 
 
 class AutomationTriggerAt(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["at"] = "at"
     at: str
     '\n    An instant with an offset, a wall-clock time in tz such as "2026-10-27T09:00", or "in 10 minutes".\n    '
@@ -132,14 +133,14 @@ class AutomationTriggerAt(BaseModel):
 
 
 class AutomationTriggerCron(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["cron"] = "cron"
     cron: str
     tz: str | None = None
 
 
 class AutomationTriggerEvent(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["event"] = "event"
     server: Annotated[str, Field(min_length=1)]
     event: Annotated[str, Field(min_length=1)]
@@ -147,7 +148,7 @@ class AutomationTriggerEvent(BaseModel):
 
 
 class AutomationTriggerEvery(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["every"] = "every"
     every: str
     '\n    A duration such as "90 seconds", "5 minutes" or "2 hours".\n    '
@@ -155,31 +156,31 @@ class AutomationTriggerEvery(BaseModel):
 
 
 class BlobAudioTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
     updated: float
 
 
 class BlobFileTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
     updated: float
 
 
 class BlobImageTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
     updated: float
 
 
 class BlobListResponseCursor(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     previous: str | None = None
     next: str | None = None
 
 
 class BlobNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["BlobNotFoundError"], Field(alias="_tag")] = "BlobNotFoundError"
     blob_id: Annotated[str, Field(alias="blobID")]
     message: str
@@ -190,26 +191,26 @@ class BlobSize(BaseModel):
     Display size in pixels, rotation applied, read from the bytes when stored
     """
 
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     width: float
     height: float
 
 
 class BlobUpdatePayload(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     name: str | None = None
     metadata: dict[str, Any] | None = None
     "\n    Replaces the blob's metadata. At most 100 KB as JSON.\n    "
 
 
 class BlobVideoTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
     updated: float
 
 
 class CommandExecutionErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["CommandExecutionError"], Field(alias="_tag")] = (
         "CommandExecutionError"
     )
@@ -218,13 +219,13 @@ class CommandExecutionErrorEncoded(BaseModel):
 
 
 class CommandInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     name: str
     description: str | None = None
 
 
 class CommandNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["CommandNotFoundError"], Field(alias="_tag")] = (
         "CommandNotFoundError"
     )
@@ -233,33 +234,33 @@ class CommandNotFoundErrorEncoded(BaseModel):
 
 
 class ConfigAgentEncodedModelVariant1(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     provider_id: Annotated[str, Field(alias="providerID", pattern="^[^/#]+$")]
     model: Annotated[str, Field(pattern="^[^#]+$")]
     variant: Annotated[str | None, Field(pattern="^[^#]+$")] = None
 
 
 class ConfigAgentEncodedRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     headers: dict[str, str] | None = None
     body: dict[str, Any] | None = None
 
 
 class ConfigCommandEncodedModelVariant1(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     provider_id: Annotated[str, Field(alias="providerID", pattern="^[^/#]+$")]
     model: Annotated[str, Field(pattern="^[^#]+$")]
     variant: Annotated[str | None, Field(pattern="^[^#]+$")] = None
 
 
 class ConfigDirectoryEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["directory"] = "directory"
     path: str
 
 
 class ConfigFormatterEntryEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     disabled: bool | None = None
     command: list[str] | None = None
     environment: dict[str, str] | None = None
@@ -267,7 +268,7 @@ class ConfigFormatterEntryEncoded(BaseModel):
 
 
 class ConfigIdentityCommandEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["command"] = "command"
     name: str
     "\n    Name shown in messages, such as Acme SSO.\n    "
@@ -276,7 +277,7 @@ class ConfigIdentityCommandEncoded(BaseModel):
 
 
 class ConfigIdentityOidcEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["oidc"] = "oidc"
     name: str
     '\n    Name of the sign-in, such as Acme SSO. Providers offer it as "Sign in with <name>" in /connect.\n    '
@@ -293,24 +294,24 @@ class ConfigIdentityOidcEncoded(BaseModel):
 
 
 class ConfigInfoEncodedCompactionKeep(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     tokens: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
 
 
 class ConfigInfoEncodedEnterprise(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     url: str | None = None
 
 
 class ConfigInfoEncodedExperimentalImageGenerateVariant1ModelVariant1(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     provider_id: Annotated[str, Field(alias="providerID", pattern="^[^/#]+$")]
     model: Annotated[str, Field(pattern="^[^#]+$")]
     variant: Annotated[str | None, Field(pattern="^[^#]+$")] = None
 
 
 class ConfigInfoEncodedExperimentalPoliciesItem(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     action: Literal[
         "provider.use",
         "tool.use",
@@ -329,26 +330,26 @@ class ConfigInfoEncodedExperimentalPoliciesItem(BaseModel):
 
 
 class ConfigInfoEncodedExperimentalVideoGenerateVariant1ModelVariant1(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     provider_id: Annotated[str, Field(alias="providerID", pattern="^[^/#]+$")]
     model: Annotated[str, Field(pattern="^[^#]+$")]
     variant: Annotated[str | None, Field(pattern="^[^#]+$")] = None
 
 
 class ConfigInfoEncodedLspVariant1ValueVariant0(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     disabled: Literal[True] = True
 
 
 class ConfigInfoEncodedMcpTimeout(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     startup: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
     catalog: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
     execution: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
 
 
 class ConfigInfoEncodedMediaImage(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     auto_resize: bool | None = None
     max_width: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
     max_height: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
@@ -356,14 +357,14 @@ class ConfigInfoEncodedMediaImage(BaseModel):
 
 
 class ConfigInfoEncodedModelVariant1(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     provider_id: Annotated[str, Field(alias="providerID", pattern="^[^/#]+$")]
     model: Annotated[str, Field(pattern="^[^#]+$")]
     variant: Annotated[str | None, Field(pattern="^[^#]+$")] = None
 
 
 class ConfigInfoEncodedPoliciesItem(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     action: Literal[
         "provider.use",
         "tool.use",
@@ -382,18 +383,18 @@ class ConfigInfoEncodedPoliciesItem(BaseModel):
 
 
 class ConfigInfoEncodedToolOutput(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     max_lines: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
     max_bytes: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
 
 
 class ConfigInfoEncodedWatcher(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     ignore: list[str] | None = None
 
 
 class ConfigLSPServerEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     command: list[str]
     extensions: list[str] | None = None
     disabled: bool | None = None
@@ -402,54 +403,54 @@ class ConfigLSPServerEncoded(BaseModel):
 
 
 class ConfigModelCostEncodedCache(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     read: float | None = None
     write: float | None = None
 
 
 class ConfigModelCostEncodedTier(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["context"] = "context"
     size: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
 
 
 class ConfigModelEncodedLimit(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     context: Annotated[int | None, Field(ge=-9007199254740991, le=9007199254740991)] = None
     input: Annotated[int | None, Field(ge=-9007199254740991, le=9007199254740991)] = None
     output: Annotated[int | None, Field(ge=-9007199254740991, le=9007199254740991)] = None
 
 
 class ConfigModelReasoningVariant0(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     supported: Literal[False] = False
 
 
 class ConfigModelReasoningVariant1Budget(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     min: Annotated[int | None, Field(ge=-9007199254740991, le=9007199254740991)] = None
     max: Annotated[int | None, Field(ge=-9007199254740991, le=9007199254740991)] = None
 
 
 class ConfigPatchAgentsValue(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     model: str | None = None
 
 
 class ConfigPatchExperimental(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     mcp_apps: bool | None = None
     env_secrets: bool | None = None
 
 
 class ConfigPluginEntryEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     package: str
     options: dict[str, Any] | None = None
 
 
 class ConfigReferenceGitEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     repository: str
     branch: str | None = None
     description: str | None = None
@@ -457,71 +458,71 @@ class ConfigReferenceGitEncoded(BaseModel):
 
 
 class ConfigReferenceLocalEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     path: str
     description: str | None = None
     hidden: bool | None = None
 
 
 class ConfigShellOption(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     path: str
     name: str
     acceptable: bool
 
 
 class ConfigWarmingEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     prompt: str | None = None
     interval: Literal["auto"] | str | None = None
     duration: str | None = None
 
 
 class ConfigWebSearchInfoEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     provider: Literal["random"] | str
 
 
 class ConfigWorktree(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     directory: str
 
 
 class ConflictErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["ConflictError"], Field(alias="_tag")] = "ConflictError"
     message: str
     resource: str | None = None
 
 
 class ConnectionCredentialInfoExperimental(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     identity: str | None = None
 
 
 class ConnectionStatus(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     status: Literal["needs_auth"]
     message: str
     url: str | None = None
 
 
 class CredentialExternal(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["external"] = "external"
     method_id: Annotated[str, Field(alias="methodID")]
     metadata: dict[str, Any] | None = None
 
 
 class CredentialKey(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["key"] = "key"
     key: str
     metadata: dict[str, Any] | None = None
 
 
 class CredentialOAuth(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["oauth"] = "oauth"
     method_id: Annotated[str, Field(alias="methodID")]
     refresh: str
@@ -531,18 +532,18 @@ class CredentialOAuth(BaseModel):
 
 
 class CredentialSwitchedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     integration_id: Annotated[str, Field(alias="integrationID")]
     credential_id: Annotated[str | None, Field(alias="credentialID")] = None
 
 
 class CredentialUpdateBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     label: str
 
 
 class CredentialUpdatedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     integration_id: Annotated[str, Field(alias="integrationID")]
     credential_id: Annotated[str, Field(alias="credentialID")]
 
@@ -552,7 +553,7 @@ class DebugHeapDumpResponseMemory(BaseModel):
     The server process's memory in bytes, read just before the snapshot (Node's process.memoryUsage()). rss covers native memory the snapshot cannot show.
     """
 
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     rss: float | Literal["Infinity", "-Infinity", "NaN"]
     heap_total: Annotated[float | Literal["Infinity", "-Infinity", "NaN"], Field(alias="heapTotal")]
     heap_used: Annotated[float | Literal["Infinity", "-Infinity", "NaN"], Field(alias="heapUsed")]
@@ -563,7 +564,7 @@ class DebugHeapDumpResponseMemory(BaseModel):
 
 
 class EnvSecretSetInput(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     name: Annotated[str, Field(max_length=128, min_length=1)]
     "\n    POSIX-style uppercase environment variable name (e.g. ELEVENLABS_API_KEY).\n    "
     value: Annotated[str, Field(max_length=65536, min_length=1)]
@@ -572,7 +573,7 @@ class EnvSecretSetInput(BaseModel):
 
 
 class EnvSecretSummary(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^sec_")]
     name: Annotated[str, Field(max_length=128, min_length=1)]
     "\n    POSIX-style uppercase environment variable name (e.g. ELEVENLABS_API_KEY).\n    "
@@ -583,7 +584,7 @@ class EnvSecretSummary(BaseModel):
 
 
 class EnvSecretUpdatedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     name: Annotated[str, Field(max_length=128, min_length=1)]
     "\n    POSIX-style uppercase environment variable name (e.g. ELEVENLABS_API_KEY).\n    "
     scope: Literal["global", "project"]
@@ -595,26 +596,26 @@ class EventLogSynced(BaseModel):
     Marker emitted once when a log read reaches its captured watermark. The reader holds every event committed at or below seq.
     """
 
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["log.synced"] = "log.synced"
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
 
 
 class ExperimentalFsUnwatchBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     path: str
     "\n    A file path relative to the requested location.\n    "
 
 
 class ExperimentalFsWatchBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     path: str
     "\n    A file path relative to the requested location.\n    "
 
 
 class ExperimentalIntegrationWellknownAddBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     url: str
 
 
@@ -629,20 +630,20 @@ class Name(BaseModel):
 
 
 class ExperimentalMcpAppCallBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[SessionId, Field(alias="sessionID")]
     name: Name
     arguments: dict[str, Any] | None = None
 
 
 class ExperimentalMcpAppResourceBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[SessionId, Field(alias="sessionID")]
     uri: str
 
 
 class ExperimentalMcpEventData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     server: str
     name: str
@@ -654,28 +655,28 @@ class ExperimentalMcpEventData(BaseModel):
 
 
 class ExperimentalSecretListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: list[EnvSecretSummary]
 
 
 class ExperimentalSecretSetResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: EnvSecretSummary
 
 
 class ExperimentalSessionInstructionsEntryPutBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     value: Any
 
 
 class ExperimentalSessionSkillBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     resume: bool | None = None
 
 
 class ExperimentalSpaceDeletedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     space: Annotated[str, Field(pattern="^[A-Za-z0-9._-]{1,128}$")]
     "\n    Client-chosen namespace: 1-128 letters, digits, '.', '_' or '-'.\n    "
     key: Annotated[str, Field(max_length=1024, min_length=1)]
@@ -683,20 +684,20 @@ class ExperimentalSpaceDeletedData(BaseModel):
 
 
 class ExperimentalSpaceResyncData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     space: Annotated[str, Field(pattern="^[A-Za-z0-9._-]{1,128}$")]
     "\n    Client-chosen namespace: 1-128 letters, digits, '.', '_' or '-'.\n    "
 
 
 class ExperimentalSpaceSubscribeBodySpacesItem(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     space: Annotated[str, Field(pattern="^[A-Za-z0-9._-]{1,128}$")]
     "\n    Client-chosen namespace: 1-128 letters, digits, '.', '_' or '-'.\n    "
     cursor: str
 
 
 class ExperimentalSpaceSyncBodySpacesItem(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     space: Annotated[str, Field(pattern="^[A-Za-z0-9._-]{1,128}$")]
     "\n    Client-chosen namespace: 1-128 letters, digits, '.', '_' or '-'.\n    "
     cursor: str | None = None
@@ -709,14 +710,14 @@ class Space(RootModel[str]):
 
 
 class ExperimentalSpaceUnsubscribeBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     stream: str
     "\n    The stream ID from the stream's server.connected event.\n    "
     spaces: Annotated[list[Space], Field(max_length=100, min_length=1)]
 
 
 class ExperimentalSpaceUpdatedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     space: Annotated[str, Field(pattern="^[A-Za-z0-9._-]{1,128}$")]
     "\n    Client-chosen namespace: 1-128 letters, digits, '.', '_' or '-'.\n    "
     key: Annotated[str, Field(max_length=1024, min_length=1)]
@@ -725,7 +726,7 @@ class ExperimentalSpaceUpdatedData(BaseModel):
 
 
 class ExperimentalSpaceWriteResponseSpacesItem(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     space: Annotated[str, Field(pattern="^[A-Za-z0-9._-]{1,128}$")]
     "\n    Client-chosen namespace: 1-128 letters, digits, '.', '_' or '-'.\n    "
     revision: Annotated[int, Field(ge=0, le=9007199254740991)]
@@ -734,7 +735,7 @@ class ExperimentalSpaceWriteResponseSpacesItem(BaseModel):
 
 
 class FileDiffInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     file: str
     patch: str
     additions: Annotated[int, Field(ge=0, le=9007199254740991)]
@@ -744,37 +745,37 @@ class FileDiffInfo(BaseModel):
 
 
 class FileNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["FileNotFoundError"], Field(alias="_tag")] = "FileNotFoundError"
     path: str
     message: str
 
 
 class FileSystemEntry(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     path: str
     type: Literal["file", "directory"]
 
 
 class FileSystemWrite(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     path: str
 
 
 class FilesystemChangedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     file: str
     event: Literal["add", "change", "unlink"]
 
 
 class ForbiddenErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["ForbiddenError"], Field(alias="_tag")] = "ForbiddenError"
     message: str
 
 
 class FormAlreadySettledErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["FormAlreadySettledError"], Field(alias="_tag")] = (
         "FormAlreadySettledError"
     )
@@ -783,13 +784,13 @@ class FormAlreadySettledErrorEncoded(BaseModel):
 
 
 class FormCancelledData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^frm_")]
     session_id: Annotated[str, Field(alias="sessionID")]
 
 
 class FormExternalField(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     key: str
     type: Literal["external"] = "external"
     url: str
@@ -798,7 +799,7 @@ class FormExternalField(BaseModel):
 
 
 class FormInvalidAnswerErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["FormInvalidAnswerError"], Field(alias="_tag")] = (
         "FormInvalidAnswerError"
     )
@@ -807,46 +808,46 @@ class FormInvalidAnswerErrorEncoded(BaseModel):
 
 
 class FormNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["FormNotFoundError"], Field(alias="_tag")] = "FormNotFoundError"
     id: str
     message: str
 
 
 class FormOption(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     value: str
     label: str
     description: str | None = None
 
 
 class FormStateVariant0(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     status: Literal["pending"] = "pending"
 
 
 class FormStateVariant2(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     status: Literal["cancelled"] = "cancelled"
     message: str | None = None
 
 
 class FormWhen(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     key: str
     op: Literal["eq", "neq"]
     value: str | float | Literal["Infinity", "-Infinity", "NaN"] | bool
 
 
 class FormWhen1(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     key: str
     op: Literal["eq", "neq"]
     value: str | float | Literal["NaN", "Infinity", "-Infinity"] | bool
 
 
 class GenerateDecisionFilePart(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["file"] = "file"
     data: Annotated[
         str, Field(pattern="^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$")
@@ -856,13 +857,13 @@ class GenerateDecisionFilePart(BaseModel):
 
 
 class GenerateDecisionJsonPart(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["json"] = "json"
     value: Any
 
 
 class GenerateDecisionTextPart(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["text"] = "text"
     text: str
 
@@ -872,7 +873,7 @@ class GenerateErrorAnswer(BaseModel):
     This one question has no answer; the other answers still came back
     """
 
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["error"] = "error"
     name: str
     reason: str
@@ -881,7 +882,7 @@ class GenerateErrorAnswer(BaseModel):
 
 
 class GenerateFile(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: Annotated[
         str, Field(pattern="^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$")
     ]
@@ -890,7 +891,7 @@ class GenerateFile(BaseModel):
 
 
 class GenerateImageFile(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: Annotated[
         str, Field(pattern="^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$")
     ]
@@ -899,7 +900,7 @@ class GenerateImageFile(BaseModel):
 
 
 class GenerateImageOutput(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["image"] = "image"
     data: Annotated[
         str, Field(pattern="^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$")
@@ -909,33 +910,33 @@ class GenerateImageOutput(BaseModel):
 
 
 class GeneratePredicateAnswer(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["predicate"] = "predicate"
     name: str
     probability: Annotated[float, Field(ge=0.0, le=1.0)]
 
 
 class GeneratePredicateQuestionCriteria(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     true: str | None = None
     false: str | None = None
 
 
 class GenerateScoreAnswerProbabilitiesItem(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     value: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
     label: str
     probability: Annotated[float, Field(ge=0.0, le=1.0)]
 
 
 class GenerateScoreQuestionLevelsItem(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     label: str
     description: str | None = None
 
 
 class GenerateTextResponseData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     text: str
 
 
@@ -944,13 +945,13 @@ class GenerateUsage(BaseModel):
     Token counts, when the provider reports them
     """
 
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     input: float | None = None
     output: float | None = None
 
 
 class GenerateVideoError(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^video_[0-9a-f]{12}[0-9A-Za-z]{14}$")]
     status: Literal["error"] = "error"
     error: str
@@ -959,23 +960,23 @@ class GenerateVideoError(BaseModel):
 
 
 class GenerateVideoRunning(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^video_[0-9a-f]{12}[0-9A-Za-z]{14}$")]
     status: Literal["running"] = "running"
 
 
 class InstallationUpdateAvailableData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     version: str
 
 
 class InstallationUpdatedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     version: str
 
 
 class InstructionEntryInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     key: Annotated[str, Field(pattern="^[a-z0-9][a-z0-9._-]*$")]
     "\n    Instruction entry key (lowercase alphanumerics plus . _ -)\n    "
     value: Any
@@ -983,7 +984,7 @@ class InstructionEntryInfo(BaseModel):
 
 
 class InstructionEntrySnapshotItem(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     key: Annotated[str, Field(pattern="^[a-z0-9][a-z0-9._-]*$")]
     "\n    Instruction entry key (lowercase alphanumerics plus . _ -)\n    "
     value: Any
@@ -992,7 +993,7 @@ class InstructionEntrySnapshotItem(BaseModel):
 
 
 class InstructionEntryValueTooLargeErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["InstructionEntryValueTooLargeError"], Field(alias="_tag")] = (
         "InstructionEntryValueTooLargeError"
     )
@@ -1004,13 +1005,13 @@ class InstructionEntryValueTooLargeErrorEncoded(BaseModel):
 
 
 class IntegrationAttemptEncodedTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float | Literal["Infinity", "-Infinity", "NaN"]
     expires: float | Literal["Infinity", "-Infinity", "NaN"]
 
 
 class IntegrationAttemptNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["IntegrationAttemptNotFoundError"], Field(alias="_tag")] = (
         "IntegrationAttemptNotFoundError"
     )
@@ -1020,67 +1021,67 @@ class IntegrationAttemptNotFoundErrorEncoded(BaseModel):
 
 
 class IntegrationAttemptStatusVariant0Time(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float | Literal["Infinity", "-Infinity", "NaN"]
     expires: float | Literal["Infinity", "-Infinity", "NaN"]
 
 
 class IntegrationAttemptStatusVariant1Time(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float | Literal["Infinity", "-Infinity", "NaN"]
     expires: float | Literal["Infinity", "-Infinity", "NaN"]
 
 
 class IntegrationAttemptStatusVariant2Time(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float | Literal["Infinity", "-Infinity", "NaN"]
     expires: float | Literal["Infinity", "-Infinity", "NaN"]
 
 
 class IntegrationAttemptStatusVariant3Time(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float | Literal["Infinity", "-Infinity", "NaN"]
     expires: float | Literal["Infinity", "-Infinity", "NaN"]
 
 
 class IntegrationCommandAttemptStatusVariant0Time(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float | Literal["Infinity", "-Infinity", "NaN"]
     expires: float | Literal["Infinity", "-Infinity", "NaN"]
 
 
 class IntegrationCommandAttemptStatusVariant1Time(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float | Literal["Infinity", "-Infinity", "NaN"]
     expires: float | Literal["Infinity", "-Infinity", "NaN"]
 
 
 class IntegrationCommandAttemptStatusVariant2Time(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float | Literal["Infinity", "-Infinity", "NaN"]
     expires: float | Literal["Infinity", "-Infinity", "NaN"]
 
 
 class IntegrationCommandAttemptStatusVariant3Time(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float | Literal["Infinity", "-Infinity", "NaN"]
     expires: float | Literal["Infinity", "-Infinity", "NaN"]
 
 
 class IntegrationCommandAttemptTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float | Literal["Infinity", "-Infinity", "NaN"]
     expires: float | Literal["Infinity", "-Infinity", "NaN"]
 
 
 class IntegrationCommandConnectBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     method_id: Annotated[str, Field(alias="methodID")]
     label: str | None = None
 
 
 class IntegrationCommandMethod(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     type: Literal["command"] = "command"
     label: str
@@ -1088,13 +1089,13 @@ class IntegrationCommandMethod(BaseModel):
 
 
 class IntegrationEnvMethod(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["env"] = "env"
     names: list[str]
 
 
 class IntegrationMethodNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["IntegrationMethodNotFoundError"], Field(alias="_tag")] = (
         "IntegrationMethodNotFoundError"
     )
@@ -1104,7 +1105,7 @@ class IntegrationMethodNotFoundErrorEncoded(BaseModel):
 
 
 class IntegrationNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["IntegrationNotFoundError"], Field(alias="_tag")] = (
         "IntegrationNotFoundError"
     )
@@ -1113,18 +1114,18 @@ class IntegrationNotFoundErrorEncoded(BaseModel):
 
 
 class IntegrationOauthCompleteBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     code: str | None = None
 
 
 class InvalidCursorErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["InvalidCursorError"], Field(alias="_tag")] = "InvalidCursorError"
     message: str
 
 
 class InvalidRequestErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["InvalidRequestError"], Field(alias="_tag")] = (
         "InvalidRequestError"
     )
@@ -1134,14 +1135,14 @@ class InvalidRequestErrorEncoded(BaseModel):
 
 
 class JobTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     started: float
     "\n    Start time in milliseconds since the Unix epoch\n    "
     completed: float | None = None
 
 
 class JobVideo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     kind: Literal["video"] = "video"
     id: str
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
@@ -1152,19 +1153,19 @@ class JobVideo(BaseModel):
 
 
 class LocationPublicInfoProject(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     directory: str
     canonical: str
 
 
 class LocationPublicRef(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     directory: str
 
 
 class LocationRef(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     directory: str
     workspace_id: Annotated[
         str | None, Field(alias="workspaceID", pattern="^wrk_[A-Za-z0-9_-]+$")
@@ -1172,7 +1173,7 @@ class LocationRef(BaseModel):
 
 
 class LocationShutdown(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -1182,14 +1183,14 @@ class LocationShutdown(BaseModel):
 
 
 class MachineFileEntry(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     path: str
     "\n    The entry's machine path; Windows drive paths use forward slashes.\n    "
     type: Literal["file", "directory"]
 
 
 class MachineFileTicket(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     url: str
     "\n    The server-relative read URL, carrying the ticket when the server has a password.\n    "
     expires: int | None = None
@@ -1197,13 +1198,13 @@ class MachineFileTicket(BaseModel):
 
 
 class MachineInviteReachItemIroh(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["iroh"] = "iroh"
     relays: list[str] | None = None
 
 
 class MachineNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["MachineNotFoundError"], Field(alias="_tag")] = (
         "MachineNotFoundError"
     )
@@ -1212,52 +1213,52 @@ class MachineNotFoundErrorEncoded(BaseModel):
 
 
 class MachineReach(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["url"] = "url"
     url: str
 
 
 class MachineRefusalProtocolError(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["protocol-error"] = "protocol-error"
 
 
 class MachineRefusalProtocolMismatch(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["protocol-mismatch"] = "protocol-mismatch"
     worker: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
     server: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
 
 
 class MachineStatusOffline(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["offline"] = "offline"
 
 
 class MachineStatusUnpaired(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["unpaired"] = "unpaired"
 
 
 class MachineTransportIrohRoute(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     path: Literal["direct", "relayed"]
     rtt: float | Literal["Infinity", "-Infinity", "NaN"]
 
 
 class MachineTransportWebsocket(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["websocket"] = "websocket"
 
 
 class MachineUpdatePayload(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     version: str | None = None
     mode: Literal["drain", "force"] | None = None
 
 
 class MachineUpdateResult(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     machine: str
     version: str
     state: Literal["downloading", "draining", "restarting", "up-to-date"]
@@ -1270,7 +1271,7 @@ class MachineUpdateResult(BaseModel):
 
 
 class McpAppCallResult(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     is_error: Annotated[bool, Field(alias="isError")]
     content: list[dict[str, Any]]
     structured_content: Annotated[Any | None, Field(alias="structuredContent")] = None
@@ -1278,14 +1279,14 @@ class McpAppCallResult(BaseModel):
 
 
 class McpLocalConfigEncodedTimeout(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     startup: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
     catalog: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
     execution: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
 
 
 class McpOAuthConfigEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     client_id: str | None = None
     client_secret: str | None = None
     scope: str | None = None
@@ -1295,14 +1296,14 @@ class McpOAuthConfigEncoded(BaseModel):
 
 
 class McpRemoteConfigEncodedTimeout(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     startup: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
     catalog: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
     execution: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
 
 
 class McpResource(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     server: str
     name: str
     uri: str
@@ -1311,7 +1312,7 @@ class McpResource(BaseModel):
 
 
 class McpResourceContentPartBlob(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["blob"] = "blob"
     uri: str
     blob: str
@@ -1320,7 +1321,7 @@ class McpResourceContentPartBlob(BaseModel):
 
 
 class McpResourceContentPartText(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["text"] = "text"
     uri: str
     text: str
@@ -1329,7 +1330,7 @@ class McpResourceContentPartText(BaseModel):
 
 
 class McpResourceTemplate(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     server: str
     name: str
     uri_template: Annotated[str, Field(alias="uriTemplate")]
@@ -1338,12 +1339,12 @@ class McpResourceTemplate(BaseModel):
 
 
 class McpResourcesChangedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     server: str
 
 
 class McpServerNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["McpServerNotFoundError"], Field(alias="_tag")] = (
         "McpServerNotFoundError"
     )
@@ -1352,39 +1353,39 @@ class McpServerNotFoundErrorEncoded(BaseModel):
 
 
 class McpStatusChangedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     server: str
 
 
 class McpStatusConnected(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     status: Literal["connected"] = "connected"
 
 
 class McpStatusDisabled(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     status: Literal["disabled"] = "disabled"
 
 
 class McpStatusFailed(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     status: Literal["failed"] = "failed"
     error: str
 
 
 class McpStatusNeedsAuth(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     status: Literal["needs_auth"] = "needs_auth"
     error: str
 
 
 class McpStatusPending(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     status: Literal["pending"] = "pending"
 
 
 class MessageNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["MessageNotFoundError"], Field(alias="_tag")] = (
         "MessageNotFoundError"
     )
@@ -1394,7 +1395,7 @@ class MessageNotFoundErrorEncoded(BaseModel):
 
 
 class ModelCapabilities(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     tools: bool
     freeform: list[Literal["text", "regex", "lark"]] | None = None
     input: list[str]
@@ -1403,31 +1404,31 @@ class ModelCapabilities(BaseModel):
 
 
 class ModelCostCache(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     read: float
     write: float
 
 
 class ModelCostTier(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["context"] = "context"
     size: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
 
 
 class ModelInfoLimit(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     context: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
     input: Annotated[int | None, Field(ge=-9007199254740991, le=9007199254740991)] = None
     output: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
 
 
 class ModelInfoTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     released: float
 
 
 class ModelNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["ModelNotFoundError"], Field(alias="_tag")] = "ModelNotFoundError"
     provider_id: Annotated[str, Field(alias="providerID")]
     model_id: Annotated[str, Field(alias="modelID")]
@@ -1435,27 +1436,27 @@ class ModelNotFoundErrorEncoded(BaseModel):
 
 
 class ModelPromotion(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     factor: float
     until: str
 
 
 class ModelRef(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     provider_id: Annotated[str, Field(alias="providerID")]
     variant: str | None = None
 
 
 class ModelSpeed(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     base: str
     id: str
     faster: bool
 
 
 class ModelUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -1465,7 +1466,7 @@ class ModelUpdated(BaseModel):
 
 
 class ModelsDevRefreshed(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -1475,18 +1476,18 @@ class ModelsDevRefreshed(BaseModel):
 
 
 class PairingCode(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     code: str
     expires_in: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
 
 
 class PairingSession(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     token: str
 
 
 class PermissionNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["PermissionNotFoundError"], Field(alias="_tag")] = (
         "PermissionNotFoundError"
     )
@@ -1495,27 +1496,27 @@ class PermissionNotFoundErrorEncoded(BaseModel):
 
 
 class PermissionRepliedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     request_id: Annotated[str, Field(alias="requestID", pattern="^per")]
     reply: Literal["once", "always", "reject"]
 
 
 class PermissionRule(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     action: str
     resource: str
     effect: Literal["allow", "deny", "ask"]
 
 
 class PermissionSavedInfoTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
     updated: float
 
 
 class PermissionSavedNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["PermissionSavedNotFoundError"], Field(alias="_tag")] = (
         "PermissionSavedNotFoundError"
     )
@@ -1524,26 +1525,26 @@ class PermissionSavedNotFoundErrorEncoded(BaseModel):
 
 
 class PermissionSavedUpdateBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     action: str | None = None
     resource: str | None = None
 
 
 class PermissionSourceTool(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["tool"] = "tool"
     message_id: Annotated[str, Field(alias="messageID")]
     id: str
 
 
 class PersistentPtyCreateInputSize(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     cols: Annotated[int, Field(gt=0, le=9007199254740991)]
     rows: Annotated[int, Field(gt=0, le=9007199254740991)]
 
 
 class PersistentPtyHandoff(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     directory: str
     instance_id: Annotated[str, Field(alias="instanceID")]
     ticket: str
@@ -1551,48 +1552,48 @@ class PersistentPtyHandoff(BaseModel):
 
 
 class PersistentPtyInfoOutput(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     head: Annotated[int, Field(ge=0, le=9007199254740991)]
     tail: Annotated[int, Field(ge=0, le=9007199254740991)]
 
 
 class PersistentPtyInfoSize(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     cols: Annotated[int, Field(gt=0, le=9007199254740991)]
     rows: Annotated[int, Field(gt=0, le=9007199254740991)]
 
 
 class PersistentPtyReadResultScreenCursor(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     x: Annotated[int, Field(ge=0, le=9007199254740991)]
     y: Annotated[int, Field(ge=0, le=9007199254740991)]
 
 
 class PersistentPtyRemovedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     pty_id: Annotated[str, Field(alias="ptyID", pattern="^pty")]
 
 
 class PersistentPtySnapshotCursor(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     x: Annotated[int, Field(ge=0, le=9007199254740991)]
     y: Annotated[int, Field(ge=0, le=9007199254740991)]
 
 
 class PersistentPtyUpdateInputSize(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     cols: Annotated[int, Field(gt=0, le=9007199254740991)]
     rows: Annotated[int, Field(gt=0, le=9007199254740991)]
 
 
 class PluginCheckBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     target: str | None = None
 
 
 class PluginFeatures(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     server: Literal[True] | None = None
     tui: Literal[True] | None = None
     rpc: Literal[True] | None = None
@@ -1600,20 +1601,20 @@ class PluginFeatures(BaseModel):
 
 
 class PluginGuiBundle(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     code: str
     revision: str
     options: dict[str, Any]
 
 
 class PluginGuiResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: PluginGuiBundle
 
 
 class PluginNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["PluginNotFoundError"], Field(alias="_tag")] = (
         "PluginNotFoundError"
     )
@@ -1622,18 +1623,18 @@ class PluginNotFoundErrorEncoded(BaseModel):
 
 
 class PluginSourceBuiltin(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["builtin"] = "builtin"
 
 
 class PluginSourceLocal(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["local"] = "local"
     path: str
 
 
 class PluginSourcePackage(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["package"] = "package"
     target: str
     version: str | None = None
@@ -1642,29 +1643,29 @@ class PluginSourcePackage(BaseModel):
 
 
 class PluginSourceSdk(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["sdk"] = "sdk"
 
 
 class PluginStateVariant0(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     status: Literal["active"] = "active"
 
 
 class PluginStateVariant1(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     status: Literal["failed"] = "failed"
     error: str
     ref: str | None = None
 
 
 class PluginUpdateBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     targets: list[str]
 
 
 class PluginUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -1674,20 +1675,20 @@ class PluginUpdated(BaseModel):
 
 
 class ProjectCommands(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     start: str | None = None
     "\n    Startup script to run when creating a new workspace (worktree)\n    "
 
 
 class ProjectIcon(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     url: str | None = None
     override: str | None = None
     color: str | None = None
 
 
 class ProjectNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["ProjectNotFoundError"], Field(alias="_tag")] = (
         "ProjectNotFoundError"
     )
@@ -1696,7 +1697,7 @@ class ProjectNotFoundErrorEncoded(BaseModel):
 
 
 class ProjectTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: Annotated[int, Field(ge=0, le=9007199254740991)]
     updated: Annotated[int, Field(ge=0, le=9007199254740991)]
     active: Annotated[int, Field(ge=0, le=9007199254740991)]
@@ -1704,7 +1705,7 @@ class ProjectTime(BaseModel):
 
 
 class ProjectUpdateBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     canonical: str | None = None
     name: str | None = None
     icon: ProjectIcon | None = None
@@ -1712,7 +1713,7 @@ class ProjectUpdateBody(BaseModel):
 
 
 class ProjectUpdatedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     canonical: str
     vcs: Annotated[str | None, Field(pattern="^[a-z][a-z0-9._-]*$")] = None
@@ -1724,25 +1725,25 @@ class ProjectUpdatedData(BaseModel):
 
 
 class PromptFileSourceInline(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["inline"] = "inline"
 
 
 class PromptFileSourceUri(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["uri"] = "uri"
     uri: str
 
 
 class PromptMention(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     start: float
     end: float
     text: str
 
 
 class PromptSkillAttachment(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     name: str
     text: str | None = None
@@ -1750,23 +1751,23 @@ class PromptSkillAttachment(BaseModel):
 
 
 class ProviderCacheWarmingVariant1(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     interval: Literal["auto"] | str | None = None
     duration: str | None = None
 
 
 class ProviderCompactionNative(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["native"] = "native"
 
 
 class ProviderCompactionSummary(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["summary"] = "summary"
 
 
 class ProviderCompatibility(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     reasoning_field: Annotated[
         Literal["reasoning", "reasoning_content", "reasoning_text"] | str | None,
         Field(alias="reasoningField"),
@@ -1791,12 +1792,12 @@ class ProviderCompatibility(BaseModel):
 
 
 class ProviderInfoExperimental(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     identity: str | None = None
 
 
 class ProviderNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["ProviderNotFoundError"], Field(alias="_tag")] = (
         "ProviderNotFoundError"
     )
@@ -1805,7 +1806,7 @@ class ProviderNotFoundErrorEncoded(BaseModel):
 
 
 class ProviderRequestErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["ProviderRequestError"], Field(alias="_tag")] = (
         "ProviderRequestError"
     )
@@ -1824,7 +1825,7 @@ class ProviderRequestErrorEncoded(BaseModel):
 
 
 class ProviderTls(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     cert: str
     "\n    PEM client certificate, usually `{file:/path/to/client.pem}`\n    "
     key: str
@@ -1833,7 +1834,7 @@ class ProviderTls(BaseModel):
 
 
 class ProviderUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -1843,7 +1844,7 @@ class ProviderUpdated(BaseModel):
 
 
 class Pty(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^pty")]
     title: str
     command: str
@@ -1855,7 +1856,7 @@ class Pty(BaseModel):
 
 
 class PtyCreateBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     command: str | None = None
     args: list[str] | None = None
     cwd: str | None = None
@@ -1864,29 +1865,29 @@ class PtyCreateBody(BaseModel):
 
 
 class PtyCreateResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: Pty
 
 
 class PtyCreatedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     info: Pty
 
 
 class PtyDeletedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^pty")]
 
 
 class PtyExitedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^pty")]
     exit_code: Annotated[int, Field(alias="exitCode", ge=0, le=9007199254740991)]
 
 
 class PtyFeatureUnsupportedErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["PtyFeatureUnsupportedError"], Field(alias="_tag")] = (
         "PtyFeatureUnsupportedError"
     )
@@ -1895,56 +1896,56 @@ class PtyFeatureUnsupportedErrorEncoded(BaseModel):
 
 
 class PtyGetResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: Pty
 
 
 class PtyListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: list[Pty]
 
 
 class PtyNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["PtyNotFoundError"], Field(alias="_tag")] = "PtyNotFoundError"
     pty_id: Annotated[str, Field(alias="ptyID")]
     message: str
 
 
 class PtyTicketConnectToken(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     ticket: str
     expires_in: Annotated[int, Field(gt=0, le=9007199254740991)]
 
 
 class PtyUpdateBodySize(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     rows: Annotated[int, Field(gt=0, le=9007199254740991)]
     cols: Annotated[int, Field(gt=0, le=9007199254740991)]
 
 
 class PtyUpdateResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: Pty
 
 
 class PtyUpdatedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     info: Pty
 
 
 class PushBell(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     level: Literal["all", "attention", "none"]
     until: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
     "\n    Milliseconds since the Unix epoch\n    "
 
 
 class PushDeviceNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["PushDeviceNotFoundError"], Field(alias="_tag")] = (
         "PushDeviceNotFoundError"
     )
@@ -1953,12 +1954,12 @@ class PushDeviceNotFoundErrorEncoded(BaseModel):
 
 
 class PushDeviceSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     default: Literal["all", "attention", "none"]
 
 
 class PushDeviceTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: Annotated[int, Field(ge=0, le=9007199254740991)]
     "\n    Milliseconds since the Unix epoch\n    "
     updated: Annotated[int, Field(ge=0, le=9007199254740991)]
@@ -1966,7 +1967,7 @@ class PushDeviceTime(BaseModel):
 
 
 class PushRegister(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     callback_url: Annotated[str, Field(alias="callbackURL")]
     expires_at: Annotated[int, Field(alias="expiresAt", ge=0, le=9007199254740991)]
     "\n    Milliseconds since the Unix epoch\n    "
@@ -1977,32 +1978,32 @@ class PushRegister(BaseModel):
 
 
 class PushRegistered(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     public_key: Annotated[str, Field(alias="publicKey")]
 
 
 class PushSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     paused: bool
     until: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
     "\n    Milliseconds since the Unix epoch\n    "
 
 
 class ReferenceGitSource(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["git"] = "git"
     repository: str
     branch: str | None = None
 
 
 class ReferenceLocalSource(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["local"] = "local"
     path: str
 
 
 class ReferenceUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -2012,7 +2013,7 @@ class ReferenceUpdated(BaseModel):
 
 
 class RpcErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["RpcError"], Field(alias="_tag")] = "RpcError"
     type: str
     message: str
@@ -2020,12 +2021,12 @@ class RpcErrorEncoded(BaseModel):
 
 
 class RpcInput(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     input: Any | None = None
 
 
 class RpcInternalErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["RpcInternalError"], Field(alias="_tag")] = "RpcInternalError"
     type: Literal["rpc.internal", "rpc.invalid_output"]
     message: str
@@ -2033,22 +2034,22 @@ class RpcInternalErrorEncoded(BaseModel):
 
 
 class RpcOutput(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     output: Any | None = None
 
 
 class ServerInfoCapabilitiesVariant0(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     persistent_pty: Annotated[bool | None, Field(alias="persistentPty")] = None
 
 
 class ServerInfoPaths(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     tmp: str
 
 
 class ServiceUnavailableErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["ServiceUnavailableError"], Field(alias="_tag")] = (
         "ServiceUnavailableError"
     )
@@ -2057,97 +2058,97 @@ class ServiceUnavailableErrorEncoded(BaseModel):
 
 
 class SessionActive(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["running"] = "running"
 
 
 class SessionActiveResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: dict[str, SessionActive]
 
 
 class SessionAgentSelectedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     agent: str
     previous: str | None = None
 
 
 class SessionAgentSelectedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionArchivedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
 
 
 class SessionArchivedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionBusyErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["SessionBusyError"], Field(alias="_tag")] = "SessionBusyError"
     session_id: Annotated[str, Field(alias="sessionID")]
     message: str
 
 
 class SessionCompactBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str | None = None
     delivery: Literal["steer", "queue"] | None = None
 
 
 class SessionCompactionDeltaData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     text: str
 
 
 class SessionCompactionEndedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionCompactionFailedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionCompactionStartedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     reason: Literal["auto", "manual"]
     input_id: Annotated[str | None, Field(alias="inputID", pattern="^msg_")] = None
 
 
 class SessionCompactionStartedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionContextUsageCacheTokens(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     input: Annotated[int, Field(ge=0, le=9007199254740991)]
     cache_read: Annotated[int, Field(alias="cacheRead", ge=0, le=9007199254740991)]
     cache_write: Annotated[int, Field(alias="cacheWrite", ge=0, le=9007199254740991)]
 
 
 class SessionContextUsageItemRef(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     kind: Literal["system", "tools", "instruction", "message", "part", "compaction"]
     source: str | None = None
     message_id: Annotated[str | None, Field(alias="messageID", pattern="^msg_")] = None
@@ -2158,14 +2159,14 @@ class SessionContextUsageItemRef(BaseModel):
 
 
 class SessionContextUsageMediaDim(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     width: Annotated[int, Field(ge=0, le=9007199254740991)]
     height: Annotated[int, Field(ge=0, le=9007199254740991)]
     mime: str
 
 
 class SessionContextUsagePromptPart(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     label: str
     source: str
     chars: Annotated[int, Field(ge=0, le=9007199254740991)]
@@ -2174,7 +2175,7 @@ class SessionContextUsagePromptPart(BaseModel):
 
 
 class SessionContextUsageRawPart(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     index: Annotated[int, Field(ge=0, le=9007199254740991)]
     slot: Literal["system", "tools", "messages"]
     wire: str
@@ -2206,7 +2207,7 @@ class SessionContextUsageRawPart(BaseModel):
 
 
 class SessionContextUsageStep(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     message_id: Annotated[str, Field(alias="messageID", pattern="^msg_")]
     prompt: Annotated[int, Field(ge=0, le=9007199254740991)]
@@ -2240,7 +2241,7 @@ class SessionContextUsageStep(BaseModel):
 
 
 class SessionContextUsageWindow(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     measured: Annotated[int, Field(ge=0, le=9007199254740991)]
     limit: Annotated[int, Field(ge=0, le=9007199254740991)]
     compaction_trigger: Annotated[
@@ -2253,145 +2254,145 @@ class SessionContextUsageWindow(BaseModel):
 
 
 class SessionCreatedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionDeletedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
 
 
 class SessionDeletedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[2] = 2
 
 
 class SessionDiffResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: list[FileDiffInfo]
 
 
 class SessionEnvironmentBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     variables: dict[str, str]
 
 
 class SessionExecutionFailedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionExecutionInterruptedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     reason: Literal["user", "shutdown", "superseded", "inactivity"]
 
 
 class SessionExecutionInterruptedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionExecutionStartedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
 
 
 class SessionExecutionStartedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionExecutionSucceededData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
 
 
 class SessionExecutionSucceededDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionForkBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     before: str | None = None
 
 
 class SessionForkBoundaryBefore(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["before"] = "before"
     message_id: Annotated[str, Field(alias="messageID", pattern="^msg_")]
 
 
 class SessionForkBoundaryThrough(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["through"] = "through"
     message_id: Annotated[str, Field(alias="messageID", pattern="^msg_")]
 
 
 class SessionForkedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[2] = 2
 
 
 class SessionGenerateBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     prompt: str
 
 
 class SessionIdleData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
 
 
 class SessionInboxCancelledData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     inbox_id: Annotated[str, Field(alias="inboxID", pattern="^msg_")]
 
 
 class SessionInboxCancelledDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionInboxCompactionTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
 
 
 class SessionInboxDeliveredData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     inbox_id: Annotated[str, Field(alias="inboxID", pattern="^msg_")]
 
 
 class SessionInboxDeliveredDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionInboxDeliveryChangedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     inbox_id: Annotated[str, Field(alias="inboxID", pattern="^msg_")]
     delivery: Literal["steer", "queue"]
@@ -2399,21 +2400,21 @@ class SessionInboxDeliveryChangedData(BaseModel):
 
 
 class SessionInboxDeliveryChangedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionInboxEnqueuedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionInboxItemCompaction(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["compaction"] = "compaction"
     payload: Any
     delivery: Literal["steer", "queue"]
@@ -2421,49 +2422,49 @@ class SessionInboxItemCompaction(BaseModel):
 
 
 class SessionInboxMovePayload(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     project_id: Annotated[str, Field(alias="projectID")]
     subpath: str | None = None
     location: LocationPublicRef
 
 
 class SessionInboxMovePayload1(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationRef
     project_id: Annotated[str, Field(alias="projectID")]
     subpath: str | None = None
 
 
 class SessionInboxMoveTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
 
 
 class SessionInboxSyntheticPayload(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     text: str
     description: str | None = None
     metadata: dict[str, Any] | None = None
 
 
 class SessionInboxSyntheticTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
 
 
 class SessionInboxUpdateBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     delivery: Literal["steer", "queue"]
     "\n    steer delivers before the agent's next model call, even mid-work. queue waits until the agent finishes its current work, then delivers one queued item at a time. Sending defaults to steer.\n    "
 
 
 class SessionInboxUserTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
 
 
 class SessionInfoTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
     updated: float
     busy: float | None = None
@@ -2473,45 +2474,45 @@ class SessionInfoTime(BaseModel):
 
 
 class SessionInstructionsUpdatedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     delta: dict[str, str | Literal["removed"]]
     text: str | None = None
 
 
 class SessionInstructionsUpdatedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[2] = 2
 
 
 class SessionInterruptResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     interrupted: bool
     "\n    Whether an active execution owned by this OpenCode process was interrupted.\n    "
 
 
 class SessionMessageAgentSelectedTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
 
 
 class SessionMessageAssistantReasoningTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
     completed: float | None = None
 
 
 class SessionMessageAssistantSnapshot(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     start: str | None = None
     end: str | None = None
     files: list[str] | None = None
 
 
 class SessionMessageAssistantTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
     first_token: Annotated[float | None, Field(alias="firstToken")] = None
     streamed: float | None = None
@@ -2519,58 +2520,58 @@ class SessionMessageAssistantTime(BaseModel):
 
 
 class SessionMessageAssistantToolTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
     ran: float | None = None
     completed: float | None = None
 
 
 class SessionMessageCompactionCompletedTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
 
 
 class SessionMessageCompactionFailedTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
 
 
 class SessionMessageCompactionRunningTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
 
 
 class SessionMessageContentUpdatedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionMessageIdleTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
 
 
 class SessionMessageLocationSwitchedPreviousVariant0(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     project_id: Annotated[str | None, Field(alias="projectID")] = None
     subpath: str | None = None
 
 
 class SessionMessageLocationSwitchedTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
 
 
 class SessionMessageModelSelectedTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
 
 
 class SessionMessageShellOutput(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     output: str
     cursor: Annotated[int, Field(ge=0, le=9007199254740991)]
     size: Annotated[int, Field(ge=0, le=9007199254740991)]
@@ -2578,28 +2579,28 @@ class SessionMessageShellOutput(BaseModel):
 
 
 class SessionMessageShellTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
     completed: float | None = None
 
 
 class SessionMessageSkillTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
 
 
 class SessionMessageSyntheticTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
 
 
 class SessionMessageSystemTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
 
 
 class SessionMessageToolStateRunning(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     status: Literal["running"] = "running"
     input: dict[str, Any]
     metadata: dict[str, Any]
@@ -2607,57 +2608,57 @@ class SessionMessageToolStateRunning(BaseModel):
 
 
 class SessionMessageToolStateStreaming(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     status: Literal["streaming"] = "streaming"
     input: str
 
 
 class SessionMessageUserTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     created: float
 
 
 class SessionMessagesResponseCursor(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     previous: str | None = None
     next: str | None = None
 
 
 class SessionMetadataUpdatedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     metadata: dict[str, Any]
 
 
 class SessionMetadataUpdatedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionModelSelectedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     model: ModelRef
     previous: ModelRef | None = None
 
 
 class SessionModelSelectedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionMoveBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     directory: str
     delivery: Literal["steer", "queue"] | None = None
 
 
 class SessionMovedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     location: LocationRef
     project_id: Annotated[str, Field(alias="projectID")]
@@ -2665,14 +2666,14 @@ class SessionMovedData(BaseModel):
 
 
 class SessionMovedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["SessionNotFoundError"], Field(alias="_tag")] = (
         "SessionNotFoundError"
     )
@@ -2681,32 +2682,32 @@ class SessionNotFoundErrorEncoded(BaseModel):
 
 
 class SessionPermissionCreateResponseData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^per")]
     effect: Literal["allow", "deny", "ask"]
 
 
 class SessionPermissionReplyBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     decision: Literal["once", "always", "reject"]
     message: str | None = None
 
 
 class SessionPermissionsData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     permissions: list[PermissionRule]
 
 
 class SessionPermissionsDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionReasoningDeltaData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     assistant_message_id: Annotated[str, Field(alias="assistantMessageID", pattern="^msg_")]
     ordinal: Annotated[int, Field(ge=0, le=9007199254740991)]
@@ -2714,7 +2715,7 @@ class SessionReasoningDeltaData(BaseModel):
 
 
 class SessionReasoningEndedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     assistant_message_id: Annotated[str, Field(alias="assistantMessageID", pattern="^msg_")]
     ordinal: Annotated[int, Field(ge=0, le=9007199254740991)]
@@ -2723,14 +2724,14 @@ class SessionReasoningEndedData(BaseModel):
 
 
 class SessionReasoningEndedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionReasoningStartedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     assistant_message_id: Annotated[str, Field(alias="assistantMessageID", pattern="^msg_")]
     ordinal: Annotated[int, Field(ge=0, le=9007199254740991)]
@@ -2738,34 +2739,34 @@ class SessionReasoningStartedData(BaseModel):
 
 
 class SessionReasoningStartedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionRenamedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     title: str
 
 
 class SessionRenamedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionRetryScheduledDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionRevert(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     message_id: Annotated[str, Field(alias="messageID", pattern="^msg_")]
     part_id: Annotated[str | None, Field(alias="partID")] = None
     snapshot: str | None = None
@@ -2773,62 +2774,62 @@ class SessionRevert(BaseModel):
 
 
 class SessionRevertClearedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
 
 
 class SessionRevertClearedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionRevertCommittedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     to: Annotated[str, Field(pattern="^msg_")]
 
 
 class SessionRevertCommittedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionRevertStageBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     message_id: Annotated[str, Field(alias="messageID", pattern="^msg_")]
     files: bool | None = None
 
 
 class SessionRevertStageResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: SessionRevert
 
 
 class SessionRevertStagedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     revert: SessionRevert
 
 
 class SessionRevertStagedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionShellBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str | None = None
     command: str
 
 
 class SessionShellEndedDataOutput(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     output: str
     cursor: Annotated[int, Field(ge=0, le=9007199254740991)]
     size: Annotated[int, Field(ge=0, le=9007199254740991)]
@@ -2836,21 +2837,21 @@ class SessionShellEndedDataOutput(BaseModel):
 
 
 class SessionShellEndedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionShellStartedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionSkillActivatedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     id: str
     name: str
@@ -2858,26 +2859,26 @@ class SessionSkillActivatedData(BaseModel):
 
 
 class SessionSkillActivatedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionStatsActivity(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     date: str
     steps: Annotated[int, Field(ge=0, le=9007199254740991)]
 
 
 class SessionStatsInfoRange(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     from_: Annotated[float, Field(alias="from")]
     to: float
 
 
 class SessionStatsToolTotals(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     calls: Annotated[int, Field(ge=0, le=9007199254740991)]
     succeeded: Annotated[int, Field(ge=0, le=9007199254740991)]
     failed: Annotated[int, Field(ge=0, le=9007199254740991)]
@@ -2885,7 +2886,7 @@ class SessionStatsToolTotals(BaseModel):
 
 
 class SessionStatsToolUsage(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     name: str
     calls: Annotated[int, Field(ge=0, le=9007199254740991)]
     succeeded: Annotated[int, Field(ge=0, le=9007199254740991)]
@@ -2895,35 +2896,35 @@ class SessionStatsToolUsage(BaseModel):
 
 
 class SessionStatsToolsVariant0(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     mode: Literal["none"] = "none"
 
 
 class SessionStatsToolsVariant1(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     mode: Literal["summary"] = "summary"
     totals: SessionStatsToolTotals
 
 
 class SessionStatsToolsVariant2(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     mode: Literal["detail"] = "detail"
     totals: SessionStatsToolTotals
     usage: list[SessionStatsToolUsage]
 
 
 class SessionStatusBusy(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["busy"] = "busy"
 
 
 class SessionStatusIdle(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["idle"] = "idle"
 
 
 class SessionStatusRetryAction(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     reason: str
     provider: str
     title: str
@@ -2933,34 +2934,34 @@ class SessionStatusRetryAction(BaseModel):
 
 
 class SessionStepEndedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionStepFailedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionStepFirstTokenData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     assistant_message_id: Annotated[str, Field(alias="assistantMessageID", pattern="^msg_")]
 
 
 class SessionStepFirstTokenDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionStepStartedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     assistant_message_id: Annotated[str, Field(alias="assistantMessageID", pattern="^msg_")]
     agent: str
@@ -2970,42 +2971,42 @@ class SessionStepStartedData(BaseModel):
 
 
 class SessionStepStartedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionStepStreamedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     assistant_message_id: Annotated[str, Field(alias="assistantMessageID", pattern="^msg_")]
 
 
 class SessionStepStreamedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionStructuredErrorResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     body: str
 
 
 class SessionSwitchAgentBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     agent: str
 
 
 class SessionSwitchModelBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     model: ModelRef
 
 
 class SessionSyntheticBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str | None = None
     "\n    Sending the same ID again returns the original item instead of adding a second one, so retries are safe. Reusing it in another session or for another kind of item fails with 409.\n    "
     text: str
@@ -3019,7 +3020,7 @@ class SessionSyntheticBody(BaseModel):
 
 
 class SessionSyntheticData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     text: str
     description: str | None = None
@@ -3027,14 +3028,14 @@ class SessionSyntheticData(BaseModel):
 
 
 class SessionSyntheticDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionTextDeltaData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     assistant_message_id: Annotated[str, Field(alias="assistantMessageID", pattern="^msg_")]
     ordinal: Annotated[int, Field(ge=0, le=9007199254740991)]
@@ -3042,7 +3043,7 @@ class SessionTextDeltaData(BaseModel):
 
 
 class SessionTextEndedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     assistant_message_id: Annotated[str, Field(alias="assistantMessageID", pattern="^msg_")]
     ordinal: Annotated[int, Field(ge=0, le=9007199254740991)]
@@ -3051,28 +3052,28 @@ class SessionTextEndedData(BaseModel):
 
 
 class SessionTextEndedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionTextStartedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     assistant_message_id: Annotated[str, Field(alias="assistantMessageID", pattern="^msg_")]
     ordinal: Annotated[int, Field(ge=0, le=9007199254740991)]
 
 
 class SessionTextStartedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionToolCalledData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     assistant_message_id: Annotated[str, Field(alias="assistantMessageID", pattern="^msg_")]
     id: str
@@ -3082,14 +3083,14 @@ class SessionToolCalledData(BaseModel):
 
 
 class SessionToolCalledDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionToolDurableData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     assistant_message_id: Annotated[str, Field(alias="assistantMessageID", pattern="^msg_")]
     id: str
@@ -3097,21 +3098,21 @@ class SessionToolDurableData(BaseModel):
 
 
 class SessionToolDurableDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionToolFailedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[2] = 2
 
 
 class SessionToolInputDeltaData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     assistant_message_id: Annotated[str, Field(alias="assistantMessageID", pattern="^msg_")]
     id: str
@@ -3119,7 +3120,7 @@ class SessionToolInputDeltaData(BaseModel):
 
 
 class SessionToolInputEndedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     assistant_message_id: Annotated[str, Field(alias="assistantMessageID", pattern="^msg_")]
     id: str
@@ -3127,14 +3128,14 @@ class SessionToolInputEndedData(BaseModel):
 
 
 class SessionToolInputEndedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionToolInputStartedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     assistant_message_id: Annotated[str, Field(alias="assistantMessageID", pattern="^msg_")]
     id: str
@@ -3142,14 +3143,14 @@ class SessionToolInputStartedData(BaseModel):
 
 
 class SessionToolInputStartedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionToolProgressData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     assistant_message_id: Annotated[str, Field(alias="assistantMessageID", pattern="^msg_")]
     id: str
@@ -3157,26 +3158,26 @@ class SessionToolProgressData(BaseModel):
 
 
 class SessionToolSuccessDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[2] = 2
 
 
 class SessionUnarchivedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
 
 
 class SessionUnarchivedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionUpdateBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     title: str | None = None
     metadata: dict[str, Any] | None = None
     permissions: list[PermissionRule] | None = None
@@ -3185,38 +3186,38 @@ class SessionUpdateBody(BaseModel):
 
 
 class SessionUsageRecordedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionViewBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     idle: float
 
 
 class SessionViewedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     idle: float
 
 
 class SessionViewedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class SessionsResponseCursor(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     previous: str | None = None
     next: str | None = None
 
 
 class ShellCreateBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     command: str
     cwd: str | None = None
     timeout: Annotated[int | None, Field(ge=0, le=9007199254740991)] = None
@@ -3224,33 +3225,33 @@ class ShellCreateBody(BaseModel):
 
 
 class ShellDeletedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^sh_")]
 
 
 class ShellExitedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^sh_")]
     exit: float | None = None
     status: Literal["running", "exited", "timeout", "killed"]
 
 
 class ShellInfoTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     started: float
     "\n    Start time in milliseconds since the Unix epoch\n    "
     completed: float | None = None
 
 
 class ShellNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["ShellNotFoundError"], Field(alias="_tag")] = "ShellNotFoundError"
     id: str
     message: str
 
 
 class ShellOutputResponseData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     output: str
     cursor: Annotated[int, Field(ge=0, le=9007199254740991)]
     size: Annotated[int, Field(ge=0, le=9007199254740991)]
@@ -3258,7 +3259,7 @@ class ShellOutputResponseData(BaseModel):
 
 
 class SkillInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     name: str
     description: str | None = None
@@ -3269,27 +3270,27 @@ class SkillInfo(BaseModel):
 
 
 class SkillListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: list[SkillInfo]
 
 
 class SkillLoadErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["SkillLoadError"], Field(alias="_tag")] = "SkillLoadError"
     skill: str
     message: str
 
 
 class SkillNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["SkillNotFoundError"], Field(alias="_tag")] = "SkillNotFoundError"
     skill: str
     message: str
 
 
 class SkillUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -3299,7 +3300,7 @@ class SkillUpdated(BaseModel):
 
 
 class SpaceChange(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     space: Annotated[str, Field(pattern="^[A-Za-z0-9._-]{1,128}$")]
     "\n    Client-chosen namespace: 1-128 letters, digits, '.', '_' or '-'.\n    "
     key: Annotated[str, Field(max_length=1024, min_length=1)]
@@ -3312,13 +3313,13 @@ class DeletedItem(RootModel[str]):
 
 
 class SpaceEntry(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     key: Annotated[str, Field(max_length=1024, min_length=1)]
     value: str
 
 
 class SpaceSnapshot(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["snapshot"] = "snapshot"
     space: Annotated[str, Field(pattern="^[A-Za-z0-9._-]{1,128}$")]
     "\n    Client-chosen namespace: 1-128 letters, digits, '.', '_' or '-'.\n    "
@@ -3331,13 +3332,13 @@ class SpaceSnapshot(BaseModel):
 
 
 class TokenUsageInfoCache(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     read: float
     write: float
 
 
 class ToolFileContent(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["file"] = "file"
     uri: str
     mime: str
@@ -3345,13 +3346,13 @@ class ToolFileContent(BaseModel):
 
 
 class ToolTextContent(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["text"] = "text"
     text: str
 
 
 class TuiCommandExecuteData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     command: (
         Literal[
             "session.list",
@@ -3376,17 +3377,17 @@ class TuiCommandExecuteData(BaseModel):
 
 
 class TuiPromptAppendData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     text: str
 
 
 class TuiSessionSelectData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[SessionId, Field(alias="sessionID")]
 
 
 class TuiToastShowData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     title: str | None = None
     message: str
     variant: Literal["info", "success", "warning", "error"]
@@ -3394,20 +3395,20 @@ class TuiToastShowData(BaseModel):
 
 
 class UnauthorizedErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["UnauthorizedError"], Field(alias="_tag")] = "UnauthorizedError"
     message: str
 
 
 class UnknownErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["UnknownError"], Field(alias="_tag")] = "UnknownError"
     message: str
     ref: str | None = None
 
 
 class UnsupportedModelErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["UnsupportedModelError"], Field(alias="_tag")] = (
         "UnsupportedModelError"
     )
@@ -3418,7 +3419,7 @@ class UnsupportedModelErrorEncoded(BaseModel):
 
 
 class UsageLimitsBudgetModel(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     provider_id: Annotated[str, Field(alias="providerID")]
     model_id: Annotated[str, Field(alias="modelID")]
     name: str
@@ -3426,14 +3427,14 @@ class UsageLimitsBudgetModel(BaseModel):
 
 
 class UsageLimitsInfoWorkspace(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     name: str | None = None
     usage_url: Annotated[str, Field(alias="usageURL")]
 
 
 class UsageLimitsMeter(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     percent: Annotated[float, Field(ge=0.0, le=100.0)]
     limited: bool
     resets_at: Annotated[float, Field(alias="resetsAt")]
@@ -3441,7 +3442,7 @@ class UsageLimitsMeter(BaseModel):
 
 
 class V2EventRpc(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -3451,49 +3452,49 @@ class V2EventRpc(BaseModel):
 
 
 class V2EventServerConnectedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     stream: str | None = None
     "\n    This stream's random ID, which addresses it, e.g. in experimental.space.subscribe.\n    "
 
 
 class VcsBase(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     name: str
     ref: str
     source: Literal["reflog", "default"]
 
 
 class VcsBaseResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: VcsBase | None = None
 
 
 class VcsBranch(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     current: str | None = None
     default: str | None = None
 
 
 class VcsBranchListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: list[str]
 
 
 class VcsBranchUpdatedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     branch: str | None = None
 
 
 class VcsDiffResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: list[FileDiffInfo]
 
 
 class VcsFileStatus(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     file: str
     additions: Annotated[int, Field(ge=0, le=9007199254740991)]
     deletions: Annotated[int, Field(ge=0, le=9007199254740991)]
@@ -3501,13 +3502,13 @@ class VcsFileStatus(BaseModel):
 
 
 class VcsInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     provider: str | None = None
     branch: VcsBranch
 
 
 class VcsInitNotSupportedErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["VcsInitNotSupportedError"], Field(alias="_tag")] = (
         "VcsInitNotSupportedError"
     )
@@ -3516,20 +3517,20 @@ class VcsInitNotSupportedErrorEncoded(BaseModel):
 
 
 class VcsStatusResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: list[VcsFileStatus]
 
 
 class VideoNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["VideoNotFoundError"], Field(alias="_tag")] = "VideoNotFoundError"
     video_id: Annotated[str, Field(alias="videoID")]
     message: str
 
 
 class VoiceModel(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     model: str
     name: str
     engine: str
@@ -3539,26 +3540,26 @@ class VoiceModel(BaseModel):
 
 
 class VoiceModelsResponseData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     models: list[VoiceModel]
     default: str | None = None
 
 
 class VoiceWebRTCTransport(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["webrtc"] = "webrtc"
     sdp: str
 
 
 class VoiceWebRTCTransportInput(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["webrtc"] = "webrtc"
     sdp: str
     dcid: float | Literal["Infinity", "-Infinity", "NaN"] | None = None
 
 
 class VoiceWebSocketTransport(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["websocket"] = "websocket"
     url: str
     token: str
@@ -3566,35 +3567,35 @@ class VoiceWebSocketTransport(BaseModel):
 
 
 class VoiceWebSocketTransportInput(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["websocket"] = "websocket"
 
 
 class WebSearchProvider(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     name: str
 
 
 class WebSearchResultTime(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     published: float | None = None
 
 
 class WebsearchProvidersResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: list[WebSearchProvider]
 
 
 class WebsearchQueryBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     query: str
     provider_id: Annotated[str | None, Field(alias="providerID")] = None
 
 
 class WebsearchUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -3604,7 +3605,7 @@ class WebsearchUpdated(BaseModel):
 
 
 class WorktreeCreateInput(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     project_id: Annotated[str, Field(alias="projectID")]
     from_: Annotated[str | None, Field(alias="from")] = None
     branch: str | None = None
@@ -3613,19 +3614,19 @@ class WorktreeCreateInput(BaseModel):
 
 
 class WorktreeDirectory(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     directory: str
     strategy: str | None = None
 
 
 class WorktreeErrorEncodedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     message: str
     force_required: Annotated[bool | None, Field(alias="forceRequired")] = None
 
 
 class WorktreeInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     directory: str
 
 
@@ -3635,19 +3636,19 @@ class WorktreeList(RootModel[list[WorktreeDirectory]]):
 
 
 class WorktreeRefreshBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     project_id: Annotated[str, Field(alias="projectID")]
 
 
 class WorktreeRemoveInput(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     project_id: Annotated[str, Field(alias="projectID")]
     directory: str
     force: bool
 
 
 class WorktreeResolvedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     project_id: Annotated[str, Field(alias="projectID")]
     directory: str
     previous: str
@@ -3655,19 +3656,19 @@ class WorktreeResolvedData(BaseModel):
 
 
 class WorktreeResolvedDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[1] = 1
 
 
 class WorktreeUpdatedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     project_id: Annotated[str, Field(alias="projectID")]
 
 
 class AgentUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -3677,7 +3678,7 @@ class AgentUpdated(BaseModel):
 
 
 class ArtifactInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^art_")]
     provider: str
     session_id: Annotated[str | None, Field(alias="sessionID", pattern="^ses")] = None
@@ -3689,7 +3690,7 @@ class ArtifactInfo(BaseModel):
 
 
 class ArtifactUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -3699,7 +3700,7 @@ class ArtifactUpdated(BaseModel):
 
 
 class BlobAudio(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["audio"] = "audio"
     id: Annotated[str, Field(pattern="^blob_[0-9a-f]{12}[0-9A-Za-z]{14}$")]
     "\n    A stored blob, such as a generated video or an uploaded image\n    "
@@ -3715,7 +3716,7 @@ class BlobAudio(BaseModel):
 
 
 class BlobFile(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["file"] = "file"
     id: Annotated[str, Field(pattern="^blob_[0-9a-f]{12}[0-9A-Za-z]{14}$")]
     "\n    A stored blob, such as a generated video or an uploaded image\n    "
@@ -3729,7 +3730,7 @@ class BlobFile(BaseModel):
 
 
 class BlobImage(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["image"] = "image"
     id: Annotated[str, Field(pattern="^blob_[0-9a-f]{12}[0-9A-Za-z]{14}$")]
     "\n    A stored blob, such as a generated video or an uploaded image\n    "
@@ -3745,7 +3746,7 @@ class BlobImage(BaseModel):
 
 
 class BlobVideo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["video"] = "video"
     id: Annotated[str, Field(pattern="^blob_[0-9a-f]{12}[0-9A-Za-z]{14}$")]
     "\n    A stored blob, such as a generated video or an uploaded image\n    "
@@ -3763,13 +3764,13 @@ class BlobVideo(BaseModel):
 
 
 class CommandListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: list[CommandInfo]
 
 
 class CommandUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -3779,7 +3780,7 @@ class CommandUpdated(BaseModel):
 
 
 class ConfigAgentEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     model: str | ConfigAgentEncodedModelVariant1 | None = None
     request: ConfigAgentEncodedRequest | None = None
     system: str | None = None
@@ -3793,7 +3794,7 @@ class ConfigAgentEncoded(BaseModel):
 
 
 class ConfigCommandEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     template: str
     description: str | None = None
     agent: str | None = None
@@ -3804,7 +3805,7 @@ class ConfigCommandEncoded(BaseModel):
 
 
 class ConfigInfoEncodedCompaction(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     auto: bool | None = None
     background: bool | None = None
     keep: ConfigInfoEncodedCompactionKeep | None = None
@@ -3812,22 +3813,22 @@ class ConfigInfoEncodedCompaction(BaseModel):
 
 
 class ConfigInfoEncodedExperimentalImageGenerateVariant1(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     model: str | ConfigInfoEncodedExperimentalImageGenerateVariant1ModelVariant1 | None = None
 
 
 class ConfigInfoEncodedExperimentalVideoGenerateVariant1(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     model: str | ConfigInfoEncodedExperimentalVideoGenerateVariant1ModelVariant1 | None = None
 
 
 class ConfigInfoEncodedMedia(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     image: ConfigInfoEncodedMediaImage | None = None
 
 
 class ConfigModelCostEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     tier: ConfigModelCostEncodedTier | None = None
     input: float
     output: float
@@ -3835,7 +3836,7 @@ class ConfigModelCostEncoded(BaseModel):
 
 
 class ConfigModelReasoningVariant1(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     supported: Literal[True] = True
     toggle: bool | None = None
     effort: list[str] | None = None
@@ -3843,14 +3844,14 @@ class ConfigModelReasoningVariant1(BaseModel):
 
 
 class ConfigPatch(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     shell: str | None = None
     agents: dict[str, ConfigPatchAgentsValue] | None = None
     experimental: ConfigPatchExperimental | None = None
 
 
 class ConfigUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -3860,7 +3861,7 @@ class ConfigUpdated(BaseModel):
 
 
 class ConnectionCredentialInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["credential"] = "credential"
     id: str
     label: str
@@ -3870,14 +3871,14 @@ class ConnectionCredentialInfo(BaseModel):
 
 
 class ConnectionEnvInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["env"] = "env"
     name: str
     status: ConnectionStatus | None = None
 
 
 class CredentialCreateInput(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str | None = None
     integration_id: Annotated[str, Field(alias="integrationID")]
     label: str | None = None
@@ -3888,7 +3889,7 @@ class CredentialCreateInput(BaseModel):
 
 
 class CredentialEntry(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     integration_id: Annotated[str, Field(alias="integrationID")]
     label: str
@@ -3899,12 +3900,12 @@ class CredentialEntry(BaseModel):
 
 
 class CredentialListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: list[CredentialEntry]
 
 
 class CredentialSwitched(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -3914,7 +3915,7 @@ class CredentialSwitched(BaseModel):
 
 
 class CredentialUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -3924,14 +3925,14 @@ class CredentialUpdated(BaseModel):
 
 
 class DebugHeapDumpResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     path: str
     pid: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
     memory: DebugHeapDumpResponseMemory
 
 
 class EnvSecretUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -3941,82 +3942,82 @@ class EnvSecretUpdated(BaseModel):
 
 
 class ExperimentalArtifactsCreateResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: ArtifactInfo
 
 
 class ExperimentalArtifactsListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: list[ArtifactInfo]
 
 
 class ExperimentalArtifactsProvidersResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: list[ArtifactProvider]
 
 
 class ExperimentalArtifactsUpdateResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: ArtifactInfo
 
 
 class ExperimentalFlagGetResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: dict[str, bool]
 
 
 class ExperimentalFsWriteResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: FileSystemWrite
 
 
 class ExperimentalGenerateTextBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     prompt: str
     model: ModelRef | None = None
 
 
 class ExperimentalGenerateTextLegacyBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     prompt: str
     model: ModelRef | None = None
 
 
 class ExperimentalMachineFileListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: list[MachineFileEntry]
 
 
 class ExperimentalMachineFileTicketResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: MachineFileTicket
 
 
 class ExperimentalMachineUpdateResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: MachineUpdateResult
 
 
 class ExperimentalMcpAppCallResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: McpAppCallResult
 
 
 class ExperimentalMcpClientTokenResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: PtyTicketConnectToken
 
 
 class ExperimentalMcpEvent(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -4026,37 +4027,37 @@ class ExperimentalMcpEvent(BaseModel):
 
 
 class ExperimentalPersistentPtyConnectTokenResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: PtyTicketConnectToken
 
 
 class ExperimentalPersistentPtyHandoffResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     handoff: PersistentPtyHandoff | None = None
 
 
 class ExperimentalPushDeviceRegisterResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: PushRegistered
 
 
 class ExperimentalPushDeviceSessionSetResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: PushBell
 
 
 class ExperimentalPushSessionSetResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: PushBell
 
 
 class ExperimentalPushSettingsSetResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: PushSettings
 
 
 class ExperimentalPushUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -4066,12 +4067,12 @@ class ExperimentalPushUpdated(BaseModel):
 
 
 class ExperimentalSessionInstructionsEntryListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: list[InstructionEntryInfo]
 
 
 class ExperimentalSpaceDeleted(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -4081,7 +4082,7 @@ class ExperimentalSpaceDeleted(BaseModel):
 
 
 class ExperimentalSpaceResync(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -4091,7 +4092,7 @@ class ExperimentalSpaceResync(BaseModel):
 
 
 class ExperimentalSpaceSubscribeBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     stream: str
     "\n    The stream ID from the stream's server.connected event.\n    "
     spaces: Annotated[
@@ -4100,14 +4101,14 @@ class ExperimentalSpaceSubscribeBody(BaseModel):
 
 
 class ExperimentalSpaceSyncBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     spaces: Annotated[
         list[ExperimentalSpaceSyncBodySpacesItem], Field(max_length=100, min_length=1)
     ]
 
 
 class ExperimentalSpaceUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -4117,17 +4118,17 @@ class ExperimentalSpaceUpdated(BaseModel):
 
 
 class ExperimentalSpaceWriteBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     changes: Annotated[list[SpaceChange], Field(max_length=1024, min_length=1)]
 
 
 class ExperimentalSpaceWriteResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     spaces: list[ExperimentalSpaceWriteResponseSpacesItem]
 
 
 class FilesystemChanged(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -4137,7 +4138,7 @@ class FilesystemChanged(BaseModel):
 
 
 class FormBooleanField(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     key: str
     title: str | None = None
     description: str | None = None
@@ -4149,7 +4150,7 @@ class FormBooleanField(BaseModel):
 
 
 class FormBooleanField1(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     key: str
     title: str | None = None
     description: str | None = None
@@ -4161,7 +4162,7 @@ class FormBooleanField1(BaseModel):
 
 
 class FormCancelled(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -4171,7 +4172,7 @@ class FormCancelled(BaseModel):
 
 
 class FormIntegerField(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     key: str
     title: str | None = None
     description: str | None = None
@@ -4185,7 +4186,7 @@ class FormIntegerField(BaseModel):
 
 
 class FormIntegerField1(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     key: str
     title: str | None = None
     description: str | None = None
@@ -4199,7 +4200,7 @@ class FormIntegerField1(BaseModel):
 
 
 class FormMultiselectField(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     key: str
     title: str | None = None
     description: str | None = None
@@ -4215,7 +4216,7 @@ class FormMultiselectField(BaseModel):
 
 
 class FormMultiselectField1(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     key: str
     title: str | None = None
     description: str | None = None
@@ -4231,7 +4232,7 @@ class FormMultiselectField1(BaseModel):
 
 
 class FormNumberField(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     key: str
     title: str | None = None
     description: str | None = None
@@ -4245,7 +4246,7 @@ class FormNumberField(BaseModel):
 
 
 class FormNumberField1(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     key: str
     title: str | None = None
     description: str | None = None
@@ -4259,25 +4260,25 @@ class FormNumberField1(BaseModel):
 
 
 class FormRepliedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^frm_")]
     session_id: Annotated[str, Field(alias="sessionID")]
     answer: dict[str, str | float | Literal["NaN", "Infinity", "-Infinity"] | bool | list[str]]
 
 
 class FormReply(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     answer: dict[str, str | float | Literal["Infinity", "-Infinity", "NaN"] | bool | list[str]]
 
 
 class FormStateVariant1(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     status: Literal["answered"] = "answered"
     answer: dict[str, str | float | Literal["Infinity", "-Infinity", "NaN"] | bool | list[str]]
 
 
 class FormStringField(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     key: str
     title: str | None = None
     description: str | None = None
@@ -4296,7 +4297,7 @@ class FormStringField(BaseModel):
 
 
 class FormStringField1(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     key: str
     title: str | None = None
     description: str | None = None
@@ -4315,33 +4316,33 @@ class FormStringField1(BaseModel):
 
 
 class FsFindResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: list[FileSystemEntry]
 
 
 class FsListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: list[FileSystemEntry]
 
 
 class GenerateChoiceAnswerProbabilitiesItem(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     value: str | bool
     '\n    Choice values are typed: true and "true" are different values\n    '
     probability: Annotated[float, Field(ge=0.0, le=1.0)]
 
 
 class GenerateChoiceQuestionChoicesItem(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     value: str | bool
     '\n    Choice values are typed: true and "true" are different values\n    '
     description: str | None = None
 
 
 class GenerateImageRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     model: ModelRef
     prompt: str
     images: list[GenerateFile] | None = None
@@ -4358,7 +4359,7 @@ class GenerateImageRequest(BaseModel):
 
 
 class GenerateImageResult(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     images: list[GenerateImageOutput]
     cost: float | None = None
     tokens: GenerateUsage | None = None
@@ -4370,7 +4371,7 @@ class GeneratePredicateQuestion(BaseModel):
     The probability that a statement is true
     """
 
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["predicate"] = "predicate"
     name: str
     "\n    Unique within the request; echoed on the matching answer\n    "
@@ -4379,7 +4380,7 @@ class GeneratePredicateQuestion(BaseModel):
 
 
 class GenerateScoreAnswer(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["score"] = "score"
     name: str
     score: float
@@ -4393,7 +4394,7 @@ class GenerateScoreQuestion(BaseModel):
     Place the input on ordered levels, lowest first
     """
 
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["score"] = "score"
     name: str
     "\n    Unique within the request; echoed on the matching answer\n    "
@@ -4402,17 +4403,17 @@ class GenerateScoreQuestion(BaseModel):
 
 
 class GenerateTextResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: GenerateTextResponseData
 
 
 class GenerateVideoCreateResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: GenerateVideoRunning
 
 
 class GenerateVideoRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     model: ModelRef
     prompt: str
     start: GenerateImageFile | None = None
@@ -4426,7 +4427,7 @@ class GenerateVideoRequest(BaseModel):
 
 
 class InstallationUpdateAvailable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -4436,7 +4437,7 @@ class InstallationUpdateAvailable(BaseModel):
 
 
 class InstallationUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -4446,7 +4447,7 @@ class InstallationUpdated(BaseModel):
 
 
 class IntegrationAttemptEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     attempt_id: Annotated[str, Field(alias="attemptID")]
     url: str
     instructions: str
@@ -4456,70 +4457,70 @@ class IntegrationAttemptEncoded(BaseModel):
 
 
 class IntegrationAttemptStatusVariant0(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     status: Literal["pending"] = "pending"
     time: IntegrationAttemptStatusVariant0Time
 
 
 class IntegrationAttemptStatusVariant1(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     status: Literal["complete"] = "complete"
     time: IntegrationAttemptStatusVariant1Time
 
 
 class IntegrationAttemptStatusVariant2(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     status: Literal["failed"] = "failed"
     message: str
     time: IntegrationAttemptStatusVariant2Time
 
 
 class IntegrationAttemptStatusVariant3(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     status: Literal["expired"] = "expired"
     time: IntegrationAttemptStatusVariant3Time
 
 
 class IntegrationCommandAttempt(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     attempt_id: Annotated[str, Field(alias="attemptID")]
     time: IntegrationCommandAttemptTime
 
 
 class IntegrationCommandAttemptStatusVariant0(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     status: Literal["pending"] = "pending"
     message: str | None = None
     time: IntegrationCommandAttemptStatusVariant0Time
 
 
 class IntegrationCommandAttemptStatusVariant1(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     status: Literal["complete"] = "complete"
     time: IntegrationCommandAttemptStatusVariant1Time
 
 
 class IntegrationCommandAttemptStatusVariant2(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     status: Literal["failed"] = "failed"
     message: str
     time: IntegrationCommandAttemptStatusVariant2Time
 
 
 class IntegrationCommandAttemptStatusVariant3(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     status: Literal["expired"] = "expired"
     time: IntegrationCommandAttemptStatusVariant3Time
 
 
 class IntegrationCommandConnectResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: IntegrationCommandAttempt
 
 
 class IntegrationConnectExternalBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     method_id: Annotated[str, Field(alias="methodID")]
     answer: (
         dict[str, str | float | Literal["Infinity", "-Infinity", "NaN"] | bool | list[str]] | None
@@ -4528,7 +4529,7 @@ class IntegrationConnectExternalBody(BaseModel):
 
 
 class IntegrationConnectKeyBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     key: str
     answer: (
         dict[str, str | float | Literal["Infinity", "-Infinity", "NaN"] | bool | list[str]] | None
@@ -4537,7 +4538,7 @@ class IntegrationConnectKeyBody(BaseModel):
 
 
 class IntegrationOauthConnectBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     method_id: Annotated[str, Field(alias="methodID")]
     answer: (
         dict[str, str | float | Literal["Infinity", "-Infinity", "NaN"] | bool | list[str]] | None
@@ -4546,13 +4547,13 @@ class IntegrationOauthConnectBody(BaseModel):
 
 
 class IntegrationOauthConnectResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: IntegrationAttemptEncoded
 
 
 class IntegrationUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -4562,7 +4563,7 @@ class IntegrationUpdated(BaseModel):
 
 
 class JobCodeMode(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     kind: Literal["codemode"] = "codemode"
     id: str
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
@@ -4572,7 +4573,7 @@ class JobCodeMode(BaseModel):
 
 
 class JobImage(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     kind: Literal["image"] = "image"
     id: str
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
@@ -4584,7 +4585,7 @@ class JobImage(BaseModel):
 
 
 class JobShell(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     kind: Literal["shell"] = "shell"
     id: str
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
@@ -4596,7 +4597,7 @@ class JobShell(BaseModel):
 
 
 class JobSubagent(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     kind: Literal["subagent"] = "subagent"
     id: str
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
@@ -4609,7 +4610,7 @@ class JobSubagent(BaseModel):
 
 
 class LocationNotFoundErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["LocationNotFoundError"], Field(alias="_tag")] = (
         "LocationNotFoundError"
     )
@@ -4618,20 +4619,20 @@ class LocationNotFoundErrorEncoded(BaseModel):
 
 
 class LocationPublicInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     directory: str
     project: LocationPublicInfoProject
 
 
 class MachineAddPayload(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     name: str
     reach: list[MachineReach]
     replace: bool | None = None
 
 
 class MachineInvite(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     name: str
     join: str
     expires: Annotated[int, Field(ge=-9007199254740991, le=9007199254740991)]
@@ -4639,7 +4640,7 @@ class MachineInvite(BaseModel):
 
 
 class MachineStatusIncompatible(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["incompatible"] = "incompatible"
     reason: Annotated[
         MachineRefusalProtocolMismatch | MachineRefusalProtocolError, Field(discriminator="type")
@@ -4647,13 +4648,13 @@ class MachineStatusIncompatible(BaseModel):
 
 
 class MachineTransportIroh(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["iroh"] = "iroh"
     route: MachineTransportIrohRoute | None = None
 
 
 class McpLocalConfigEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["local"] = "local"
     command: list[str]
     cwd: str | None = None
@@ -4667,7 +4668,7 @@ class McpLocalConfigEncoded(BaseModel):
 
 
 class McpRemoteConfigEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["remote"] = "remote"
     url: str
     headers: dict[str, str] | None = None
@@ -4682,19 +4683,19 @@ class McpRemoteConfigEncoded(BaseModel):
 
 
 class McpResourceCatalog(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     resources: list[McpResource]
     templates: list[McpResourceTemplate]
 
 
 class McpResourceCatalogResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: McpResourceCatalog
 
 
 class McpResourcesChanged(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -4704,7 +4705,7 @@ class McpResourcesChanged(BaseModel):
 
 
 class McpServer(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     name: str
     status: (
         McpStatusConnected
@@ -4718,7 +4719,7 @@ class McpServer(BaseModel):
 
 
 class McpStatusChanged(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -4728,7 +4729,7 @@ class McpStatusChanged(BaseModel):
 
 
 class ModelCompatibility(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     reasoning_field: Annotated[
         Literal["reasoning", "reasoning_content", "reasoning_text"] | str | None,
         Field(alias="reasoningField"),
@@ -4758,7 +4759,7 @@ class ModelCompatibility(BaseModel):
 
 
 class ModelCost(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     tier: ModelCostTier | None = None
     input: float
     output: float
@@ -4766,13 +4767,13 @@ class ModelCost(BaseModel):
 
 
 class ModelInfoExperimental(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     speed: ModelSpeed | None = None
     promotion: ModelPromotion | None = None
 
 
 class PermissionReplied(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -4782,7 +4783,7 @@ class PermissionReplied(BaseModel):
 
 
 class PermissionSavedInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     project_id: Annotated[str, Field(alias="projectID")]
     action: str
@@ -4791,17 +4792,17 @@ class PermissionSavedInfo(BaseModel):
 
 
 class PermissionSavedListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: list[PermissionSavedInfo]
 
 
 class PermissionSavedUpdateResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: PermissionSavedInfo
 
 
 class PersistentPtyCreateInput(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     command: str | None = None
     args: list[str]
     cwd: str | None = None
@@ -4811,7 +4812,7 @@ class PersistentPtyCreateInput(BaseModel):
 
 
 class PersistentPtyInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^pty")]
     title: str
     command: str
@@ -4828,7 +4829,7 @@ class PersistentPtyInfo(BaseModel):
 
 
 class PersistentPtyReadResultScreen(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     text: str
     cols: Annotated[int, Field(gt=0, le=9007199254740991)]
     rows: Annotated[int, Field(gt=0, le=9007199254740991)]
@@ -4836,7 +4837,7 @@ class PersistentPtyReadResultScreen(BaseModel):
 
 
 class PersistentPtyRemoved(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -4846,7 +4847,7 @@ class PersistentPtyRemoved(BaseModel):
 
 
 class PersistentPtySnapshot(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     info: PersistentPtyInfo
     text: str
     checkpoint: str
@@ -4854,20 +4855,20 @@ class PersistentPtySnapshot(BaseModel):
 
 
 class PersistentPtyUpdateInput(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     attachment_id: Annotated[str | None, Field(alias="attachmentID")] = None
     size: PersistentPtyUpdateInputSize | None = None
     title: str | None = None
 
 
 class PersistentPtyUpdatedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     terminal: PersistentPtyInfo
 
 
 class Project(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     canonical: str
     vcs: Annotated[str | None, Field(pattern="^[a-z][a-z0-9._-]*$")] = None
@@ -4879,7 +4880,7 @@ class Project(BaseModel):
 
 
 class ProjectUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -4893,13 +4894,13 @@ class PromptAgentAttachment(BaseModel):
     An agent @-mentioned in the prompt, such as @explore, to suggest the model use it. Only the @name in text reaches the model; this records which agent it names and doesn't change the session's own agent.
     """
 
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     name: str
     mention: PromptMention | None = None
 
 
 class PromptInputFileAttachment(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     uri: str
     "\n    A file: URL on the server (a file, a directory, or ?start=N&end=M for lines of a text file), a data: URL, or a media: ref from a message. Up to 20 MB.\n    "
     source: Annotated[
@@ -4911,19 +4912,19 @@ class PromptInputFileAttachment(BaseModel):
 
 
 class PromptInputSkillAttachment(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     mention: PromptMention | None = None
 
 
 class PtyConnectTokenResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: PtyTicketConnectToken
 
 
 class PtyCreated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -4933,7 +4934,7 @@ class PtyCreated(BaseModel):
 
 
 class PtyDeleted(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -4943,7 +4944,7 @@ class PtyDeleted(BaseModel):
 
 
 class PtyExited(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -4953,13 +4954,13 @@ class PtyExited(BaseModel):
 
 
 class PtyUpdateBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     title: str | None = None
     size: PtyUpdateBodySize | None = None
 
 
 class PtyUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -4969,7 +4970,7 @@ class PtyUpdated(BaseModel):
 
 
 class PushDevice(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     "\n    A lowercase canonical UUID chosen by the phone\n    "
     name: str
@@ -4983,20 +4984,20 @@ class PushDevice(BaseModel):
 
 
 class PushDevicePatch(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     paused: bool | None = None
     settings: PushDeviceSettings | None = None
 
 
 class PushInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     settings: PushSettings
     devices: list[PushDevice]
     sessions: dict[str, PushBell]
 
 
 class ReferenceInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     name: str
     path: str
     description: str | None = None
@@ -5005,13 +5006,13 @@ class ReferenceInfo(BaseModel):
 
 
 class ReferenceListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: list[ReferenceInfo]
 
 
 class ServerInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     version: str
     pid: Annotated[int, Field(ge=0, le=9007199254740991)]
     hostname: str | None = None
@@ -5021,7 +5022,7 @@ class ServerInfo(BaseModel):
 
 
 class SessionAgentSelected(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5032,7 +5033,7 @@ class SessionAgentSelected(BaseModel):
 
 
 class SessionArchived(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5043,7 +5044,7 @@ class SessionArchived(BaseModel):
 
 
 class SessionCommandBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     name: str
     text: str
     "\n    The command's arguments.\n    "
@@ -5054,7 +5055,7 @@ class SessionCommandBody(BaseModel):
 
 
 class SessionCompactionDelta(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5064,7 +5065,7 @@ class SessionCompactionDelta(BaseModel):
 
 
 class SessionCompactionStarted(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5075,7 +5076,7 @@ class SessionCompactionStarted(BaseModel):
 
 
 class SessionContextUsageBucketItem(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     label: str
     tokens: Annotated[int, Field(ge=0, le=9007199254740991)]
@@ -5086,28 +5087,28 @@ class SessionContextUsageBucketItem(BaseModel):
 
 
 class SessionContextUsageCache(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     last: SessionContextUsageCacheTokens
     session: SessionContextUsageCacheTokens
     misses: Annotated[int, Field(ge=0, le=9007199254740991)]
 
 
 class SessionContextUsageMedia(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     count: Annotated[int, Field(ge=0, le=9007199254740991)]
     bytes: Annotated[int, Field(ge=0, le=9007199254740991)]
     dims: list[SessionContextUsageMediaDim] | None = None
 
 
 class SessionContextUsagePrompt(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     source: Literal["live", "estimated"]
     system: list[SessionContextUsagePromptPart]
     tools: list[SessionContextUsagePromptPart]
 
 
 class SessionContextUsageRawInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     through_seq: Annotated[int, Field(alias="throughSeq", ge=0, le=9007199254740991)]
     source: Literal["live", "estimated"]
@@ -5117,7 +5118,7 @@ class SessionContextUsageRawInfo(BaseModel):
 
 
 class SessionCreateBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str | None = None
     "\n    If a session with this ID already exists, it is returned unchanged, so retries are safe.\n    "
     parent_id: Annotated[str | None, Field(alias="parentID")] = None
@@ -5134,7 +5135,7 @@ class SessionCreateBody(BaseModel):
 
 
 class SessionCreatedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     project_id: Annotated[str, Field(alias="projectID")]
     location: LocationRef
@@ -5150,7 +5151,7 @@ class SessionCreatedData(BaseModel):
 
 
 class SessionDeleted(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5161,7 +5162,7 @@ class SessionDeleted(BaseModel):
 
 
 class SessionExecutionInterrupted(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5172,7 +5173,7 @@ class SessionExecutionInterrupted(BaseModel):
 
 
 class SessionExecutionStarted(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5183,7 +5184,7 @@ class SessionExecutionStarted(BaseModel):
 
 
 class SessionExecutionSucceeded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5194,7 +5195,7 @@ class SessionExecutionSucceeded(BaseModel):
 
 
 class SessionForkedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     parent_id: Annotated[str, Field(alias="parentID", pattern="^ses")]
     boundary: Annotated[
@@ -5207,7 +5208,7 @@ class SessionForkedData(BaseModel):
 
 
 class SessionIdle(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5217,7 +5218,7 @@ class SessionIdle(BaseModel):
 
 
 class SessionInboxCancelled(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5228,7 +5229,7 @@ class SessionInboxCancelled(BaseModel):
 
 
 class SessionInboxCompaction(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^msg_")]
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     time: SessionInboxCompactionTime
@@ -5239,7 +5240,7 @@ class SessionInboxCompaction(BaseModel):
 
 
 class SessionInboxDelivered(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5250,7 +5251,7 @@ class SessionInboxDelivered(BaseModel):
 
 
 class SessionInboxDeliveryChanged(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5261,7 +5262,7 @@ class SessionInboxDeliveryChanged(BaseModel):
 
 
 class SessionInboxItemMove(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["move"] = "move"
     payload: SessionInboxMovePayload1
     delivery: Literal["steer", "queue"]
@@ -5269,7 +5270,7 @@ class SessionInboxItemMove(BaseModel):
 
 
 class SessionInboxItemSynthetic(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["synthetic"] = "synthetic"
     payload: SessionInboxSyntheticPayload
     delivery: Literal["steer", "queue"]
@@ -5277,7 +5278,7 @@ class SessionInboxItemSynthetic(BaseModel):
 
 
 class SessionInboxMove(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^msg_")]
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     time: SessionInboxMoveTime
@@ -5288,7 +5289,7 @@ class SessionInboxMove(BaseModel):
 
 
 class SessionInboxSynthetic(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^msg_")]
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     time: SessionInboxSyntheticTime
@@ -5299,7 +5300,7 @@ class SessionInboxSynthetic(BaseModel):
 
 
 class SessionInfoFork(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     boundary: Annotated[
         SessionForkBoundaryBefore | SessionForkBoundaryThrough, Field(discriminator="type")
@@ -5307,7 +5308,7 @@ class SessionInfoFork(BaseModel):
 
 
 class SessionInstructionsUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5318,7 +5319,7 @@ class SessionInstructionsUpdated(BaseModel):
 
 
 class SessionMessageAgentSelected(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^msg_")]
     metadata: dict[str, Any] | None = None
     time: SessionMessageAgentSelectedTime
@@ -5328,7 +5329,7 @@ class SessionMessageAgentSelected(BaseModel):
 
 
 class SessionMessageAssistantReasoning(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["reasoning"] = "reasoning"
     text: str
     native: dict[str, Any] | None = None
@@ -5336,14 +5337,14 @@ class SessionMessageAssistantReasoning(BaseModel):
 
 
 class SessionMessageAssistantText(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["text"] = "text"
     text: str
     native: dict[str, Any] | None = None
 
 
 class SessionMessageCompactionRunning(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["compaction"] = "compaction"
     id: Annotated[str, Field(pattern="^msg_")]
     metadata: dict[str, Any] | None = None
@@ -5354,7 +5355,7 @@ class SessionMessageCompactionRunning(BaseModel):
 
 
 class SessionMessageLocationSwitched(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^msg_")]
     metadata: dict[str, Any] | None = None
     time: SessionMessageLocationSwitchedTime
@@ -5366,7 +5367,7 @@ class SessionMessageLocationSwitched(BaseModel):
 
 
 class SessionMessageModelSelected(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^msg_")]
     metadata: dict[str, Any] | None = None
     time: SessionMessageModelSelectedTime
@@ -5376,7 +5377,7 @@ class SessionMessageModelSelected(BaseModel):
 
 
 class SessionMessageShell(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^msg_")]
     metadata: dict[str, Any] | None = None
     time: SessionMessageShellTime
@@ -5389,7 +5390,7 @@ class SessionMessageShell(BaseModel):
 
 
 class SessionMessageSkill(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^msg_")]
     metadata: dict[str, Any] | None = None
     time: SessionMessageSkillTime
@@ -5400,7 +5401,7 @@ class SessionMessageSkill(BaseModel):
 
 
 class SessionMessageSynthetic(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^msg_")]
     metadata: dict[str, Any] | None = None
     time: SessionMessageSyntheticTime
@@ -5410,7 +5411,7 @@ class SessionMessageSynthetic(BaseModel):
 
 
 class SessionMessageSystem(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^msg_")]
     metadata: dict[str, Any] | None = None
     time: SessionMessageSystemTime
@@ -5420,7 +5421,7 @@ class SessionMessageSystem(BaseModel):
 
 
 class SessionMetadataUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5431,7 +5432,7 @@ class SessionMetadataUpdated(BaseModel):
 
 
 class SessionModelSelected(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5442,7 +5443,7 @@ class SessionModelSelected(BaseModel):
 
 
 class SessionMoved(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5453,7 +5454,7 @@ class SessionMoved(BaseModel):
 
 
 class SessionPermissionCreateBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str | None = None
     action: str
     resources: list[str]
@@ -5464,12 +5465,12 @@ class SessionPermissionCreateBody(BaseModel):
 
 
 class SessionPermissionCreateResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: SessionPermissionCreateResponseData
 
 
 class SessionPermissions(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5480,7 +5481,7 @@ class SessionPermissions(BaseModel):
 
 
 class SessionPromptBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str | None = None
     "\n    Sending the same ID again returns the original item instead of adding a second one, so retries are safe. Reusing it in another session or for another kind of item fails with 409.\n    "
     text: str
@@ -5495,7 +5496,7 @@ class SessionPromptBody(BaseModel):
 
 
 class SessionReasoningDelta(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5505,7 +5506,7 @@ class SessionReasoningDelta(BaseModel):
 
 
 class SessionReasoningEnded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5516,7 +5517,7 @@ class SessionReasoningEnded(BaseModel):
 
 
 class SessionReasoningStarted(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5527,7 +5528,7 @@ class SessionReasoningStarted(BaseModel):
 
 
 class SessionRenamed(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5538,7 +5539,7 @@ class SessionRenamed(BaseModel):
 
 
 class SessionRevertCleared(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5549,7 +5550,7 @@ class SessionRevertCleared(BaseModel):
 
 
 class SessionRevertCommitted(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5560,7 +5561,7 @@ class SessionRevertCommitted(BaseModel):
 
 
 class SessionRevertStaged(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5571,7 +5572,7 @@ class SessionRevertStaged(BaseModel):
 
 
 class SessionSkillActivated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5582,7 +5583,7 @@ class SessionSkillActivated(BaseModel):
 
 
 class SessionStatusRetry(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["retry"] = "retry"
     attempt: Annotated[int, Field(ge=0, le=9007199254740991)]
     message: str
@@ -5591,7 +5592,7 @@ class SessionStatusRetry(BaseModel):
 
 
 class SessionStepFirstToken(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5602,7 +5603,7 @@ class SessionStepFirstToken(BaseModel):
 
 
 class SessionStepStarted(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5613,7 +5614,7 @@ class SessionStepStarted(BaseModel):
 
 
 class SessionStepStreamed(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5624,7 +5625,7 @@ class SessionStepStreamed(BaseModel):
 
 
 class SessionStructuredError(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: str
     message: str
     status: Annotated[int | None, Field(ge=100, le=599)] = None
@@ -5635,7 +5636,7 @@ class SessionStructuredError(BaseModel):
 
 
 class SessionSynthetic(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5646,12 +5647,12 @@ class SessionSynthetic(BaseModel):
 
 
 class SessionSyntheticResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: SessionInboxSynthetic
 
 
 class SessionTextDelta(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5661,7 +5662,7 @@ class SessionTextDelta(BaseModel):
 
 
 class SessionTextEnded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5672,7 +5673,7 @@ class SessionTextEnded(BaseModel):
 
 
 class SessionTextStarted(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5683,7 +5684,7 @@ class SessionTextStarted(BaseModel):
 
 
 class SessionToolCalled(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5694,7 +5695,7 @@ class SessionToolCalled(BaseModel):
 
 
 class SessionToolDurable(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5705,7 +5706,7 @@ class SessionToolDurable(BaseModel):
 
 
 class SessionToolInputDelta(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5715,7 +5716,7 @@ class SessionToolInputDelta(BaseModel):
 
 
 class SessionToolInputEnded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5726,7 +5727,7 @@ class SessionToolInputEnded(BaseModel):
 
 
 class SessionToolInputStarted(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5737,7 +5738,7 @@ class SessionToolInputStarted(BaseModel):
 
 
 class SessionToolProgress(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5747,7 +5748,7 @@ class SessionToolProgress(BaseModel):
 
 
 class SessionUnarchived(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5758,7 +5759,7 @@ class SessionUnarchived(BaseModel):
 
 
 class SessionViewed(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5769,7 +5770,7 @@ class SessionViewed(BaseModel):
 
 
 class ShellDeleted(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5779,7 +5780,7 @@ class ShellDeleted(BaseModel):
 
 
 class ShellExited(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5789,7 +5790,7 @@ class ShellExited(BaseModel):
 
 
 class ShellInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^sh_")]
     status: Literal["running", "exited", "timeout", "killed"]
     command: str
@@ -5804,19 +5805,19 @@ class ShellInfo(BaseModel):
 
 
 class ShellListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: list[ShellInfo]
 
 
 class ShellOutputResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: ShellOutputResponseData
 
 
 class SpaceDelta(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["delta"] = "delta"
     space: Annotated[str, Field(pattern="^[A-Za-z0-9._-]{1,128}$")]
     "\n    Client-chosen namespace: 1-128 letters, digits, '.', '_' or '-'.\n    "
@@ -5830,7 +5831,7 @@ class SpaceDelta(BaseModel):
 
 
 class TokenUsageInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     input: float
     output: float
     reasoning: float
@@ -5838,7 +5839,7 @@ class TokenUsageInfo(BaseModel):
 
 
 class TuiCommandExecute(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5848,7 +5849,7 @@ class TuiCommandExecute(BaseModel):
 
 
 class TuiPromptAppend(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5858,7 +5859,7 @@ class TuiPromptAppend(BaseModel):
 
 
 class TuiSessionSelect(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5868,7 +5869,7 @@ class TuiSessionSelect(BaseModel):
 
 
 class TuiToastShow(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5878,7 +5879,7 @@ class TuiToastShow(BaseModel):
 
 
 class UsageLimitsBudget(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     limit: float
     spent: float
@@ -5895,21 +5896,21 @@ class UsageLimitsBudget(BaseModel):
 
 
 class UsageLimitsGo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     rolling: UsageLimitsMeter
     weekly: UsageLimitsMeter
     monthly: UsageLimitsMeter
 
 
 class UsageLimitsInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     workspace: UsageLimitsInfoWorkspace
     go: UsageLimitsGo | None = None
     budgets: list[UsageLimitsBudget]
 
 
 class V2EventServerConnected(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     metadata: dict[str, Any] | None = None
     location: LocationPublicRef | None = None
@@ -5918,7 +5919,7 @@ class V2EventServerConnected(BaseModel):
 
 
 class VcsBranchUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5928,18 +5929,18 @@ class VcsBranchUpdated(BaseModel):
 
 
 class VcsGetResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: VcsInfo
 
 
 class VoiceModelsResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: VoiceModelsResponseData
 
 
 class WebSearchResult(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     url: str
     title: str | None = None
     content: str | None = None
@@ -5947,14 +5948,14 @@ class WebSearchResult(BaseModel):
 
 
 class WorktreeErrorEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["WorktreeError"], Field(alias="_tag")] = "WorktreeError"
     name: Literal["WorktreeError"] = "WorktreeError"
     data: WorktreeErrorEncodedData
 
 
 class WorktreeResolved(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5965,7 +5966,7 @@ class WorktreeResolved(BaseModel):
 
 
 class WorktreeUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -5975,7 +5976,7 @@ class WorktreeUpdated(BaseModel):
 
 
 class ArtifactContent(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     info: ArtifactInfo
     files: dict[str, str]
     omitted: dict[str, float]
@@ -5983,14 +5984,14 @@ class ArtifactContent(BaseModel):
 
 
 class AutomationActionPrompt(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["prompt"] = "prompt"
     prompt: str
     to: AutomationTargetVariant0 | AutomationTargetVariant1
 
 
 class AutomationPromptActionInput(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["prompt"] = "prompt"
     prompt: Annotated[str, Field(min_length=1)]
     "\n    The message the target Session receives, with enough context to act on it without this conversation.\n    "
@@ -5998,13 +5999,13 @@ class AutomationPromptActionInput(BaseModel):
 
 
 class BlobListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: list[Annotated[BlobImage | BlobVideo | BlobAudio | BlobFile, Field(discriminator="type")]]
     cursor: BlobListResponseCursor
 
 
 class ConfigInfoEncodedExperimental(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     portable_shell_scanner: bool | None = None
     codemode_vm: bool | None = None
     all_flags: bool | None = None
@@ -6040,7 +6041,7 @@ class ConfigInfoEncodedExperimental(BaseModel):
 
 
 class ConfigInfoEncodedMcp(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     timeout: ConfigInfoEncodedMcpTimeout | None = None
     servers: dict[str, McpLocalConfigEncoded | McpRemoteConfigEncoded] | None = None
 
@@ -6054,94 +6055,94 @@ class ConfigModelVariantSettings(BaseModel):
 
 
 class CredentialCreateResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: CredentialEntry
 
 
 class ExperimentalArtifactsGetResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: ArtifactContent
 
 
 class ExperimentalBlobCreateResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: Annotated[BlobImage | BlobVideo | BlobAudio | BlobFile, Field(discriminator="type")]
 
 
 class ExperimentalBlobGetResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: Annotated[BlobImage | BlobVideo | BlobAudio | BlobFile, Field(discriminator="type")]
 
 
 class ExperimentalBlobUpdateResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: Annotated[BlobImage | BlobVideo | BlobAudio | BlobFile, Field(discriminator="type")]
 
 
 class ExperimentalMachineAddResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: MachineInvite
 
 
 class ExperimentalMcpAddBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     config: Annotated[McpLocalConfigEncoded | McpRemoteConfigEncoded, Field(discriminator="type")]
 
 
 class ExperimentalPersistentPtyCreateResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: PersistentPtyInfo
 
 
 class ExperimentalPersistentPtyGetResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: PersistentPtyInfo
 
 
 class ExperimentalPersistentPtyListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: list[PersistentPtyInfo]
 
 
 class ExperimentalPersistentPtySnapshotResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: PersistentPtySnapshot
 
 
 class ExperimentalPersistentPtyUpdateResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: PersistentPtyInfo
 
 
 class ExperimentalPushDeviceUpdateResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: PushDevice
 
 
 class ExperimentalPushGetResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: PushInfo
 
 
 class ExperimentalSessionContextRawResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: SessionContextUsageRawInfo
 
 
 class ExperimentalSpaceSyncResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     pages: list[Annotated[SpaceSnapshot | SpaceDelta, Field(discriminator="type")]]
 
 
 class ExperimentalUsageLimitsResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: UsageLimitsInfo | None = None
 
 
 class ExperimentalVoiceSessionBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     model: str
     session: dict[str, Any] | None = None
     transport: Annotated[
@@ -6150,7 +6151,7 @@ class ExperimentalVoiceSessionBody(BaseModel):
 
 
 class FormInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^frm_")]
     session_id: Annotated[str, Field(alias="sessionID")]
     title: str
@@ -6172,7 +6173,7 @@ class FormInfo(BaseModel):
 
 
 class FormInfo1(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^frm_")]
     session_id: Annotated[str, Field(alias="sessionID")]
     title: str
@@ -6194,13 +6195,13 @@ class FormInfo1(BaseModel):
 
 
 class FormListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: list[FormInfo]
 
 
 class FormReplied(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -6210,7 +6211,7 @@ class FormReplied(BaseModel):
 
 
 class GenerateChoiceAnswer(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["choice"] = "choice"
     name: str
     choice: str | bool
@@ -6224,7 +6225,7 @@ class GenerateChoiceQuestion(BaseModel):
     Pick one value from a fixed set
     """
 
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["choice"] = "choice"
     name: str
     "\n    Unique within the request; echoed on the matching answer\n    "
@@ -6233,7 +6234,7 @@ class GenerateChoiceQuestion(BaseModel):
 
 
 class GenerateDecisionRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     model: ModelRef
     input: list[
         Annotated[
@@ -6255,7 +6256,7 @@ class GenerateDecisionRequest(BaseModel):
 
 
 class GenerateDecisionResult(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     answers: list[
         Annotated[
             GeneratePredicateAnswer
@@ -6272,17 +6273,17 @@ class GenerateDecisionResult(BaseModel):
 
 
 class GenerateDecisionsResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: GenerateDecisionResult
 
 
 class GenerateImageResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: GenerateImageResult
 
 
 class GenerateVideoCompleted(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^video_[0-9a-f]{12}[0-9A-Za-z]{14}$")]
     status: Literal["completed"] = "completed"
     blobs: list[
@@ -6292,7 +6293,7 @@ class GenerateVideoCompleted(BaseModel):
 
 
 class IntegrationCommandStatusResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: (
         IntegrationCommandAttemptStatusVariant0
@@ -6303,7 +6304,7 @@ class IntegrationCommandStatusResponse(BaseModel):
 
 
 class IntegrationExternalMethod(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     type: Literal["external"] = "external"
     label: str
@@ -6325,7 +6326,7 @@ class IntegrationExternalMethod(BaseModel):
 
 
 class IntegrationKeyMethod(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["key"] = "key"
     label: str | None = None
     form: Annotated[
@@ -6346,7 +6347,7 @@ class IntegrationKeyMethod(BaseModel):
 
 
 class IntegrationOAuthMethod(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     type: Literal["oauth"] = "oauth"
     label: str
@@ -6368,7 +6369,7 @@ class IntegrationOAuthMethod(BaseModel):
 
 
 class IntegrationOauthStatusResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: (
         IntegrationAttemptStatusVariant0
@@ -6379,13 +6380,13 @@ class IntegrationOauthStatusResponse(BaseModel):
 
 
 class McpListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: list[McpServer]
 
 
 class McpResourceContent(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     server: str
     uri: str
     contents: list[
@@ -6404,7 +6405,7 @@ class ModelVariantSettings(BaseModel):
 
 
 class PermissionAskedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^per")]
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     action: str
@@ -6416,7 +6417,7 @@ class PermissionAskedData(BaseModel):
 
 
 class PermissionRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^per")]
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     action: str
@@ -6428,19 +6429,19 @@ class PermissionRequest(BaseModel):
 
 
 class PermissionRequestListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: list[PermissionRequest]
 
 
 class PersistentPtyAddedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     terminal: PersistentPtyInfo
 
 
 class PersistentPtyReadResult(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     pty_id: Annotated[str, Field(alias="ptyID", pattern="^pty")]
     title: str
     cwd: str
@@ -6449,7 +6450,7 @@ class PersistentPtyReadResult(BaseModel):
 
 
 class PersistentPtyUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -6459,7 +6460,7 @@ class PersistentPtyUpdated(BaseModel):
 
 
 class PluginInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str | None = None
     source: Annotated[
         PluginSourceBuiltin | PluginSourcePackage | PluginSourceLocal | PluginSourceSdk,
@@ -6470,13 +6471,13 @@ class PluginInfo(BaseModel):
 
 
 class PluginListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: list[PluginInfo]
 
 
 class PromptFileAttachment(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: Annotated[
         str, Field(pattern="^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$")
     ]
@@ -6488,7 +6489,7 @@ class PromptFileAttachment(BaseModel):
 
 
 class ProviderCache(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     ttl: Annotated[
         str | None,
         Field(pattern="^[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[Ee][+-]?\\d+)?(?:ms|s|m|h|d)$"),
@@ -6511,12 +6512,12 @@ class ProviderSettings(BaseModel):
 
 
 class SessionCompactResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: SessionInboxCompaction
 
 
 class SessionCompactionEndedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     reason: Literal["auto", "manual"]
     model: ModelRef | None = None
@@ -6527,7 +6528,7 @@ class SessionCompactionEndedData(BaseModel):
 
 
 class SessionCompactionFailedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     reason: Literal["auto", "manual"]
     error: SessionStructuredError
@@ -6537,7 +6538,7 @@ class SessionCompactionFailedData(BaseModel):
 
 
 class SessionContextUsageBucket(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Literal[
         "codemode",
         "files",
@@ -6563,7 +6564,7 @@ class SessionContextUsageBucket(BaseModel):
 
 
 class SessionContextUsageInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     through_seq: Annotated[int, Field(alias="throughSeq", ge=0, le=9007199254740991)]
     compacted: bool
@@ -6578,7 +6579,7 @@ class SessionContextUsageInfo(BaseModel):
 
 
 class SessionCreated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -6589,13 +6590,13 @@ class SessionCreated(BaseModel):
 
 
 class SessionExecutionFailedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     error: SessionStructuredError
 
 
 class SessionForked(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -6606,24 +6607,24 @@ class SessionForked(BaseModel):
 
 
 class SessionFormCreateResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: FormInfo
 
 
 class SessionFormListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: list[FormInfo]
 
 
 class SessionGenerateResponseData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     text: str
     tokens: TokenUsageInfo
     cost: float
 
 
 class SessionInboxUserPayload(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     text: str
     files: list[PromptFileAttachment] | None = None
     agents: list[PromptAgentAttachment] | None = None
@@ -6632,7 +6633,7 @@ class SessionInboxUserPayload(BaseModel):
 
 
 class SessionInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^ses")]
     parent_id: Annotated[str | None, Field(alias="parentID", pattern="^ses")] = None
     fork: SessionInfoFork | None = None
@@ -6652,14 +6653,14 @@ class SessionInfo(BaseModel):
 
 
 class SessionMessageAssistantRetry(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     attempt: Annotated[int, Field(gt=0, le=9007199254740991)]
     at: float
     error: SessionStructuredError
 
 
 class SessionMessageCompactionCompleted(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["compaction"] = "compaction"
     id: Annotated[str, Field(pattern="^msg_")]
     metadata: dict[str, Any] | None = None
@@ -6674,7 +6675,7 @@ class SessionMessageCompactionCompleted(BaseModel):
 
 
 class SessionMessageCompactionFailed(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["compaction"] = "compaction"
     id: Annotated[str, Field(pattern="^msg_")]
     metadata: dict[str, Any] | None = None
@@ -6687,7 +6688,7 @@ class SessionMessageCompactionFailed(BaseModel):
 
 
 class SessionMessageIdle(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^msg_")]
     metadata: dict[str, Any] | None = None
     time: SessionMessageIdleTime
@@ -6697,7 +6698,7 @@ class SessionMessageIdle(BaseModel):
 
 
 class SessionMessageToolStateCompleted(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     status: Literal["completed"] = "completed"
     input: dict[str, Any]
     content: Annotated[
@@ -6708,7 +6709,7 @@ class SessionMessageToolStateCompleted(BaseModel):
 
 
 class SessionMessageToolStateError(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     status: Literal["error"] = "error"
     input: dict[str, Any]
     error: SessionStructuredError
@@ -6720,7 +6721,7 @@ class SessionMessageToolStateError(BaseModel):
 
 
 class SessionMessageUser(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^msg_")]
     metadata: dict[str, Any] | None = None
     time: SessionMessageUserTime
@@ -6732,17 +6733,17 @@ class SessionMessageUser(BaseModel):
 
 
 class SessionPermissionGetResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: PermissionRequest
 
 
 class SessionPermissionListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: list[PermissionRequest]
 
 
 class SessionRetryScheduledData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     assistant_message_id: Annotated[str, Field(alias="assistantMessageID", pattern="^msg_")]
     attempt: Annotated[int, Field(gt=0, le=9007199254740991)]
@@ -6751,20 +6752,20 @@ class SessionRetryScheduledData(BaseModel):
 
 
 class SessionShellEndedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     shell: ShellInfo
     output: SessionShellEndedDataOutput
 
 
 class SessionShellStartedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     shell: ShellInfo
 
 
 class SessionStatsModelUsage(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     model: ModelRef
     steps: Annotated[int, Field(ge=0, le=9007199254740991)]
     tokens: TokenUsageInfo
@@ -6772,7 +6773,7 @@ class SessionStatsModelUsage(BaseModel):
 
 
 class SessionStatusUpdatedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     status: Annotated[
         SessionStatusIdle | SessionStatusRetry | SessionStatusBusy, Field(discriminator="type")
@@ -6780,7 +6781,7 @@ class SessionStatusUpdatedData(BaseModel):
 
 
 class SessionStepEndedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     assistant_message_id: Annotated[str, Field(alias="assistantMessageID", pattern="^msg_")]
     finish: Literal["stop", "length", "tool-calls", "content-filter", "error", "unknown"]
@@ -6793,7 +6794,7 @@ class SessionStepEndedData(BaseModel):
 
 
 class SessionStepFailedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     assistant_message_id: Annotated[str, Field(alias="assistantMessageID", pattern="^msg_")]
     error: SessionStructuredError
@@ -6807,7 +6808,7 @@ class SessionStepFailedData(BaseModel):
 
 
 class SessionToolFailedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     assistant_message_id: Annotated[str, Field(alias="assistantMessageID", pattern="^msg_")]
     id: str
@@ -6822,7 +6823,7 @@ class SessionToolFailedData(BaseModel):
 
 
 class SessionToolSuccessData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     assistant_message_id: Annotated[str, Field(alias="assistantMessageID", pattern="^msg_")]
     id: str
@@ -6836,7 +6837,7 @@ class SessionToolSuccessData(BaseModel):
 
 
 class SessionUsageRecordedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     source: Literal["title", "compaction", "generate"]
     cost: float
@@ -6844,56 +6845,56 @@ class SessionUsageRecordedData(BaseModel):
 
 
 class SessionUsageUpdatedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     cost: float
     tokens: TokenUsageInfo
 
 
 class SessionsResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: list[SessionInfo]
     cursor: SessionsResponseCursor
 
 
 class ShellCreateResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: ShellInfo
 
 
 class ShellCreatedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     info: ShellInfo
 
 
 class ShellGetResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: ShellInfo
 
 
 class VoiceSessionResponseData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     transport: Annotated[
         VoiceWebRTCTransport | VoiceWebSocketTransport, Field(discriminator="type")
     ]
 
 
 class WebSearchResponseEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     provider_id: Annotated[str, Field(alias="providerID")]
     results: list[WebSearchResult]
 
 
 class WebsearchQueryResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: WebSearchResponseEncoded
 
 
 class AutomationCreatePayload(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str | None, Field(alias="sessionID", pattern="^ses")] = None
     directory: str | None = None
     "\n    Where it runs when there is no Session. Defaults to the server user's home folder.\n    "
@@ -6916,7 +6917,7 @@ class AutomationCreatePayload(BaseModel):
 
 
 class AutomationInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^aut_")]
     name: str
     project_id: Annotated[str, Field(alias="projectID")]
@@ -6950,7 +6951,7 @@ class AutomationInfo(BaseModel):
 
 
 class ConfigModelCapabilities(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     tools: bool | None = None
     freeform: list[Literal["text", "regex", "lark"]] | None = None
     input: list[str] | None = None
@@ -6960,7 +6961,7 @@ class ConfigModelCapabilities(BaseModel):
 
 
 class ConfigModelEncodedVariantsItem(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     settings: ConfigModelVariantSettings | None = None
     headers: dict[str, str] | None = None
@@ -6991,75 +6992,75 @@ class ConfigProviderSettings(BaseModel):
 
 
 class ExperimentalAutomationCreateResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: AutomationInfo
 
 
 class ExperimentalAutomationGetResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: AutomationInfo
 
 
 class ExperimentalAutomationListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: list[AutomationInfo]
 
 
 class ExperimentalAutomationPauseResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: AutomationInfo
 
 
 class ExperimentalAutomationResumeResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: AutomationInfo
 
 
 class ExperimentalAutomationRunResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: AutomationInfo
 
 
 class ExperimentalJobListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: list[JobShell | JobSubagent | JobImage | JobVideo | JobCodeMode]
 
 
 class ExperimentalJobUpdatedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     info: JobShell | JobSubagent | JobImage | JobVideo | JobCodeMode
 
 
 class ExperimentalMcpAppResourceResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: McpResourceContent
 
 
 class ExperimentalPersistentPtyReadResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: PersistentPtyReadResult | None = None
 
 
 class ExperimentalSessionContextUsageResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: SessionContextUsageInfo
 
 
 class ExperimentalSessionImportBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     info: SessionInfo
     messages: list
     location: LocationPublicRef | None = None
 
 
 class ExperimentalSessionImportResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: SessionInfo
 
 
 class FormCreatePayload(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str | None = None
     title: str
     metadata: dict[str, Any] | None = None
@@ -7080,12 +7081,12 @@ class FormCreatePayload(BaseModel):
 
 
 class FormCreatedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     form: FormInfo1
 
 
 class FormDetail(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^frm_")]
     session_id: Annotated[str, Field(alias="sessionID")]
     title: str
@@ -7108,12 +7109,12 @@ class FormDetail(BaseModel):
 
 
 class GenerateVideoGetResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: GenerateVideoRunning | GenerateVideoCompleted | GenerateVideoError
 
 
 class MachineStatusOnline(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["online"] = "online"
     os: str
     arch: str
@@ -7133,7 +7134,7 @@ class ModelSettings(BaseModel):
 
 
 class ModelVariant(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     settings: ModelVariantSettings | None = None
     headers: dict[str, str] | None = None
@@ -7141,7 +7142,7 @@ class ModelVariant(BaseModel):
 
 
 class PermissionAsked(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -7151,7 +7152,7 @@ class PermissionAsked(BaseModel):
 
 
 class PersistentPtyAdded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -7161,13 +7162,13 @@ class PersistentPtyAdded(BaseModel):
 
 
 class PluginCheckResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: list[PluginInfo]
 
 
 class ProviderInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     canonical: str | None = None
     integration_id: Annotated[str | None, Field(alias="integrationID")] = None
@@ -7182,20 +7183,20 @@ class ProviderInfo(BaseModel):
 
 
 class ProviderListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: list[ProviderInfo]
 
 
 class ProviderRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     settings: ProviderSettings
     headers: dict[str, str]
     body: dict[str, Any]
 
 
 class SessionCompactionEnded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -7206,7 +7207,7 @@ class SessionCompactionEnded(BaseModel):
 
 
 class SessionCompactionFailed(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -7217,12 +7218,12 @@ class SessionCompactionFailed(BaseModel):
 
 
 class SessionCreateResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: SessionInfo
 
 
 class SessionExecutionFailed(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -7233,27 +7234,27 @@ class SessionExecutionFailed(BaseModel):
 
 
 class SessionForkResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: SessionInfo
 
 
 class SessionFormGetResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: FormDetail
 
 
 class SessionGenerateResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: SessionGenerateResponseData
 
 
 class SessionGetResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: SessionInfo
 
 
 class SessionInboxItemUser(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["user"] = "user"
     payload: SessionInboxUserPayload
     delivery: Literal["steer", "queue"]
@@ -7261,7 +7262,7 @@ class SessionInboxItemUser(BaseModel):
 
 
 class SessionInboxUser(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^msg_")]
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     time: SessionInboxUserTime
@@ -7272,7 +7273,7 @@ class SessionInboxUser(BaseModel):
 
 
 class SessionMessageAssistantTool(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["tool"] = "tool"
     id: str
     name: str
@@ -7288,12 +7289,12 @@ class SessionMessageAssistantTool(BaseModel):
 
 
 class SessionPromptResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: SessionInboxUser
 
 
 class SessionRetryScheduled(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -7304,7 +7305,7 @@ class SessionRetryScheduled(BaseModel):
 
 
 class SessionShellEnded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -7315,7 +7316,7 @@ class SessionShellEnded(BaseModel):
 
 
 class SessionShellStarted(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -7326,7 +7327,7 @@ class SessionShellStarted(BaseModel):
 
 
 class SessionStatsInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     range: SessionStatsInfoRange
     sessions: Annotated[int, Field(ge=0, le=9007199254740991)]
     subagents: Annotated[int, Field(ge=0, le=9007199254740991)]
@@ -7342,7 +7343,7 @@ class SessionStatsInfo(BaseModel):
 
 
 class SessionStatusUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -7352,7 +7353,7 @@ class SessionStatusUpdated(BaseModel):
 
 
 class SessionStepEnded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -7363,7 +7364,7 @@ class SessionStepEnded(BaseModel):
 
 
 class SessionStepFailed(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -7374,7 +7375,7 @@ class SessionStepFailed(BaseModel):
 
 
 class SessionToolFailed(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -7385,7 +7386,7 @@ class SessionToolFailed(BaseModel):
 
 
 class SessionToolSuccess(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -7396,7 +7397,7 @@ class SessionToolSuccess(BaseModel):
 
 
 class SessionUsageRecorded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -7407,7 +7408,7 @@ class SessionUsageRecorded(BaseModel):
 
 
 class SessionUsageUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -7417,7 +7418,7 @@ class SessionUsageUpdated(BaseModel):
 
 
 class ShellCreated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -7427,12 +7428,12 @@ class ShellCreated(BaseModel):
 
 
 class VoiceSessionResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: VoiceSessionResponseData
 
 
 class AgentInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     name: str
     model: ModelRef | None = None
@@ -7448,13 +7449,13 @@ class AgentInfo(BaseModel):
 
 
 class AgentListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: list[AgentInfo]
 
 
 class ConfigModelEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     model_id: Annotated[str | None, Field(alias="modelID")] = None
     type: (
         Literal["chat", "decision", "image", "video", "realtime", "embedding", "transcription"]
@@ -7480,7 +7481,7 @@ class ConfigModelEncoded(BaseModel):
 
 
 class ConfigProviderEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     canonical: str | None = None
     name: str | None = None
     env: list[str] | None = None
@@ -7494,7 +7495,7 @@ class ConfigProviderEncoded(BaseModel):
 
 
 class ExperimentalJobUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -7504,12 +7505,12 @@ class ExperimentalJobUpdated(BaseModel):
 
 
 class ExperimentalSessionStatsResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: SessionStatsInfo
 
 
 class FormCreated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -7519,7 +7520,7 @@ class FormCreated(BaseModel):
 
 
 class IntegrationInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     name: str
     metadata: dict[str, Any] | None = None
@@ -7539,13 +7540,13 @@ class IntegrationInfo(BaseModel):
 
 
 class IntegrationListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: list[IntegrationInfo]
 
 
 class ModelInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     model_id: Annotated[str, Field(alias="modelID")]
     provider_id: Annotated[str, Field(alias="providerID")]
@@ -7573,19 +7574,19 @@ class ModelInfo(BaseModel):
 
 
 class ModelListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: list[ModelInfo]
 
 
 class ProviderGetResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: ProviderInfo
 
 
 class SessionInboxListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: list[
         Annotated[
             SessionInboxUser | SessionInboxSynthetic | SessionInboxCompaction | SessionInboxMove,
@@ -7595,7 +7596,7 @@ class SessionInboxListResponse(BaseModel):
 
 
 class SessionMessageAssistant(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^msg_")]
     metadata: dict[str, Any] | None = None
     time: SessionMessageAssistantTime
@@ -7623,7 +7624,7 @@ class SessionMessageAssistant(BaseModel):
 
 
 class SessionMessageContentUpdatedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     message_id: Annotated[str, Field(alias="messageID", pattern="^msg_")]
     content: list[
@@ -7637,7 +7638,7 @@ class SessionMessageContentUpdatedData(BaseModel):
 
 
 class SessionMessagesResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: list[
         SessionMessageAgentSelected
         | SessionMessageModelSelected
@@ -7657,7 +7658,7 @@ class SessionMessagesResponse(BaseModel):
 
 
 class SessionTransferData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     info: SessionInfo
     messages: list[
         SessionMessageAgentSelected
@@ -7677,13 +7678,13 @@ class SessionTransferData(BaseModel):
 
 
 class AgentGetResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: AgentInfo
 
 
 class ConfigInfoEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_schema: Annotated[str | None, Field(alias="$schema")] = None
     shell: str | None = None
     model: str | ConfigInfoEncodedModelVariant1 | None = None
@@ -7723,18 +7724,18 @@ class ConfigInfoEncoded(BaseModel):
 
 
 class ExperimentalSessionExportResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: SessionTransferData
 
 
 class IntegrationGetResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: IntegrationInfo
 
 
 class MachineInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
     status: Annotated[
         MachineStatusUnpaired
@@ -7746,13 +7747,13 @@ class MachineInfo(BaseModel):
 
 
 class ModelDefaultResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     location: LocationPublicRef
     data: ModelInfo | None = None
 
 
 class SessionContextResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: list[
         SessionMessageAgentSelected
         | SessionMessageModelSelected
@@ -7771,7 +7772,7 @@ class SessionContextResponse(BaseModel):
 
 
 class SessionInboxEnqueuedData(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     inbox_id: Annotated[str, Field(alias="inboxID", pattern="^msg_")]
     item: Annotated[
@@ -7784,7 +7785,7 @@ class SessionInboxEnqueuedData(BaseModel):
 
 
 class SessionMessageContentUpdated(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None
@@ -7795,7 +7796,7 @@ class SessionMessageContentUpdated(BaseModel):
 
 
 class SessionMessageGetResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: (
         SessionMessageAgentSelected
         | SessionMessageModelSelected
@@ -7814,7 +7815,7 @@ class SessionMessageGetResponse(BaseModel):
 
 
 class ConfigDocumentEncoded(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     type: Literal["document"] = "document"
     path: str | None = None
     info: ConfigInfoEncoded
@@ -7826,12 +7827,12 @@ class ConfigEntry(RootModel[ConfigDocumentEncoded | ConfigDirectoryEncoded]):
 
 
 class ExperimentalMachineListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: list[MachineInfo]
 
 
 class SessionInboxEnqueued(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^evt_")]
     created: float
     metadata: dict[str, Any] | None = None

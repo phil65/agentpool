@@ -47,7 +47,7 @@ from agentpool.messaging import ChatMessage
 from agentpool.messaging.messages import TokenCost
 from agentpool.tools.decisions import Approve, Deny
 from agentpool.utils.subprocess_utils import resolve_windows_command
-from opencode_v2_sdk.client import OpenCodeV2Client, OpenCodeV2Error
+from opencode_v2_sdk.client import InvalidV2Event, OpenCodeV2Client, OpenCodeV2Error
 from opencode_v2_sdk.models import (
     FormCreated,
     LocationPublicRef,
@@ -970,6 +970,9 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                         if self._sse_error is not None:
                             raise self._sse_error
                         break
+                    if isinstance(item, InvalidV2Event) and item.ends_execution_of(v2_session_id):
+                        # The turn's end can't be read: fail instead of waiting forever
+                        raise OpenCodeV2Error(item.describe())
                     for native_event in tracker.handle(item):
                         if isinstance(native_event, SteerInsertedEvent):
                             reconstructor.add_user_prompt(native_event.text)

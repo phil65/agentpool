@@ -1,12 +1,17 @@
 """Async HTTP and SSE client for the OpenCode V2 server API (pinned in ``_version.py``)."""
 
 import base64
-from typing import TYPE_CHECKING, Any, Literal, Self
+from dataclasses import dataclass
+import functools
+import json
+import logging
+from typing import TYPE_CHECKING, Any, Literal, Self, get_args, get_origin
 from urllib.parse import quote
 
 import httpx2
 from pydantic import ValidationError
 
+from opencode_v2_sdk._version import OPENCODE_VERSION
 from opencode_v2_sdk.models import (
     AgentListResponse,
     CredentialListResponse,
@@ -69,6 +74,17 @@ type FormAnswerValue = str | float | bool | list[str]
 
 AUTH_USERNAME = "opencode"
 
+EXECUTION_END_EVENT_TYPES = frozenset({
+    "session.execution.succeeded",
+    "session.execution.failed",
+    "session.execution.interrupted",
+})
+"""Event types that end a session execution (what a turn waits for)."""
+
+_MAX_LISTED_ERRORS = 3
+
+logger = logging.getLogger(__name__)
+
 
 class OpenCodeV2Error(RuntimeError):
     """HTTP or protocol error returned by an OpenCode V2 server."""
@@ -77,6 +93,90 @@ class OpenCodeV2Error(RuntimeError):
         super().__init__(message)
         self.status_code = status_code
         self.body = body
+
+
+@dataclass(frozen=True, slots=True)
+class InvalidV2Event:
+    """An SSE event that failed validation against the pinned spec (yielded, not dropped).
+
+    A newer or older OpenCode server can send an event type the pinned spec lacks, or change
+    a field. ``events()`` logs a warning and yields this instead of the model, so a consumer
+    waiting for the event (e.g. a turn waiting for ``session.execution.succeeded``) can fail
+    instead of hanging.
+    """
+
+    type: str | None
+    """The event's ``type`` (None if the payload has none)."""
+    session_id: str | None
+    """``data.sessionID`` of the payload, if any."""
+    error: str
+    """Summary of the validation error."""
+    payload: Any
+    """The decoded JSON payload (the raw text if it isn't JSON)."""
+
+    @property
+    def ends_execution(self) -> bool:
+        """Whether this is an event that ends a session execution."""
+        return self.type in EXECUTION_END_EVENT_TYPES
+
+    def ends_execution_of(self, session_id: str) -> bool:
+        """Whether this ends the execution of ``session_id`` (or of an unknown session)."""
+        return self.ends_execution and self.session_id in (None, session_id)
+
+    def describe(self) -> str:
+        """One-line description for logs and errors."""
+        session = f" (session {self.session_id})" if self.session_id else ""
+        return (
+            f"OpenCode V2 event {self.type or '<no type>'}{session} does not match the "
+            f"pinned OpenCode {OPENCODE_VERSION} spec: {self.error}"
+        )
+
+
+@functools.cache
+def _event_members() -> dict[str, str]:
+    """Map each event ``type`` to the name of its ``V2Event`` union member."""
+    members: dict[str, str] = {}
+    for member in get_args(V2Event.model_fields["root"].annotation):
+        type_field = member.model_fields.get("type")
+        if type_field is not None and get_origin(type_field.annotation) is Literal:
+            for value in get_args(type_field.annotation):
+                members.setdefault(value, member.__name__)
+    return members
+
+
+def _summarize_validation_error(exc: ValidationError, event_type: str | None) -> str:
+    errors = exc.errors(include_url=False, include_input=False)
+    if event_type is not None:
+        member = _event_members().get(event_type)
+        if member is None:
+            return "unknown event type"
+        # The union reports every member's mismatch: keep the member of this type
+        errors = [
+            {**err, "loc": err["loc"][1:]} for err in errors if err["loc"][:1] == (member,)
+        ] or errors
+    parts = [
+        f"{'.'.join(str(loc) for loc in err['loc']) or '<root>'}: {err['msg']}"
+        for err in errors[:_MAX_LISTED_ERRORS]
+    ]
+    if (more := len(errors) - _MAX_LISTED_ERRORS) > 0:
+        parts.append(f"(+{more} more)")
+    return "; ".join(parts)
+
+
+def _invalid_event(payload: str, exc: ValidationError) -> InvalidV2Event:
+    try:
+        decoded: Any = json.loads(payload)
+    except ValueError:
+        decoded = payload
+    event_type = session_id = None
+    if isinstance(decoded, dict):
+        if isinstance(raw_type := decoded.get("type"), str):
+            event_type = raw_type
+        data = decoded.get("data")
+        if isinstance(data, dict) and isinstance(raw_sid := data.get("sessionID"), str):
+            session_id = raw_sid
+    error = _summarize_validation_error(exc, event_type)
+    return InvalidV2Event(type=event_type, session_id=session_id, error=error, payload=decoded)
 
 
 def _basic_auth_header(password: str, *, username: str = AUTH_USERNAME) -> str:
@@ -119,6 +219,7 @@ class OpenCodeV2Client:
         self._headers = merged_headers
         self._timeout = timeout
         self._client = http_client
+        self._warned_event_types: set[str | None] = set()
 
     @property
     def base_url(self) -> str:
@@ -467,6 +568,8 @@ class OpenCodeV2Client:
 
         Yields unwrapped ``V2Event.root`` event instances (e.g. ``V2EventServerConnected``,
         ``SessionTextDelta``, ``SessionToolCalled``, ``PermissionAsked``, ``FormCreated``).
+        An event that fails validation is logged (a warning, the first time per event type;
+        execution-ending events every time) and yielded as :class:`InvalidV2Event`.
         """
         client = self._require_client()
         params: dict[str, list[str]] | None = {"types": list(types)} if types else None
@@ -490,11 +593,7 @@ class OpenCodeV2Client:
                     if data_lines:
                         payload = "\n".join(data_lines)
                         data_lines.clear()
-                        try:
-                            parsed = V2Event.model_validate_json(payload)
-                        except ValidationError:
-                            continue
-                        yield parsed.root
+                        yield self._parse_event(payload)
                     continue
                 if raw_line.startswith(":"):
                     continue
@@ -502,9 +601,17 @@ class OpenCodeV2Client:
                     data_lines.append(raw_line[5:].lstrip(" "))
 
             if data_lines:
-                payload = "\n".join(data_lines)
-                try:
-                    parsed = V2Event.model_validate_json(payload)
-                except ValidationError:
-                    return
-                yield parsed.root
+                yield self._parse_event("\n".join(data_lines))
+
+    def _parse_event(self, payload: str) -> Any:
+        """Validate one SSE payload; an invalid one is logged and returned as `InvalidV2Event`."""
+        try:
+            return V2Event.model_validate_json(payload).root
+        except ValidationError as exc:
+            invalid = _invalid_event(payload, exc)
+        if invalid.ends_execution or invalid.type not in self._warned_event_types:
+            self._warned_event_types.add(invalid.type)
+            logger.warning("%s", invalid.describe())
+        else:
+            logger.debug("%s", invalid.describe())
+        return invalid

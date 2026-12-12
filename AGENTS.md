@@ -422,7 +422,12 @@ a time, and only to a `v2.x.y` tag (`releases/latest` can be the V1 line).
 2. `duty bump-opencode X.Y.Z` (runs `scripts/generate_opencode_v2_models.py --version X.Y.Z`:
    downloads `packages/protocol/openapi.json` to `schema/opencode-v2/`, regenerates
    `src/opencode_v2_sdk/models.py`, writes `_version.py`; then runs the OpenCode V2 tests).
-   Regenerating twice must give the same output.
+   Regenerating twice must give the same output. Models the spec declares closed get
+   `extra=CLOSED_EXTRA` (`src/opencode_v2_sdk/_strict.py`): `"forbid"` with
+   `OPENCODE_V2_SDK_STRICT_MODELS=1` (set in `tests/conftest.py`, so tests catch drift from the
+   pinned spec), `"ignore"` for users, so a newer server's extra fields don't break sessions.
+   SSE events failing validation are logged and yielded as `InvalidV2Event`; an unreadable
+   `session.execution.*` end fails the turn.
 3. Adapt:
    - **Server** (`src/agentpool_server/opencode_v2_server/`): every spec operation needs a route
      (`test_every_spec_operation_has_a_route` lists missing ones). Implement what AgentPool has a

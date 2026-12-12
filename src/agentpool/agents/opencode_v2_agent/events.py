@@ -32,6 +32,7 @@ from agentpool.agents.opencode_v2_agent.converters import (
 )
 from agentpool.utils.time_utils import now_ms
 from agentpool.utils.todos import PlanEntry, TodoPriority, TodoStatus
+from opencode_v2_sdk.client import InvalidV2Event
 from opencode_v2_sdk.models import (
     SessionCompactionEnded,
     SessionCompactionFailed,
@@ -280,6 +281,13 @@ class V2EventTracker:
         self._pending_steers.clear()
         return undelivered
 
+    def _fail(self, message: str, code: str | None) -> RunErrorEvent:
+        """End the execution as failed."""
+        self.done = True
+        self.failed = True
+        self.finish_reason = "error"
+        return RunErrorEvent(message=message, code=code, agent_name=self.agent_name)
+
     def handle(self, event: Any) -> Iterator[RichAgentStreamEvent[Any]]:
         """Process one unwrapped ``V2Event.root`` and yield AgentPool stream events."""
         match event:
@@ -291,14 +299,10 @@ class V2EventTracker:
                 self.done = True
                 self.interrupted = True
             case SessionExecutionFailed(data=data) if data.session_id == self.session_id:
-                self.done = True
-                self.failed = True
-                self.finish_reason = "error"
-                yield RunErrorEvent(
-                    message=data.error.message,
-                    code=data.error.type,
-                    agent_name=self.agent_name,
-                )
+                yield self._fail(data.error.message, data.error.type)
+            case InvalidV2Event() if event.ends_execution_of(self.session_id):
+                # Unreadable end of the execution: end it as failed instead of waiting
+                yield self._fail(event.describe(), "invalid_event")
             case SessionInboxDelivered(data=data) if data.session_id == self.session_id:
                 self._delivered_inbox_ids.add(data.inbox_id)
                 if (entry := self._pending_steers.pop(data.inbox_id, None)) is not None:

@@ -27,8 +27,12 @@ import re
 import subprocess
 import sys
 import tempfile
-from typing import Any
+from typing import TYPE_CHECKING, Any
 import urllib.request
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 REF_PREFIX = "#/components/schemas/"
@@ -522,8 +526,12 @@ def generate_models(
     header: str,
     temp_prefix: str = "openapi-",
     unwrap_metadata_all_of: bool = False,
+    transform: Callable[[str], str] | None = None,
 ) -> None:
-    """Normalize `spec_file`, run datamodel-codegen, fix output, and format with ruff."""
+    """Normalize `spec_file`, run datamodel-codegen, fix output, and format with ruff.
+
+    `transform` (optional) rewrites the fixed source before it is formatted.
+    """
     spec = json.loads(spec_file.read_text())
     normalizer = Normalizer(spec, unwrap_metadata_all_of=unwrap_metadata_all_of)
     normalized = normalizer.run()
@@ -571,9 +579,8 @@ def generate_models(
             print(result.stderr, file=sys.stderr)
             raise SystemExit(result.returncode)
     generated = output_file.read_text()
-    output_file.write_text(
-        fix_generated(generated + union_aliases(normalized, normalizer.primitives, generated))
-    )
+    source = fix_generated(generated + union_aliases(normalized, normalizer.primitives, generated))
+    output_file.write_text(transform(source) if transform else source)
     subprocess.run(["uv", "run", "ruff", "format", "-q", str(output_file)], check=True)
     content = output_file.read_text()
     print(f"  {output_file}: {content.count(chr(10))} lines, {content.count('class ')} classes")
