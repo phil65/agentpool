@@ -4,6 +4,7 @@ from collections.abc import Sequence  # noqa: TC003
 from typing import TYPE_CHECKING, Literal, assert_never
 
 from pydantic import ConfigDict, Field
+from schemez import Schema
 
 from agentpool.models.fields import EnvVarsField  # noqa: TC001
 from agentpool_config import AnyToolConfig, BaseToolConfig
@@ -20,6 +21,54 @@ if TYPE_CHECKING:
     from agentpool.resource_providers import ResourceProvider
     from agentpool.tools.base import Tool
     from agentpool.ui.base import InputProvider
+
+
+class ACPConfigDefaults(Schema):
+    """Default values of an ACP agent's session config options, by ACP v2 category.
+
+    Each key is a category of ACP v2 config options (``SessionConfigOptionCategory``);
+    the value is one of the values the agent offers for the option of that category
+    (agent-defined, e.g. a model ID). They are applied to each session the node opens on
+    the agent (new and resumed); a value a session's picker set wins over them.
+
+    A category the agent offers no option for, or more than one, and a value it doesn't
+    offer are skipped with a warning naming what the agent offers (use
+    ``config_options`` to address an option by its ID).
+    """
+
+    model_config = ConfigDict(validate_by_name=True, validate_by_alias=True)
+
+    mode: str | None = Field(default=None, title="Mode", examples=["code", "ask", "plan"])
+    """Session mode (category ``mode``), e.g. a permission or behavior preset."""
+
+    model: str | None = Field(
+        default=None, title="Model", examples=["claude-sonnet-4.5", "gpt-5", "gemini-2.5-pro"]
+    )
+    """Model (category ``model``)."""
+
+    model_options: str | None = Field(
+        default=None, title="Model configuration", alias="model_config", examples=["1m"]
+    )
+    """Model configuration, e.g. a context window variant (category ``model_config``)."""
+
+    speed: str | None = Field(default=None, title="Speed", examples=["fast", "standard"])
+    """Output speed, e.g. a fast mode (category ``speed``)."""
+
+    thought_level: str | None = Field(
+        default=None, title="Thought level", examples=["low", "medium", "high"]
+    )
+    """Thinking / reasoning effort (category ``thought_level``)."""
+
+    def by_category(self) -> dict[str, str]:
+        """The values set, by ACP v2 category."""
+        values = {
+            "mode": self.mode,
+            "model": self.model,
+            "model_config": self.model_options,
+            "speed": self.speed,
+            "thought_level": self.thought_level,
+        }
+        return {category: value for category, value in values.items() if value is not None}
 
 
 class BaseACPAgentConfig(BaseAgentConfig):
@@ -67,6 +116,28 @@ class BaseACPAgentConfig(BaseAgentConfig):
 
     auto_approve: bool = Field(default=False, title="Auto-approve permissions")
     """If True, automatically approve all permission requests from the remote agent."""
+
+    defaults: ACPConfigDefaults = Field(
+        default_factory=ACPConfigDefaults,
+        title="Config option defaults",
+        examples=[{"model": "claude-sonnet-4.5", "thought_level": "high", "mode": "code"}],
+    )
+    """Default values of the agent's session config options, by ACP v2 category.
+
+    Applied to every session the node opens on the agent (new and resumed). A value
+    set with a session's picker wins over them for that session.
+    """
+
+    config_options: dict[str, str | bool] = Field(
+        default_factory=dict,
+        title="Config options",
+        examples=[{"_sandbox": "strict", "auto_approve": True}],
+    )
+    """Default values of the agent's session config options, by the agent's option ID.
+
+    For options without a category, or when a category matches several options. Wins
+    over ``defaults`` for the same option.
+    """
 
     def get_command(self) -> str | None:
         """Get the command to spawn the ACP server.
