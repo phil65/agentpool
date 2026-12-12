@@ -1,245 +1,51 @@
-# OpenCode Metadata Implementation - Complete Overview
+# Tool display for OpenCode clients
 
-## ✅ What We Accomplished
+How AgentPool tool calls reach the OpenCode V2 clients (TUI, web, desktop) of the pinned
+OpenCode version (2.5.1), so they use OpenCode's own renderers. Audit with the real client:
+`~/dev/oss/reviews/2026-12-12-opencode-metadata.md` (in the owner's workspace).
 
-We've implemented **OpenCode-compatible metadata** for all core agentpool tools, enabling rich UI rendering in the OpenCode TUI.
+## Where the data comes from
 
-### Core Achievement
+Tools don't return display metadata (`ToolResult` has none since 54748cbb6). They report what
+they do through events while they run, and the V2 server derives OpenCode's tool part from them
+(`src/agentpool_server/opencode_v2_server/run_converter.py`):
 
-**6 Tool Categories** now return `ToolResult` with structured metadata:
+| Event | OpenCode tool part |
+|---|---|
+| tool name, arguments | `name` and `state.input`, renamed by `tool_display.py` (`bash` -> `shell`, `old_string` -> `oldString`, ...); the original name in `metadata.agentpoolTool` |
+| `DiffContentItem` (`file_edit_progress`) | `metadata.files`: one `FileDiff` per file (`{file, patch, additions, deletions, status}`), first to latest content; the step's `snapshot.files`; a `filesystem.changed` event |
+| `ProcessSignal` exit / kill | `metadata.exit`, `metadata.killed` |
+| `PlanUpdateEvent` of the call | `metadata.todos` |
+| text items, process output | `metadata.output` (the web client shows it while the call runs) |
+| progress title | `metadata.title` (V2 has no title field; kept for other readers) |
+| tool result | `state.content` (text) |
 
-```
-✅ Filesystem Tools (4/4)
-   ├─ read      → preview + truncation
-   ├─ grep      → match counts
-   ├─ list      → file counts
-   └─ bash      → output + exit code
+Terminal tool events replace the running metadata (as in OpenCode), so the final event carries
+all of it.
 
-✅ File Operations (1/2)
-   ├─ edit      → diff + diagnostics ✅
-   └─ write     → diagnostics (partial ⚠️)
+Permission requests (`interactions.py`) carry the tool arguments as metadata and, for edit and
+write tools, the change as `files` (the edit applied to the current file), which the TUI's
+permission prompt shows as a diff.
 
-✅ Planning & Interaction (3/3)
-   ├─ get_plan  → todo list
-   ├─ set_plan  → todo list
-   └─ question  → user answers
-```
+## Renderers (OpenCode 2.5.1)
 
----
+The TUI matches `shell, glob, read, grep, webfetch, websearch, write, edit, subagent, execute,
+patch, todowrite, question, skill` (aliases `bash`, `task`, `apply_patch`); anything else gets
+the generic line `name [arg=value, ...]`. The web client additionally renders `list`.
 
-## 📊 Complete OpenCode Tool Inventory
+| OpenCode renderer | Reads | AgentPool tools shown with it |
+|---|---|---|
+| `shell` | `input.command`, `input.workdir`; `metadata.shellID/status` (background shells, not supported) | `bash`, `sandbox_bash`, Claude Code `Bash`, Codex `bash` |
+| `read` | `input.path/offset/limit`; `metadata.loaded` | `read`, `Read` |
+| `edit` | `input.path`; `metadata.files[0]` (diff), `metadata.diagnostics` | `edit` (also `edit_batch`), `regex_replace_lines`, `Edit` |
+| `write` | `input.path`, `input.content`; `metadata.diagnostics` | `write`, `Write` |
+| `grep` / `glob` | `input.pattern/path/include`; `metadata.matches` / `metadata.count` | `grep`, `Grep`, `Glob` (no counts: tools don't report them) |
+| `list` (web only) | `input.path` | `list_directory`, `LS` (TUI: generic line) |
+| `todowrite` | `input.todos` (`{content, status}`): checklist, TUI sidebar, web todo dock | `set_plan` (`entries` -> `todos`), Claude Code `TodoWrite` |
+| `skill` | `metadata.name` or `input.id` | `load_skill`, `Skill` |
+| `subagent` | `input.agent/description`; `metadata.sessionID` (child session link) | `task`, `Task`, `Agent` (no child sessions) |
+| `webfetch` / `websearch` | `input.url` / `input.query`; `metadata.provider` | `WebFetch`, `WebSearch`, Codex `web_search` |
 
-### Legend
-- ✅ **Fully Implemented** - Tool exists with proper metadata
-- ⚠️ **Partial** - Tool exists but missing metadata/features
-- ❌ **Not Implemented** - Tool doesn't exist in agentpool
-- 🔵 **OpenCode Only** - Tool specific to OpenCode (we don't need)
-
----
-
-### ✅ Fully Implemented in AgentPool (8 tools)
-
-| Tool | Metadata | UI Benefit |
-|------|----------|-----------|
-| `read` | `{preview, truncated}` | Shows first 20 lines, truncation badge |
-| `grep` | `{matches, truncated}` | Match count badge |
-| `list` | `{count, truncated}` | File count display |
-| `bash` | `{output, exit, description}` | Live output, exit status |
-| `edit` | `{diff, filediff, diagnostics}` | **Diff viewer + LSP errors** |
-| `write` | `{diagnostics, filepath, exists}` | LSP error display |
-| `get_plan/set_plan` | `{todos}` | **Interactive checkbox list** |
-| `question` | `{answers}` | **Q&A formatted display** |
-
-### ⚠️ OpenCode Tools Not Yet Implemented
-
-| Tool | Metadata | Priority |
-|------|----------|----------|
-| `task` | `{summary, sessionId}` | **HIGH** - Sub-agent tracking |
-| `glob` | `{count, truncated, pattern}` | Medium - File search |
-| `patch` | `{diff}` | Medium - Multi-file diffs |
-| `multiedit` | `{results[]}` | Medium - Batch operations |
-| `batch` | `{totalCalls, successful, failed}` | Low - Generic parallelism |
-| `lsp` | `{result}` | Low - Hover/definition |
-| `skill` | `{name, dir}` | Low - Skill execution |
-| `codesearch` | `{query, tokensNum}` | Low - Semantic search |
-| `websearch` | `{query, numResults}` | Low - External search |
-| `webfetch` | `{url, format}` | Low - Web scraping |
-
----
-
-## 🏗️ Architecture
-
-### ToolResult Structure
-
-```python
-@dataclass
-class ToolResult:
-    content: str | list[Any]  # → LLM sees this
-    structured_content: dict | None  # → JSON for programmatic use
-    metadata: dict[str, Any] | None  # → UI ONLY (not sent to LLM)
-```
-
-### Data Flow
-
-```
-Tool Execution
-    ↓
-ToolResult(content=..., metadata={...})
-    ↓
-    ├─→ LLM (content only)
-    ├─→ ACP Events (streaming progress)
-    └─→ OpenCode UI (content + metadata)
-```
-
-### Key Design Principles
-
-1. **Separation of Concerns**
-   - LLM gets clean text output
-   - UI gets rich metadata for display
-
-2. **Backward Compatibility**
-   - Events still emitted for ACP
-   - Existing agents work unchanged
-   - Non-OpenCode clients ignore metadata
-
-3. **Protocol Agnostic**
-   - MCP: Metadata flows through tool results
-   - Pydantic AI: Conversion extracts content
-   - OpenCode: UI reads metadata directly
-
----
-
-## 📁 Files Modified
-
-```
-Core Tools:
-  src/agentpool/tool_impls/read/tool.py
-  src/agentpool/tool_impls/grep/tool.py
-  src/agentpool/tool_impls/list_directory/tool.py
-  src/agentpool/tool_impls/bash/tool.py
-  src/agentpool/tool_impls/question/tool.py
-
-Resource Providers:
-  src/agentpool/resource_providers/plan_provider.py
-
-Server Documentation (the v1 server is gone; the V2 server uses the same metadata):
-  src/agentpool_server/opencode_v2_server/README.md
-```
-
-**Total Changes:** 236 insertions, 51 deletions across 8 files
-
----
-
-## 🧪 Verification
-
-All modified tools compile successfully:
-
-```bash
-python -m py_compile \
-  src/agentpool/resource_providers/plan_provider.py \
-  src/agentpool/tool_impls/question/tool.py \
-  src/agentpool/tool_impls/read/tool.py \
-  src/agentpool/tool_impls/grep/tool.py \
-  src/agentpool/tool_impls/list_directory/tool.py \
-  src/agentpool/tool_impls/bash/tool.py
-```
-
----
-
-## 📖 Example Metadata
-
-### Todo List
-```python
-ToolResult(
-    content="## Plan\n\n0. ⬚ 🔴 Fix bug *(pending)*\n1. ✓ 🟢 Write tests *(completed)*",
-    metadata={
-        "todos": [
-            {"content": "Fix bug", "status": "pending"},
-            {"content": "Write tests", "status": "completed"},
-        ]
-    },
-)
-```
-
-### Question with Multi-Select
-```python
-ToolResult(
-    content="Python, TypeScript",
-    metadata={
-        "answers": [["Python", "TypeScript"]]  # One question, two selections
-    },
-)
-```
-
-### File Read with Preview
-```python
-ToolResult(
-    content="<full file content>",
-    metadata={
-        "preview": "import os\nimport sys\n...",  # First 20 lines
-        "truncated": False,
-    },
-)
-```
-
-### Bash Command with Exit Code
-```python
-ToolResult(
-    content="Command output:\nHello world\n",
-    metadata={"output": "Hello world\n", "exit": 0, "description": "echo 'Hello world'"},
-)
-```
-
----
-
-## 🚀 Next Steps
-
-### High Priority
-1. **Task Tool** - Implement sub-agent metadata for nested tool tracking
-2. **Write Diagnostics** - Add LSP integration for write tool
-3. **Integration Testing** - Test with actual OpenCode TUI
-
-### Medium Priority
-1. **Glob Tool** - File pattern search with metadata
-2. **Patch Tool** - Multi-file diff support
-3. **Multiedit Tool** - Batch editing with result aggregation
-
-### Low Priority
-1. **LSP Tool** - Hover/definition query results
-2. **External Tools** - websearch, webfetch, skill, codesearch
-
----
-
-## 📚 Documentation
-
-The tool metadata lives in `src/opencode_v2_sdk/tool_metadata.py`; the OpenCode V2 server
-(`src/agentpool_server/opencode_v2_server/README.md`) renders it. (The earlier migration notes
-and the v1 server's endpoint list are gone.)
-
----
-
-## ✨ Impact
-
-### For Users
-- **Better UX** - Rich UI rendering in OpenCode TUI
-- **Visual Feedback** - Diffs, checkboxes, badges, counts
-- **No Breaking Changes** - Existing workflows unchanged
-
-### For Developers
-- **Clean Architecture** - LLM vs UI separation
-- **Easy Extension** - Add metadata to any tool
-- **Future Proof** - Ready for OpenCode integration
-
----
-
-## 🎯 Conclusion
-
-**All essential tools now support OpenCode metadata!** 
-
-The implementation is:
-- ✅ Complete for core filesystem operations
-- ✅ Complete for planning and interaction
-- ✅ Backward compatible
-- ✅ Ready for production use
-
-OpenCode TUI can now render rich, interactive tool results with diffs, checkboxes, badges, and more!
+When OpenCode renames tools or changes what a renderer reads (see "Updating the OpenCode
+version" in `AGENTS.md`), update `tool_display.py`, this table and
+`tests/servers/opencode_v2_server/test_tool_metadata.py`.
