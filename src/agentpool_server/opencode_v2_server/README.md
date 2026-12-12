@@ -80,6 +80,7 @@ HTTP route ──► V2Session.emit(EventClass, data)
 | `event_store.py` | JSONL event logs |
 | `bus.py` | SSE fan-out for `/api/event` (slow subscribers are dropped) |
 | `run_converter.py` | `RichAgentStreamEvent` → V2 session events |
+| `children.py` | Subagent runs (`SubAgentEvent`, agent tasks) → child sessions (`parentID`) with their own transcript |
 | `runner.py` | Inbox draining, executions, interrupts, manual compaction, `AgentBinder` |
 | `history.py` | Stored `ChatMessage`s → durable events |
 | `catalog.py` | Pool nodes → `Agent.Info`; models, providers, `ModelRef` resolution |
@@ -104,7 +105,8 @@ All 212 operations of the pinned spec have a route (guarded by
   see `context_usage.py`), permissions + saved rules, forms, fs, vcs (git), worktrees,
   commands (slash commands), skills, MCP status/resources, shells, jobs (session shells and agent
   tasks such as subagent runs; see `tasks.py`; cancelled with `job.cancel`, changes published as
-  `experimental.job.updated`), retries (`session.retry.scheduled`), usage limits
+  `experimental.job.updated`), subagent child sessions (each subagent run is a child session with
+  its own transcript, linked from the delegating call; see `children.py`), retries (`session.retry.scheduled`), usage limits
   (the main agent's quota meters as OpenCode Go meters; see `quota.py`), PTYs.
 - **Answered with empty lists / typed `ServiceUnavailableError` (503)**, because AgentPool has no
   counterpart: plugins and plugin RPC (`RpcError`), integrations, credentials, text/image/video/
@@ -133,7 +135,6 @@ These come from the interim session/agent model. They are tracked, with the code
 - Native and Claude Code agents report steps (`StepStartedEvent` / `StepCompletedEvent`) with
   per-request usage. For Codex, ACP and AG-UI agents, step boundaries are inferred and the run's
   usage goes to the last step.
-- Subagent activity is shown as progress of the delegating tool call, not as V2 child sessions.
 - Fork and revert rewrite AgentPool storage only, not Claude Code's or Codex's native transcripts.
 - Tool display mapping (`tool_display.py`) covers AgentPool's built-in tools and Claude Code's
   and Codex's common ones. Other tools use OpenCode's generic renderer.

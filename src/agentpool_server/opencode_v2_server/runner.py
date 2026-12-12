@@ -23,6 +23,7 @@ from agentpool.messaging.compaction import summarizing_context
 from agentpool.sessions.environment import SessionEnvironment, use_session_environment
 from agentpool.turns import TurnCancelled, TurnLimitReached
 from agentpool_server.opencode_v2_server.catalog import variant_category
+from agentpool_server.opencode_v2_server.children import SubagentSessions
 from agentpool_server.opencode_v2_server.prompt_input import payload_to_prompts
 from agentpool_server.opencode_v2_server.run_converter import (
     RunEventConverter,
@@ -82,6 +83,7 @@ if TYPE_CHECKING:
     from agentpool.skills.manager import SkillsManager
     from agentpool.turns import TurnOutcome
     from agentpool_server.opencode_v2_server.catalog import Catalog
+    from agentpool_server.opencode_v2_server.children import ChildOpener
     from agentpool_server.opencode_v2_server.interactions import SessionInputProvider
     from agentpool_server.opencode_v2_server.session import V2Session
     from opencode_v2_sdk.models import ModelRef
@@ -219,11 +221,25 @@ class SessionRunner:
     agents, teams); the others get the current set with every run instead."""
     environments: SessionEnvironments = field(default_factory=SessionEnvironments)
     """Execution environments of the session's turns (in its directory), by agent."""
+    open_child: ChildOpener | None = None
+    """Opens the child sessions of subagent runs (without it, their activity is dropped)."""
     tasks: TaskTracker = field(init=False)
     """Subagent runs and background commands started by the agent (listed as jobs)."""
+    children: SubagentSessions = field(init=False)
+    """Child sessions of the subagent runs of the session's turns."""
 
     def __post_init__(self) -> None:
-        self.tasks = TaskTracker(session_id=self.session.id, on_change=self._job_changed)
+        self.children = SubagentSessions(
+            root=self.session,
+            catalog=self.catalog,
+            open_child=self.open_child,
+            on_finished=self.on_turn_finished,
+        )
+        self.tasks = TaskTracker(
+            session_id=self.session.id,
+            on_change=self._job_changed,
+            child_session=self.children.session_for_call,
+        )
         self._background: RunEventConverter | None = None
         """Converter of a turn the agent took on its own, while it runs."""
         self._background_done = asyncio.Event()
@@ -260,13 +276,16 @@ class SessionRunner:
         execution of the session, like an OpenCode wake. Other events update the session's
         tasks; notices are shown as toasts.
         """
+        if await self.children.observe(event, self._background or self.converter):
+            self.tasks.observe(event)
+            return
         self.tasks.observe(event)
         match event:
             case RunStartedEvent(agent_name=agent_name):
                 await self._begin_background_turn(agent_name)
             case StreamCompleteEvent() if (converter := self._background) is not None:
                 converter.handle(event)
-                self._end_background_turn(converter)
+                await self._end_background_turn(converter)
             case _ if (converter := self._background) is not None:
                 converter.handle(event)
             case NoticeEvent(title=title, description=description, severity=severity):
@@ -297,8 +316,9 @@ class SessionRunner:
             emit=session.emit_sink,
         )
 
-    def _end_background_turn(self, converter: RunEventConverter) -> None:
+    async def _end_background_turn(self, converter: RunEventConverter) -> None:
         session = self.session
+        await self.children.end_turn()
         converter.finish()
         if converter.errors:
             error = structured_error("; ".join(converter.errors))
@@ -491,13 +511,17 @@ class SessionRunner:
                 with use_session_environment(environment):  # The session's directory
                     stream = self._stream(node, prompts, session=pool_session, prompt_id=item.id)
                     async for event in stream:
+                        subagent = await self.children.observe(event, self.converter)
                         self.tasks.observe(event)
-                        self.converter.handle(event)
+                        if not subagent:
+                            self.converter.handle(event)
                         if isinstance(event, StreamCompleteEvent) and event.turn is not None:
                             outcome = event.turn.outcome
+            await self.children.end_turn(cancelled=isinstance(outcome, TurnCancelled))
             self.converter.finish()
             self._report_end(outcome)
         except asyncio.CancelledError:
+            await self.children.end_turn(cancelled=True)
             if self.converter is not None:
                 self.converter.interrupt()
             reason = self._interrupt_reason or "shutdown"
@@ -509,6 +533,7 @@ class SessionRunner:
                 raise
         except Exception as e:
             logger.exception("Session turn failed", session_id=session.id)
+            await self.children.end_turn(error=str(e))
             if self.converter is not None:
                 self.converter.fail(str(e))
             session.emit(

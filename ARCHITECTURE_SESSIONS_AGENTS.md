@@ -814,7 +814,7 @@ and the migration step (§6) that should make the stopgap unnecessary.
 | Turn-counting history cut for fork/revert | `opencode_v2_server/session_ops.py` | stable message IDs (10.4) |
 | Timestamp-based file change selection | `opencode_v2_server/session_ops.py` | stable message IDs (10.4) |
 | Step-boundary inference, end-of-run usage | `opencode_v2_server/run_converter.py` | step events (10.5): done for native/Claude Code, inference kept for Codex/ACP/AG-UI |
-| Subagents as tool progress | `opencode_v2_server/run_converter.py` | step 3 |
+| Subagents as tool progress | `opencode_v2_server/run_converter.py` | done (2026-12-12): subagent runs are V2 child sessions (`children.py`) |
 | `pending_context` for skills and instructions | `opencode_v2_server/runner.py` | runtime instructions (10.9) |
 | Manual compaction flow | `opencode_v2_server/runner.py` | `compact()` on runtimes (10.9): now calls `node.compact()`; the summary turn stays |
 | Team member locking, synthetic team model | `opencode_v2_server/runner.py`, `catalog.py` | team runtimes (10.10) |

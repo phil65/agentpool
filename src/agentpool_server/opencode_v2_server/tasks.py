@@ -1,9 +1,8 @@
 """Agent tasks (subagent runs, background commands) of a session, listed as OpenCode jobs.
 
-Tasks come from the agent's ``Task*Event``s. OpenCode models a subagent job with a child
-session; AgentPool shows subagent activity inside the parent session (on the delegating
-tool call), so the job's ``childSessionID`` is the session itself: interrupting it stops
-the subagent along with the turn.
+Tasks come from the agent's ``Task*Event``s. Like OpenCode, a subagent job names the child
+session its run is shown in (``childSessionID``, see ``children.py``); the session itself
+when there is none.
 
 A background task can end after its turn: the agent then reports it as a background event
 (``BaseAgent.background_event``), which the server routes to the session's tracker.
@@ -54,6 +53,8 @@ class TaskTracker:
     tasks: dict[str, _Task] = field(default_factory=dict)
     on_change: Callable[[JobShell | JobSubagent], None] | None = None
     """Called with the task's job whenever a task starts, changes or finishes."""
+    child_session: Callable[[str | None], str | None] | None = None
+    """The child session of a subagent run, by the tool call that started it."""
 
     def observe(self, event: StreamWithCommandsEvent[Any] | RichAgentStreamEvent[Any]) -> None:
         """Record task events (also those of subagents)."""
@@ -85,6 +86,10 @@ class TaskTracker:
         """Drop finished tasks: an execution of the session has seen their results."""
         self.tasks = {k: task for k, task in self.tasks.items() if task.status == "running"}
 
+    def _child_session(self, tool_call_id: str | None) -> str:
+        child = self.child_session(tool_call_id) if self.child_session is not None else None
+        return child or self.session_id
+
     def jobs(self) -> list[JobShell | JobSubagent]:
         """The tasks as OpenCode jobs."""
         return [self._job(task_id, task) for task_id, task in self.tasks.items()]
@@ -107,7 +112,7 @@ class TaskTracker:
             status=task.status,
             title=task.description,
             time=time,
-            child_session_id=self.session_id,
+            child_session_id=self._child_session(task.start.tool_call_id),
             agent=task.start.agent_type or task.start.kind,
             description=task.description,
         )

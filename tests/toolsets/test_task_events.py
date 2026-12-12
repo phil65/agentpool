@@ -107,12 +107,15 @@ async def test_event_queued_as_the_run_ends_is_a_background_event() -> None:
 
 async def test_sync_task_events() -> None:
     started, finished = await _run(async_mode=False)
+    assert isinstance(started, TaskStartedEvent)
+    assert (started.session_id or "").startswith("ses_")  # The child session it runs in
     assert started == TaskStartedEvent(
         task_id="call_task",
         kind="agent",
         description="Greet",
         tool_call_id="call_task",
         agent_type="helper",
+        session_id=started.session_id,
     )
     assert finished == TaskFinishedEvent(task_id="call_task", status="completed")
 

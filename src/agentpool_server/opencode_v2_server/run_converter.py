@@ -45,7 +45,6 @@ from agentpool.agents.events import (
     StepCompletedEvent,
     StepStartedEvent,
     StreamCompleteEvent,
-    SubAgentEvent,
     TerminalContentItem,
     TextContentItem,
     ToolCallCompleteEvent,
@@ -127,7 +126,6 @@ if TYPE_CHECKING:
     from pydantic_ai.usage import RequestUsage
 
     from agentpool.agents.events import (
-        RichAgentStreamEvent,
         StreamWithCommandsEvent,
         ToolCallContentItem,
     )
@@ -215,6 +213,8 @@ class _ToolState:
     name: str
     message_id: str
     input_text: str = ""
+    args: dict[str, Any] = field(default_factory=dict)
+    """Arguments of the call (AgentPool's names)."""
     input_ended: bool = False
     called: bool = False
     finished: bool = False
@@ -278,6 +278,8 @@ class RunEventConverter:
     final_message: ChatMessage[Any] | None = None
     errors: list[str] = field(default_factory=list)
     response_text: str = ""
+    child_links: dict[str, dict[str, str]] = field(default_factory=dict)
+    """Child sessions of subagent calls (``sessionID``, ``status``), by tool call ID."""
 
     # --- steps ---------------------------------------------------------------------------
 
@@ -537,6 +539,7 @@ class RunEventConverter:
             if value.call_id == tool.call_id:
                 del self.open_parts[key]
         tool.called = True
+        tool.args = args
         if self.step is not None and self.step.message_id == tool.message_id:
             self.step.tools_called = True
         self.emit(
@@ -578,6 +581,8 @@ class RunEventConverter:
             if stats.files is not None:
                 metadata["count"] = stats.files
             metadata["truncated"] = stats.truncated
+        if (link := self.child_links.get(tool.call_id)) is not None:
+            metadata.update(link)
         return metadata
 
     def _tool_progress(self, tool: _ToolState, extra: dict[str, Any] | None = None) -> None:
@@ -592,7 +597,9 @@ class RunEventConverter:
             ),
         )
 
-    def _finish_tool(self, tool: _ToolState, result: Any, error: str | None) -> None:
+    def _finish_tool(
+        self, tool: _ToolState, result: Any, error: str | None, *, error_type: str = "ToolError"
+    ) -> None:
         if tool.finished:
             return
         if not tool.called:
@@ -606,7 +613,7 @@ class RunEventConverter:
                     session_id=self.session_id,
                     assistant_message_id=tool.message_id,
                     id=tool.call_id,
-                    error=structured_error(error, error_type="ToolError"),
+                    error=structured_error(error, error_type=error_type),
                     metadata=metadata,
                     executed=True,
                 ),
@@ -760,11 +767,7 @@ class RunEventConverter:
                 if call_id and (tool := self.tools.get(call_id)) is not None:
                     tool.todos = todos
                     self._tool_progress(tool)
-            case SubAgentEvent(
-                source_name=source_name, event=inner, parent_tool_call_id=parent_call_id
-            ):
-                self._on_subagent(source_name, inner, parent_call_id)
-            case _:
+            case _:  # Subagent events go to child sessions (``children.py``)
                 pass
 
     def _on_step_started(self) -> None:
@@ -897,26 +900,24 @@ class RunEventConverter:
                     ),
                 )
 
-    def _on_subagent(
-        self,
-        source_name: str,
-        inner: RichAgentStreamEvent[Any],
-        parent_call_id: str | None,
-    ) -> None:
-        """Surface subagent activity as progress of the delegating tool call."""
-        tool = self.tools.get(parent_call_id) if parent_call_id else None
-        if tool is None:
-            return
-        match inner:
-            case PartDeltaEvent(delta=TextPartDelta(content_delta=delta)) if delta:
-                tool.output += delta
-            case PartStartEvent(part=TextPart(content=content)) if content:
-                tool.output += content
-            case ToolCallStartEvent(tool_name=name, title=title):
-                tool.output += f"\n[{source_name}] {title or name}\n"
-            case _:
-                return
-        self._tool_progress(tool, {"subagent": source_name})
+    # --- child sessions ------------------------------------------------------------------
+
+    def tool_args(self, call_id: str) -> dict[str, Any]:
+        """Arguments of a tool call of this execution (empty if unknown)."""
+        tool = self.tools.get(call_id)
+        return tool.args if tool is not None else {}
+
+    def link_child(self, call_id: str, session_id: str, status: str) -> None:
+        """Link the child session a subagent call runs in (OpenCode's ``metadata.sessionID``).
+
+        ``status`` is ``running`` while it works, then ``completed``, ``error`` or
+        ``cancelled`` (the web client shows a call whose status is ``completed`` as a
+        foreground run, any other as a launched background one).
+        """
+        self.child_links[call_id] = {"sessionID": session_id, "status": status}
+        tool = self.tools.get(call_id)
+        if tool is not None and tool.called and not tool.finished:
+            self._tool_progress(tool)
 
     # --- terminal states -----------------------------------------------------------------
 
@@ -967,7 +968,12 @@ class RunEventConverter:
         """Close pending tools and the current step after an interruption."""
         for tool in self.tools.values():
             if not tool.finished:
-                self._finish_tool(tool, None, "Interrupted")
+                # As OpenCode: "aborted" (the web shows it as stopped), and a subagent call
+                # names its child session (the TUI shows the error instead of opening it)
+                message = "Tool execution interrupted"
+                if (link := self.child_links.get(tool.call_id)) is not None:
+                    message += f" (sessionID: {link['sessionID']})"
+                self._finish_tool(tool, None, message, error_type="aborted")
         if self.step is not None:
             self._end_step("unknown")
 

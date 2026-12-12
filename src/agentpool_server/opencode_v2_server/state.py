@@ -214,6 +214,36 @@ class ServerState:
         self.bus.publish(created, "session.created")
         return session
 
+    async def open_child_session(
+        self, parent: V2Session, *, session_id: str | None, title: str, agent: str | None
+    ) -> V2Session:
+        """The child session of a subagent run of ``parent`` (see ``children.py``).
+
+        ``session_id`` (the run's pool session) is reused when it is a child of ``parent``
+        already (a continued task, or one stored before), else a new session is created
+        with it. ``agent`` falls back to the parent's agent when it is not a pool node
+        (e.g. a Claude Code subagent type).
+        """
+        if session_id is not None and not await self._is_new_pool_session(session_id):
+            existing = await self.find_session(session_id)
+            if existing is not None and existing.info.parent_id == parent.id:
+                if not existing.info.title:
+                    existing.emit(
+                        SessionRenamed, SessionRenamedData(session_id=existing.id, title=title)
+                    )
+                return existing
+            session_id = None
+        node_name = agent if agent and self.catalog.get_node(agent) else parent.info.agent
+        return await self.create_session(
+            session_id=session_id, parent_id=parent.id, title=title, agent=node_name
+        )
+
+    async def _is_new_pool_session(self, session_id: str) -> bool:
+        """Whether a session is only a pool session without history (no V2 session yet)."""
+        if session_id in self.sessions or await self.store.exists(session_id):
+            return False
+        return not await self.storage.get_session_messages(session_id)
+
     async def get_session(self, session_id: str) -> V2Session:
         """Get a session from the cache, its event log or the conversation storage.
 
@@ -431,10 +461,18 @@ class ServerState:
             input_provider=provider,
             on_turn_finished=self.save_session_data,
             compaction_pipeline=self.pool.compaction_pipeline,
+            open_child=self.open_child_session,
         )
         provider.tool_message_id = runner.tool_message_id
         self.runners[session.id] = runner
         return runner
+
+    def active_session_ids(self) -> list[str]:
+        """Sessions that are busy: their runner works, or their subagent run does."""
+        active = [sid for sid, runner in self.runners.items() if runner.active]
+        for runner in self.runners.values():
+            active += runner.children.active_ids()
+        return active
 
     def is_running(self, session_id: str) -> bool:
         """Whether a session currently executes a turn."""

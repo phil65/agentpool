@@ -757,6 +757,8 @@ class TaskStartedEvent:
     """Nesting depth (1 = started by the main agent)."""
     stoppable: bool = False
     """Whether ``BaseAgent.stop_task`` can stop it (servers offer cancelling its tool call)."""
+    session_id: str | None = None
+    """Pool session the task runs in (a subagent's child session), if it has its own."""
     event_kind: Literal["task_started"] = "task_started"
     """Event type identifier."""
 

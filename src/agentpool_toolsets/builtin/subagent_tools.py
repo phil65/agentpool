@@ -211,6 +211,8 @@ async def _start_in_background(
     description: str,
     source_name: str,
     stream: AsyncIterator[RichAgentStreamEvent[Any]],
+    *,
+    session_id: str | None = None,
 ) -> str:
     """Run a subagent task in the background, its output streamed to the internal fs.
 
@@ -230,6 +232,7 @@ async def _start_in_background(
             background=True,
             agent_type=source_name,
             stoppable=True,  # Registered as a local task below
+            session_id=session_id,
         )
     )
     task = asyncio.create_task(
@@ -460,7 +463,13 @@ class SubagentTools(StaticResourceProvider):
         )
 
         if async_mode:
-            started = await _start_in_background(ctx, description, agent_or_team, run_stream)
+            started = await _start_in_background(
+                ctx,
+                description,
+                agent_or_team,
+                run_stream,
+                session_id=child_session.session_id if child_session else None,
+            )
             return f"{started}{continue_note}"
 
         # Synchronous mode - stream with SubAgentEvent wrapping
@@ -472,6 +481,7 @@ class SubagentTools(StaticResourceProvider):
                 description=description,
                 tool_call_id=ctx.tool_call_id,
                 agent_type=agent_or_team,
+                session_id=child_session.session_id if child_session else None,
             )
         )
         try:
