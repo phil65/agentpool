@@ -109,6 +109,8 @@ STDERR_TAIL_LINES = 50
 
 _SSE_CONNECT_WAIT_SECONDS = 0.5
 _SSE_RECONNECT_DELAY_SECONDS = 0.25
+"""Delay before reconnecting the event stream; doubles per failed attempt in a row."""
+_SSE_RECONNECT_MAX_DELAY_SECONDS = 5.0
 _STREAM_CLOSED = object()
 
 
@@ -702,7 +704,13 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         self._idle_message_id = None
 
     async def _sse_loop(self, client: OpenCodeV2Client) -> None:
-        """Maintain a session-lifetime SSE subscription and multiplex events."""
+        """Maintain a session-lifetime SSE subscription and multiplex events.
+
+        The stream is reconnected whenever it ends, also when the server ends it cleanly
+        (idle forwarding must go on). Failed attempts in a row back off exponentially
+        (from ``_SSE_RECONNECT_DELAY_SECONDS``), and only the first one of them is logged.
+        """
+        failures = 0
         try:
             while True:
                 try:
@@ -710,6 +718,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                         if not self._sse_ready.is_set():
                             self._sse_ready.set()
                         self._sse_error = None
+                        failures = 0
                         if isinstance(event, V2EventServerConnected):
                             continue
                         try:
@@ -722,19 +731,32 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                     raise
                 except (httpx2.HTTPError, OpenCodeV2Error) as exc:
                     self._sse_error = exc
-                    self._sse_ready.set()
-                    if self._turn_queue is not None:
-                        await self._turn_queue.put(_STREAM_CLOSED)
-                    await anyio.sleep(_SSE_RECONNECT_DELAY_SECONDS)
-                    continue
+                    failures += 1
+                    if failures == 1:
+                        self._log_sse_failure(exc)
                 else:
-                    # Clean EOF from the server/mock stream
-                    self._sse_ready.set()
-                    if self._turn_queue is not None:
-                        await self._turn_queue.put(_STREAM_CLOSED)
-                    return
+                    self.log.debug("OpenCode V2 event stream ended, reconnecting")
+                self._sse_ready.set()
+                if self._turn_queue is not None:
+                    await self._turn_queue.put(_STREAM_CLOSED)
+                delay = _SSE_RECONNECT_DELAY_SECONDS * 2 ** max(failures - 1, 0)
+                await anyio.sleep(min(delay, _SSE_RECONNECT_MAX_DELAY_SECONDS))
         finally:
             self._sse_ready.set()
+
+    def _log_sse_failure(self, exc: Exception) -> None:
+        """Log why the event stream failed (once per run of failures)."""
+        status = exc.status_code if isinstance(exc, OpenCodeV2Error) else None
+        if status in (401, 403):
+            self.log.error(
+                "OpenCode V2 server rejected the event stream (wrong or stale password?); "
+                "retrying with backoff",
+                status_code=status,
+            )
+        else:
+            self.log.warning(
+                "OpenCode V2 event stream failed; reconnecting with backoff", error=str(exc)
+            )
 
     async def _dispatch_sse_event(self, client: OpenCodeV2Client, event: Any) -> None:
         # The SSE task runs outside any session context, so ``_sdk_session_id`` is the

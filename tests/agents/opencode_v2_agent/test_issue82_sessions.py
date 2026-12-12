@@ -1,14 +1,22 @@
 """Regressions of phil65/agentpool#82: model display, listed sessions, idle streaming, SSE."""
 
+import asyncio
+import itertools
+from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock
 
 from aclientp.schema import v2
 import httpx2
 
+from agentpool.agents.events import StreamCompleteEvent
 from agentpool.agents.opencode_v2_agent import OpenCodeV2Agent
 from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
-from opencode_v2_sdk.client import OpenCodeV2Client
+from opencode_v2_sdk.client import OpenCodeV2Client, OpenCodeV2Error
 from tests.agents.opencode_v2_agent.test_opencode_v2_agent import _FakeV2Server
+
+
+if TYPE_CHECKING:
+    from agentpool.agents.base_agent import BaseAgent
 
 
 def _client(server: _FakeV2Server) -> tuple[httpx2.AsyncClient, OpenCodeV2Client]:
@@ -77,3 +85,59 @@ async def test_new_session_shows_the_configured_model() -> None:
         assert agent.model_name == "openai/gpt-5"
         await agent.set_model("anthropic/claude-sonnet-4-5")
         assert agent.model_name == "anthropic/claude-sonnet-4-5"
+
+
+async def test_sse_loop_reconnects_after_clean_end_of_stream() -> None:
+    """#11: the server ending the event stream doesn't end idle forwarding for good."""
+    server = _FakeV2Server()
+    http, client = _client(server)
+    agent = OpenCodeV2Agent(name="oc", client=client, enable_logging=False)
+    bg: list[BaseAgent.BackgroundEvent] = []
+    agent.background_event.connect(bg.append)
+    async with http, agent:
+        assert await agent.load_session("ses_1") is not None
+        task = agent._sse_task
+        assert task is not None
+        server.event_queue.put_nowait(None)  # Server closes the stream cleanly
+        async with asyncio.timeout(5):
+            while len([p for _, p, _ in server.calls if p == "/api/event"]) < 2:
+                await asyncio.sleep(0.01)
+        assert not task.done()
+        _push_external_turn(server)  # Arrives over the new connection
+        async with asyncio.timeout(5):
+            while not any(isinstance(b.event, StreamCompleteEvent) for b in bg):
+                await asyncio.sleep(0.01)
+
+
+async def test_sse_loop_backs_off_on_401() -> None:
+    """A rejected event stream (stale password) is retried with backoff, logged once."""
+    server = _FakeV2Server()
+    event_requests: list[float] = []
+    loop = asyncio.get_running_loop()
+
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/api/event":
+            event_requests.append(loop.time())
+            return httpx2.Response(401, text="Unauthorized")
+        return server.handle(request)
+
+    http = httpx2.AsyncClient(base_url="http://v2.test", transport=httpx2.MockTransport(handle))
+    client = OpenCodeV2Client("http://v2.test", http_client=http)
+    agent = OpenCodeV2Agent(name="oc", client=client, enable_logging=False)
+    logged: list[Exception] = []
+    log_failure = agent._log_sse_failure
+
+    def spy(exc: Exception) -> None:
+        logged.append(exc)
+        log_failure(exc)
+
+    agent._log_sse_failure = spy  # type: ignore[method-assign]
+    async with http, agent:
+        await asyncio.sleep(1.2)
+    # Without backoff: a request every 0.25 s (5 or more); with it: 0, 0.25, 0.75
+    assert 2 <= len(event_requests) <= 3, event_requests
+    gaps = [b - a for a, b in itertools.pairwise(event_requests)]
+    assert gaps == sorted(gaps)
+    [error] = logged  # Once for the run of failures, not per attempt
+    assert isinstance(error, OpenCodeV2Error)
+    assert error.status_code == 401
