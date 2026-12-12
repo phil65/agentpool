@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from pydantic_ai.messages import (
     BaseToolCallPart,
+    BinaryContent,
+    FileUrl,
     PartDeltaEvent,
     PartEndEvent,
     PartStartEvent,
@@ -908,7 +910,20 @@ def _stringify(value: Any) -> str:
         return ""
     if isinstance(value, str):
         return value
+    if isinstance(value, BinaryContent | FileUrl):
+        return _content_text(value)
     try:
-        return json.dumps(value, default=str)
+        return json.dumps(value, default=_content_text)
     except TypeError, ValueError:
         return str(value)
+
+
+def _content_text(value: Any) -> str:
+    """Short text for content in a tool result: a file's media type or URL, not its bytes."""
+    match value:
+        case BinaryContent(media_type=media_type):
+            return f"[{media_type}]"
+        case FileUrl(url=url):
+            return url
+        case _:
+            return str(value)

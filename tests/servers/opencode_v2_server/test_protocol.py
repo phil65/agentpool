@@ -16,6 +16,8 @@ from agentpool.agents.events import (
     StepStartedEvent,
     TaskFinishedEvent,
     TaskStartedEvent,
+    ToolCallCompleteEvent,
+    ToolCallStartEvent,
 )
 from agentpool_server.opencode_v2_server.errors import ApiError
 from agentpool_server.opencode_v2_server.events import build_event, new_session_id
@@ -226,3 +228,32 @@ def test_tasks_are_listed_as_jobs() -> None:
     tracker.observe(TaskFinishedEvent(task_id="t3", status="completed"))
     tracker.consume_finished()
     assert tracker.jobs() == []
+
+
+def test_rich_tool_results_are_shown_as_short_text() -> None:
+    """An image (an MCP tool answering with one) is named, not dumped as its bytes."""
+    from pydantic_ai import BinaryImage, ImageUrl
+
+    emitted: list[tuple[type[Any], Any]] = []
+    converter = RunEventConverter(
+        session_id=new_session_id(),
+        agent_id="claude",
+        model_ref=models.ModelRef.model_validate({"id": "m", "providerID": "p"}),
+        emit=lambda cls, data: emitted.append((cls, data)),
+        clock=lambda: 1000,
+    )
+    image = BinaryImage(data=b"\x89PNG" + b"x" * 5000, media_type="image/png")
+    results = {"c1": image, "c2": ["caption", image, ImageUrl(url="https://x.org/a.png")]}
+    for call_id, result in results.items():
+        converter.handle(ToolCallStartEvent(tool_call_id=call_id, tool_name="t", title="t"))
+        complete = ToolCallCompleteEvent(
+            tool_call_id=call_id,
+            tool_name="t",
+            tool_input={},
+            tool_result=result,
+            agent_name="claude",
+            message_id="",
+        )
+        converter.handle(complete)
+    texts = [data.content[0].text for cls, data in emitted if cls is models.SessionToolSuccess]
+    assert texts == ["[image/png]", '["caption", "[image/png]", "https://x.org/a.png"]']
