@@ -187,7 +187,7 @@ class TestCodeExecution:
         assert len(events) >= 1
 
     async def test_command_output_keeps_its_line_breaks(self, agent_ctx: AgentContext):
-        """Local environments stream output line by line, without the line breaks."""
+        """Streamed output comes as raw chunks: joined as they come, they are the output."""
         from exxec import LocalExecutionEnvironment
 
         script = "print('first'); print('second')"
@@ -198,6 +198,47 @@ class TestCodeExecution:
         )
 
         assert "first\nsecond" in result
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell")
+    async def test_partial_lines_are_not_split(self, agent_ctx: AgentContext):
+        """A line written in two parts (a pause between them) stays one line."""
+        from exxec import LocalExecutionEnvironment
+
+        tool = BashTool(name="bash", env=LocalExecutionEnvironment())
+        command = "printf 'par'; sleep 0.3; printf 'tial\\n'; printf 'end'"
+
+        result = await tool.execute_and_unwrap(ctx=agent_ctx, command=command)
+
+        assert result.startswith("partial\nend")
+
+    async def test_failed_command_starts_stderr_on_its_own_line(self, agent_ctx: AgentContext):
+        """Raw chunks: stdout without a final line break doesn't run into stderr."""
+        result = ExecutionResult(
+            result=None,
+            duration=0.0,
+            success=False,
+            error="failed",
+            stdout="no newline",
+            stderr="boom\n",
+            exit_code=2,
+        )
+        env = MockExecutionEnvironment(command_results={"x": result})
+        tool = BashTool(name="bash", env=env)
+
+        output = await tool.execute_and_unwrap(ctx=agent_ctx, command="x")
+
+        assert output.startswith("no newline\nboom\n")
+
+    async def test_code_output_partial_lines_are_not_split(self, agent_ctx: AgentContext):
+        """execute_code joins the streamed chunks as they are."""
+        from exxec import LocalExecutionEnvironment
+
+        code = "import sys\nsys.stdout.write('par')\nsys.stdout.write('tial\\n')\nprint('next')"
+        tool = ExecuteCodeTool(name="execute_code", env=LocalExecutionEnvironment())
+
+        result = await tool.execute_and_unwrap(ctx=agent_ctx, code=code, title="split")
+
+        assert "partial\nnext\n" in result
 
     async def test_execute_command_with_output_limit(
         self, agent_ctx: AgentContext, test_agent: Agent
