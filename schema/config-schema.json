@@ -6835,6 +6835,19 @@
           ],
           "title": "Environment Variables"
         },
+        "executable": {
+          "default": null,
+          "description": "Path to the ``claude`` binary (default: the SDK looks for it on PATH and in the\nusual install locations).\n\nOn Windows it has to be a ``claude.exe`` (the native install puts one in\n``%USERPROFILE%\\.local\\bin``): batch scripts such as npm's ``claude.cmd`` shim are\nrefused, because ``cmd.exe`` re-parses their arguments.",
+          "examples": [
+            "/opt/claude/claude",
+            "C:/Users/me/.local/bin/claude.exe"
+          ],
+          "title": "Claude Code executable",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "add_dir": {
           "anyOf": [
             {
@@ -8366,6 +8379,19 @@
             "gpt-5.5"
           ],
           "title": "Model",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "executable": {
+          "default": null,
+          "description": "Path to the ``codex`` binary that runs the app-server (default: ``codex`` from PATH).\n\nNeeded on Windows when Codex is installed with npm: npm puts a ``codex.cmd`` shim on\nPATH, and batch scripts are refused (``cmd.exe`` re-parses their arguments). Point this\nat the ``codex.exe`` the npm package ships instead.",
+          "examples": [
+            "/opt/codex/bin/codex",
+            "C:/Tools/codex/codex.exe"
+          ],
+          "title": "Codex executable",
           "type": [
             "string",
             "null"

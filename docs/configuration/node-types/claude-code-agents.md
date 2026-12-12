@@ -158,6 +158,24 @@ agents:
       CUSTOM_VAR: "value"
 ```
 
+### Claude Code Executable
+
+By default the SDK finds the `claude` binary on `PATH` (and in the usual install
+locations). `executable` names it explicitly:
+
+```yaml
+agents:
+  pinned_cli:
+    type: claude_code
+    executable: /opt/claude/claude
+```
+
+On Windows it has to be a real `claude.exe`. An npm install puts a `claude.cmd` shim on
+`PATH`, and batch scripts are refused: Windows runs them through `cmd.exe`, which re-parses
+the arguments (system prompt, MCP config, ...) and could run commands injected through
+them. The native install (`irm https://claude.ai/install.ps1 | iex`) puts `claude.exe` in
+`%USERPROFILE%\.local\bin`, where the SDK finds it without this setting.
+
 ## Permission Modes
 
 Claude Code agents support different permission handling modes:

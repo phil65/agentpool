@@ -143,6 +143,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         personality: Personality | None = None,
         thread_options: Mapping[str, Any] | None = None,
         event_configs: Sequence[EventConfig] | None = None,
+        executable: str | None = None,
     ) -> None:
         """Initialize Codex agent.
 
@@ -172,6 +173,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             thread_options: ``thread/start`` parameters passed through (those agentpool
                 doesn't set itself; also on resume and fork, where Codex takes them)
             event_configs: Event trigger configurations
+            executable: Path to the ``codex`` binary (default: ``codex`` from PATH)
         """
         from agentpool.mcp_server.tool_bridge import ToolManagerBridge
         from agentpool_config.mcp_server import BaseMCPServerConfig
@@ -197,6 +199,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         self._own_approval_policy: ApprovalPolicy = approval_policy or "never"
         self._toolsets = toolsets or []
         self._env_vars = env_vars or {}
+        self._executable = executable or "codex"
         # Client state
         self._client: CodexClient | None = None
         self._rate_limits_read_at = float("-inf")
@@ -385,6 +388,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             sandbox=config.sandbox,
             personality=config.personality,
             thread_options=config.thread_options,
+            executable=config.executable,
             # MCP and toolsets
             mcp_servers=config.get_mcp_servers(),
             toolsets=config.get_tool_providers(),
@@ -433,6 +437,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         )
         # Create and connect client with MCP servers and elicitation callback
         self._client = CodexClient(
+            codex_command=self._executable,
             mcp_servers=mcp_servers_dict,
             on_user_input=self._on_user_input,
             on_mcp_elicitation=self._on_mcp_elicitation,

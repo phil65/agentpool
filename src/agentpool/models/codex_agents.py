@@ -52,6 +52,18 @@ class CodexAgentConfig(BaseAgentConfig):
     Use the agent's get_available_models() method to fetch the current list from your server.
     """
 
+    executable: str | None = Field(
+        default=None,
+        title="Codex executable",
+        examples=["/opt/codex/bin/codex", "C:/Tools/codex/codex.exe"],
+    )
+    """Path to the ``codex`` binary that runs the app-server (default: ``codex`` from PATH).
+
+    Needed on Windows when Codex is installed with npm: npm puts a ``codex.cmd`` shim on
+    PATH, and batch scripts are refused (``cmd.exe`` re-parses their arguments). Point this
+    at the ``codex.exe`` the npm package ships instead.
+    """
+
     reasoning_effort: ReasoningEffort | None = Field(
         default=None,
         title="Reasoning Effort",

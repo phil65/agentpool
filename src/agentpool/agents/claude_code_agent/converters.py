@@ -580,6 +580,7 @@ MANAGED_SDK_OPTIONS = frozenset({
     "session",
     "stderr",
     "allow_dangerously_skip_permissions",
+    "cli_path",
 })
 """``ClaudeAgentOptions`` fields agentpool sets itself (not passed through ``sdk_options``)."""
 

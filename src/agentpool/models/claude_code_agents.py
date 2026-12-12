@@ -266,6 +266,19 @@ class ClaudeCodeAgentConfig(BaseAgentConfig):
     Note: Set ANTHROPIC_API_KEY to empty string to force subscription usage.
     """
 
+    executable: str | None = Field(
+        default=None,
+        title="Claude Code executable",
+        examples=["/opt/claude/claude", "C:/Users/me/.local/bin/claude.exe"],
+    )
+    """Path to the ``claude`` binary (default: the SDK looks for it on PATH and in the
+    usual install locations).
+
+    On Windows it has to be a ``claude.exe`` (the native install puts one in
+    ``%USERPROFILE%\\.local\\bin``): batch scripts such as npm's ``claude.cmd`` shim are
+    refused, because ``cmd.exe`` re-parses their arguments.
+    """
+
     add_dir: list[str] | None = Field(
         default=None,
         title="Additional Directories",

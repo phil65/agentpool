@@ -138,6 +138,38 @@ agents:
         url: http://localhost:8000/mcp
 ```
 
+### Codex Executable
+
+By default the agent runs `codex app-server` with `codex` from `PATH`. `executable` names
+the binary explicitly:
+
+```yaml
+agents:
+  pinned_codex:
+    type: codex
+    executable: /opt/codex/bin/codex
+```
+
+On Windows it has to be a real `codex.exe`. `npm install -g @openai/codex` puts a
+`codex.cmd` shim on `PATH`, and batch scripts are refused: Windows runs them through
+`cmd.exe`, which re-parses the arguments (MCP server config, ...) and could run commands
+injected through them. The npm package ships the native binary in its platform package,
+under `@openai\codex-win32-x64\vendor\x86_64-pc-windows-msvc\bin\codex.exe` (on ARM:
+`codex-win32-arm64` and `aarch64-pc-windows-msvc`). Where that package lands depends on
+the npm version and install options; to find it:
+
+```powershell
+Get-ChildItem -Recurse -Filter codex.exe (npm root -g)
+```
+
+```yaml
+agents:
+  codex_windows:
+    type: codex
+    # the path the search printed, for example:
+    executable: C:/Users/me/AppData/Roaming/npm/node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe
+```
+
 ### Passing Codex Options Through
 
 `thread_options` passes parameters of Codex's `thread/start` request through unchanged (also

@@ -221,6 +221,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         enable_tool_search: bool | int | Literal["auto"] | None = None,
         idle_compaction: bool = True,
         sdk_options: Mapping[str, Any] | None = None,
+        executable: str | None = None,
         env: ExecutionEnvironment | StrPath | None = None,
         input_provider: InputProvider | None = None,
         agent_pool: AgentPool[Any] | None = None,
@@ -266,6 +267,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
             idle_compaction: Compact an idle session shortly before its prompt cache expires
             sdk_options: SDK options passed through (``ClaudeAgentOptions`` fields agentpool
                 doesn't set itself; values converted to the SDK's types)
+            executable: Path to the ``claude`` binary (default: the SDK finds it)
             env: Execution environment
             input_provider: Provider for user input/confirmations
             agent_pool: Agent pool for multi-agent coordination
@@ -327,6 +329,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         self._enable_tool_search = enable_tool_search
         self._idle_compaction_enabled = idle_compaction
         self._sdk_options = claude_sdk_options(sdk_options or {})
+        self._executable = executable
         self._toolsets = toolsets or []
         # CLI processes: one per session (see cli_process)
         self._processes: dict[str, CliProcess] = {}
@@ -614,6 +617,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
             enable_tool_search=config.enable_tool_search,
             idle_compaction=config.idle_compaction,
             sdk_options=config.sdk_options,
+            executable=config.executable,
             # Toolsets
             toolsets=config.get_tool_providers() if config.tools else [],
             # Runtime
@@ -790,6 +794,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
             session=session,
             stderr=lambda line: logger.debug("claude_cli_stderr", output=line),
             allow_dangerously_skip_permissions=True,
+            cli_path=self._executable,
         )
         assert managed.keys() <= MANAGED_SDK_OPTIONS, managed.keys() - MANAGED_SDK_OPTIONS
         opts = ClaudeAgentOptions(**managed, **self._sdk_options)
