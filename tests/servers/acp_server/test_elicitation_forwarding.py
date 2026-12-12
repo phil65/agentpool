@@ -134,3 +134,51 @@ async def test_fallback_boolean_reports_declined_value() -> None:
 
     assert result == types.ElicitResult(action="accept", content={"value": False})
     provider.session.create_elicitation.assert_not_called()
+
+
+QUESTION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "q0": {
+            "type": "string",
+            "title": "Database",
+            "description": "Which database?",
+            "oneOf": [
+                {"const": "pg", "title": "Postgres", "description": "Relational"},
+                {"const": "sqlite", "title": "SQLite"},
+            ],
+            "_meta": {"agentpool/allowCustom": True},
+        }
+    },
+    "required": ["q0"],
+}
+
+
+async def test_custom_answer_flag_reaches_the_client_and_custom_text_comes_back() -> None:
+    """The flag goes out in the property's ``_meta``; a client's own text is passed on."""
+    response = v2.AcceptElicitationResponse(content={"q0": "MariaDB"})
+    provider = _provider(_form_caps(), response)
+    params = types.ElicitRequestFormParams(message="Question", requested_schema=QUESTION_SCHEMA)
+
+    result = await provider.get_elicitation(params)
+
+    assert result == types.ElicitResult(action="accept", content={"q0": "MariaDB"})
+    request: v2.FormElicitationRequest = provider.session.create_elicitation.call_args.args[0]
+    wire = v2.to_wire(request)["requestedSchema"]["properties"]["q0"]
+    assert wire["_meta"] == {"agentpool/allowCustom": True}
+    assert wire["oneOf"][0] == {"const": "pg", "title": "Postgres", "description": "Relational"}
+
+
+async def test_titled_enum_falls_back_to_permission_options() -> None:
+    """Clients without elicitation pick a titled option (``oneOf``) as a permission choice."""
+    provider = _provider(v2.ClientCapabilities())
+    provider.session.request_permission.return_value = v2.RequestPermissionResponse(
+        outcome=v2.SelectedPermissionOutcome(option_id="enum_1_sqlite")
+    )
+    params = types.ElicitRequestFormParams(message="Question", requested_schema=QUESTION_SCHEMA)
+
+    result = await provider.get_elicitation(params)
+
+    assert result == types.ElicitResult(action="accept", content={"q0": "sqlite"})
+    options = provider.session.request_permission.call_args.args[0].options
+    assert [o.name for o in options] == ["Postgres", "SQLite", "Cancel"]

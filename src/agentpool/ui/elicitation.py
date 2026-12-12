@@ -8,6 +8,7 @@ Based on MCP's elicitation primitives:
 https://modelcontextprotocol.io/specification/draft/client/elicitation
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
@@ -144,8 +145,8 @@ class ElicitChoice:
     """If True, allow free text input in addition to predefined options.
 
     This enables "Other: ___" style inputs where users can either pick
-    from options or type their own answer. OpenCode's question tool
-    supports this pattern.
+    from options or type their own answer. In MCP schemas this is the
+    ``agentpool/allowCustom`` flag in the property's ``_meta`` (``CUSTOM_ANSWER_KEY``).
     """
 
 
@@ -400,44 +401,73 @@ async def dispatch_elicitation[T](
 # =============================================================================
 
 
-def _parse_enum_options(schema: dict[str, Any]) -> list[ChoiceOption]:
-    """Parse enum options from JSON schema."""
-    # Simple enum: {"enum": ["a", "b", "c"]}
+CUSTOM_ANSWER_KEY = "agentpool/allowCustom"
+"""``_meta`` key of an enum property: the user may answer with their own text.
+
+MCP and ACP elicitation enums are closed lists. Set to ``true`` on a single-select
+(``enum`` / ``oneOf``) or multi-select (``array`` of ``enum`` / ``anyOf``) property, it
+means "pick an option or type your own answer" (OpenCode's question tool, Claude Code's
+AskUserQuestion). Clients that know the flag accept an answer outside the list (for a
+multi-select: extra items); clients that don't show the closed list, so the flag never
+breaks a client.
+
+It lives in the property's ``_meta`` because that is where both specs allow it: ACP v2
+gives every property schema a ``_meta`` extension point and forbids custom keys at the
+root of spec types; MCP's restricted JSON schema (2026-07-28) defines no extension slot
+on primitive schemas, but ``_meta`` follows MCP's key naming rules (``prefix/name``) and
+JSON schema validators ignore unknown keywords, so the schema stays valid.
+"""
+
+
+def allows_custom_answer(schema: Mapping[str, Any]) -> bool:
+    """Whether an enum property allows answers outside its options (the flag is set)."""
+    meta = schema.get("_meta")
+    return isinstance(meta, Mapping) and meta.get(CUSTOM_ANSWER_KEY) is True
+
+
+def allow_custom_answer(schema: dict[str, Any], allow: bool = True) -> dict[str, Any]:
+    """An enum property with the custom answer flag set (a copy; ``allow=False``: removed)."""
+    meta = {k: v for k, v in (schema.get("_meta") or {}).items() if k != CUSTOM_ANSWER_KEY}
+    if allow:
+        meta[CUSTOM_ANSWER_KEY] = True
+    result = {k: v for k, v in schema.items() if k != "_meta"}
+    return result | {"_meta": meta} if meta else result
+
+
+def _titled(items: list[Any]) -> list[ChoiceOption]:
+    return [
+        ChoiceOption(
+            value=str(item["const"]),
+            title=str(item.get("title", item["const"])),
+            description=str(item.get("description", "")),
+        )
+        for item in items
+        if isinstance(item, dict) and "const" in item
+    ]
+
+
+def enum_options(schema: Mapping[str, Any]) -> list[ChoiceOption] | None:
+    """The options of an enum property (single or multi-select), None if it has none.
+
+    Understands every MCP enum form: ``enum`` (with the legacy ``enumNames`` as titles),
+    titled ``oneOf``, and arrays whose ``items`` hold an ``enum`` or titled ``anyOf``.
+    Option descriptions (an ACP extension of titled options) are kept.
+    """
     match schema:
-        case {"enum": enum}:
-            return [ChoiceOption(value=str(val), title=str(val)) for val in enum]
-        case {"oneOf": one_of}:  #  {"oneOf": [{"const": "a", "title": "Option A"}, ...]}
-            return [
-                ChoiceOption(
-                    value=str(item["const"]),
-                    title=item.get("title", str(item["const"])),
-                    description=item.get("description", ""),
-                )
-                for item in one_of
-                if "const" in item
-            ]
+        case {"type": "array", "items": {"enum": list() as values}}:
+            options = [ChoiceOption(value=str(v), title=str(v)) for v in values]
+        case {"type": "array", "items": {"anyOf": list() as items}}:
+            options = _titled(items)
+        case {"enum": list() as values}:
+            names = schema.get("enumNames")
+            titles = names if isinstance(names, list) and len(names) == len(values) else values
+            pairs = zip(values, titles, strict=True)
+            options = [ChoiceOption(value=str(v), title=str(t)) for v, t in pairs]
+        case {"oneOf": list() as items}:
+            options = _titled(items)
         case _:
-            return []
-
-
-def _parse_array_enum_options(items_schema: dict[str, Any]) -> list[ChoiceOption]:
-    """Parse multi-select enum options from array items schema."""
-    match items_schema:
-        case {"enum": enum_list}:
-            # items with enum: {"items": {"type": "string", "enum": ["a", "b"]}}
-            return [ChoiceOption(value=str(val), title=str(val)) for val in enum_list]
-        case {"anyOf": any_of}:
-            # items with anyOf: {"items": {"anyOf": [{"const": "a", "title": "A"}, ...]}}
-            options: list[ChoiceOption] = []
-            for item in any_of:
-                if "const" in item:
-                    val = str(item["const"])
-                    title = item.get("title", val)
-                    desc = item.get("description", "")
-                    options.append(ChoiceOption(value=val, title=title, description=desc))
-            return options
-
-    return []
+            return None
+    return options or None
 
 
 def from_mcp_schema(schema: dict[str, Any]) -> ElicitRequest:
@@ -456,25 +486,24 @@ def from_mcp_schema(schema: dict[str, Any]) -> ElicitRequest:
 
     match schema_type:
         case "array":
-            items = schema.get("items", {})
-            options = _parse_array_enum_options(items)
             return ElicitChoice(
                 title=title,
                 description=description,
-                options=options,
+                options=enum_options(schema) or [],
                 multi=True,
                 min_items=schema.get("minItems"),
                 max_items=schema.get("maxItems"),
                 default=default,
+                allow_custom=allows_custom_answer(schema),
             )
         case "string" if "enum" in schema or "oneOf" in schema:
-            options = _parse_enum_options(schema)
             return ElicitChoice(
                 title=title,
                 description=description,
-                options=options,
+                options=enum_options(schema) or [],
                 multi=False,
                 default=default,
+                allow_custom=allows_custom_answer(schema),
             )
         case "string":
             return ElicitString(
@@ -623,7 +652,7 @@ def _choice_to_schema(request: ElicitChoice) -> dict[str, Any]:
         schema["description"] = request.description
     if request.default is not None:
         schema["default"] = request.default
-    return schema
+    return allow_custom_answer(schema) if request.allow_custom else schema
 
 
 def to_mcp_schema(request: ElicitRequest) -> dict[str, Any]:

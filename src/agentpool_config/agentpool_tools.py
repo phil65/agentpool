@@ -96,12 +96,16 @@ class AgentCliToolConfig(BaseToolConfig):
 
 
 class QuestionToolConfig(BaseToolConfig):
-    """Configuration for user interaction tool.
+    """Configuration for the question tool: ask the user questions with options.
+
+    The questions reach the user as an elicitation form (OpenCode clients show their
+    question picker). By default the user can type their own answer besides the options.
 
     Example:
         ```yaml
         tools:
           - type: question
+            allow_custom: false  # only the offered options
         ```
     """
 
@@ -110,14 +114,21 @@ class QuestionToolConfig(BaseToolConfig):
     type: Literal["question"] = Field("question", init=False)
     """User interaction tool."""
 
+    allow_custom: bool = Field(default=True, title="Allow custom answers")
+    """Let the user type their own answer besides the options.
+
+    Sent as the ``agentpool/allowCustom`` flag in the ``_meta`` of each choice property;
+    clients that don't know it show only the options."""
+
     def get_tool(self) -> Tool:
         """Convert config to QuestionTool instance."""
-        from agentpool.tool_impls.question import create_question_tool
+        from agentpool.tool_impls.question import DESCRIPTION, create_question_tool
 
         return create_question_tool(
             name=self.name or "question",
-            description=self.description or "Ask the user a clarifying question.",
+            description=self.description or DESCRIPTION,
             requires_confirmation=self.requires_confirmation,
+            allow_custom=self.allow_custom,
         )
 
 
