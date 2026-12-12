@@ -107,6 +107,7 @@ Where the flag comes from and goes:
 | Side | What happens |
 |------|--------------|
 | `question` tool | sets the flag on every choice (default) |
+| Claude Code agent | its AskUserQuestion goes out as the question tool's form (`multiSelect` → multi-select), always flagged (Claude Code offers "Other"); the answers go back as Claude Code's `answers` (question text → answer, multi-select joined with ", ") |
 | T3 / OpenCode V2 agents | their own "custom answer allowed" (`allowCustomAnswer`, `custom`) becomes the flag |
 | `serve-opencode` | flagged choices become form fields with `custom: true`; a form of only such choices is an OpenCode question (`metadata.kind: "question"`, title "Questions", linked to the tool call), anything else an `mcp-elicitation` form |
 | `serve-acp` | the schema goes out unchanged (`_meta` included); without client elicitation support, single-select questions become permission options (no custom answer) |
