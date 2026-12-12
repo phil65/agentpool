@@ -316,7 +316,7 @@ class SubagentTools(StaticResourceProvider):
 
         return "\n".join(lines) if lines else "No nodes available"
 
-    def _resolve_child_session(
+    async def _resolve_child_session(
         self,
         ctx: AgentContext,
         node: MessageNode[Any, Any],
@@ -331,6 +331,10 @@ class SubagentTools(StaticResourceProvider):
         history they are given, so a child session would only be bookkeeping until each
         session gets its own runtime (``ARCHITECTURE_SESSIONS_AGENTS.md`` §6 step 7).
 
+        A ``session_id`` no longer in the pool's registry (after a restart, or once the
+        registry dropped the idle session) is restored from storage, which records the
+        session's parent.
+
         Raises:
             ToolError: ``session_id`` names no child session of this conversation and
                 ``node``, or ``node`` is not a native agent.
@@ -344,15 +348,18 @@ class SubagentTools(StaticResourceProvider):
             return None
         parent = ctx.agent.active_session
         if session_id is not None:
-            existing = ctx.pool.sessions.get(session_id)
+            sessions = ctx.pool.sessions
+            found = sessions.get(session_id) or (
+                await ctx.pool.storage.load_session(session_id) if ctx.pool.storage else None
+            )
             if (
-                existing is None
-                or existing.parent_id != parent.session_id
-                or existing.agent_name != node.name
+                found is None
+                or found.parent_id != parent.session_id
+                or found.agent_name != node.name
             ):
                 msg = f"No session {session_id!r} of {node.name} in this conversation"
                 raise ToolError(msg)
-            return existing
+            return await sessions.open(session_id, node.name, agent_type=node.AGENT_TYPE)
         child = parent.child(node.name, fork_history=context == "fork", agent_type=node.AGENT_TYPE)
         return ctx.pool.sessions.register(child)
 
@@ -418,7 +425,7 @@ class SubagentTools(StaticResourceProvider):
             msg = f"Node {agent_or_team} does not support streaming"
             raise ToolError(msg)
 
-        child_session = self._resolve_child_session(
+        child_session = await self._resolve_child_session(
             ctx, node, context=context, session_id=session_id
         )
         run_stream = (

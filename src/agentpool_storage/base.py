@@ -109,8 +109,12 @@ class StorageProvider:
         model: str | None = None,
         agent_type: str | None = None,
         definition_version: str | None = None,
+        parent_id: str | None = None,
     ) -> None:
-        """Log a conversation (if supported)."""
+        """Log a conversation (if supported).
+
+        ``parent_id`` is the session that started this one (a subagent task's child).
+        """
 
     async def update_session_title(self, session_id: str, title: str) -> None:
         """Update the title of a conversation.

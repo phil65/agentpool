@@ -91,6 +91,7 @@ class MessageNode[TDeps, TResult](ABC):
         *,
         session_id: str | None = None,
         definition_version: str | None = None,
+        parent_id: str | None = None,
     ) -> None:
         """Log conversation to storage if enabled.
 
@@ -104,6 +105,7 @@ class MessageNode[TDeps, TResult](ABC):
             agent_type: Type of agent backend (native, claude, codex, etc.).
             session_id: Explicit session ID to log (defaults to ``self.session_id``).
             definition_version: Version of the agent definition the session runs with.
+            parent_id: The session that started this one (a subagent task's child).
         """
         target_session_id = session_id or self.session_id
 
@@ -125,6 +127,7 @@ class MessageNode[TDeps, TResult](ABC):
                 initial_prompt=initial_prompt,
                 on_title_generated=_set_session_title,
                 definition_version=definition_version,
+                parent_id=parent_id,
             )
 
     async def __aenter__(self) -> Self:

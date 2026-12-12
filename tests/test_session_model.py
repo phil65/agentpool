@@ -361,3 +361,55 @@ async def test_registry_open_restores_a_stored_session_with_its_backend_session(
         # Storage keeps the turn's answer, with the prompt inside it (design section 10.3)
         assert len(restored.history.get_history()) == 1
         assert await pool.sessions.open("ses_x", "a") is restored  # Now registered
+
+
+async def test_subagent_task_continues_child_session_from_storage(tmp_path: Any) -> None:
+    """A child session dropped from the registry (restart, eviction) is restored from storage.
+
+    The stored child records its parent, so restoring keeps the scoping: other
+    conversations' sessions stay refused, and an unknown ID is not created.
+    """
+    from agentpool import AgentsManifest
+    from agentpool_config.storage import SQLStorageConfig, StorageConfig
+    from agentpool_toolsets.builtin.subagent_tools import SubagentTools
+
+    url = f"sqlite+aiosqlite:///{tmp_path / 'history.db'}"
+    storage = StorageConfig(providers=[SQLStorageConfig(url=url)])
+    async with AgentPool(AgentsManifest(storage=storage)) as pool:
+        helper = Agent(name="helper", model=TestModel(custom_output_text="helped"))
+        lead = Agent(name="lead", model=TestModel(custom_output_text="ok"))
+        await pool.add_agent(helper)
+        await pool.add_agent(lead)
+        await lead.run("parent context")
+        tools = SubagentTools()
+        ctx = lead.get_context()
+        await tools.task(ctx, "helper", "do part 1", "Part 1")
+        [child] = pool.sessions.children_of(lead.session.session_id)
+        child_id = child.session_id
+        stored = await pool.storage.load_session(child_id)
+        assert stored is not None
+        assert stored.parent_id == lead.session.session_id
+
+        pool.sessions._sessions.pop(child_id)  # What a restart or an eviction does
+        result = await tools.task(ctx, "helper", "follow up", "Continue", session_id=child_id)
+        assert result.startswith("helped")
+        restored = pool.sessions.get(child_id)
+        assert restored is not None
+        assert restored is not child
+        # The stored run (its response carries the request) comes before the new turn
+        first, *rest = restored.history.get_history()
+        assert first.content == "helped"
+        assert "do part 1" in str(first.messages)
+        assert [m.content for m in rest] == [["follow up"], "helped"]
+
+        # Stored sessions of other conversations or agents stay refused, unknown IDs too
+        stranger = Session.create("helper", storage=pool.storage)
+        await pool.storage.save_session(stranger.snapshot())
+        pool.sessions._sessions.pop(child_id)
+        for foreign in ("ses_unknown", stranger.session_id):
+            with pytest.raises(ToolError, match="in this conversation"):
+                await tools.task(ctx, "helper", "x", "Foreign", session_id=foreign)
+        with pytest.raises(ToolError, match="in this conversation"):
+            await tools.task(ctx, "lead", "x", "Other agent", session_id=child_id)
+        assert pool.sessions.get("ses_unknown") is None
+        assert pool.sessions.get(child_id) is None  # The refused lookup restored nothing

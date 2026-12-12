@@ -97,6 +97,7 @@ class MemoryStorageProvider(StorageProvider):
         model: str | None = None,
         agent_type: str | None = None,
         definition_version: str | None = None,
+        parent_id: str | None = None,
     ) -> None:
         """Store conversation in memory (idempotent)."""
         if any(c["id"] == session_id for c in self.conversations):
@@ -108,6 +109,7 @@ class MemoryStorageProvider(StorageProvider):
             "start_time": start_time or get_now(),
             "agent_type": agent_type,
             "definition_version": definition_version,
+            "parent_id": parent_id,
         })
 
     async def update_session_title(self, session_id: str, title: str) -> None:

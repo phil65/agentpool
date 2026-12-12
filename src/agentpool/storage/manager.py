@@ -265,6 +265,7 @@ class StorageManager:
         initial_prompt: str | None = None,
         on_title_generated: Callable[[str], None] | None = None,
         definition_version: str | None = None,
+        parent_id: str | None = None,
     ) -> None:
         """Log session to all providers (idempotent).
 
@@ -280,6 +281,7 @@ class StorageManager:
             initial_prompt: Optional initial prompt to trigger title generation
             definition_version: Version of the agent definition the session runs with
             on_title_generated: Optional callback invoked when title is generated
+            parent_id: The session that started this one (a subagent task's child)
         """
         if not self.config.log_sessions:
             return
@@ -299,6 +301,7 @@ class StorageManager:
                     model=model,
                     agent_type=agent_type,
                     definition_version=definition_version,
+                    parent_id=parent_id,
                 ),
                 session_id=session_id,
             )

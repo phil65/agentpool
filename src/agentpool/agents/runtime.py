@@ -498,6 +498,7 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
             agent_type=agent.AGENT_TYPE,
             session_id=session_id,
             definition_version=version,
+            parent_id=self.session.parent_id,
         )
 
     async def _run_once(  # noqa: PLR0915

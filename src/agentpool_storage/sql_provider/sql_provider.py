@@ -162,6 +162,7 @@ class SQLModelProvider(StorageProvider):
         model: str | None = None,
         agent_type: str | None = None,
         definition_version: str | None = None,
+        parent_id: str | None = None,
     ) -> None:
         """Log conversation to database (idempotent)."""
         from sqlalchemy import select
@@ -181,6 +182,7 @@ class SQLModelProvider(StorageProvider):
                 start_time=now,
                 model=model,
                 agent_type=agent_type,
+                parent_id=parent_id,
                 metadata_json=(
                     {DEFINITION_VERSION_KEY: definition_version} if definition_version else {}
                 ),

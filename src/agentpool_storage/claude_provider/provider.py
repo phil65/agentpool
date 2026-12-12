@@ -585,6 +585,7 @@ class ClaudeStorageProvider(StorageProvider):
         model: str | None = None,
         agent_type: str | None = None,
         definition_version: str | None = None,
+        parent_id: str | None = None,
     ) -> None:
         """Log a conversation start.
 
