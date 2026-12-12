@@ -145,6 +145,13 @@ class CodexAgentConfig(BaseAgentConfig):
     output_type: OutputTypeField = None
     """Structured output type for responses."""
 
+    env_vars: dict[str, str] | None = Field(
+        default=None,
+        title="Environment Variables",
+        examples=[{"OPENAI_API_KEY": "", "RUST_LOG": "info"}],
+    )
+    """Environment variables to set for the Codex process."""
+
     def get_agent[TDeps](
         self,
         event_handlers: Sequence[AnyEventHandlerType] | None = None,

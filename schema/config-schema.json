@@ -8746,6 +8746,28 @@
             "code_output"
           ],
           "title": "Response type"
+        },
+        "env_vars": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Environment variables to set for the Codex process.",
+          "examples": [
+            {
+              "OPENAI_API_KEY": "",
+              "RUST_LOG": "info"
+            }
+          ],
+          "title": "Environment Variables"
         }
       },
       "title": "CodexAgentConfig",

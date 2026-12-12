@@ -88,3 +88,23 @@ def test_claude_code_executable_reaches_the_sdk() -> None:
 def test_claude_code_cli_path_is_set_by_agentpool() -> None:
     with pytest.raises(ValueError, match="'cli_path' is set by agentpool"):
         ClaudeCodeAgent(name="cc", sdk_options={"cli_path": "/opt/claude/claude"})
+
+
+async def test_codex_env_vars_reach_the_spawn(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`env_vars` from the node config are set for the Codex process (were dropped)."""
+    import codexed.transport
+
+    seen: list[dict[str, Any]] = []
+
+    def spawn(cmd: list[str], **kwargs: Any) -> Any:
+        seen.append(kwargs)
+        raise FileNotFoundError(cmd[0])
+
+    monkeypatch.setattr(codexed.transport.StdioChannel, "spawn", staticmethod(spawn))
+    config = CodexAgentConfig.model_validate({"name": "cx", "env_vars": {"AP_TEST_VAR": "1"}})
+    with pytest.raises(CodexProcessError):
+        async with CodexAgent.from_config(config):
+            pass
+    [kwargs] = seen
+    env = kwargs.get("env") or {}
+    assert env.get("AP_TEST_VAR") == "1"

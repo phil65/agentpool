@@ -389,6 +389,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             personality=config.personality,
             thread_options=config.thread_options,
             executable=config.executable,
+            env_vars=config.env_vars,
             # MCP and toolsets
             mcp_servers=config.get_mcp_servers(),
             toolsets=config.get_tool_providers(),
@@ -438,6 +439,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         # Create and connect client with MCP servers and elicitation callback
         self._client = CodexClient(
             codex_command=self._executable,
+            env_vars=self._env_vars or None,
             mcp_servers=mcp_servers_dict,
             on_user_input=self._on_user_input,
             on_mcp_elicitation=self._on_mcp_elicitation,
