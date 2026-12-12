@@ -1,6 +1,7 @@
 """Subagent runs as OpenCode child sessions (like OpenCode's ``subagent`` tool)."""
 
 import asyncio
+import inspect
 import json
 from typing import TYPE_CHECKING, Any
 
@@ -230,31 +231,43 @@ def slow_add() -> Iterator[asyncio.Event]:
     SLOW.clear()
 
 
+def _child_started(state: ServerState) -> asyncio.Event:
+    """Set once a child session's execution started (its run is registered and active).
+
+    Waiting on it instead of polling: the server may open the child well after the
+    subagent itself got going (the child's model lookup runs on the parent's event path).
+    """
+    started = asyncio.Event()
+    publish = state.bus.publish
+
+    def record(event: Any, event_type: str) -> None:
+        publish(event, event_type)
+        session_id = getattr(getattr(event, "data", None), "session_id", None)
+        session = state.sessions.get(session_id) if isinstance(session_id, str) else None
+        if event_type == "session.execution.started" and session and session.info.parent_id:
+            started.set()
+
+    state.bus.publish = record  # type: ignore[method-assign]
+    return started
+
+
 async def test_cancelling_the_parent_interrupts_the_child(
-    client: AsyncClient, slow_add: asyncio.Event
+    client: AsyncClient, state: ServerState, slow_add: asyncio.Event
 ) -> None:
-    started = slow_add
+    child_started = _child_started(state)
     sid = await create_session(client, agent="lead")
     response = await client.post(f"/api/session/{sid}/prompt", json={"text": "delegate"})
     assert response.status_code == 200, response.text
-    await asyncio.wait_for(started.wait(), 5)
-
-    async def child_running() -> bool:
-        children = await _children(client, sid)
-        active = (await client.get("/api/session/active")).json()["data"]
-        return len(children) == 1 and children[0]["id"] in active
-
-    await wait_for(child_running)
+    # The worker blocks in its tool and the server has opened its child: cancel mid-run
+    await slow_add.wait()
+    await child_started.wait()
     (child,) = await _children(client, sid)
+    assert child["id"] in (await client.get("/api/session/active")).json()["data"]
 
+    # Interrupting waits for the turn to end, and the child ends with it
     assert (await client.post(f"/api/session/{sid}/interrupt")).status_code == 200
-    await client.post(f"/api/experimental/session/{sid}/wait")
-
-    async def child_idle() -> bool:
-        info = (await client.get(f"/api/session/{child['id']}")).json()["data"]
-        return info.get("outcome") == "interrupted"
-
-    await wait_for(child_idle)
+    info = (await client.get(f"/api/session/{child['id']}")).json()["data"]
+    assert info["outcome"] == "interrupted"
     items = await messages(client, child["id"])
     assert items[-1]["type"] == "idle"
     assert items[-1]["outcome"] == "interrupted"
@@ -268,6 +281,42 @@ async def test_cancelling_the_parent_interrupts_the_child(
     # As OpenCode's: aborted, naming the child (the TUI shows this error on click)
     assert task["state"]["error"]["type"] == "aborted"
     assert child["id"] in task["state"]["error"]["message"]
+
+
+async def test_cancelling_while_a_child_opens_closes_the_turn_in_its_task(
+    client: AsyncClient, state: ServerState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A turn cancelled between two events closes its stream in the runner's task.
+
+    Here the runner is opening a child session when the cancel comes. Left open, the
+    stream was closed later by the garbage collector in another task, where pydantic-ai's
+    context variables and anyio's cancel scopes fail ("created in a different Context")
+    and the run can't clean up.
+    """
+    from agentpool_server.opencode_v2_server.runner import SessionRunner
+
+    streams: list[Any] = []
+    stream = SessionRunner._stream
+
+    def recording(self: SessionRunner, *args: Any, **kwargs: Any) -> Any:
+        streams.append(result := stream(self, *args, **kwargs))
+        return result
+
+    monkeypatch.setattr(SessionRunner, "_stream", recording)
+    opening = asyncio.Event()
+
+    async def never_opens(*args: Any, **kwargs: Any) -> Any:
+        opening.set()
+        await asyncio.Event().wait()
+
+    state.open_child_session = never_opens  # type: ignore[method-assign]
+    sid = await create_session(client, agent="lead")
+    await client.post(f"/api/session/{sid}/prompt", json={"text": "delegate"})
+    await opening.wait()  # The runner is outside the stream, opening the child
+
+    assert (await client.post(f"/api/session/{sid}/interrupt")).status_code == 200
+    (turn,) = streams
+    assert inspect.getasyncgenstate(turn) == inspect.AGEN_CLOSED
 
 
 async def test_nested_runs_without_an_end_of_their_own(

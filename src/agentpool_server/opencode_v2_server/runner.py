@@ -22,6 +22,7 @@ from agentpool.log import get_logger
 from agentpool.messaging.compaction import summarizing_context
 from agentpool.sessions.environment import SessionEnvironment, use_session_environment
 from agentpool.turns import TurnCancelled, TurnLimitReached
+from agentpool.utils.streams.helpers import closing
 from agentpool_server.opencode_v2_server.catalog import variant_category
 from agentpool_server.opencode_v2_server.children import SubagentSessions
 from agentpool_server.opencode_v2_server.prompt_input import payload_to_prompts
@@ -508,15 +509,20 @@ class SessionRunner:
             async with self.binder.hold(
                 node, session, model, has_history=has_history
             ) as pool_session:
+                # Closed here when the turn is cancelled between two events (e.g. while a
+                # child session opens): else the garbage collector closes it later, in
+                # another task, where the agent run can't clean up (its context variables
+                # and cancel scopes belong to this task)
                 with use_session_environment(environment):  # The session's directory
-                    stream = self._stream(node, prompts, session=pool_session, prompt_id=item.id)
-                    async for event in stream:
-                        subagent = await self.children.observe(event, self.converter)
-                        self.tasks.observe(event)
-                        if not subagent:
-                            self.converter.handle(event)
-                        if isinstance(event, StreamCompleteEvent) and event.turn is not None:
-                            outcome = event.turn.outcome
+                    turn = self._stream(node, prompts, session=pool_session, prompt_id=item.id)
+                    async with closing(turn) as stream:
+                        async for event in stream:
+                            subagent = await self.children.observe(event, self.converter)
+                            self.tasks.observe(event)
+                            if not subagent:
+                                self.converter.handle(event)
+                            if isinstance(event, StreamCompleteEvent) and event.turn is not None:
+                                outcome = event.turn.outcome
             await self.children.end_turn(cancelled=isinstance(outcome, TurnCancelled))
             self.converter.finish()
             self._report_end(outcome)
