@@ -148,3 +148,42 @@ agents:
             # Should raise because the agent doesn't exist and ModelRetry exhausts retries
             with pytest.raises(UnexpectedModelBehavior, match="exceeded max retries"):
                 await orchestrator.run("Try async task")
+
+
+async def _start_background_task(*, with_vfs: bool) -> tuple[str, str]:
+    """Start a background task from a lead agent; its reply and the output it wrote."""
+    from pydantic_ai.models.test import TestModel
+
+    from agentpool import Agent
+    from agentpool_toolsets.builtin.subagent_tools import SubagentTools
+    from agentpool_toolsets.vfs_toolset import VFSTools, vfs_read
+
+    async with AgentPool() as pool:
+        worker = Agent(name="worker", model=TestModel(custom_output_text="background result"))
+        lead = Agent(name="lead", model=TestModel(custom_output_text="ok"))
+        await pool.add_agent(worker)
+        await pool.add_agent(lead)
+        if with_vfs:
+            lead.tools.add_provider(VFSTools())
+        ctx = lead.get_context()
+        reply = await SubagentTools().task(ctx, "worker", "work", "Background", async_mode=True)
+        [task] = [t for t in asyncio.all_tasks() if t.get_name().startswith("async_task_")]
+        await task
+        path = next(line.split(": ", 1)[1] for line in reply.splitlines() if "/tasks/" in line)
+        return reply, await vfs_read(ctx, path)
+
+
+async def test_async_task_reply_names_the_tool_that_reads_its_output() -> None:
+    """The output lives in the agent's internal filesystem: only vfs_read reaches it."""
+    reply, output = await _start_background_task(with_vfs=True)
+    assert "Use the vfs_read tool" in reply
+    assert "the read tool" not in reply
+    assert "background result" in output
+
+
+async def test_async_task_reply_without_vfs_tools_does_not_promise_a_read() -> None:
+    """Without the vfs toolset no tool of the agent reads the output: the reply says so."""
+    reply, _ = await _start_background_task(with_vfs=False)
+    assert "the read tool" not in reply
+    assert "vfs_read" not in reply
+    assert "async_mode" in reply  # Run it in the foreground to get the result

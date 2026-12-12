@@ -38,6 +38,9 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+VFS_READ_TOOL = "vfs_read"
+"""The tool that reads a background task's output file (vfs toolset)."""
+
 # Set to hold references to background tasks, preventing GC while running
 _background_tasks: set[asyncio.Task[Any]] = set()
 
@@ -245,11 +248,20 @@ async def _start_in_background(
     ctx.agent.register_local_task(
         task_id, task, functools.partial(_read_task_output, fs, output_path)
     )
+    # The file is in the agent's internal filesystem, not on disk: file tools (agentpool's
+    # read, an external agent's own) don't reach it, only the vfs toolset's vfs_read does
+    if await ctx.agent.tools.get_tools(state="enabled", names=VFS_READ_TOOL):
+        how_to_read = f"Use the {VFS_READ_TOOL} tool to check the output file for results."
+    else:
+        how_to_read = (
+            "The output file is in the agent's internal filesystem, which your file tools "
+            "can't read. To use the result yourself, run the task with async_mode=False."
+        )
     return (
         f"Task started in background.\n"
         f"Task ID: {task_id}\n"
         f"Output will be written to: {output_path}\n"
-        f"Use the read tool to check the output file for results."
+        f"{how_to_read}"
     )
 
 
@@ -382,7 +394,7 @@ class SubagentTools(StaticResourceProvider):
 
         In async mode, the task starts in the background and returns immediately
         with a task ID. The output is streamed to /tasks/{task_id}/output.md in
-        the internal filesystem, which can be read later.
+        the internal filesystem, which the vfs_read tool (vfs toolset) reads.
 
         Args:
             agent_or_team: The agent or team to execute the task
