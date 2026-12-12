@@ -32,16 +32,16 @@ permission prompt shows as a diff.
 
 The TUI matches `shell, glob, read, grep, webfetch, websearch, write, edit, subagent, execute,
 patch, todowrite, question, skill` (aliases `bash`, `task`, `apply_patch`); anything else gets
-the generic line `name [arg=value, ...]`. The web client additionally renders `list`.
+the generic line `name [arg=value, ...]`. The web client still renders `list` too, but folders are
+shown as `read` (as OpenCode itself does since its list tool went in 2026-04).
 
 | OpenCode renderer | Reads | AgentPool tools shown with it |
 |---|---|---|
 | `shell` | `input.command`, `input.workdir`; `metadata.shellID/status` (background shells, not supported) | `bash`, `sandbox_bash`, Claude Code `Bash`, Codex `bash` |
-| `read` | `input.path/offset/limit`; `metadata.loaded` | `read`, `Read` |
+| `read` | `input.path/offset/limit`; `metadata.loaded` (`truncated` is sent, not shown) | `read`, `Read`; `list_directory`, `LS` (OpenCode reads folders with `read`: "→ Read work/") |
 | `edit` | `input.path`; `metadata.files[0]` (diff), `metadata.diagnostics` | `edit` (also `edit_batch`), `regex_replace_lines`, `Edit` |
 | `write` | `input.path`, `input.content`; `metadata.diagnostics` | `write`, `Write` |
 | `grep` / `glob` | `input.pattern/path/include`; `metadata.matches` / `metadata.count` (0 is not shown) | `grep` (matches), `Grep` (matches in content and count mode; its default files mode has only a file count, which the grep renderer doesn't show), `Glob` (count) |
-| `list` (web only) | `input.path` | `list_directory`, `LS` (TUI: generic line) |
 | `todowrite` | `input.todos` (`{content, status}`): checklist, TUI sidebar, web todo dock | `set_plan` (`entries` -> `todos`), Claude Code `TodoWrite` |
 | `skill` | `metadata.name` or `input.id` | `load_skill`, `Skill` |
 | `subagent` | `input.agent/description`; `metadata.sessionID` (child session link) | `task`, `Task`, `Agent` (no child sessions) |

@@ -39,7 +39,9 @@ TOOL_DISPLAYS: dict[str, ToolDisplay] = {
     "edit": ToolDisplay("edit", _EDIT),
     "regex_replace_lines": ToolDisplay("edit"),
     "grep": ToolDisplay("grep", {"file_pattern": "include"}),
-    "list_directory": ToolDisplay("list"),
+    # OpenCode lists folders through read since its list tool went (2026-04); the TUI has no
+    # list renderer (the web still has one)
+    "list_directory": ToolDisplay("read"),
     "load_skill": ToolDisplay("skill", {"skill_name": "id"}),
     "set_plan": ToolDisplay("todowrite", {"entries": "todos"}),
     "task": ToolDisplay("subagent", {"agent_or_team": "agent"}),
@@ -50,7 +52,7 @@ TOOL_DISPLAYS: dict[str, ToolDisplay] = {
     "Edit": ToolDisplay("edit", _FILE | _EDIT),
     "Glob": ToolDisplay("glob"),
     "Grep": ToolDisplay("grep", {"glob": "include"}),
-    "LS": ToolDisplay("list"),
+    "LS": ToolDisplay("read"),
     "WebFetch": ToolDisplay("webfetch"),
     "WebSearch": ToolDisplay("websearch"),
     "Task": ToolDisplay("subagent", {"subagent_type": "agent"}),
