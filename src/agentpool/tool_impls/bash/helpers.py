@@ -37,3 +37,12 @@ def format_output(
     if suffix_parts:
         return f"{output}\n\n{' | '.join(suffix_parts)}"
     return output
+
+
+def output_line(data: str) -> str:
+    """A chunk of streamed process output, ending with its line break.
+
+    Most exxec environments (the local one among them) stream output line by line with
+    the line breaks stripped; joined as they come, every line would run into the next.
+    """
+    return data if not data or data.endswith("\n") else data + "\n"

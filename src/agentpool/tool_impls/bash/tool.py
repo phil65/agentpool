@@ -15,7 +15,7 @@ from exxec.events import (
 
 from agentpool.agents.context import AgentContext  # noqa: TC001
 from agentpool.log import get_logger
-from agentpool.tool_impls.bash.helpers import format_output, truncate_output
+from agentpool.tool_impls.bash.helpers import format_output, output_line, truncate_output
 from agentpool.tools.base import Tool, ToolResult
 from agentpool.utils.streams import closing
 
@@ -106,6 +106,7 @@ class BashTool(Tool[ToolResult]):
                             process_id = pid
                             await ctx.events.process_started(pid, cmd, success=True)
                         case OutputEvent(process_id=pid, data=data, stream=stream):
+                            data = output_line(data)
                             if stream == "stderr":
                                 stderr_parts.append(data)
                             else:

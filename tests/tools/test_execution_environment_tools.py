@@ -1,6 +1,7 @@
 """End-to-end tests for execution environment tools."""
 
 import re
+import sys
 from typing import TYPE_CHECKING, Any
 
 from anyenv.process_manager import ProcessOutput
@@ -184,6 +185,19 @@ class TestCodeExecution:
         # Check events were emitted
         events = get_progress_events(test_agent)
         assert len(events) >= 1
+
+    async def test_command_output_keeps_its_line_breaks(self, agent_ctx: AgentContext):
+        """Local environments stream output line by line, without the line breaks."""
+        from exxec import LocalExecutionEnvironment
+
+        script = "print('first'); print('second')"
+        tool = BashTool(name="bash", env=LocalExecutionEnvironment())
+
+        result = await tool.execute_and_unwrap(
+            ctx=agent_ctx, command=f'"{sys.executable}" -c "{script}"'
+        )
+
+        assert "first\nsecond" in result
 
     async def test_execute_command_with_output_limit(
         self, agent_ctx: AgentContext, test_agent: Agent

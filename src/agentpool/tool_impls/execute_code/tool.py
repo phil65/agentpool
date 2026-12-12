@@ -16,6 +16,7 @@ from exxec.events import (
 
 from agentpool.agents.context import AgentContext  # noqa: TC001
 from agentpool.log import get_logger
+from agentpool.tool_impls.bash.helpers import output_line
 from agentpool.tools.base import Tool
 from agentpool.utils.identifiers import script_slug
 from agentpool.utils.streams import closing
@@ -85,6 +86,7 @@ class ExecuteCodeTool(Tool[str]):
                             await ctx.events.process_started(pid, cmd, success=True)
 
                         case OutputEvent(data=data):
+                            data = output_line(data)
                             output_parts.append(data)
                             if process_id:
                                 await ctx.events.process_output(process_id, data)
