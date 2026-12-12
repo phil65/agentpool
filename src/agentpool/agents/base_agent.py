@@ -588,14 +588,16 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         session.overrides = session.overrides.model_copy(update={"modes": modes})
         return True
 
-    async def _save_session_overrides(self) -> None:
-        """Store the overrides of the session acting with its stored record.
+    async def _save_session_overrides(self, session: Session | None = None) -> None:
+        """Store the overrides of ``session`` (default: the one acting) with its record.
 
         A session restored from storage gets them back (``Session.from_session_data``),
         so settings picked for it survive a restart. A session not stored yet keeps them
-        in memory until it is (its first turn records it).
+        in memory until it is (its first turn records it, then stores them).
         """
-        if (session := self._explicit_session) is None or (storage := self.storage) is None:
+        if session is None:
+            session = self._explicit_session
+        if session is None or (storage := self.storage) is None:
             return
         if (stored := await storage.load_session(session.session_id)) is None:
             return
@@ -1782,7 +1784,11 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         options = {option.id: option for option in self.config_options}
         if (option := options.get(category_id)) is None:
             raise UnknownCategoryError(category_id, list(options))
+        session = self._explicit_session
+        before = session.overrides if session is not None else None
         await option.apply(self, mode_id)
+        if session is not None and session.overrides != before:  # Kept for the session
+            await self._save_session_overrides(session)
 
     @abstractmethod
     async def list_sessions(

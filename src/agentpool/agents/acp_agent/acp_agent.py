@@ -844,8 +844,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         if not self._connection:
             raise AgentNotInitializedError
         # The session's ACP session: new, or resumed in this connection (after a restart)
-        created = self._sdk_session_id is None
-        if created:
+        if self._sdk_session_id is None:
             await self._create_session()
         elif self._sdk_session_id not in self._states:
             await self._load_acp_session(self._sdk_session_id, replay=False)
@@ -865,8 +864,6 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         yield RunStartedEvent(session_id=run_session_id, run_id=run_id, agent_name=self.name)
         if self.storage:
             await self.storage.update_sdk_session_id(run_session_id, state.session_id)
-            if created and self._session_picks():  # Picked before the session was stored
-                await self._save_session_overrides()
         final_blocks = convert_to_acp_content(prompts)
         # Handle ephemeral execution (fork session if store_history=False)
         acp_session_id = state.session_id
