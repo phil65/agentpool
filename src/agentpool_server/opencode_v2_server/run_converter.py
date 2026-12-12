@@ -624,6 +624,32 @@ class RunEventConverter:
                 executed=True,
             ),
         )
+        if tool.todos is not None and display_name(tool.name) != "todowrite":
+            self._plan_checklist(tool, tool.todos)
+
+    def _plan_checklist(self, tool: _ToolState, todos: list[dict[str, Any]]) -> None:
+        """Show the plan a tool changed (step plan tools) as a ``todowrite`` part after it.
+
+        OpenCode's checklist and its sidebar read ``input.todos`` of the latest completed
+        ``todowrite``; the tool's own part can't carry it (its input is sent before it runs).
+        """
+        plan = _ToolState(
+            call_id=f"{tool.call_id}-plan",
+            name="todowrite",
+            message_id=tool.message_id,
+            todos=todos,
+        )
+        self.emit(
+            SessionToolInputStarted,
+            SessionToolInputStartedData(
+                session_id=self.session_id,
+                assistant_message_id=plan.message_id,
+                id=plan.call_id,
+                name=plan.name,
+            ),
+        )
+        self._call_tool(plan, {"todos": todos})
+        self._finish_tool(plan, json.dumps(todos, indent=2), None)
 
     # --- main dispatch -------------------------------------------------------------------
 

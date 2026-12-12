@@ -15,7 +15,7 @@ they do through events while they run, and the V2 server derives OpenCode's tool
 | tool name, arguments | `name` and `state.input`, renamed by `tool_display.py` (`bash` -> `shell`, `old_string` -> `oldString`, ...); the original name in `metadata.agentpoolTool` |
 | `DiffContentItem` (`file_edit_progress`) | `metadata.files`: one `FileDiff` per file (`{file, patch, additions, deletions, status}`), first to latest content; the step's `snapshot.files`; a `filesystem.changed` event |
 | `ProcessSignal` exit / kill | `metadata.exit`, `metadata.killed` |
-| `PlanUpdateEvent` of the call | `metadata.todos` |
+| `PlanUpdateEvent` of the call | `metadata.todos`; for a tool not shown as `todowrite`, also an extra `todowrite` part after it |
 | `StatsContentItem` (latest of the call) | `metadata.matches` (matching lines), `metadata.count` (files / entries), `metadata.truncated`: the grep and glob renderers show "(N matches)" |
 | text items, process output | `metadata.output` (the web client shows it while the call runs) |
 | progress title | `metadata.title` (V2 has no title field; kept for other readers) |
@@ -42,7 +42,7 @@ shown as `read` (as OpenCode itself does since its list tool went in 2026-04).
 | `edit` | `input.path`; `metadata.files[0]` (diff), `metadata.diagnostics` | `edit` (also `edit_batch`), `regex_replace_lines`, `Edit` |
 | `write` | `input.path`, `input.content`; `metadata.diagnostics` | `write`, `Write` |
 | `grep` / `glob` | `input.pattern/path/include`; `metadata.matches` / `metadata.count` (0 is not shown) | `grep` (matches), `Grep` (matches in content and count mode; its default files mode has only a file count, which the grep renderer doesn't show), `Glob` (count) |
-| `todowrite` | `input.todos` (`{content, status}`): checklist, TUI sidebar, web todo dock | `set_plan` (`entries` -> `todos`), Claude Code `TodoWrite` |
+| `todowrite` | `input.todos` (`{content, status}`): checklist, TUI sidebar, web todo dock (the latest completed `todowrite`) | `set_plan` (`entries` -> `todos`), Claude Code `TodoWrite`. Other tools that change the plan (the step plan tools `add_plan_entry`, `update_plan_entry`, `remove_plan_entry`) keep their own line and are followed by a `todowrite` part (`<call id>-plan`) with the whole plan |
 | `skill` | `metadata.name` or `input.id` | `load_skill`, `Skill` |
 | `subagent` | `input.agent/description`; `metadata.sessionID` (child session link) | `task`, `Task`, `Agent` (no child sessions) |
 | `webfetch` / `websearch` | `input.url` / `input.query`; `metadata.provider` | `WebFetch`, `WebSearch`, Codex `web_search` |

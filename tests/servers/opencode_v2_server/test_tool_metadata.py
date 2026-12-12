@@ -275,3 +275,54 @@ def test_tools_without_result_stats_send_no_counts() -> None:
 
     metadata = _success(emitted).metadata or {}
     assert not {"matches", "count", "truncated"} & metadata.keys()
+
+
+def _plan(*entries: tuple[str, str]) -> PlanUpdateEvent:
+    plan = [PlanEntry(content=c, status=s) for c, s in entries]  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+    return PlanUpdateEvent(entries=plan, tool_call_id="c1")
+
+
+def test_step_plan_tools_are_followed_by_the_todo_checklist() -> None:
+    """The TUI's checklist and sidebar read ``input.todos`` of the latest ``todowrite``."""
+    converter, emitted = _converter()
+    plan = _plan(("Fix", "in_progress"), ("Test", "pending"))
+    _run_tool(converter, "update_plan_entry", {"index": 0, "status": "in_progress"}, plan)
+    converter.finish()
+
+    started = [d for cls, d in emitted if cls is models.SessionToolInputStarted]
+    assert [(d.id, d.name) for d in started] == [
+        ("c1", "update_plan_entry"),
+        ("c1-plan", "todowrite"),
+    ]
+    todos = [
+        {"content": "Fix", "status": "in_progress", "priority": "medium"},
+        {"content": "Test", "status": "pending", "priority": "medium"},
+    ]
+    (called,) = [d for cls, d in emitted if cls is models.SessionToolCalled and d.id == "c1-plan"]
+    assert called.input == {"todos": todos}
+    (done,) = [d for cls, d in emitted if cls is models.SessionToolSuccess and d.id == "c1-plan"]
+    assert (done.metadata or {})["todos"] == todos
+    assert done.assistant_message_id == called.assistant_message_id
+
+
+def test_no_extra_checklist_without_a_plan_change() -> None:
+    """``set_plan`` is a todowrite itself; a failed step tool changed nothing."""
+    converter, emitted = _converter()
+    _run_tool(converter, "set_plan", {"entries": []}, _plan(("Fix", "pending")))
+    converter.handle(
+        ToolCallStartEvent(tool_call_id="c2", tool_name="update_plan_entry", title="u")
+    )
+    converter.handle(
+        ToolCallCompleteEvent(
+            tool_call_id="c2",
+            tool_name="update_plan_entry",
+            tool_input={"index": 9},
+            tool_result="Error: Index 9 out of range (0-0)",
+            agent_name="a",
+            message_id="",
+        )
+    )
+    converter.finish()
+
+    names = [d.name for cls, d in emitted if cls is models.SessionToolInputStarted]
+    assert names == ["todowrite", "update_plan_entry"]
