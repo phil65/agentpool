@@ -138,6 +138,18 @@ These come from the interim session/agent model. They are tracked, with the code
 - Tool display mapping (`tool_display.py`) covers AgentPool's built-in tools and Claude Code's
   and Codex's common ones. Other tools use OpenCode's generic renderer.
 
+## Later
+
+Owner decisions to revisit, not planned yet:
+
+- **Background shells** (OpenCode's ctrl+b and its background-shell list/read/kill API): could map
+  onto AgentPool's process tools (exxec). Not now (2026-12-12): OpenCode's model is a persistent
+  terminal, AgentPool's process tools run piped processes, so the semantics differ; the routes
+  answer "not supported" until someone needs this from the OpenCode UI.
+- **Shared, self-registering OpenCode servers** (a `service.json` registration with a password
+  that rotates on restart, issue #82 finding 7): AgentPool spawns its own `opencode serve` or uses
+  a fixed URL and password. Waiting for the reporter on how common that setup is.
+
 ## Upgrading to a new OpenCode version
 
 See "Updating the OpenCode version" in the repository's `AGENTS.md` (commands, review checklist,
