@@ -439,8 +439,7 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
             agent._default_session.set_session_id(agent.session_id)
             await self._log_new_session(prompts, model=None, session_id=agent.session_id)
         elif session_id and agent.session_id != session_id:
-            agent.session_id = session_id
-            agent._default_session.set_session_id(session_id)
+            agent.bind_default_session(session_id)
         return session_id
 
     async def _follow_definition(self, *, new: bool) -> NoticeEvent | None:

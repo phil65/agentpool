@@ -8,7 +8,8 @@ from unittest.mock import AsyncMock
 from aclientp.schema import v2
 import httpx2
 
-from agentpool.agents.events import StreamCompleteEvent
+from agentpool import AgentPool
+from agentpool.agents.events import RunStartedEvent, StreamCompleteEvent
 from agentpool.agents.opencode_v2_agent import OpenCodeV2Agent
 from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
 from opencode_v2_sdk.client import OpenCodeV2Client, OpenCodeV2Error
@@ -85,6 +86,32 @@ async def test_new_session_shows_the_configured_model() -> None:
         assert agent.model_name == "openai/gpt-5"
         await agent.set_model("anthropic/claude-sonnet-4-5")
         assert agent.model_name == "anthropic/claude-sonnet-4-5"
+
+
+async def test_external_turn_streams_to_resumed_idle_session() -> None:
+    """#11: a turn driven from another client reaches the resumed ACP session, unprompted."""
+    server = _FakeV2Server()
+    http, client = _client(server)
+    pool = AgentPool()
+    agent = OpenCodeV2Agent(name="oc", client=client, agent_pool=pool)
+    pool.register("oc", agent)
+    bg: list[BaseAgent.BackgroundEvent] = []
+    agent.background_event.connect(bg.append)
+    async with http, pool, agent:
+        await pool.storage.log_session(session_id="pool_1", node_name="oc")
+        await pool.storage.update_sdk_session_id("pool_1", "ses_1")
+        acp, conn = await _acp(agent)
+        await acp.resume_session(v2.ResumeSessionRequest(session_id="pool_1", cwd="/work"))
+        assert agent.session_id == "pool_1"
+        _push_external_turn(server)
+        async with asyncio.timeout(5):
+            while not any(isinstance(b.event, StreamCompleteEvent) for b in bg):
+                await asyncio.sleep(0.01)
+        assert any(isinstance(b.event, RunStartedEvent) for b in bg)
+        assert {b.session_id for b in bg} == {"pool_1"}
+        async with asyncio.timeout(5):  # The ACP session forwards them to its client
+            while "external" not in str(conn.mock_calls):
+                await asyncio.sleep(0.01)
 
 
 async def test_sse_loop_reconnects_after_clean_end_of_stream() -> None:

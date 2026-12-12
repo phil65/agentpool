@@ -768,6 +768,16 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         event = self.AgentReset(agent_name=self.name)
         await self.agent_reset.emit(event)
 
+    def bind_default_session(self, session_id: str) -> None:
+        """Make ``session_id`` the agent's own (default) session.
+
+        For a server restoring a session onto the default session (an agent without
+        ``concurrent_sessions``): what the agent emits between turns (e.g. a turn another
+        client of its backend drives) then carries this session's ID.
+        """
+        self.session_id = session_id
+        self._default_session.set_session_id(session_id)
+
     async def start_new_session(self) -> None:
         """Detach from the current session so the next run starts a fresh conversation.
 

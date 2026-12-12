@@ -461,7 +461,12 @@ class AgentPoolACPAgent(V2Agent):
         if not loaded:
             details = f"Agent {agent.name!r} failed to {action} the session"
             raise RequestError.internal_error({"details": details})
-        return pool_session.history if pool_session is not None else agent.conversation
+        if pool_session is not None:
+            return pool_session.history
+        # Restored onto the agent's own session: what it emits between turns (a turn
+        # another client of its backend drives) is this session's
+        agent.bind_default_session(session.session_id)
+        return agent.conversation
 
     def _schedule_session_setup(self, session: ACPSession, *, new: bool = False) -> None:
         """Send commands, load rules and workspace skills once the session response is out."""
