@@ -569,14 +569,16 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         """Set the configured model (with the variant) on the session.
 
         Without a configured model, the session's active one (the server's default) gets
-        the variant.
+        the variant. Without a session yet, ``_ensure_session`` creates it with the
+        configured model: that one is the active model from now on.
         """
         target = self._model or self._active_model_name
-        if self._client is None or self._sdk_session_id is None or target is None:
+        if self._client is None or target is None:
             return
         models = self._cached_models or await self._fetch_models_raw()
         ref = parse_model_ref(target, variant=self._variant, available_models=models)
-        await self._client.switch_model(self._sdk_session_id, ref)
+        if self._sdk_session_id is not None:
+            await self._client.switch_model(self._sdk_session_id, ref)
         self._active_model_name = format_model_ref(ref)
 
     async def _sync_session_permissions(self) -> None:
@@ -1010,6 +1012,8 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         """Start a fresh OpenCode V2 session on the next turn."""
         await super().start_new_session()
         self._sdk_session_id = None
+        if self._model is not None:  # The model the next session is created with
+            self._active_model_name = self._model
 
     async def compact(
         self,
