@@ -1,6 +1,9 @@
 """Tool metadata the OpenCode clients render (diffs, exit codes, todos, changed files)."""
 
-from typing import Any
+import json
+from typing import TYPE_CHECKING, Any
+
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from agentpool.agents.events import (
     DiffContentItem,
@@ -14,6 +17,15 @@ from agentpool_server.opencode_v2_server.events import new_session_id
 from agentpool_server.opencode_v2_server.run_converter import RunEventConverter
 from agentpool_server.opencode_v2_server.tool_display import display_input, display_name
 from opencode_v2_sdk import models
+
+from .conftest import create_session, wait_for
+
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+    from pathlib import Path
+
+    from httpx2 import AsyncClient
 
 
 def _converter() -> tuple[RunEventConverter, list[tuple[type[Any], Any]]]:
@@ -162,3 +174,43 @@ def test_edit_arguments_use_opencode_names() -> None:
         "newString": "y",
         "replaceAll": True,
     }
+
+
+async def test_an_edit_permission_shows_the_diff(
+    client: AsyncClient, pool: Any, tmp_path: Path
+) -> None:
+    """The permission prompt renders ``metadata.files[0].patch`` (else "No diff provided")."""
+    target = tmp_path / "a.py"
+    target.write_text("def f():\n    return 1\n")
+    args = {"path": str(target), "old_string": "return 1", "new_string": "return 2"}
+
+    def edit(path: str, old_string: str, new_string: str) -> str:
+        """Edit a file."""
+        return "edited"
+
+    async def stream(messages: list[Any], info: AgentInfo) -> AsyncIterator[Any]:
+        if len(messages) == 1:
+            yield {0: DeltaToolCall(name="edit", json_args=json.dumps(args), tool_call_id="c1")}
+        else:
+            yield "done"
+
+    agent = pool.all_agents["guarded"]
+    agent.tools.register_tool(edit)
+    agent._model = FunctionModel(stream_function=stream)
+    sid = await create_session(client, agent="guarded")
+    await client.post(f"/api/session/{sid}/prompt", json={"text": "edit"})
+
+    async def asked() -> bool:
+        return bool((await client.get(f"/api/session/{sid}/permission")).json()["data"])
+
+    await wait_for(asked)
+    request = (await client.get(f"/api/session/{sid}/permission")).json()["data"][0]
+    (file,) = request["metadata"]["files"]
+    assert file["file"] == str(target)
+    assert "@@ -1,2 +1,2 @@" in file["patch"]  # The whole file, at its real lines
+    assert "-    return 1" in file["patch"]
+    assert "+    return 2" in file["patch"]
+    await client.post(
+        f"/api/session/{sid}/permission/{request['id']}/reply", json={"decision": "reject"}
+    )
+    await client.post(f"/api/experimental/session/{sid}/wait")

@@ -23,7 +23,9 @@ from agentpool.ui.base import InputProvider
 from agentpool.utils import identifiers
 from agentpool.utils.time_utils import now_ms
 from agentpool_config.storage import DATA_DIR
+from agentpool_server.opencode_v2_server.diffs import file_diff
 from agentpool_server.opencode_v2_server.events import build_event
+from agentpool_server.opencode_v2_server.tool_display import display_input, display_name
 from opencode_v2_sdk.models import (
     FormBooleanField,
     FormCancelled,
@@ -605,6 +607,9 @@ class SessionInputProvider(InputProvider):
         if context.tool_call_id and (msg_id := self.tool_message_id(context.tool_call_id)):
             source = PermissionSourceTool(message_id=msg_id, id=context.tool_call_id)
         message = tool_description or f"{tool_name}({preview})"
+        metadata = _json_safe(args)
+        if (files := await _change_preview(tool_name, args, self.directory)) is not None:
+            metadata["files"] = files
         try:
             answer = await self.permissions.ask(
                 session_id=self.session_id,
@@ -613,7 +618,7 @@ class SessionInputProvider(InputProvider):
                 action=tool_name,
                 resources=[resource],
                 save=["*"],
-                metadata=_json_safe(args),
+                metadata=metadata,
                 source=source,
                 message=message,
             )
@@ -715,6 +720,51 @@ def _permission_resource(args: dict[str, Any]) -> str:
         if isinstance(value, str) and value:
             return value
     return "*"
+
+
+_PREVIEW_MAX_BYTES = 1_000_000
+
+
+async def _change_preview(
+    tool_name: str, args: dict[str, Any], directory: str
+) -> list[dict[str, Any]] | None:
+    """The change an edit or write would make, as OpenCode ``FileDiff`` records.
+
+    OpenCode's permission prompt shows ``files[0].patch`` (else "No diff provided"). The
+    edit is applied to the current file to diff it at its real lines; when the old text
+    isn't found as is (the tool may match more loosely), the snippets are diffed.
+    """
+    kind = display_name(tool_name)
+    if kind not in {"edit", "write"}:
+        return None
+    shown = display_input(tool_name, args)
+    path = shown.get("path")
+    if not isinstance(path, str) or not path:
+        return None
+    match shown:
+        case {"oldString": str() as old, "newString": str() as new}:
+            before = await _read_text(path, directory)
+            if before is not None and old and old in before:
+                after = before.replace(old, new, -1 if shown.get("replaceAll") else 1)
+                diff = file_diff(path, before, after)
+            else:
+                diff = file_diff(path, old, new)
+        case {"content": str() as content} if kind == "write":
+            diff = file_diff(path, await _read_text(path, directory), content)
+        case _:
+            return None
+    return [diff.model_dump(exclude_none=True)]
+
+
+async def _read_text(path: str, directory: str) -> str | None:
+    """A text file's content (None if missing, too large or unreadable)."""
+    target = anyio.Path(path) if anyio.Path(path).is_absolute() else anyio.Path(directory) / path
+    try:
+        if not await target.is_file() or (await target.stat()).st_size > _PREVIEW_MAX_BYTES:
+            return None
+        return await target.read_text(errors="replace")
+    except OSError:
+        return None
 
 
 def _json_safe(value: dict[str, Any]) -> dict[str, Any]:
