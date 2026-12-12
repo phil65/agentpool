@@ -61,6 +61,8 @@ from agentpool_server.opencode_v2_server.tool_display import (
     display_name,
 )
 from opencode_v2_sdk.models import (
+    FilesystemChanged,
+    FilesystemChangedData,
     SessionCompactionEnded,
     SessionCompactionEndedData,
     SessionCompactionFailed,
@@ -818,13 +820,19 @@ class RunEventConverter:
         self._tool_progress(tool, extra)
 
     def _record_diff(self, tool: _ToolState, item: DiffContentItem) -> None:
-        """Keep the content before the call and the latest content of a changed file."""
+        """Keep the content before the call and the latest content of a changed file.
+
+        Also announces the change (``filesystem.changed``, which OpenCode's file watcher
+        sends), so the web client's review panel refreshes.
+        """
         before = tool.diffs[item.path][0] if item.path in tool.diffs else item.old_text
         tool.diffs[item.path] = (before, item.new_text)
         tool.file_diffs = None
         step = self.step
         if step is not None and step.message_id == tool.message_id and item.path not in step.files:
             step.files.append(item.path)
+        event = "add" if item.old_text is None else "change"
+        self.emit(FilesystemChanged, FilesystemChangedData(file=item.path, event=event))
 
     def _on_compaction(
         self, phase: str, trigger: Literal["auto", "manual"], error: str | None

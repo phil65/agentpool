@@ -34,7 +34,7 @@ def _converter() -> tuple[RunEventConverter, list[tuple[type[Any], Any]]]:
         session_id=new_session_id(),
         agent_id="a",
         model_ref=models.ModelRef.model_validate({"id": "m", "providerID": "p"}),
-        emit=lambda cls, data: emitted.append((cls, data)),
+        emit=lambda event_cls, data: emitted.append((event_cls, data)),
         clock=lambda: 1000,
     )
     return converter, emitted
@@ -150,6 +150,21 @@ def test_a_step_lists_the_files_its_tools_changed() -> None:
 
     (ended,) = [data for cls, data in emitted if cls is models.SessionStepEnded]
     assert ended.files == ["/w/a.py"]
+
+
+def test_changed_files_are_announced() -> None:
+    """The web client's review panel refreshes on ``filesystem.changed``."""
+    converter, emitted = _converter()
+    _run_tool(
+        converter,
+        "edit",
+        {"path": "/w/a.py"},
+        _diff("/w/a.py", "a\n", "b\n"),
+        _diff("/w/new.py", None, "c\n"),
+    )
+
+    changes = [data for cls, data in emitted if cls is models.FilesystemChanged]
+    assert [(c.file, c.event) for c in changes] == [("/w/a.py", "change"), ("/w/new.py", "add")]
 
 
 def test_plan_tools_use_the_todo_renderer() -> None:
