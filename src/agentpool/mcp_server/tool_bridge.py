@@ -151,34 +151,6 @@ def _create_stub_run_context(
     )
 
 
-def _append_injection_to_result(result: Any, injection: str) -> Any:
-    """Append an injected message to a tool result.
-
-    The injection is already wrapped in XML tags by the PromptInjectionManager.
-
-    Handles different result types:
-    - str: Append with newline separator
-    - AgentPool ToolResult: Modify content field
-    - dict: Add 'injected_context' key
-    - Other: Wrap in dict with original and injection
-    """
-    from agentpool.tools.base import ToolResult as AgentPoolToolResult
-
-    match result:
-        case str():
-            return f"{result}\n\n{injection}"
-        case AgentPoolToolResult(content=None):
-            return replace(result, content=injection)
-        case AgentPoolToolResult(content=str() as existing):
-            return replace(result, content=f"{existing}\n\n{injection}")
-        case AgentPoolToolResult(content=list() as existing):
-            return replace(result, content=[*existing, f"\n\n{injection}"])
-        case dict():
-            return {**result, "injected_context": injection}
-        case _:
-            return (result, {"injected_context": injection})
-
-
 def _extract_tool_call_id(context: Context | None) -> str:
     """Extract Claude's original tool_call_id from request metadata.
 
@@ -410,6 +382,8 @@ class ToolManagerBridge:
             """
 
             def __init__(self, tool: Tool, bridge: ToolManagerBridge) -> None:
+                from agentpool.mcp_server.client import MCP_OUTPUT_SCHEMA
+
                 # Get input schema from our tool
                 schema = tool.schema["function"]
                 input_schema = schema.get("parameters", {"type": "object", "properties": {}})
@@ -424,7 +398,9 @@ class ToolManagerBridge:
                     description=tool.description or "No description",
                     parameters=cast(dict[str, Any], filtered_schema),
                     annotations=tool.hints.to_mcp(),
-                    # output_schema=tool.output_schema,
+                    # An MCP tool keeps its server's output schema (its results conform);
+                    # native tools have none: their return annotations aren't a contract.
+                    output_schema=tool.meta.get(MCP_OUTPUT_SCHEMA),
                 )
                 # Set these AFTER super().__init__() to avoid being overwritten
                 self._tool = tool
@@ -457,8 +433,7 @@ class ToolManagerBridge:
                 """Execute the wrapped tool with context bridging."""
                 from fastmcp.server.dependencies import get_context
                 from fastmcp.tools import ToolResult as FastMCPToolResult
-
-                from agentpool.tools.base import ToolResult as AgentPoolToolResult
+                from mcp.types import TextContent
 
                 args = arguments.copy()
                 self._validate(args)
@@ -483,15 +458,55 @@ class ToolManagerBridge:
                     )
                 # Take in what was injected into this session's turn meanwhile
                 runtime = ctx.runtime or self._bridge.node.runtime()
+                converted = self._to_mcp_result(result)
                 if injection := await runtime.injections.consume():
-                    result = _append_injection_to_result(result, injection)
-                # Convert AgentPool ToolResult to FastMCP ToolResult
-                if isinstance(result, AgentPoolToolResult):
+                    # Already wrapped in XML tags by the PromptInjectionManager
+                    text = TextContent(type="text", text=injection)
                     return FastMCPToolResult(
-                        content=result.content,
-                        structured_content=result.structured_content,
+                        content=[*converted.content, text],
+                        structured_content=converted.structured_content,
+                        meta=converted.meta,
                     )
-                return self.convert_result(result)
+                return converted
+
+            def _from_mcp_text(self, result: list[Any]) -> bool:
+                """Whether ``result`` is the text blocks of an MCP tool without output schema."""
+                return (
+                    self._tool.source == "mcp"
+                    and self.output_schema is None
+                    and all(isinstance(item, str) for item in result)
+                )
+
+            def _to_mcp_result(self, result: Any) -> FastMCPToolResult:
+                """Convert a tool's result into an MCP tool result.
+
+                A pydantic-ai ``ToolReturn`` is its value (as structured content plus its
+                JSON, or as text) followed by its extra content; images, audio and files
+                become MCP content blocks. Plain values go through FastMCP's conversion.
+                """
+                from fastmcp.tools import ToolResult as FastMCPToolResult
+                from pydantic_ai import ToolReturn
+
+                from agentpool.mcp_server.conversions import is_rich_content, to_mcp_content
+                from agentpool.tools.base import ToolResult as AgentPoolToolResult
+
+                match result:
+                    case AgentPoolToolResult(content=content, structured_content=structured):
+                        blocks = to_mcp_content(content)
+                        return FastMCPToolResult(content=blocks, structured_content=structured)
+                    case ToolReturn(return_value=value, content=extra):
+                        base = self._to_mcp_result(value)
+                        return FastMCPToolResult(
+                            content=[*base.content, *to_mcp_content(extra)],
+                            structured_content=base.structured_content,
+                            meta=base.meta,
+                        )
+                    case _ if is_rich_content(result):
+                        return FastMCPToolResult(content=to_mcp_content(result))
+                    case list() if self._from_mcp_text(result):  # Its text blocks, each one
+                        return FastMCPToolResult(content=to_mcp_content(result))
+                    case _:
+                        return self.convert_result(result)
 
         # Create a custom FastMCP Tool that wraps our tool
         bridge_tool = _BridgeTool(tool=tool, bridge=self)

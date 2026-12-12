@@ -1,13 +1,15 @@
 """Prepare LLM output to be in proper shape and executable."""
 
 import ast
+import functools
+import inspect
 from typing import TYPE_CHECKING, Any
 
 from agentpool.log import get_logger
 
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from schemez import ToolsetCodeGenerator
 
@@ -75,9 +77,11 @@ def tools_to_codegen(
         fn = t.get_callable()
         if t.schema_override:
             schema = FunctionSchema.from_dict({**t.schema_override, "name": t.name})
-            if MCP_OUTPUT_SCHEMA in t.meta:
-                returns = _mcp_return_schema(t.meta[MCP_OUTPUT_SCHEMA])
+            if output_schema := t.meta.get(MCP_OUTPUT_SCHEMA):
+                returns = _mcp_return_schema(output_schema)
                 schema = schema.model_copy(update={"returns": returns})
+            elif t.source == "mcp":  # Then it answers with text (or other content)
+                schema = schema.model_copy(update={"returns": {}})
         else:
             schema = create_schema(
                 fn,
@@ -91,8 +95,44 @@ def tools_to_codegen(
         except (ValueError, TypeError) as e:  # e.g. `from`, `max-results`, `model_config`
             logger.warning("Tool left out of code mode", tool=t.name, reason=str(e))
             continue
-        generators.append(ToolCodeGenerator(schema=schema, callable=fn, name_override=t.name))
+        callable_ = _returning_values(fn)
+        generators.append(
+            ToolCodeGenerator(schema=schema, callable=callable_, name_override=t.name)
+        )
     return ToolsetCodeGenerator(generators, include_docstrings)
+
+
+def tool_value(result: Any) -> Any:
+    """The value a script gets from a tool call: what the stub's return type promises.
+
+    A pydantic-ai ``ToolReturn`` gives its ``return_value`` (its extra content is for a
+    model, not for code), an agentpool ``ToolResult`` its structured content, else its
+    content. Errors are not results: they are raised in the script.
+    """
+    from pydantic_ai import ToolReturn
+
+    from agentpool.tools.base import ToolResult
+
+    match result:
+        case ToolReturn(return_value=value):
+            return value
+        case ToolResult(structured_content=structured, content=content):
+            return content if structured is None else structured
+        case _:
+            return result
+
+
+def _returning_values[**P](fn: Callable[P, Any]) -> Callable[P, Any]:
+    """Wrap a tool's callable so that it returns ``tool_value`` of its result."""
+
+    @functools.wraps(fn)
+    async def call(*args: P.args, **kwargs: P.kwargs) -> Any:
+        result = fn(*args, **kwargs)
+        if inspect.isawaitable(result):
+            result = await result
+        return tool_value(result)
+
+    return call
 
 
 def _mcp_return_schema(output_schema: dict[str, Any]) -> dict[str, Any]:

@@ -111,7 +111,7 @@
       "command": "echo hello"
     },
     "tool_name": "bash",
-    "tool_result": "Tool executed successfully",
+    "tool_result": "hello\n\n\nExecution time: Xs",
     "type": "ToolCallCompleteEvent"
   }
 ]

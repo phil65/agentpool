@@ -10,6 +10,7 @@ This complements the direct harness tests by verifying the protocol layer:
 
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+import re
 import sys
 import tempfile
 from typing import TYPE_CHECKING, Any
@@ -206,6 +207,11 @@ class TestExecuteCommandViaACP:
             for e in events
             if e["type"] in ("ToolCallStartEvent", "ToolCallProgressEvent", "ToolCallCompleteEvent")
         ]
+        for event in tool_events:  # The time measured varies
+            if isinstance(result := event.get("tool_result"), str):
+                event["tool_result"] = re.sub(
+                    r"Execution time: [\d.]+s", "Execution time: Xs", result
+                )
 
         assert tool_events == json_snapshot
 

@@ -46,18 +46,15 @@ async def test_rich_content_image(mcp_client: MCPClient):
         run_context=ctx,
         arguments={"content_type": "image"},
     )
-    assert isinstance(result, ToolReturn)
-    assert result.content
-    assert isinstance(result.content[0], BinaryContent)
+    assert isinstance(result, BinaryContent)  # Only an image: the image is the result
+    assert result.is_image
     result = await mcp_client.call_tool(
         "test_rich_content",
         run_context=ctx,
         arguments={"content_type": "audio"},
     )
-    assert isinstance(result, ToolReturn)
-    assert result.content
-    assert isinstance(result.content[0], BinaryContent)
-    assert result.content[0].media_type == "audio/wav"
+    assert isinstance(result, BinaryContent)
+    assert result.media_type == "audio/wav"
     result = await mcp_client.call_tool(
         "test_rich_content",
         run_context=ctx,
@@ -69,7 +66,14 @@ async def test_rich_content_image(mcp_client: MCPClient):
         run_context=ctx,
         arguments={"content_type": "mixed"},
     )
-    assert result is not None
+    # The structured content is the value; the text (not its JSON) and the image go along
+    assert isinstance(result, ToolReturn)
+    assert result.return_value == {"structured_data": "additional info", "count": 42}
+    assert isinstance(result.content, list)
+    text, image = result.content
+    assert text == "Text description"
+    assert isinstance(image, BinaryContent)
+    assert image.is_image
 
 
 if __name__ == "__main__":

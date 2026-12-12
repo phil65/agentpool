@@ -22,6 +22,42 @@ reach it, so it serves only requests carrying its random bearer token
 
 ---
 
+## Tool results
+
+### MCP result → tool result (`MCPClient.call_tool`, `conversions.mcp_result_to_tool_return`)
+- **The value** is the result's `structuredContent` (plain JSON data, FastMCP's
+  `{"result": ...}` wrapper removed), else its text: one text block gives the string,
+  several a list of strings.
+- Text blocks that only repeat the structured content as JSON (the MCP spec asks servers
+  to send them for older clients) are left out: the model doesn't get the value twice.
+- **Everything else** (images, audio, files, resource links, other text) goes along as
+  extra content: `ToolReturn(return_value=value, content=rest)`. pydantic-ai sends that
+  content to the model right after the tool result.
+- A result with only such content (an image) is that content itself (sent in the tool
+  result). An empty result is `"Tool executed successfully"`.
+- An error result raises `ToolFailed` (the model sees it); protocol and transport errors
+  are handled as described in `MCPClient.call_tool`.
+
+### Tool result → MCP result (the ToolBridge)
+- A `ToolReturn` becomes its value followed by its extra content. A value is sent as
+  FastMCP converts it: a dict as `structuredContent` plus its JSON as text, other values
+  as text.
+- An MCP tool keeps its server's `outputSchema`; its value goes out as
+  `structuredContent` under that schema (wrapped again where the schema says
+  `x-fastmcp-wrap-result`). Native tools advertise no output schema.
+- pydantic-ai content becomes MCP blocks (`conversions.to_mcp_content`): images and audio
+  as image / audio blocks, other binary data as an embedded resource, URLs as resource
+  links. An agentpool `ToolResult` sends its content that way and its
+  `structured_content` as `structuredContent`.
+- Prompt injections queued during the call are appended as a last text block.
+
+### Code mode
+Scripts get the tool's value (`codemode.helpers.tool_value`): a `ToolReturn`'s
+`return_value`, a `ToolResult`'s structured content (else its content). The extra content
+is for a model, not for code. Errors raise in the script.
+
+---
+
 ## Provider Wiring — Three Layers
 
 MCPManager only handles lifecycle. The **wiring** of providers into ToolManager

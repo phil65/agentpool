@@ -20,12 +20,11 @@ import logging
 from typing import TYPE_CHECKING, Any, Self, assert_never
 
 import anyio
-from pydantic_ai import RunContext, ToolReturn
 
 from agentpool.agents.context import AgentContext  # noqa: TC001  # resolved at runtime (tool signatures)
 from agentpool.log import get_logger
 from agentpool.mcp_server.constants import MCP_TO_LOGGING
-from agentpool.mcp_server.helpers import extract_text_content, mcp_tool_to_input_schema
+from agentpool.mcp_server.helpers import mcp_tool_to_input_schema
 from agentpool.mcp_server.message_handler import MCPMessageHandler
 from agentpool.tools.base import FunctionTool
 from agentpool_config.mcp_server import (
@@ -60,6 +59,7 @@ if TYPE_CHECKING:
         TextResourceContents,
         Tool as MCPTool,
     )
+    from pydantic_ai import RunContext, ToolReturn
     from upathtools.filesystems import MCPFileSystem, MCPToolsFileSystem
 
     from agentpool.ui.base import InputProvider
@@ -659,6 +659,9 @@ class MCPClient:
     ) -> ToolReturn | str | Any:
         """Call an MCP tool with full PydanticAI return type support.
 
+        The result is the tool's value: its structured content, else its text, and a
+        ``ToolReturn`` when there is more for the model (see ``mcp_result_to_tool_return``).
+
         Raises:
             ToolFailed: The tool reported an error (the model sees it and goes on)
             ModelRetry: The server refused the call (a protocol error, e.g. bad arguments)
@@ -667,7 +670,7 @@ class MCPClient:
         from fastmcp.exceptions import McpError, ToolError
         from pydantic_ai import ModelRetry, ToolFailed
 
-        from agentpool.mcp_server.conversions import from_mcp_content
+        from agentpool.mcp_server.conversions import from_mcp_content, mcp_result_to_tool_return
 
         self._ensure_connected()
         # Create progress handler that bridges to AgentContext if available
@@ -739,14 +742,7 @@ class MCPClient:
                 name, arguments, progress_handler=progress_handler, meta=meta
             )
             content = await from_mcp_content(result.content)
-            # Decision logic for return type
-            if result.data is not None and content:
-                return ToolReturn(return_value=result.data, content=content)
-            if result.data is not None:
-                return result.data
-            if content:
-                return ToolReturn(return_value="Tool executed successfully", content=content)
-            return extract_text_content(result.content)
+            return mcp_result_to_tool_return(result, content)
         except ToolError as e:  # The tool failed (an isError result): the model sees it
             raise ToolFailed(str(e)) from e
         except McpError as e:

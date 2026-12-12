@@ -10,7 +10,7 @@ from agentpool.log import get_logger
 
 
 if TYPE_CHECKING:
-    from mcp.types import ContentBlock, Tool as MCPTool
+    from mcp.types import Tool as MCPTool
     from schemez import OpenAIFunctionDefinition
 
 
@@ -24,23 +24,3 @@ def mcp_tool_to_input_schema(tool: MCPTool) -> OpenAIFunctionDefinition:
         "OpenAIFunctionDefinition",
         {"name": tool.name, "description": tool.description or "", "parameters": parameters},
     )
-
-
-def extract_text_content(mcp_content: list[ContentBlock]) -> str:
-    """Extract text content from MCP content blocks.
-
-    Args:
-        mcp_content: List of MCP content blocks
-
-    Returns:
-        First available text content or fallback string
-    """
-    from mcp.types import TextContent
-
-    for block in mcp_content:
-        match block:
-            case TextContent(text=text):
-                return text
-
-    # Fallback: stringify the content
-    return str(mcp_content[0]) if mcp_content else "Tool executed successfully"

@@ -191,7 +191,7 @@ async def test_concurrent_elicitations_reach_their_own_tool_call() -> None:
             "test_elicitation", Mock(), {"message": "b?"}, agent_ctx=_agent_ctx(False, 0.0)
         )
         results = await asyncio.gather(slow_yes, fast_no)
-    assert [result.return_value for result in results] == ["accepted: True", "accepted: False"]
+    assert results == ["accepted: True", "accepted: False"]
 
 
 async def test_exit_closes_the_server_when_the_change_stream_died() -> None:

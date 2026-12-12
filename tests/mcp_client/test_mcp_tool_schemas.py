@@ -113,7 +113,7 @@ async def test_bridge_passes_args_unchanged() -> None:
             assert listed["search"].input_schema == SEARCH_SCHEMA
             tool = await agent.tools.get_tool("search")
             result = await bridge.invoke_tool_with_context(tool, agent.get_context(), dict(args))
-    assert json.loads(result.return_value) == args
+    assert json.loads(result) == args
 
 
 async def test_codemode_calls_mcp_tools() -> None:
@@ -128,4 +128,4 @@ async def test_codemode_calls_mcp_tools() -> None:
         assert "search" not in execute.description
         code = "async def main():\n    return await echo(text='ab', repeat=2)\n"
         result = await agent.tools._codemode_provider.execute(agent.get_context(), code, "t")
-    assert result.return_value == "abab"
+    assert result == "abab"
