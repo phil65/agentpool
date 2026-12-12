@@ -80,10 +80,18 @@ async def test_providers_are_cached_separately(discovery: FakeDiscovery) -> None
     assert discovery.calls == [("models.dev",), ("openai",)]
 
 
-async def test_empty_result_is_retried(discovery: FakeDiscovery) -> None:
+async def test_empty_result_is_retried_after_a_short_pause(
+    discovery: FakeDiscovery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed fetch is remembered briefly: offline, callers don't each wait for a timeout."""
+    now = 1000.0
+    monkeypatch.setattr(model_catalog, "_clock", lambda: now)
     discovery.models = []  # What tokonomics returns when every provider failed
     assert await discover_models(["models.dev"], max_age=MAX_AGE) == []
     discovery.models = [ModelInfo(id="gpt-x", name="GPT X")]
+    assert await discover_models(["models.dev"], max_age=MAX_AGE) == []
+    assert len(discovery.calls) == 1
+    now += model_catalog.FAILED_FETCH_TTL_SECONDS + 1
     assert len(await discover_models(["models.dev"], max_age=MAX_AGE)) == 1
     assert len(discovery.calls) == 2
 
