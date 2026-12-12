@@ -4,7 +4,14 @@
   ``POST /api/session/{id}/permission/{requestID}/reply``. "always" replies are saved as
   project-level rules (``/api/permission/saved``) and auto-approve later requests.
 * MCP elicitations and structured/text input requests become V2 forms (``form.created``),
-  answered via ``POST /api/session/{id}/form/{formID}/reply``.
+  answered via ``POST /api/session/{id}/form/{formID}/reply``. One field per property:
+  ``title`` / ``description`` as given, enums (``enum``, titled ``oneOf``, arrays of
+  ``enum`` / ``anyOf``) as options. The ``agentpool/allowCustom`` flag becomes the field's
+  ``custom`` (pick an option or type your own answer). Forms of choices that all allow a
+  custom answer are OpenCode questions (``metadata.kind == "question"``, the question tool's
+  picker), others MCP elicitations (``"mcp-elicitation"``). Replies are validated like
+  OpenCode does: an answer outside a closed option list is rejected (400), the form stays
+  pending.
 """
 
 import asyncio
@@ -20,6 +27,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from agentpool.log import get_logger
 from agentpool.tools.decisions import Approve, Deny
 from agentpool.ui.base import InputProvider
+from agentpool.ui.elicitation import allows_custom_answer, enum_options
 from agentpool.utils import identifiers
 from agentpool.utils.time_utils import now_ms
 from agentpool_config.storage import DATA_DIR
@@ -96,6 +104,10 @@ class InteractionError(Exception):
 
 class FormSettledError(InteractionError):
     """The form was already answered or cancelled."""
+
+
+class InvalidFormAnswerError(InteractionError):
+    """The answer doesn't fit the form (unknown field, missing value, closed option list)."""
 
 
 class InteractionCancelledError(Exception):
@@ -437,9 +449,12 @@ class FormRegistry:
         """Answer a pending form.
 
         Raises:
+            InvalidFormAnswerError: If the answer doesn't fit the form (it stays pending)
             InteractionError: If the form is unknown or already answered
         """
         pending = self._get(session_id, form_id)
+        if (problem := validate_answer(pending.form.fields, answer)) is not None:
+            raise InvalidFormAnswerError(problem)
         pending.future.set_result(answer)
         self.pending.pop(form_id, None)
         self._settle(pending.form, FormStateVariant1(answer=answer))
@@ -490,37 +505,49 @@ def _event[E: BaseModel](event_cls: type[E], data: BaseModel, directory: str) ->
 # --- JSON schema <-> form fields -----------------------------------------------------------
 
 
-def _options(values: list[Any], descriptions: dict[str, str]) -> list[FormOption]:
+def _options(schema: dict[str, Any]) -> list[FormOption] | None:
+    options = enum_options(schema)
+    if options is None:
+        return None
     return [
-        FormOption(value=str(v), label=str(v), description=descriptions.get(str(v))) for v in values
+        FormOption(value=o.value, label=o.title, description=o.description or None) for o in options
     ]
 
 
 def schema_to_field(key: str, schema: dict[str, Any], *, required: bool) -> FormField | None:  # noqa: PLR0911
-    """Convert one JSON schema property into a form field (None if unsupported)."""
+    """Convert one JSON schema property into a form field (None if unsupported).
+
+    ``title`` is the question's header, ``description`` the question; enum options keep
+    their titles and descriptions; the ``agentpool/allowCustom`` flag becomes ``custom``.
+    """
     title = schema.get("title")
     description = schema.get("description")
-    descriptions: dict[str, str] = schema.get("x-option-descriptions", {})
+    custom = allows_custom_answer(schema)
     match schema:
-        case {"enum": [_, *_] as values}:
-            return FormStringField(
-                key=key,
-                title=title,
-                description=description,
-                required=required,
-                options=_options(values, descriptions),
-                custom=False,
-                default=str(schema["default"]) if "default" in schema else None,
-            )
-        case {"type": "array", "items": {"enum": [_, *_] as values}}:
+        case {"type": "array"}:
+            if (options := _options(schema)) is None:
+                return None
+            default = schema.get("default")
             return FormMultiselectField(
                 key=key,
                 title=title,
                 description=description,
                 required=required,
-                options=_options(values, descriptions),
+                options=options,
+                custom=custom,
                 min_items=schema.get("minItems"),
                 max_items=schema.get("maxItems"),
+                default=[str(v) for v in default] if isinstance(default, list) else None,
+            )
+        case _ if schema.get("type", "string") == "string" and (options := _options(schema)):
+            return FormStringField(
+                key=key,
+                title=title,
+                description=description,
+                required=required,
+                options=options,
+                custom=custom,
+                default=str(schema["default"]) if "default" in schema else None,
             )
         case {"type": "string"}:
             fmt = schema.get("format")
@@ -580,6 +607,100 @@ def object_schema_to_fields(schema: dict[str, Any]) -> list[FormField] | None:
             return None
         fields.append(converted)
     return fields or None
+
+
+# --- answers -------------------------------------------------------------------------------
+
+
+def _active(field: FormField, answer: FormAnswer) -> bool:
+    """Whether a field's ``when`` conditions hold (an unanswered reference: they don't)."""
+    if isinstance(field, FormExternalField) or not field.when:
+        return True
+    for when in field.when:
+        value = answer.get(when.key)
+        if value is None:
+            return False
+        hit = when.value in value if isinstance(value, list) else value == when.value
+        if hit != (when.op == "eq"):
+            return False
+    return True
+
+
+def _field_problem(field: FormField, value: FormAnswerValue) -> str | None:  # noqa: PLR0911
+    """What is wrong with one answer value (None: fine)."""
+    key = field.key
+    match field:
+        case FormStringField():
+            if not isinstance(value, str):
+                return f"Expected string for form field: {key}"
+            if field.required and not value:
+                return f"Missing required form field: {key}"
+            if field.min_length is not None and len(value) < field.min_length:
+                return f"Form field is too short: {key}"
+            if field.max_length is not None and len(value) > field.max_length:
+                return f"Form field is too long: {key}"
+            closed = field.options is not None and not field.custom
+            if closed and value not in {o.value for o in field.options or []}:
+                return f"Invalid option for form field: {key}"
+        case FormMultiselectField():
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                return f"Expected string array for form field: {key}"
+            if field.required and not value:
+                return f"Missing required form field: {key}"
+            if field.min_items is not None and len(value) < field.min_items:
+                return f"Too few selections for form field: {key}"
+            if field.max_items is not None and len(value) > field.max_items:
+                return f"Too many selections for form field: {key}"
+            if not field.custom and not set(value) <= {o.value for o in field.options}:
+                return f"Invalid option for form field: {key}"
+        case FormNumberField() | FormIntegerField():
+            if isinstance(value, bool) or not isinstance(value, int | float):
+                return f"Expected number for form field: {key}"
+            if isinstance(field, FormIntegerField) and not float(value).is_integer():
+                return f"Expected integer for form field: {key}"
+        case FormBooleanField():
+            if not isinstance(value, bool):
+                return f"Expected boolean for form field: {key}"
+        case FormExternalField():
+            if value is not True:
+                return f"External form field must be acknowledged: {key}"
+    return None
+
+
+def validate_answer(fields: list[FormField], answer: FormAnswer) -> str | None:
+    """What is wrong with a form answer, None if it fits (OpenCode's ``validateAnswer``).
+
+    Answers outside the options of a field without ``custom`` are rejected; with
+    ``custom`` (the ``agentpool/allowCustom`` flag) any text is an answer.
+    """
+    by_key = {f.key: f for f in fields}
+    if unknown := next((key for key in answer if key not in by_key), None):
+        return f"Unknown form field: {unknown}"
+    for form_field in fields:
+        value = answer.get(form_field.key)
+        active = _active(form_field, answer)
+        if value is None:
+            required = isinstance(form_field, FormExternalField) or bool(form_field.required)
+            if required and active:
+                return f"Missing required form field: {form_field.key}"
+            continue
+        if not active:
+            return f"Form field is not active: {form_field.key}"
+        if (problem := _field_problem(form_field, value)) is not None:
+            return problem
+    return None
+
+
+def _is_question(fields: list[FormField]) -> bool:
+    """Whether a form is a set of OpenCode questions: choices that allow own answers.
+
+    OpenCode's question picker always offers "type your own answer", so forms with closed
+    option lists, numbers, booleans or links go to the generic elicitation form instead.
+    """
+    return all(
+        isinstance(f, FormStringField | FormMultiselectField) and f.options and f.custom
+        for f in fields
+    )
 
 
 # --- input provider ------------------------------------------------------------------------
@@ -642,10 +763,12 @@ class SessionInputProvider(InputProvider):
         *,
         tool_call_id: str | None = None,
     ) -> types.ElicitResult | types.ErrorData:
-        """Answer an MCP elicitation through a V2 form."""
-        metadata: dict[str, Any] = {"source": "elicitation"}
-        if tool_call_id:
-            metadata["toolCallID"] = tool_call_id
+        """Answer an MCP elicitation through a V2 form.
+
+        Choice forms whose options all allow custom answers are shown as OpenCode questions
+        (``kind: "question"``, linked to the tool call), other forms as MCP elicitations.
+        A dismissed form is ``cancel``; values come back as answered (custom text included).
+        """
         match params:
             case types.ElicitRequestURLParams(message=message, url=url):
                 fields: list[FormField] = [
@@ -665,11 +788,12 @@ class SessionInputProvider(InputProvider):
                 fields = converted
             case _ as unreachable:
                 assert_never(unreachable)
+        title, metadata = self._form_head(params.message, fields, tool_call_id)
         try:
             answer = await self.forms.ask(
                 session_id=self.session_id,
                 directory=self.directory,
-                title=params.message,
+                title=title,
                 fields=fields,
                 metadata=metadata,
             )
@@ -681,6 +805,28 @@ class SessionInputProvider(InputProvider):
             return types.ElicitResult(action="accept")
         content = {"value": answer.get("value")} if single else dict(answer)
         return types.ElicitResult(action="accept", content=content)
+
+    def _form_head(
+        self, message: str, fields: list[FormField], tool_call_id: str | None
+    ) -> tuple[str, dict[str, Any]]:
+        """Title and metadata of an elicitation form.
+
+        The metadata ``kind`` picks the client's picker (OpenCode's web app shows only
+        known kinds). Questions are titled "Questions" like OpenCode's question tool, the
+        message follows as ``metadata.message`` unless a question already says it.
+        """
+        metadata: dict[str, Any] = {"source": "elicitation"}
+        if tool_call_id:
+            metadata["toolCallID"] = tool_call_id
+        if not _is_question(fields):
+            return message, metadata | {"kind": "mcp-elicitation"}
+        metadata["kind"] = "question"
+        if tool_call_id and (message_id := self.tool_message_id(tool_call_id)):
+            metadata["tool"] = {"messageID": message_id, "id": tool_call_id}
+        asked = {f.description or f.title for f in fields if not isinstance(f, FormExternalField)}
+        if message and message not in asked:
+            metadata["message"] = message
+        return "Questions", metadata
 
     async def get_text_input(self, context: NodeContext[Any], prompt: str) -> str:
         """Ask for free text through a single-field form."""

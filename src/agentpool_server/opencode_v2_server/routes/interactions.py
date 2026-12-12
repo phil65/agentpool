@@ -14,12 +14,17 @@ from agentpool_server.opencode_v2_server.deps import (
     ok,
 )
 from agentpool_server.opencode_v2_server.errors import (
+    form_invalid_answer,
     form_not_found,
     form_settled,
     permission_not_found,
     saved_permission_not_found,
 )
-from agentpool_server.opencode_v2_server.interactions import FormSettledError, InteractionError
+from agentpool_server.opencode_v2_server.interactions import (
+    FormSettledError,
+    InteractionError,
+    InvalidFormAnswerError,
+)
 from agentpool_server.opencode_v2_server.location import public_ref
 from opencode_v2_sdk.models import (
     FormCreatePayload,
@@ -205,6 +210,8 @@ async def session_form_reply(
     """Answer a form."""
     try:
         state.forms.reply(session.id, form_id, dict(body.answer))
+    except InvalidFormAnswerError as e:
+        raise form_invalid_answer(form_id, str(e)) from None
     except FormSettledError:
         raise form_settled(form_id) from None
     except InteractionError:
