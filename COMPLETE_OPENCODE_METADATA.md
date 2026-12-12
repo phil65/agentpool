@@ -44,6 +44,22 @@ Permission requests (`interactions.py`) carry the tool arguments as metadata and
 write tools, the change as `files` (the edit applied to the current file), which the TUI's
 permission prompt shows as a diff.
 
+Their `action` is OpenCode's permission action (`tool_display.permission_action`), not the
+agent's tool name: OpenCode's prompt picks its view by action, and its rules are keyed by it.
+
+| Action | Prompt view (TUI) | AgentPool / Claude Code / Codex tools |
+|---|---|---|
+| `edit` | "Edit <path>" with the diff of `metadata.files[0]` | `edit`, `write`, `regex_replace_lines`, `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, Codex `file_change` |
+| `shell` | "Shell command" / `$ command` (from the call's input) | `bash`, `sandbox_bash`, `Bash`, Codex `command_execution` |
+| `read`, `grep`, `glob` | "Read <path>", `Grep "pattern"`, `Glob "pattern"` | `read`, `list_directory`, `Read`, `LS`, `grep`, `Grep`, `Glob` |
+| `webfetch`, `websearch` | URL / query | `WebFetch`, `WebSearch`, `web_search` |
+| `skill`, `subagent`, `todowrite` | skill name, subagent, todos | `load_skill`, `Skill`, Codex `skill:<name>`; `task`, `Task`; `set_plan`, `TodoWrite` |
+| anything else | "Call tool <name>" | the tool's own name |
+
+As in OpenCode, write and edit share one rule ("always allow edit" covers both). Saved rules
+from before 2026-12-12 were keyed by tool name (`bash`, `write`, `Bash`, ...) and no longer
+match: the first call asks again.
+
 ## Renderers (OpenCode 2.5.1)
 
 The TUI matches `shell, glob, read, grep, webfetch, websearch, write, edit, subagent, execute,

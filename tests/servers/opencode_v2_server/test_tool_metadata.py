@@ -18,7 +18,11 @@ from agentpool.agents.events import (
 from agentpool.utils.todos import PlanEntry
 from agentpool_server.opencode_v2_server.events import new_session_id
 from agentpool_server.opencode_v2_server.run_converter import RunEventConverter
-from agentpool_server.opencode_v2_server.tool_display import display_input, display_name
+from agentpool_server.opencode_v2_server.tool_display import (
+    display_input,
+    display_name,
+    permission_action,
+)
 from opencode_v2_sdk import models
 
 from .conftest import create_session, wait_for
@@ -326,3 +330,115 @@ def test_no_extra_checklist_without_a_plan_change() -> None:
 
     names = [d.name for cls, d in emitted if cls is models.SessionToolInputStarted]
     assert names == ["todowrite", "update_plan_entry"]
+
+
+@pytest.mark.parametrize(
+    ("tool", "action"),
+    [
+        # AgentPool tools
+        ("bash", "shell"),
+        ("sandbox_bash", "shell"),
+        ("write", "edit"),
+        ("edit", "edit"),
+        ("regex_replace_lines", "edit"),
+        ("read", "read"),
+        ("list_directory", "read"),
+        ("grep", "grep"),
+        ("load_skill", "skill"),
+        ("task", "subagent"),
+        # Claude Code tools
+        ("Bash", "shell"),
+        ("Write", "edit"),
+        ("Edit", "edit"),
+        ("MultiEdit", "edit"),
+        ("NotebookEdit", "edit"),
+        ("Read", "read"),
+        ("Glob", "glob"),
+        ("WebFetch", "webfetch"),
+        ("WebSearch", "websearch"),
+        ("Task", "subagent"),
+        # Codex approvals
+        ("command_execution", "shell"),
+        ("file_change", "edit"),
+        ("skill:pdf", "skill"),
+        # Anything else keeps its name (generic "Call tool X")
+        ("add", "add"),
+    ],
+)
+def test_permission_actions_are_opencodes(tool: str, action: str) -> None:
+    """OpenCode's prompt picks its view by action (``edit``: the diff, ``shell``: the command)."""
+    assert permission_action(tool) == action
+
+
+async def _permission_request(
+    client: AsyncClient, pool: Any, tool: Any, name: str, args: dict[str, Any]
+) -> dict[str, Any]:
+    """The permission request of one ``guarded`` call of ``tool`` (named ``name``)."""
+
+    async def stream(messages: list[Any], info: AgentInfo) -> AsyncIterator[Any]:
+        if len(messages) == 1:
+            yield {0: DeltaToolCall(name=name, json_args=json.dumps(args), tool_call_id="c1")}
+        else:
+            yield "done"
+
+    agent = pool.all_agents["guarded"]
+    agent.tools.register_tool(tool, name_override=name)
+    agent._model = FunctionModel(stream_function=stream)
+    sid = await create_session(client, agent="guarded")
+    await client.post(f"/api/session/{sid}/prompt", json={"text": "go"})
+
+    async def asked() -> bool:
+        return bool((await client.get(f"/api/session/{sid}/permission")).json()["data"])
+
+    await wait_for(asked)
+    request: dict[str, Any] = (await client.get(f"/api/session/{sid}/permission")).json()["data"][0]
+    await client.post(
+        f"/api/session/{sid}/permission/{request['id']}/reply", json={"decision": "reject"}
+    )
+    await client.post(f"/api/experimental/session/{sid}/wait")
+    return request
+
+
+async def test_a_write_permission_is_an_edit_with_its_diff(
+    client: AsyncClient, pool: Any, tmp_path: Path
+) -> None:
+    target = tmp_path / "new.txt"
+
+    def write(path: str, content: str) -> str:
+        """Write a file."""
+        return "written"
+
+    args = {"path": str(target), "content": "one\ntwo\n"}
+    request = await _permission_request(client, pool, write, "write", args)
+    assert request["action"] == "edit"
+    assert request["resources"] == [str(target)]
+    (file,) = request["metadata"]["files"]
+    assert "+one" in file["patch"]
+
+
+async def test_claude_code_permissions_use_opencode_actions(
+    client: AsyncClient, pool: Any, tmp_path: Path
+) -> None:
+    target = tmp_path / "a.py"
+    target.write_text("x = 1\n")
+
+    def edit(file_path: str, old_string: str, new_string: str) -> str:
+        """Edit a file (Claude Code's arguments)."""
+        return "edited"
+
+    args = {"file_path": str(target), "old_string": "x = 1", "new_string": "x = 2"}
+    request = await _permission_request(client, pool, edit, "Edit", args)
+    assert request["action"] == "edit"
+    (file,) = request["metadata"]["files"]
+    assert "-x = 1" in file["patch"]
+    assert "+x = 2" in file["patch"]
+
+
+async def test_a_shell_permission_is_a_shell_action(client: AsyncClient, pool: Any) -> None:
+    def bash(command: str) -> str:
+        """Run a command (Claude Code's Bash)."""
+        return ""
+
+    request = await _permission_request(client, pool, bash, "Bash", {"command": "echo hi"})
+    assert request["action"] == "shell"
+    assert request["resources"] == ["echo hi"]

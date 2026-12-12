@@ -25,7 +25,11 @@ from agentpool.utils.time_utils import now_ms
 from agentpool_config.storage import DATA_DIR
 from agentpool_server.opencode_v2_server.diffs import file_diff
 from agentpool_server.opencode_v2_server.events import build_event
-from agentpool_server.opencode_v2_server.tool_display import display_input, display_name
+from agentpool_server.opencode_v2_server.tool_display import (
+    display_input,
+    display_name,
+    permission_action,
+)
 from opencode_v2_sdk.models import (
     FormBooleanField,
     FormCancelled,
@@ -615,7 +619,7 @@ class SessionInputProvider(InputProvider):
                 session_id=self.session_id,
                 project_id=self.project_id,
                 directory=self.directory,
-                action=tool_name,
+                action=permission_action(tool_name),
                 resources=[resource],
                 save=["*"],
                 metadata=metadata,
@@ -715,7 +719,8 @@ def _single(converted: FormField | None) -> list[FormField] | None:
 
 def _permission_resource(args: dict[str, Any]) -> str:
     """The most specific resource of a tool call (path, command, url, ...)."""
-    for key in ("path", "file_path", "filePath", "command", "url", "pattern", "query"):
+    keys = ("path", "file_path", "filePath", "notebook_path", "command", "url", "pattern", "query")
+    for key in (*keys, "skill", "skill_name", "grant_root"):
         value = args.get(key)
         if isinstance(value, str) and value:
             return value

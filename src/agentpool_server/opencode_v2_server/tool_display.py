@@ -6,6 +6,10 @@ translated for display only: the agent's own history keeps the original names an
 and the original tool name is kept in the tool metadata (``agentpoolTool``).
 
 Unknown tools keep their name and arguments and use OpenCode's generic renderer.
+
+Permission requests use OpenCode's action names too (``permission_action``): its prompt picks
+the view by action (``edit``: the diff, ``shell``: the command, ...), and its permission rules
+(saved "always" answers, session rules) are keyed by them.
 """
 
 from dataclasses import dataclass, field
@@ -76,3 +80,27 @@ def display_input(tool_name: str, tool_input: dict[str, Any]) -> dict[str, Any]:
     if display is None or not display.rename:
         return tool_input
     return {display.rename.get(key, key): value for key, value in tool_input.items()}
+
+
+_PERMISSION_ACTIONS: dict[str, str] = {
+    # OpenCode's write and patch tools ask for "edit" (one rule covers every file change)
+    "write": "edit",
+    "patch": "edit",
+    # Tools without a renderer of their own
+    "MultiEdit": "edit",
+    "NotebookEdit": "edit",
+    # Codex approvals (``CodexAgent._on_approval``)
+    "command_execution": "shell",
+    "file_change": "edit",
+}
+
+
+def permission_action(tool_name: str) -> str:
+    """OpenCode permission action for a tool call (unknown tools keep their name).
+
+    Codex asks for skills as ``skill:<name>``: the action is ``skill``.
+    """
+    if tool_name.startswith("skill:"):
+        return "skill"
+    name = _PERMISSION_ACTIONS.get(tool_name, display_name(tool_name))
+    return _PERMISSION_ACTIONS.get(name, name)
