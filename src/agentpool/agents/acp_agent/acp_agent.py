@@ -72,6 +72,14 @@ import anyio
 from pydantic import MISSING
 from pydantic_ai import RunUsage
 
+from agentpool.agents.acp_agent.config_defaults import (
+    ConfigDefaults,
+    ValueOption,
+    current_value,
+    valid_picks,
+    value_options,
+    with_value,
+)
 from agentpool.agents.acp_agent.session_state import PROTOCOL_VERSION, ACPSessionState, PendingSteer
 from agentpool.agents.base_agent import BaseAgent
 from agentpool.agents.capabilities import AgentCapabilities as RuntimeCapabilities
@@ -98,7 +106,7 @@ from agentpool.utils.token_breakdown import calculate_usage_from_parts
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
+    from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping, Sequence
     from types import TracebackType
 
     from aclientp.connection import StreamEvent
@@ -106,9 +114,11 @@ if TYPE_CHECKING:
         AgentCapabilities,
         Error,
         IdleStateSessionUpdate,
+        InitialSessionConfigOption,
         McpServer,
         RequestPermissionRequest,
         RequestPermissionResponse,
+        SessionConfigOption,
         SessionUpdate,
     )
     from aclientp.v2.client import ClientSideConnection
@@ -243,6 +253,8 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         commands: Sequence[BaseCommand] | None = None,
         hooks: AgentHooks | None = None,
         session_id: str | None = None,
+        config_defaults: Mapping[str, str] | None = None,
+        config_options: Mapping[str, str | bool] | None = None,
     ) -> None:
         """Initialize ACP agent (exactly one of ``command``, ``registry_id`` or ``url``).
 
@@ -274,6 +286,10 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             commands: Slash commands to register with this agent
             hooks: Agent hooks for intercepting agent behavior
             session_id: Session to resume on connect instead of creating a new one
+            config_defaults: Values of the agent's session config options by ACP v2
+                category (``model``, ``thought_level``, ...), set on each session
+            config_options: Values of the agent's session config options by option ID,
+                set on each session (win over ``config_defaults``)
         """
         from agentpool.mcp_server.tool_bridge import ToolManagerBridge
 
@@ -332,6 +348,12 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         self._outgoing_steers: dict[str, PendingSteer] = {}
         """In-flight steers awaiting their outgoing JSON-RPC request ID, keyed by steer_id."""
         self._sessions_cache: list[SessionData] | None = None
+        self._config_defaults = ConfigDefaults(
+            by_category=dict(config_defaults or {}), by_id=dict(config_options or {})
+        )
+        """Config option values set on each session (picker values of a session win)."""
+        self._config_warnings: set[str] = set()
+        """Warnings about config values already logged (each once per agent)."""
         # Create bridge (not started yet) - pass injection_manager for mid-run injection support
         self._tool_bridge = ToolManagerBridge(node=self)
 
@@ -454,6 +476,8 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             deps_type=deps_type,
             auto_approve=config.auto_approve,
             hooks=config.hooks.get_agent_hooks(),
+            config_defaults=config.defaults.by_category(),
+            config_options=config.config_options,
         )
 
     async def _setup_toolsets(self) -> None:
@@ -641,16 +665,113 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         if not self._connection:
             raise AgentNotInitializedError
         mcp_servers = self._session_mcp_servers()
+        initial = self._initial_config_options()
         request = NewSessionRequest(
             cwd=self._resolve_cwd(),
             mcp_servers=mcp_servers or MISSING,
+            config_options=initial or MISSING,
         )
         response = await self._connection.new_session(request)
         state = self._open_state(response.session_id)
         if is_set(response.config_options):
             state.config_options = list(response.config_options)
         self._apply_initial_commands(state, response.available_commands)
+        await self._apply_config_values(state)
         self.log.info("ACP session created", session_id=state.session_id, model=self.model_name)
+
+    # --- Config option values: the node's defaults and the session's picks ------------
+
+    def _warn_config(self, message: str) -> None:
+        """Log a skipped config value (once per agent: it applies to every session)."""
+        if message not in self._config_warnings:
+            self._config_warnings.add(message)
+            self.log.warning(message)
+
+    def _session_picks(self) -> dict[str, str]:
+        """Config option values picked for the session acting, by option ID (persisted)."""
+        session = self._explicit_session
+        return dict(session.overrides.modes) if session is not None else {}
+
+    def _template_options(self) -> list[SessionConfigOption] | None:
+        """Config options of an existing ACP session (the node's own, created at connect).
+
+        The agent's sessions offer the same options, so they stand in for those of a
+        session whose ACP session doesn't exist yet. None before the first one.
+        """
+        own = self._states.get(self._own_sdk_session_id) if self._own_sdk_session_id else None
+        states = [own] if own is not None else []
+        states.extend(self._states.values())
+        return next((s.config_options for s in states if s.config_options), None)
+
+    def _config_view(self) -> list[SessionConfigOption]:
+        """The config options of the session acting, as its client sees them.
+
+        Those of its ACP session; before that exists (it is created with the first
+        prompt), those of the template with the values the session will be created with.
+        """
+        if (state := self._state) is not None:
+            return state.config_options
+        if self._explicit_session is None or (template := self._template_options()) is None:
+            return []
+        values = self._wanted_values(template)
+        options = value_options(template)
+        return [
+            with_value(options[option.config_id], values[option.config_id])
+            if option.config_id in values and option.config_id in options
+            else option
+            for option in template
+        ]
+
+    def _wanted_values(self, options: Sequence[SessionConfigOption]) -> dict[str, str]:
+        """Values for ``options``: the node's defaults, then the session's picks."""
+        defaults = self._config_defaults.resolve(options, self._warn_config)
+        return {**defaults, **valid_picks(options, self._session_picks())}
+
+    def _initial_config_options(self) -> list[InitialSessionConfigOption]:
+        """Initial config options for a ``session/new`` or ``session/resume`` request."""
+        return self._config_defaults.initial_options(
+            self._template_options(), self._session_picks(), self._warn_config
+        )
+
+    async def _apply_config_values(self, state: ACPSessionState) -> None:
+        """Set the values the agent didn't take from the session request.
+
+        Agents that ignore initial config options (or ACP v1 agents) get them with
+        ``session/set_config_option``. A value it refuses is logged, not raised: the
+        session works with the agent's own value.
+        """
+        options = value_options(state.config_options)
+        for config_id, value in self._wanted_values(state.config_options).items():
+            if current_value(options[config_id]) == value:
+                continue
+            try:
+                await self._send_config_option(state, options[config_id], value)
+            except Exception as exc:  # noqa: BLE001
+                self.log.warning(
+                    "ACP agent refused a config option value",
+                    config_id=config_id,
+                    value=value,
+                    error=str(exc),
+                )
+
+    async def _send_config_option(
+        self, state: ACPSessionState, option: ValueOption, value: str
+    ) -> None:
+        """Set ``option`` of ``state``'s ACP session to ``value`` on the agent."""
+        if self._connection is None:
+            raise AgentNotInitializedError
+        request: SetConfigOptionBooleanRequest | SetConfigOptionIdRequest
+        if isinstance(option, BooleanSessionConfigOption):
+            request = SetConfigOptionBooleanRequest(
+                session_id=state.session_id, config_id=option.config_id, value=value == "true"
+            )
+        else:
+            request = SetConfigOptionIdRequest(
+                session_id=state.session_id, config_id=option.config_id, value=value
+            )
+        response = await self._connection.set_session_config_option(request)
+        if response and response.config_options:
+            state.config_options = list(response.config_options)
 
     async def close_session(self, session_id: str) -> None:
         """Close an active ACP session on the remote agent."""
@@ -723,7 +844,8 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         if not self._connection:
             raise AgentNotInitializedError
         # The session's ACP session: new, or resumed in this connection (after a restart)
-        if self._sdk_session_id is None:
+        created = self._sdk_session_id is None
+        if created:
             await self._create_session()
         elif self._sdk_session_id not in self._states:
             await self._load_acp_session(self._sdk_session_id, replay=False)
@@ -743,6 +865,8 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         yield RunStartedEvent(session_id=run_session_id, run_id=run_id, agent_name=self.name)
         if self.storage:
             await self.storage.update_sdk_session_id(run_session_id, state.session_id)
+            if created and self._session_picks():  # Picked before the session was stored
+                await self._save_session_overrides()
         final_blocks = convert_to_acp_content(prompts)
         # Handle ephemeral execution (fork session if store_history=False)
         acp_session_id = state.session_id
@@ -953,12 +1077,10 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
 
     def _model_option(self) -> SelectSessionConfigOption | None:
         """Return the remote agent's model selector config option, if any."""
-        if not self._state:
-            return None
         return next(
             (
                 opt
-                for opt in self._state.config_options
+                for opt in self._config_view()
                 if isinstance(opt, SelectSessionConfigOption)
                 and is_set(opt.category)
                 and opt.category == "model"
@@ -1288,16 +1410,24 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         await self._set_quota(status)
 
     async def get_modes(self) -> list[ModeCategory]:
-        """Get available modes from the ACP v2 session config options."""
+        """Get available modes from the ACP v2 session config options.
+
+        A session whose ACP session doesn't exist yet sees the options of the node's
+        own session with the values it will be created with (see ``_config_view``).
+        """
         from agentpool.agents.acp_agent.acp_converters import to_native_modes
 
-        if not self._state:
-            return []
-        return to_native_modes(self._state.config_options)
+        return to_native_modes(self._config_view())
 
     async def _set_mode(self, mode_id: str | bool, category_id: str) -> None:
-        """Forward a config option / mode change to the remote ACP v2 server."""
-        if not self._connection or not self._sdk_session_id or not self._state:
+        """Forward a config option / mode change to the remote ACP v2 server.
+
+        Within a session it is also kept on the session (``SessionOverrides.modes``,
+        stored with it), so it is set again when the session is resumed. Before the
+        session's ACP session exists, it is only kept: the session is created with it.
+        """
+        state = self._state
+        if not self._connection or (state is None and self._explicit_session is None):
             raise RuntimeError("Not connected to ACP server")
 
         # Boolean options are exposed as categories with the values "true" and "false"
@@ -1319,26 +1449,14 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             raise UnknownModeError(mode_id, sorted(valid_ids))
 
         target_config_id = matching_category.id
-        is_boolean = any(
-            isinstance(o, BooleanSessionConfigOption) and o.config_id == target_config_id
-            for o in self._state.config_options
-        )
-        request: SetConfigOptionBooleanRequest | SetConfigOptionIdRequest
-        if is_boolean:
-            request = SetConfigOptionBooleanRequest(
-                session_id=self._sdk_session_id,
-                config_id=target_config_id,
-                value=mode_id == "true",
-            )
-        else:
-            request = SetConfigOptionIdRequest(
-                session_id=self._sdk_session_id,
-                config_id=target_config_id,
-                value=mode_id,
-            )
-        response = await self._connection.set_session_config_option(request)
-        if response and response.config_options:
-            self._state.config_options = list(response.config_options)
+        option = value_options(self._config_view()).get(target_config_id)
+        if option is None:
+            raise UnknownCategoryError(category_id, sorted(c.id for c in available_modes))
+        is_boolean = isinstance(option, BooleanSessionConfigOption)
+        if state is not None:
+            await self._send_config_option(state, option, mode_id)
+        if self._set_session_mode(target_config_id, mode_id):
+            await self._save_session_overrides()
         await self.update_state(
             config_id=target_config_id,
             value_id=(mode_id == "true") if is_boolean else mode_id,
@@ -1413,6 +1531,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         if not self._connection:
             raise AgentNotInitializedError
         mcp_servers = self._session_mcp_servers()
+        initial = self._initial_config_options()
         previous_id, previous_state = self._sdk_session_id, self._states.get(acp_session_id)
         state = self._open_state(acp_session_id)
         if replay:
@@ -1424,6 +1543,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
                     cwd=self._resolve_cwd(),
                     mcp_servers=mcp_servers or MISSING,
                     replay_from=ReplayFromStart() if replay else MISSING,
+                    config_options=initial or MISSING,
                 )
             )
         except BaseException:  # The session acting keeps the ACP session it had
@@ -1445,6 +1565,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         if is_set(response.config_options):
             state.config_options = list(response.config_options)
         self._apply_initial_commands(state, response.available_commands)
+        await self._apply_config_values(state)
         return raw_updates
 
     async def load_session(self, session_id: str) -> SessionData | None:

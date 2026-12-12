@@ -588,6 +588,20 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         session.overrides = session.overrides.model_copy(update={"modes": modes})
         return True
 
+    async def _save_session_overrides(self) -> None:
+        """Store the overrides of the session acting with its stored record.
+
+        A session restored from storage gets them back (``Session.from_session_data``),
+        so settings picked for it survive a restart. A session not stored yet keeps them
+        in memory until it is (its first turn records it).
+        """
+        if (session := self._explicit_session) is None or (storage := self.storage) is None:
+            return
+        if (stored := await storage.load_session(session.session_id)) is None:
+            return
+        overrides = session.overrides.model_dump(mode="json", exclude_none=True)
+        await storage.save_session(stored.with_metadata(overrides=overrides))
+
     def _session_model(self) -> str | None:
         """The model set for the session acting, if any."""
         session = self._explicit_session
