@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
+from dataclasses import replace
 from datetime import timedelta
 import time
 from typing import TYPE_CHECKING, Any, ClassVar, Self, TypedDict, TypeVar, cast, overload
@@ -20,7 +21,6 @@ from pydantic_ai import (
     UserPromptPart,
 )
 from pydantic_ai.capabilities import NativeTool, ProcessHistory
-from pydantic_ai.tools import ToolDefinition
 
 from agentpool.agents.base_agent import BaseAgent
 from agentpool.agents.capabilities import AgentCapabilities
@@ -72,6 +72,7 @@ if TYPE_CHECKING:
     from pydantic_ai.models import Model
     from pydantic_ai.native_tools import AbstractNativeTool
     from pydantic_ai.output import OutputSpec
+    from pydantic_ai.tools import ToolDefinition
     from slashed import BaseCommand
     from tokonomics.model_discovery import ProviderType
     from tokonomics.model_discovery.model_info import ModelInfo
@@ -700,7 +701,9 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
                     ) -> ToolDefinition | None:
                         if not t.schema_override:
                             return None
-                        return ToolDefinition(
+                        # A copy keeps the definition's other fields (kind, metadata, ...)
+                        return replace(
+                            tool_def,
                             name=t.schema_override.get("name") or t.name,
                             description=t.schema_override.get("description") or t.description,
                             parameters_json_schema=cast(
