@@ -46,6 +46,7 @@ from agentpool.log import get_logger
 from agentpool.messaging import ChatMessage
 from agentpool.messaging.messages import TokenCost
 from agentpool.tools.decisions import Approve, Deny
+from agentpool.utils.subprocess_utils import resolve_windows_command
 from opencode_v2_sdk.client import OpenCodeV2Client, OpenCodeV2Error
 from opencode_v2_sdk.models import (
     FormCreated,
@@ -320,7 +321,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             "OPENCODE_SERVER_PASSWORD": password,
         }
         self._process = await asyncio.create_subprocess_exec(
-            self._command,
+            resolve_windows_command(self._command),  # npm's opencode.cmd on Windows
             "serve",
             "--hostname",
             "127.0.0.1",

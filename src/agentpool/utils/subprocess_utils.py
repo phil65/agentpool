@@ -3,6 +3,10 @@
 import asyncio
 import contextlib
 from dataclasses import dataclass
+import os
+from pathlib import Path
+import shutil
+import sys
 from typing import TYPE_CHECKING
 
 import anyio
@@ -22,6 +26,28 @@ logger = log.get_logger(__name__)
 
 EXIT_GRACE = 2.0
 """Seconds a failed operation waits for the process to finish exiting."""
+
+
+def resolve_windows_command(command: str) -> str:
+    """On Windows, the full path of a bare command name found on PATH; else ``command``.
+
+    ``CreateProcess`` only tries ``.exe`` for a name without an extension, so npm's
+    ``.cmd`` shims (``npx``, ``opencode``, ``codex-acp``) fail to spawn by their bare
+    name. ``shutil.which`` applies PATHEXT. Only absolute PATH entries are searched:
+    ``shutil.which`` would look in the working directory first.
+
+    A resolved ``.cmd``/``.bat`` runs through ``cmd.exe``, which re-parses its
+    arguments: callers spawn configured commands with configured arguments only.
+    """
+    if sys.platform != "win32" or Path(command).name != command:  # Has a directory part
+        return command
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        directory = Path(entry)
+        # With a directory part, which() looks only there (PATHEXT applied)
+        if entry and directory.is_absolute() and (found := shutil.which(directory / command)):
+            logger.debug("Resolved command on PATH", command=command, path=found)
+            return found
+    return command
 
 
 @dataclass

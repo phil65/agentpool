@@ -530,7 +530,10 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
 
     async def _start_process(self) -> Process:
         """Start the ACP server subprocess."""
-        cmd = await self._resolve_command()
+        from agentpool.utils.subprocess_utils import resolve_windows_command
+
+        program, *args = await self._resolve_command()
+        cmd = [resolve_windows_command(program), *args]  # npm's .cmd shims on Windows
         self.log.info("Starting ACP subprocess", command=cmd)
         env = {**os.environ, **self._env_vars}
         cwd = str(self._cwd) if self._cwd else None
