@@ -4,11 +4,11 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
 import pytest
-from tokonomics.model_discovery.model_info import ModelInfo
 
 from agentpool import Agent
 from agentpool.agents.native_agent.config_options import NativeModelOption
 from agentpool.agents.t3_agent.config_options import T3ModelOption
+from agentpool.llm.model_info import ModelInfo
 
 
 if TYPE_CHECKING:

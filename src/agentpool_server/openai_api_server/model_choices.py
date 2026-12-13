@@ -5,13 +5,13 @@ from dataclasses import dataclass
 import time
 from typing import TYPE_CHECKING, Any
 
+from agentpool.llm.discovery import current_model_id
 from agentpool.log import get_logger
 
 
 if TYPE_CHECKING:
-    from tokonomics.model_discovery.model_info import ModelInfo
-
     from agentpool.agents.base_agent import BaseAgent
+    from agentpool.llm.model_info import ModelInfo
 
 
 logger = get_logger(__name__)
@@ -92,7 +92,8 @@ class ModelChoices:
         """
         if model is None or model == self.agent.name:
             return None
-        choice = (await self._choices()).get(model)
+        choices = await self._choices()
+        choice = choices.get(model) or choices.get(current_model_id(model))
         if choice is None:
             raise UnknownModelError(model, self.agent.name)
         return None if choice.target == self.configured_model else choice.target

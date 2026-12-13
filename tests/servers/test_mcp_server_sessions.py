@@ -30,9 +30,9 @@ if TYPE_CHECKING:
 
     from fastmcp.client.client import CallToolResult
     from pydantic_ai import ModelMessage, UserContent
-    from tokonomics.model_discovery.model_info import ModelInfo
 
     from agentpool.agents.events import RichAgentStreamEvent
+    from agentpool.llm.model_info import ModelInfo
     from agentpool.messaging import MessageHistory
     from agentpool.ui.base import InputProvider
 

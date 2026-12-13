@@ -44,7 +44,7 @@ def test_google_api_prefixes(monkeypatch: pytest.MonkeyPatch, prefix: str) -> No
 
 
 def test_provider_configs_accept_unlisted_identifiers() -> None:
-    """Identifiers missing from tokonomics' known-model lists are still accepted."""
+    """Identifiers missing from the generated model names are still accepted."""
     assert OpenAIModelConfig(identifier="gpt-4o").identifier == "gpt-4o"
     assert OpenRouterModelConfig(identifier="openai/gpt-4o").identifier == "openai/gpt-4o"
     assert AnthropicModelConfig(identifier="claude-future-9").identifier == "claude-future-9"

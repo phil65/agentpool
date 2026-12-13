@@ -1,9 +1,8 @@
 """Static info of the Claude Code agent: model aliases and option choices."""
 
-from tokonomics.model_discovery.model_info import ModelInfo
-
 from agentpool.agents.claude_code_agent.converters import DEFAULT_CONTEXT_WINDOW
 from agentpool.agents.modes import ModeInfo
+from agentpool.llm.model_info import ModelInfo
 
 
 def _alias(alias: str, name: str, description: str) -> ModelInfo:

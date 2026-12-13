@@ -62,7 +62,6 @@ if TYPE_CHECKING:
     )
     from pydantic_ai import UserContent
     from slashed import BaseCommand
-    from tokonomics.model_discovery.model_info import ModelInfo
 
     from agentpool.agents.auth import AuthStatus
     from agentpool.agents.events import RichAgentStreamEvent
@@ -71,6 +70,7 @@ if TYPE_CHECKING:
     from agentpool.common_types import AnyEventHandlerType, StrPath, SystemPromptInput
     from agentpool.delegation import AgentPool
     from agentpool.hooks import AgentHooks
+    from agentpool.llm.model_info import ModelInfo
     from agentpool.messaging import MessageHistory
     from agentpool.models.antigravity_agents import (
         AntigravityAgentConfig,
@@ -942,7 +942,8 @@ class AntigravityAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputD
                         yield event
                     if completed := await self._completed_request(conversation, usage_seen):
                         usage_seen = conversation.total_usage
-                        step_costs.append(completed.cost or Decimal(0))
+                        if completed.cost is not None:
+                            step_costs.append(completed.cost)
                         yield completed
         except AntigravityCancelledError:
             self.log.info("Antigravity turn cancelled", run_id=run_id)
@@ -958,7 +959,8 @@ class AntigravityAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputD
             yield event
 
         if completed := await self._completed_request(conversation, usage_seen):
-            step_costs.append(completed.cost or Decimal(0))
+            if completed.cost is not None:
+                step_costs.append(completed.cost)
             yield completed
         await self._sync_sdk_session_id(conversation.conversation_id)
         stop_reason: StopReason | None = conversation._last_turn_stop_reason

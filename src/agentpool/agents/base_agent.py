@@ -48,7 +48,6 @@ if TYPE_CHECKING:
     from fsspec import AbstractFileSystem
     from pydantic_ai import UserContent
     from slashed import BaseCommand, CommandStore
-    from tokonomics.model_discovery.model_info import ModelInfo
     from upathtools.filesystems import OverlayFileSystem
 
     from agentpool.agents.agent_tasks import LocalTask, RunningTask, TaskOutput
@@ -79,6 +78,7 @@ if TYPE_CHECKING:
         StrPath,
     )
     from agentpool.delegation import AgentPool
+    from agentpool.llm.model_info import ModelInfo
     from agentpool.messaging import ChatMessage
     from agentpool.messaging.compaction import CompactionPipeline
     from agentpool.resource_providers.mcp_provider import MCPResourceProvider
@@ -1633,6 +1633,8 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         From the bundled price data first (no network), else the agent's model list
         (:meth:`models_for_lookup`), looked up once per model.
         """
+        from agentpool.llm.model_catalog import find_model
+
         if not (model := self.model_name):
             return None
         if (window := self.known_context_window) is not None:
@@ -1643,14 +1645,8 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
             except Exception:
                 self.log.debug("Could not fetch models for context window lookup", exc_info=True)
                 models = None
-            self._model_context_windows[model] = next(
-                (
-                    info.context_window
-                    for info in models or []
-                    if model in (info.id, info.pydantic_ai_id)
-                ),
-                None,
-            )
+            found = find_model(models or [], model)
+            self._model_context_windows[model] = found.context_window if found else None
         return self._model_context_windows[model]
 
     @property
@@ -1682,11 +1678,11 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         Returns a list of models that can be used with this agent, or None
         if model discovery is not supported for this agent type.
 
-        Uses tokonomics.ModelInfo which includes pricing, capabilities,
+        Uses ModelInfo which includes pricing, capabilities,
         and limits. Can be converted to protocol-specific formats (OpenCode, ACP).
 
         Returns:
-            List of tokonomics ModelInfo, or None if not supported
+            List of ModelInfo, or None if not supported
         """
 
     @property

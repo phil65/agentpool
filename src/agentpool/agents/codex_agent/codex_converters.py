@@ -64,9 +64,9 @@ if TYPE_CHECKING:
         UserInput,
     )
     from pydantic_ai import FinishReason
-    from tokonomics.model_discovery.model_info import Modality, ModelInfo as TokoModelInfo
 
     from agentpool.agents.auth import AuthStatus
+    from agentpool.llm.model_info import Modality, ModelInfo as AgentModelInfo
     from agentpool_config.mcp_server import (
         MCPServerConfig,
         SSEMCPServerConfig,
@@ -192,11 +192,11 @@ def mcp_config_to_codex(config: MCPServerConfig) -> tuple[str, McpServerConfig]:
             raise assert_never(unreachable)
 
 
-def to_model_info(model_data: Model, provider: str = "openai") -> TokoModelInfo:
-    from tokonomics.model_discovery.model_info import ModelInfo as TokoModelInfo
+def to_model_info(model_data: Model, provider: str = "openai") -> AgentModelInfo:
+    from agentpool.llm.model_info import ModelInfo as AgentModelInfo
 
     model_id = model_data.model or model_data.id
-    return TokoModelInfo(
+    return AgentModelInfo(
         id=model_id,
         name=model_data.display_name or model_data.id,
         provider=provider,

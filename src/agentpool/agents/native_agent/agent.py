@@ -74,8 +74,6 @@ if TYPE_CHECKING:
     from pydantic_ai.output import OutputSpec
     from pydantic_ai.tools import ToolDefinition
     from slashed import BaseCommand
-    from tokonomics.model_discovery import ProviderType
-    from tokonomics.model_discovery.model_info import ModelInfo
     from upathtools import JoinablePathLike
 
     from agentpool.agents.context import AgentContext
@@ -93,6 +91,7 @@ if TYPE_CHECKING:
     )
     from agentpool.delegation import AgentPool
     from agentpool.hooks import AgentHooks
+    from agentpool.llm.model_info import ModelInfo
     from agentpool.messaging import MessageNode
     from agentpool.messaging.compaction import CompactionPipeline
     from agentpool.models.agents import NativeAgentConfig, ToolMode
@@ -136,7 +135,7 @@ class AgentKwargs(TypedDict, total=False):
     hooks: AgentHooks | None
     model_settings: ModelSettings | None
     usage_limits: UsageLimits | None
-    providers: Sequence[ProviderType] | None
+    providers: Sequence[str] | None
     storage: StorageManager | None
 
 
@@ -192,7 +191,7 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
         tool_confirmation_mode: ToolConfirmationMode = "per_tool",
         builtin_tools: Sequence[AbstractNativeTool] | None = None,
         usage_limits: UsageLimits | None = None,
-        providers: Sequence[ProviderType] | None = None,
+        providers: Sequence[str] | None = None,
         commands: Sequence[BaseCommand] | None = None,
         history_processors: Sequence[Callable[..., Any]] | None = None,
         storage: StorageManager | None = None,
@@ -997,9 +996,9 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
         whose provider has a key set (of all supported providers if none has).
 
         Returns:
-            List of tokonomics ModelInfo, or None if discovery fails
+            List of ModelInfo, or None if discovery fails
         """
-        from agentpool.agents.native_agent.model_catalog import (
+        from agentpool.llm.model_catalog import (
             discover_models,
             discover_runnable_models,
         )
@@ -1012,7 +1011,7 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
 
     async def models_for_lookup(self) -> list[ModelInfo] | None:
         """The whole catalogue: a model's details are found whatever its age."""
-        from agentpool.agents.native_agent.model_catalog import discover_models
+        from agentpool.llm.model_catalog import discover_models
 
         return await discover_models(self._providers or ["models.dev"])
 

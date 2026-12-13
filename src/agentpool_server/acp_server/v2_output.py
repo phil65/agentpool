@@ -202,7 +202,7 @@ class V2SessionOutput:
         await self.send(self.cancellable.updates(event))  # After tool call's own
 
     async def state_changed(self, state: AgentStateChange) -> None:
-        from tokonomics.model_discovery.model_info import ModelInfo
+        from agentpool.llm.model_info import ModelInfo
 
         session = self._session
         match state:

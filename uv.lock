@@ -115,7 +115,6 @@ dependencies = [
     { name = "sqlmodel" },
     { name = "structlog" },
     { name = "sublime-search" },
-    { name = "tokonomics" },
     { name = "typer" },
     { name = "upathtools", extra = ["httpx2"] },
     { name = "uvicorn", extra = ["standard"] },
@@ -290,7 +289,6 @@ requires-dist = [
     { name = "structlog", specifier = ">=25.5.0" },
     { name = "sublime-search", specifier = ">=0.5.2" },
     { name = "tiktoken", marker = "extra == 'tiktoken'" },
-    { name = "tokonomics", specifier = ">=1.5.3" },
     { name = "tree-sitter", marker = "extra == 'coding'", specifier = ">=0.25.2" },
     { name = "tree-sitter-c", marker = "extra == 'coding'", specifier = ">=0.24.1" },
     { name = "tree-sitter-cpp", marker = "extra == 'coding'", specifier = ">=0.23.0" },
@@ -5834,20 +5832,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/1e/1d/41a697d0c193a320b243fbd68b2057b6eb2f01ecf80899e1a16e646ff699/tokenizers-0.23.3-cp314-cp314t-musllinux_1_2_aarch64.whl", hash = "sha256:acd5c57b4bd3e56e246e2731a3a3a6825a7a7d89b7e3b761ba80bc521710f04b", size = 9945973, upload-time = "2026-10-09T10:16:49.326Z" },
     { url = "https://files.pythonhosted.org/packages/37/e9/b56e619fcd583000a2b1254bb46af8dc6a174d3ba3329f454ad5a95a2be2/tokenizers-0.23.3-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:82eb480f6f1c21cea3349dec32cf1a6384c6c1e775f00f83b0d51197bc013687", size = 10237491, upload-time = "2026-10-09T10:16:51.943Z" },
     { url = "https://files.pythonhosted.org/packages/6f/68/f58b3beb95f3b62816e91e5e768e684cd63e58f9cbece22036dae3b1c971/tokenizers-0.23.3-cp314-cp314t-win_amd64.whl", hash = "sha256:1554a6eed34d9d6a78d23360f4e06df8dffab1ae08c7e8488e0b3e3b36cc266f", size = 2847654, upload-time = "2026-10-09T10:16:54.166Z" },
-]
-
-[[package]]
-name = "tokonomics"
-version = "1.5.3"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "anyenv", extra = ["httpx2"] },
-    { name = "pydantic" },
-    { name = "schemez" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/b4/53/0dcadbb514e189eccac81c35f3cee859e68ea4d19bbc593f3cb6ac22e01c/tokonomics-1.5.3.tar.gz", hash = "sha256:7d0c639fcdcd0c08489bc530af6eea14e973afeeec6d8d46bc5fb6310fd131ae", size = 106216, upload-time = "2026-12-11T16:38:47.803Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/be/0b/d8f03e9b419a33656f7c89b3068a29132529ee26c46adce3be66b44de7b9/tokonomics-1.5.3-py3-none-any.whl", hash = "sha256:f7ffc9bb04e9dbc1d6443653f565c005ed7780ca1bbfaee5ac222970d63acd96", size = 135990, upload-time = "2026-12-11T16:38:46.524Z" },
 ]
 
 [[package]]

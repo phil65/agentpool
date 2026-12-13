@@ -8,9 +8,9 @@ from httpx2 import ASGITransport, AsyncClient
 from pydantic_ai import ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 import pytest
-from tokonomics.model_discovery.model_info import ModelInfo
 
 from agentpool import Agent, AgentPool
+from agentpool.llm.model_info import ModelInfo
 from agentpool.models.manifest import AgentsManifest
 from agentpool_server.openai_api_server.conversations import ResponseRef
 from agentpool_server.openai_api_server.server import OpenAIAPIServer

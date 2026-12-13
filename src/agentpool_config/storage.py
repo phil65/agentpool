@@ -7,8 +7,9 @@ from typing import TYPE_CHECKING, Annotated, Final, Literal
 from platformdirs import user_data_dir
 from pydantic import ConfigDict, Field, SecretStr
 from schemez import Schema
-from tokonomics.model_names import ModelId
 from yamling import FormatType
+
+from agentpool_config.model_names import ModelId
 
 
 if TYPE_CHECKING:

@@ -68,8 +68,8 @@ if TYPE_CHECKING:
 
     from mcp.types import ErrorData
     from pydantic_ai import FinishReason, UserContent
-    from tokonomics.model_discovery.model_info import Modality, ModelInfo as TokoModelInfo
 
+    from agentpool.llm.model_info import Modality, ModelInfo as AgentModelInfo
     from agentpool_config.mcp_server import MCPServerConfig
     from opencode_v2_sdk.client import FormAnswerValue
     from opencode_v2_sdk.models import (
@@ -133,9 +133,9 @@ def parse_model_ref(
     raise ValueError(msg)
 
 
-def to_tokonomics_model_info(model: ModelInfo) -> TokoModelInfo:
-    """Convert an OpenCode V2 ``ModelInfo`` to ``tokonomics.ModelInfo``."""
-    from tokonomics.model_discovery.model_info import ModelInfo as TokoModelInfo
+def to_agent_model_info(model: ModelInfo) -> AgentModelInfo:
+    """Convert an OpenCode V2 ``ModelInfo`` to ``ModelInfo``."""
+    from agentpool.llm.model_info import ModelInfo as AgentModelInfo
 
     full_id = f"{model.provider_id}/{model.id}"
     inputs: set[Modality] = {
@@ -147,7 +147,7 @@ def to_tokonomics_model_info(model: ModelInfo) -> TokoModelInfo:
     context_window = (
         int(model.limit.context) if isinstance(model.limit.context, (int, float)) else None
     )
-    return TokoModelInfo(
+    return AgentModelInfo(
         id=full_id,
         name=model.name or model.id,
         provider=model.provider_id,

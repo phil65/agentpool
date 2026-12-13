@@ -82,7 +82,6 @@ if TYPE_CHECKING:
     from mcp.types import ElicitResult
     from pydantic_ai import FinishReason, UserContent
     from slashed import BaseCommand
-    from tokonomics.model_discovery.model_info import ModelInfo
 
     from agentpool.agents.agent_tasks import RunningTask, TaskOutput
     from agentpool.agents.auth import AuthStatus
@@ -99,6 +98,7 @@ if TYPE_CHECKING:
     )
     from agentpool.delegation import AgentPool
     from agentpool.hooks import AgentHooks
+    from agentpool.llm.model_info import ModelInfo
     from agentpool.messaging import MessageHistory
     from agentpool.messaging.compaction import CompactionPipeline
     from agentpool.models.claude_code_agents import ClaudeCodeAgentConfig, SettingSource, ToolName

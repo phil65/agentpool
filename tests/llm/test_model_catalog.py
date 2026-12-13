@@ -4,46 +4,34 @@ import asyncio
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
-from pydantic_ai import RunUsage
 import pytest
-import tokonomics
-from tokonomics import model_discovery
-from tokonomics.model_discovery.model_info import ModelInfo
 
 from agentpool import Agent
-from agentpool.agents.native_agent import model_catalog
-from agentpool.agents.native_agent.model_catalog import clear_model_catalog, discover_models
-from agentpool.messaging.messages import TokenCost
+from agentpool.llm import discovery as discovery_module, model_catalog
+from agentpool.llm.model_catalog import clear_model_catalog, discover_models
+from agentpool.llm.model_info import ModelInfo
 
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
-
-    from tokonomics.model_discovery import ProviderType
+    from collections.abc import Iterator
 
 
 MAX_AGE = timedelta(days=200)
 
 
 class FakeDiscovery:
-    """Stand-in for tokonomics' get_all_models that counts its fetches."""
+    """Stand-in for ``fetch_models`` that counts its fetches."""
 
     def __init__(self, models: list[ModelInfo]) -> None:
         self.models = models
-        self.calls: list[tuple[str, ...]] = []
+        self.calls: list[str] = []
         self.release = asyncio.Event()
         self.release.set()
 
-    async def __call__(
-        self,
-        *,
-        providers: Sequence[ProviderType | str] | None = None,
-        include_deprecated: bool = False,
-        max_age: timedelta | None = None,
-    ) -> list[ModelInfo]:
-        self.calls.append(tuple(providers or ()))
+    async def __call__(self, source: str) -> list[ModelInfo]:
+        self.calls.append(source)
         await self.release.wait()
-        return list(self.models)
+        return [m for m in self.models if (m.provider == "ollama") == (source == "ollama")]
 
 
 @pytest.fixture(autouse=True)
@@ -56,7 +44,7 @@ def _empty_catalog() -> Iterator[None]:
 @pytest.fixture
 def discovery(monkeypatch: pytest.MonkeyPatch) -> FakeDiscovery:
     fake = FakeDiscovery([ModelInfo(id="gpt-x", name="GPT X", context_window=1000)])
-    monkeypatch.setattr(model_discovery, "get_all_models", fake)
+    monkeypatch.setattr(discovery_module, "fetch_models", fake)
     return fake
 
 
@@ -64,7 +52,7 @@ async def test_catalogue_is_fetched_once(discovery: FakeDiscovery) -> None:
     first = await discover_models(["models.dev"], max_age=MAX_AGE)
     second = await discover_models(["models.dev"], max_age=MAX_AGE)
     assert [m.id for m in first] == [m.id for m in second] == ["gpt-x"]
-    assert discovery.calls == [("models.dev",)]
+    assert discovery.calls == ["models.dev"]
 
 
 async def test_callers_get_their_own_list(discovery: FakeDiscovery) -> None:
@@ -73,11 +61,31 @@ async def test_callers_get_their_own_list(discovery: FakeDiscovery) -> None:
     assert len(await discover_models(["models.dev"], max_age=MAX_AGE)) == 1
 
 
-async def test_providers_are_cached_separately(discovery: FakeDiscovery) -> None:
-    await discover_models(["models.dev"], max_age=MAX_AGE)
-    await discover_models(["openai"], max_age=MAX_AGE)
-    await discover_models(["openai"], max_age=MAX_AGE)
-    assert discovery.calls == [("models.dev",), ("openai",)]
+async def test_providers_share_the_catalogue(discovery: FakeDiscovery) -> None:
+    """Each choice of providers used to read all of models.dev again."""
+    discovery.models = _of("openai", "google", "anthropic", "ollama")
+
+    async def listed(*providers: str) -> list[str]:
+        return [m.provider for m in await discover_models(providers)]
+
+    assert await listed("openai") == ["openai"]
+    assert await listed("gemini", "openai") == ["openai", "google"]  # Also by a former name
+    assert await listed("models.dev") == ["openai", "google", "anthropic"]
+    assert await listed("models.dev", "ollama") == ["openai", "google", "anthropic", "ollama"]
+    assert await listed("ollama") == ["ollama"]
+    assert discovery.calls == ["models.dev", "ollama"]
+
+
+async def test_the_local_list_is_read_again_sooner(
+    discovery: FakeDiscovery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = 1000.0
+    monkeypatch.setattr(model_catalog, "_clock", lambda: now)
+    discovery.models = _of("openai", "ollama")
+    await discover_models(["models.dev", "ollama"])
+    now += model_catalog.OLLAMA_TTL_SECONDS + 1
+    await discover_models(["models.dev", "ollama"])
+    assert discovery.calls == ["models.dev", "ollama", "ollama"]
 
 
 async def test_empty_result_is_retried_after_a_short_pause(
@@ -86,7 +94,7 @@ async def test_empty_result_is_retried_after_a_short_pause(
     """A failed fetch is remembered briefly: offline, callers don't each wait for a timeout."""
     now = 1000.0
     monkeypatch.setattr(model_catalog, "_clock", lambda: now)
-    discovery.models = []  # What tokonomics returns when every provider failed
+    discovery.models = []  # As when every source failed
     assert await discover_models(["models.dev"], max_age=MAX_AGE) == []
     discovery.models = [ModelInfo(id="gpt-x", name="GPT X")]
     assert await discover_models(["models.dev"], max_age=MAX_AGE) == []
@@ -129,19 +137,7 @@ async def test_agents_share_the_catalogue(discovery: FakeDiscovery) -> None:
     assert models is not None
     assert [m.id for m in models] == ["gpt-x"]
     await second.get_available_models()
-    assert discovery.calls == [("models.dev",)]
-
-
-async def test_function_model_usage_is_not_priced(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def fail(*args: object, **kwargs: object) -> None:
-        pytest.fail("pydantic-ai local models must not be looked up")
-
-    monkeypatch.setattr(tokonomics, "calculate_token_cost", fail)
-    monkeypatch.setattr(tokonomics, "calculate_pydantic_cost", fail)
-    usage = RunUsage(input_tokens=10, output_tokens=5)
-    cost = TokenCost.from_usage(usage, "function::stream")
-    assert cost is not None
-    assert cost.total_cost == 0
+    assert discovery.calls == ["models.dev"]
 
 
 async def test_one_fetch_serves_pickers_and_lookups(discovery: FakeDiscovery) -> None:
@@ -154,7 +150,7 @@ async def test_one_fetch_serves_pickers_and_lookups(discovery: FakeDiscovery) ->
     everything = await discover_models(["models.dev"])
     assert [m.id for m in recent] == ["new"]  # Pickers leave old models out
     assert [m.id for m in everything] == ["new", "old"]
-    assert discovery.calls == [("models.dev",)]
+    assert discovery.calls == ["models.dev"]
 
 
 async def test_old_models_context_window_is_found(discovery: FakeDiscovery) -> None:
@@ -197,7 +193,7 @@ def _only_openai_key(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures("_only_openai_key")
 async def test_the_picker_has_the_models_of_providers_with_a_key(discovery: FakeDiscovery) -> None:
-    discovery.models = _of("openai", "anthropic", "some-reseller", "grok")
+    discovery.models = _of("openai", "anthropic", "some-reseller", "another")
     agent = Agent(name="a", model="test")
     assert await _picker(agent) == ["openai"]
     # A model's details are found whatever its provider
@@ -209,18 +205,18 @@ async def test_without_any_key_the_picker_has_all_supported_providers(
 ) -> None:
     for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
         monkeypatch.delenv(name, raising=False)
-    discovery.models = _of("openai", "anthropic", "google-gla", "some-reseller", "grok")
+    discovery.models = _of("openai", "anthropic", "google", "some-reseller", "another")
     monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     agent = Agent(name="a", model="test")
-    assert await _picker(agent) == ["openai", "anthropic", "google-gla"]
+    assert await _picker(agent) == ["openai", "anthropic", "google"]
 
 
 @pytest.mark.usefixtures("_only_openai_key")
 async def test_providers_chosen_in_the_config_are_not_filtered(discovery: FakeDiscovery) -> None:
     """Their key may be set elsewhere, e.g. in a model config."""
-    discovery.models = _of("anthropic", "some-reseller")
-    agent = Agent(name="a", model="test", providers=["anthropic"])
+    discovery.models = _of("openai", "anthropic", "some-reseller")
+    agent = Agent(name="a", model="test", providers=["anthropic", "some-reseller"])
     assert await _picker(agent) == ["anthropic", "some-reseller"]
 
 

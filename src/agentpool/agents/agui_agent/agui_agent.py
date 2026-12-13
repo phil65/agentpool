@@ -49,13 +49,13 @@ if TYPE_CHECKING:
     from exxec import ExecutionEnvironment
     from pydantic_ai import UserContent
     from slashed import BaseCommand
-    from tokonomics.model_discovery.model_info import ModelInfo
 
     from agentpool.agents.events import RichAgentStreamEvent
     from agentpool.agents.modes import ModeCategory
     from agentpool.common_types import AnyEventHandlerType, StrPath, ToolType
     from agentpool.delegation import AgentPool
     from agentpool.hooks import AgentHooks
+    from agentpool.llm.model_info import ModelInfo
     from agentpool.messaging import MessageHistory
     from agentpool.models.agui_agents import AGUIAgentConfig
     from agentpool.sessions import SessionData
@@ -563,7 +563,7 @@ class AGUIAgent[TDeps = None](BaseAgent[TDeps, str]):
         Returns:
             List with a single placeholder ModelInfo
         """
-        from tokonomics.model_discovery.model_info import ModelInfo
+        from agentpool.llm.model_info import ModelInfo
 
         return [
             ModelInfo(

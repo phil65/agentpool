@@ -8,8 +8,6 @@ from uuid import UUID
 
 from pydantic import ConfigDict, Field, model_validator
 from pydantic_ai import EndStrategy, UsageLimits  # noqa: TC002
-from tokonomics.model_discovery import ProviderType  # noqa: TC002
-from tokonomics.model_names import ModelId  # noqa: TC002
 
 from agentpool import log
 from agentpool.models.fields import OutputTypeField, SystemPromptField  # noqa: TC001
@@ -21,6 +19,7 @@ from agentpool_config.agentpool_tools import BashToolConfig
 from agentpool_config.builtin_tools import BaseBuiltinToolConfig
 from agentpool_config.knowledge import Knowledge  # noqa: TC001
 from agentpool_config.model_configs import AnyModelConfig  # noqa: TC001
+from agentpool_config.model_names import ModelId, ModelProvider  # noqa: TC001
 from agentpool_config.nodes import BaseAgentConfig
 from agentpool_config.session import MemoryConfig, SessionQuery
 from agentpool_config.tools import BaseToolConfig, ImportToolConfig
@@ -225,7 +224,7 @@ class NativeAgentConfig(BaseAgentConfig):
     usage_limits: UsageLimits | None = Field(default=None, title="Usage limits")
     """Usage limits for this agent."""
 
-    model_providers: list[ProviderType] | None = Field(
+    model_providers: list[ModelProvider | str] | None = Field(
         default=None,
         examples=[["models.dev"], ["anthropic", "openai"]],
         title="Model providers",

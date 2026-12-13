@@ -71,7 +71,7 @@ from aclientp.schema.v2 import (
 )
 import anyio
 from pydantic import MISSING
-from pydantic_ai import RunUsage
+from pydantic_ai import ModelResponse, RunUsage
 
 from agentpool.agents.acp_agent.config_defaults import (
     ConfigDefaults,
@@ -128,7 +128,6 @@ if TYPE_CHECKING:
     from exxec import ExecutionEnvironment
     from pydantic_ai import FinishReason, UserContent
     from slashed import BaseCommand
-    from tokonomics.model_discovery.model_info import ModelInfo
 
     from agentpool.agents.acp_agent.client_handler import ACPClientHandler
     from agentpool.agents.auth import AuthStatus
@@ -138,6 +137,7 @@ if TYPE_CHECKING:
     from agentpool.common_types import AnyEventHandlerType
     from agentpool.delegation import AgentPool
     from agentpool.hooks import AgentHooks
+    from agentpool.llm.model_info import ModelInfo
     from agentpool.messaging import MessageHistory
     from agentpool.models.acp_agents import BaseACPAgentConfig
     from agentpool.resource_providers import ResourceProvider
@@ -1147,18 +1147,15 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             usage = RunUsage()
             for turn_usage in usage_updates:
                 usage.incr(turn_usage)
-            cost_info = TokenCost.from_usage(
-                usage=usage,
-                model=self.model_name or "unknown",
-                provider=self._provider_type,
-            )
+            # ACP doesn't say how many model requests these are: as many as it answered with
+            usage.requests = sum(isinstance(m, ModelResponse) for m in reconstructor.model_messages)
+            cost_info = TokenCost.from_usage(usage, self.model_name or "unknown")
         else:
             usage, cost_info = calculate_usage_from_parts(
                 input_parts=prompts,
                 response_parts=reconstructor.all_response_parts,
                 text_content=text_content,
                 model_name=self.model_name,
-                provider=self._provider_type,
             )
 
         message = ChatMessage[str](
@@ -1440,7 +1437,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
 
     async def get_available_models(self) -> list[ModelInfo] | None:
         """Get available models from the ACP session state."""
-        from tokonomics.model_discovery.model_info import ModelInfo
+        from agentpool.llm.model_info import ModelInfo
 
         if not (option := self._model_option()):
             return None

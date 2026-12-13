@@ -66,7 +66,8 @@ from pydantic_ai import (
     UserPromptPart,
 )
 from pydantic_ai.messages import LoadCapabilityReturnPart, ToolSearchReturnPart
-from tokonomics.model_names import ModelId  # noqa: TC002
+
+from agentpool_config.model_names import ModelId  # noqa: TC001
 
 
 if TYPE_CHECKING:
@@ -497,7 +498,7 @@ class TokenBudget(CompactionStep):
     """Keep messages that fit within a token budget.
 
     Works backwards from most recent, adding messages until the budget
-    is exhausted. Requires tokonomics for token counting.
+    is exhausted.
     """
 
     max_tokens: int = 4000
@@ -507,7 +508,7 @@ class TokenBudget(CompactionStep):
     """Model to use for token counting."""
 
     async def apply(self, messages: MessageSequence) -> list[ModelMessage]:
-        import tokonomics
+        from agentpool.utils.count_tokens import count_tokens
 
         result: list[ModelMessage] = []
         total_tokens = 0
@@ -516,7 +517,7 @@ class TokenBudget(CompactionStep):
         for msg in reversed(messages):
             # Estimate tokens for this message
             text = _extract_text_content(msg)
-            token_count = tokonomics.count_tokens(text, self.model)
+            token_count = count_tokens(text, self.model)
 
             if total_tokens + token_count > self.max_tokens:
                 break

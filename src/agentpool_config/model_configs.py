@@ -8,11 +8,14 @@ from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, cast
 
 from pydantic import ConfigDict, Field, ImportString, SecretStr
 from schemez import Schema
-from tokonomics.model_names import ModelId
-from tokonomics.model_names.anthropic import AnthropicModelName
-from tokonomics.model_names.gemini import GeminiModelName
-from tokonomics.model_names.openai import OpenaiModelName
-from tokonomics.model_names.openrouter import OpenrouterModelName
+
+from agentpool_config.model_names import (
+    AnthropicModelName,
+    GoogleModelName,
+    ModelId,
+    OpenaiModelName,
+    OpenrouterModelName,
+)
 
 
 if TYPE_CHECKING:
@@ -945,7 +948,7 @@ class GeminiModelConfig(BaseSettingsModelConfig):
     type: Literal["gemini"] = Field(default="gemini", init=False)
     """Type identifier for Gemini model."""
 
-    identifier: GeminiModelName | str = Field(
+    identifier: GoogleModelName | str = Field(
         examples=["gemini-2.5-flash", "gemini-2.5-pro"],
         title="Model identifier",
     )
