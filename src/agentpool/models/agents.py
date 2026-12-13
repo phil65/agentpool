@@ -234,7 +234,8 @@ class NativeAgentConfig(BaseAgentConfig):
 
     When set, the agent's get_available_models() will return models from these
     providers. Common values: "openai", "anthropic", "gemini", "mistral", etc.
-    If not set, defaults to ["models.dev"].
+    If not set: the models on models.dev whose provider has a key set in the environment
+    (of all supported providers if none has). Other models can still be set by their ID.
     """
 
     tool_mode: ToolMode | None = Field(

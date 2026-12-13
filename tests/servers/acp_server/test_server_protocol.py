@@ -293,8 +293,8 @@ async def test_streaming_is_not_throttled(server: AgentPoolACPAgent) -> None:
     session_id = await _new_session(server)
     start = time.perf_counter()
     await _run_prompt(server, _prompt(session_id))
-    # 300 text events; a per-event sleep of 10 ms alone took 3 s
-    assert time.perf_counter() - start < 1.5
+    # 300 text events; a per-event sleep of 10 ms alone took 3 s (slow CI machines: 1.8 s)
+    assert time.perf_counter() - start < 2.5
 
 
 async def test_cancel_reports_cancelled_when_stream_ends_quietly(
