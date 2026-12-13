@@ -48,6 +48,7 @@ from agentpool.agents.runtime import activate
 from agentpool.log import get_logger
 from agentpool.messaging import ChatMessage
 from agentpool.messaging.messages import TokenCost
+from agentpool.sessions.environment import current_session_environment, use_session_environment
 from agentpool.tools.decisions import Approve, Deny
 from agentpool.utils.subprocess_utils import resolve_windows_command
 from opencode_v2_sdk.client import InvalidV2Event, OpenCodeV2Client, OpenCodeV2Error
@@ -58,6 +59,7 @@ from opencode_v2_sdk.models import (
     PermissionAsked,
     PermissionRule,
     SessionCreateBody,
+    SessionCreated,
     SessionExecutionStarted,
     SessionInboxUser,
     SessionPromptBody,
@@ -100,6 +102,7 @@ if TYPE_CHECKING:
     from opencode_v2_sdk.models import (
         AgentInfo,
         FormInfo1,
+        McpLocalConfigEncoded,
         ModelInfo,
         PermissionAskedData,
     )
@@ -252,7 +255,13 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         ]
         self._tool_bridge = ToolManagerBridge(node=self, find_route=self._find_route)
         self._bridge_started = False
-        self._registered_mcp_names: list[str] = []
+        self._mcp_configs: list[tuple[str, McpLocalConfigEncoded | McpRemoteConfigEncoded]] = []
+        """MCP servers for our sessions: the bridge and the configured ones."""
+        self._mcp_registered: dict[str, list[str]] = {}
+        """Names registered on the server, by directory."""
+        self._mcp_ready: set[str] = set()
+        """Directories whose registration is done."""
+        self._mcp_lock = asyncio.Lock()
 
         self._client = client
         self._owns_client = client is None
@@ -271,6 +280,9 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         self._sse_error: BaseException | None = None
         self._turns: dict[str, V2Turn] = {}
         """Running turns, by OpenCode session."""
+        self._subagents: dict[str, str] = {}
+        """Sessions of subagents our turns started: the session of ours each descends from.
+        Also after the turn: they go on in the background, and still ask for permissions."""
         self._states: dict[str, V2SessionState] = {}
         """OpenCode sessions bound to ours, least recently used first."""
         self._interaction_tasks: set[asyncio.Task[Any]] = set()
@@ -348,6 +360,8 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             del self._states[dead]
             if dead not in self._turns:
                 self._tool_bridge.drop_route(dead)
+            for child in [c for c, parent in self._subagents.items() if parent == dead]:
+                del self._subagents[child]
         state = self._states.pop(v2_session_id, None) or V2SessionState(v2_session_id)
         session = self._explicit_session
         state.owner = weakref.ref(session) if session is not None else None
@@ -368,25 +382,38 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         return state
 
     async def _find_route(self, meta: Mapping[str, Any]) -> str | None:
-        """Bridge route of a tool call: the OpenCode session whose turn it belongs to.
-
-        That is the calling session, or for a subagent's the session it descends from.
-        None for a session without a turn of ours (e.g. another client's on the server).
-        """
+        """Bridge route of a tool call: the OpenCode session whose turn it belongs to."""
         session_id = meta.get(SESSION_META_KEY)
         if not isinstance(session_id, str):  # Not named: clear only if just one turn runs
             return next(iter(self._turns)) if len(self._turns) == 1 else None
-        current: str | None = session_id
-        seen: set[str] = set()
+        return await self._find_parent(session_id)
+
+    def _known_parent(self, v2_session_id: str) -> str | None:
+        """:meth:`_find_parent` without asking the server."""
+        if v2_session_id in self._turns:
+            return v2_session_id
+        parent = self._subagents.get(v2_session_id)
+        return parent if parent in self._turns or self._live_state(parent or "") else None
+
+    async def _find_parent(self, v2_session_id: str) -> str | None:
+        """The OpenCode session of ours in whose turn ``v2_session_id`` acts.
+
+        Itself while a turn of ours runs on it; for a subagent's session the one it
+        descends from (whose turn may have ended by now). None for others, e.g. sessions
+        of another client of the server.
+        """
+        current: str | None = v2_session_id
+        seen: list[str] = []
         while current is not None and current not in seen:
-            if current in self._turns:
-                return current
-            seen.add(current)
+            if (parent := self._known_parent(current)) is not None:
+                self._subagents |= dict.fromkeys(seen, parent)
+                return parent
+            seen.append(current)
             try:
                 current = (await self._require_client().get_session(current)).parent_id
             except (OpenCodeV2Error, httpx2.HTTPError) as exc:
                 self.log.warning(
-                    "Failed to look up the session of a tool call",
+                    "Failed to look up an OpenCode V2 session",
                     v2_session_id=current,
                     error=str(exc),
                 )
@@ -537,8 +564,9 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             with suppress(asyncio.CancelledError):
                 await stderr_task
 
-    async def _register_mcp_servers(self, client: OpenCodeV2Client) -> None:
-        servers_to_add: list[tuple[str, Any]] = []
+    async def _setup_mcp_servers(self) -> None:
+        """Start the tool bridge, and collect the MCP servers our sessions get."""
+        servers_to_add = self._mcp_configs = []
         if self._toolsets:
             for provider in self._toolsets:
                 self.tools.add_provider(provider)
@@ -557,19 +585,40 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             if (converted := mcp_config_to_v2(cfg)) is not None
         )
 
-        for name, mcp_cfg in servers_to_add:
-            try:
-                await client.add_mcp_server(name, mcp_cfg)
-                self._registered_mcp_names.append(name)
-                with suppress(OpenCodeV2Error, httpx2.HTTPError):
-                    await client.connect_mcp_server(name)
-            except OpenCodeV2Error as exc:
-                self.log.warning(
-                    "OpenCode V2 server declined MCP registration",
-                    server=name,
-                    status_code=exc.status_code,
-                    error=str(exc),
-                )
+    async def _register_mcp_servers(self, client: OpenCodeV2Client, directory: str) -> None:
+        """Register our MCP servers for the sessions working in ``directory`` (once).
+
+        The server runs MCP servers per directory: a session in another one than the
+        agent's doesn't see those registered for the agent's.
+        """
+        async with self._mcp_lock:  # Sessions starting at once wait until it is done
+            if directory in self._mcp_ready:
+                return
+            # Kept as it goes: one that fails or is cancelled midway is still cleaned up
+            registered = self._mcp_registered.setdefault(directory, [])
+            for name, mcp_cfg in self._mcp_configs:
+                if name in registered:
+                    continue
+                try:
+                    await client.add_mcp_server(name, mcp_cfg, directory=directory)
+                    registered.append(name)
+                    with suppress(OpenCodeV2Error, httpx2.HTTPError):
+                        await client.connect_mcp_server(name, directory=directory)
+                except OpenCodeV2Error as exc:
+                    self.log.warning(
+                        "OpenCode V2 server declined MCP registration",
+                        server=name,
+                        directory=directory,
+                        status_code=exc.status_code,
+                        error=str(exc),
+                    )
+            self._mcp_ready.add(directory)
+
+    @property
+    def _session_directory(self) -> str:
+        """Where the OpenCode session of the session acting works (or will)."""
+        state = self._states.get(self._sdk_session_id or "")
+        return (state.directory if state is not None else None) or self._directory()
 
     async def __aenter__(self) -> Self:
         await super().__aenter__()
@@ -606,7 +655,8 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             url=self._client.base_url,
             version=info.version,
         )
-        await self._register_mcp_servers(self._client)
+        await self._setup_mcp_servers()
+        await self._register_mcp_servers(self._client, self._directory())
         if self._sdk_session_id is not None:
             await self.load_session(self._sdk_session_id)
         await self._ensure_sse_loop()
@@ -620,10 +670,12 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         try:
             await self._stop_sse_loop()
             if self._client is not None:
-                for name in self._registered_mcp_names:
-                    with suppress(OpenCodeV2Error, httpx2.HTTPError):
-                        await self._client.remove_mcp_server(name)
-                self._registered_mcp_names.clear()
+                for directory, names in self._mcp_registered.items():
+                    for name in names:
+                        with suppress(OpenCodeV2Error, httpx2.HTTPError):
+                            await self._client.remove_mcp_server(name, directory=directory)
+                self._mcp_registered.clear()
+                self._mcp_ready.clear()
                 if self._owns_client:
                     await self._client.aclose()
                     self._client = None
@@ -728,19 +780,25 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         """
         if (v2_session_id := self._sdk_session_id) is not None:
             state = self._bind_state(v2_session_id)
+            if state.directory is None:  # Restored from storage without being loaded
+                state.directory = (await client.get_session(v2_session_id)).location.directory
+            await self._register_mcp_servers(client, state.directory)
             setting = (self._model, self._variant)
             if self._model is not None and state.applied_model != setting:
                 await self._sync_session_model()
             return v2_session_id
+        directory = self._directory()
+        await self._register_mcp_servers(client, directory)
         model_ref = await self._resolve_configured_model_ref()
         body = SessionCreateBody(
             agent=self._opencode_agent,
             model=model_ref,
-            location=LocationPublicRef(directory=self._directory()),
+            location=LocationPublicRef(directory=directory),
             permissions=self._permission_rules(),
         )
         info = await client.create_session(body)
         state = self._bind_state(info.id)
+        state.directory = directory
         state.applied_model = (self._model, self._variant)
         if info.model is not None:
             self._active_model_name = format_model_ref(info.model)
@@ -907,6 +965,10 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                     lambda provider: self._handle_permission(client, request, provider),
                 )
                 return
+            case SessionCreated(data=created_session) if created_session.parent_id is not None:
+                if (parent := self._known_parent(created_session.parent_id)) is not None:
+                    self._subagents[created_session.session_id] = parent
+                return
             case FormCreated(data=created):
                 form = created.form
                 self._start_interaction(
@@ -922,20 +984,33 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         v2_session_id: str,
         handle: Callable[[InputProvider | None], Coroutine[Any, Any, None]],
     ) -> None:
-        """Answer a request of ``v2_session_id`` in a task, acting for the session it is of.
+        """Answer a request of a turn of ours (or of its subagents) in a task.
 
-        Requests of sessions that aren't ours are left to the server's other clients.
+        Others are left alone, also on sessions of ours: whoever drives that turn (another
+        client of the server) answers them.
         """
-        if (turn := self._turns.get(v2_session_id)) is not None:
-            task = asyncio.create_task(handle(turn.input_provider), context=turn.context.copy())
-        elif (state := self._live_state(v2_session_id)) is not None:
-            session = state.owner() if state.owner is not None else None
-            with self.use_session(session):  # The task starts with a copy of this context
-                task = asyncio.create_task(handle(self._input_provider))
-        else:
-            return
-        self._interaction_tasks.add(task)
-        task.add_done_callback(self._interaction_tasks.discard)
+
+        def start(ours: str) -> None:
+            if (turn := self._turns.get(ours)) is not None:
+                run(handle(turn.input_provider), turn.context.copy())
+            elif (state := self._live_state(ours)) is not None:  # Its turn has ended
+                session = state.owner() if state.owner is not None else None
+                with self.use_session(session), use_session_environment(state.environment):
+                    run(handle(state.input_provider))  # Starts with a copy of this context
+
+        def run(coro: Coroutine[Any, Any, None], context: Context | None = None) -> None:
+            task = asyncio.create_task(coro, context=context)
+            self._interaction_tasks.add(task)
+            task.add_done_callback(self._interaction_tasks.discard)
+
+        async def find() -> None:
+            if (parent := await self._find_parent(v2_session_id)) is not None:
+                start(parent)
+
+        if (parent := self._known_parent(v2_session_id)) is not None:
+            start(parent)
+        elif (self._turns or self._subagents) and self._live_state(v2_session_id) is None:
+            run(find())  # A subagent's? Its parents are looked up on the server
 
     async def _handle_idle_event(self, event: Any) -> None:
         """Forward events of sessions without a turn of ours via ``BaseAgent.emit_event``."""
@@ -986,7 +1061,10 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             message_id = str(uuid4())
             state.idle = IdleTurn(
                 tracker=V2EventTracker(
-                    session_id=v2_session_id, agent_name=self.name, message_id=message_id
+                    session_id=v2_session_id,
+                    agent_name=self.name,
+                    message_id=message_id,
+                    directory=self._session_directory,
                 ),
                 reconstructor=MessageReconstructor(
                     model_name=self.model_name, provider_name="opencode_v2"
@@ -1125,6 +1203,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             session_id=v2_session_id,
             agent_name=self.name,
             message_id=reply_id,
+            directory=self._session_directory,
         )
         provider = input_provider or self._input_provider
         run_context = self.get_context(data=deps, input_provider=provider)
@@ -1140,6 +1219,8 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         self._turns[v2_session_id] = turn
         if (state := self._states.get(v2_session_id)) is not None:
             state.idle = None  # Its events are this turn's from here on
+            state.input_provider = provider
+            state.environment = current_session_environment()
         try:
             async with self._tool_bridge.set_run_context(
                 run_context, prompt=prompts, route=v2_session_id
@@ -1273,6 +1354,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         source = self._states.get(v2_session_id)
         with self.use_session(forked):
             state = self._bind_state(forked_info.id)
+            state.directory = forked_info.location.directory
             if source is not None:  # The server's copy runs what the original does
                 state.active_model = source.active_model
                 state.applied_model = source.applied_model
@@ -1334,8 +1416,10 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         """Return MCP server statuses reported by ``GET /api/mcp``."""
         if self._client is None:
             return await super().get_mcp_server_info()
+        directory = self._session_directory
         try:
-            servers = await self._client.list_mcp_servers()
+            await self._register_mcp_servers(self._client, directory)  # Before the first turn
+            servers = await self._client.list_mcp_servers(directory=directory)
         except Exception:
             self.log.debug("Failed to read OpenCode V2 MCP servers", exc_info=True)
             return {}
@@ -1343,17 +1427,17 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
 
     async def reconnect_mcp_server(self, name: str) -> None:
         """Disconnect and connect the server's MCP server ``name`` (connecting enables it)."""
-        client = await self._mcp_client(name)
-        await client.disconnect_mcp_server(name)
-        await client.connect_mcp_server(name)
+        client, directory = await self._mcp_client(name), self._session_directory
+        await client.disconnect_mcp_server(name, directory=directory)
+        await client.connect_mcp_server(name, directory=directory)
 
     async def set_mcp_server_enabled(self, name: str, enabled: bool) -> None:
         """Connect the server's MCP server ``name``, or disconnect it."""
-        client = await self._mcp_client(name)
+        client, directory = await self._mcp_client(name), self._session_directory
         if enabled:
-            await client.connect_mcp_server(name)
+            await client.connect_mcp_server(name, directory=directory)
         else:
-            await client.disconnect_mcp_server(name)
+            await client.disconnect_mcp_server(name, directory=directory)
 
     async def _mcp_client(self, name: str) -> OpenCodeV2Client:
         """The client to act on MCP server ``name`` with.
@@ -1446,6 +1530,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             return None
 
         state = self._bind_state(info.id)
+        state.directory = info.location.directory
         if info.agent:
             self._opencode_agent = info.agent
         if info.model is not None:

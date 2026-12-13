@@ -285,7 +285,7 @@ agents:
     provider: registry
     registry_id: claude-acp
     tools:
-      - type: subagent             # task, list_available_nodes
+      - type: subagent             # task, list_available_nodes, background tasks
       - type: search
         web_search: tavily
       - type: import

@@ -1,27 +1,38 @@
 """Provider for subagent/task tools with streaming support."""
 
 import asyncio
+from dataclasses import dataclass
 import datetime as dt
 import functools
 import re
+import secrets
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic_ai import ModelRetry, TextPartDelta, ThinkingPartDelta
+from pydantic_ai import (
+    ModelRetry,
+    PartDeltaEvent,
+    PartStartEvent,
+    TextPart,
+    TextPartDelta,
+    ThinkingPart,
+    ThinkingPartDelta,
+)
 from upathtools.filesystems.base import WrapperFileSystem
 
 from agentpool.agents.context import AgentContext  # noqa: TC001
 from agentpool.agents.events import (
-    PartDeltaEvent,
     StreamCompleteEvent,
     SubAgentEvent,
     TaskFinishedEvent,
     TaskStartedEvent,
 )
 from agentpool.agents.events.processors import batch_stream_deltas
+from agentpool.agents.runtime import outside_turns
 from agentpool.log import get_logger
 from agentpool.resource_providers import StaticResourceProvider
 from agentpool.sessions.environment import use_subagent_run
 from agentpool.tools.exceptions import ToolError
+from agentpool.utils.streams import closing
 
 
 if TYPE_CHECKING:
@@ -41,8 +52,47 @@ logger = get_logger(__name__)
 VFS_READ_TOOL = "vfs_read"
 """The tool that reads a background task's output file (vfs toolset)."""
 
+READ_OUTPUT_TOOL = "read_task_output"
+"""The tool that reads a background task's output by the task's ID."""
+
+MAX_OUTPUT_CHARS = 30_000
+"""Output ``read_task_output`` returns at most (its end: the latest)."""
+
+STOP_TIMEOUT = 5.0
+"""Seconds ``stop_background_task`` waits for the task to end."""
+
+MAX_FINISHED_TASKS = 200
+"""Finished background tasks whose output stays readable by ID."""
+
 # Set to hold references to background tasks, preventing GC while running
 _background_tasks: set[asyncio.Task[Any]] = set()
+
+
+@dataclass
+class _BackgroundTask:
+    """A task started in the background, also once it finished."""
+
+    session_id: str
+    """The session whose turn started it: only that one sees it."""
+    description: str
+    output_path: str
+    task: asyncio.Task[Any]
+
+    @property
+    def status(self) -> Literal["running", "completed", "failed", "cancelled"]:
+        if not self.task.done():
+            return "running"
+        if self.task.cancelled():
+            return "cancelled"
+        if self.task.exception() is not None:  # E.g. reporting its end failed
+            return "failed"
+        return "completed" if self.task.result() else "failed"
+
+
+def _session_id(ctx: AgentContext) -> str:
+    """The session whose turn calls the tool."""
+    session = ctx.runtime.session if ctx.runtime is not None else ctx.agent.active_session
+    return session.session_id
 
 
 def _generate_task_id(description: str) -> str:
@@ -127,8 +177,8 @@ async def _stream_task_to_fs(
     stream: AsyncIterator[RichAgentStreamEvent[Any]],
     *,
     parent_tool_call_id: str | None = None,
-) -> None:
-    """Stream a task's output to internal filesystem.
+) -> bool:
+    """Stream a task's output to internal filesystem; returns whether it succeeded.
 
     Writes streaming output to /tasks/{task_id}/output.md as content arrives. The
     task's activity is not streamed; its end is reported with a ``TaskFinishedEvent``
@@ -147,22 +197,25 @@ async def _stream_task_to_fs(
     final_output: str | None = None
 
     try:
-        with use_subagent_run(source_name, parent_tool_call_id=parent_tool_call_id):
-            async for event in stream:
-                # Handle nested SubAgentEvents - unwrap inner event
-                inner_event = event.event if isinstance(event, SubAgentEvent) else event
+        # Closed when the task is stopped: the subagent's run ends then, not once collected
+        async with closing(stream):
+            with use_subagent_run(source_name, parent_tool_call_id=parent_tool_call_id):
+                async for event in stream:
+                    # Handle nested SubAgentEvents - unwrap inner event
+                    inner_event = event.event if isinstance(event, SubAgentEvent) else event
 
-                match inner_event:
-                    case (
-                        PartDeltaEvent(delta=TextPartDelta(content_delta=str(text)))
-                        | PartDeltaEvent(delta=ThinkingPartDelta(content_delta=str(text)))
-                    ) if text:
-                        content_parts.append(text)
-                        # Write incrementally (overwrite with accumulated content)
-                        await fs._pipe(output_path, "".join(content_parts).encode("utf-8"))
-                    case StreamCompleteEvent(message=msg) if msg.content:
-                        final_output = str(msg.content)
-                        await fs._pipe(output_path, final_output.encode("utf-8"))
+                    match inner_event:  # pydantic-ai's part events: ours are subclasses
+                        case (
+                            PartStartEvent(part=TextPart(content=text) | ThinkingPart(content=text))
+                            | PartDeltaEvent(delta=TextPartDelta(content_delta=str(text)))
+                            | PartDeltaEvent(delta=ThinkingPartDelta(content_delta=str(text)))
+                        ) if text:
+                            content_parts.append(text)
+                            # Write incrementally (overwrite with accumulated content)
+                            await fs._pipe(output_path, "".join(content_parts).encode("utf-8"))
+                        case StreamCompleteEvent(message=msg) if msg.content:
+                            final_output = str(msg.content)
+                            await fs._pipe(output_path, final_output.encode("utf-8"))
 
         logger.info(
             "Async task completed",
@@ -185,6 +238,7 @@ async def _stream_task_to_fs(
                 task_id=task_id, status="failed", summary=str(e), output_ref=output_path
             )
         )
+        return False
     else:
         summary = (final_output or "".join(content_parts))[:500] or None
         await ctx.events.emit_event(
@@ -192,6 +246,7 @@ async def _stream_task_to_fs(
                 task_id=task_id, status="completed", summary=summary, output_ref=output_path
             )
         )
+        return True
 
 
 async def _read_task_output(fs: WrapperFileSystem, path: str) -> TaskOutput:
@@ -213,13 +268,15 @@ async def _start_in_background(
     stream: AsyncIterator[RichAgentStreamEvent[Any]],
     *,
     session_id: str | None = None,
+    started: dict[str, _BackgroundTask],
 ) -> str:
     """Run a subagent task in the background, its output streamed to the internal fs.
 
-    The task is stoppable and readable through the agent (``/tasks``) while it runs.
-    Returns what the model is told.
+    The task is stoppable and readable through the agent (``/tasks``) while it runs, and
+    is recorded in ``started``. Returns what the model is told.
     """
-    task_id = _generate_task_id(description)
+    # Several tasks of one description can start in the same second
+    task_id = f"{_generate_task_id(description)}-{secrets.token_hex(2)}"
     output_path = f"/tasks/{task_id}/output.md"
     ctx.internal_fs.mkdirs(f"/tasks/{task_id}", exist_ok=True)
     fs = WrapperFileSystem(ctx.internal_fs)
@@ -235,25 +292,33 @@ async def _start_in_background(
             session_id=session_id,
         )
     )
-    task = asyncio.create_task(
-        _stream_task_to_fs(
-            ctx=ctx,
-            fs=fs,
-            task_id=task_id,
-            source_name=source_name,
-            stream=stream,
-            parent_tool_call_id=ctx.tool_call_id,
-        ),
-        name=f"async_task_{task_id}",
-    )
+    with outside_turns():  # The turn goes on without it
+        task = asyncio.create_task(
+            _stream_task_to_fs(
+                ctx=ctx,
+                fs=fs,
+                task_id=task_id,
+                source_name=source_name,
+                stream=stream,
+                parent_tool_call_id=ctx.tool_call_id,
+            ),
+            name=f"async_task_{task_id}",
+        )
     _background_tasks.add(task)  # A reference keeps it from being collected
     task.add_done_callback(_background_tasks.discard)
     ctx.agent.register_local_task(
         task_id, task, functools.partial(_read_task_output, fs, output_path)
     )
+    started[task_id] = _BackgroundTask(_session_id(ctx), description, output_path, task)
+    finished = [known for known, entry in started.items() if entry.task.done()]
+    for known in finished[: max(len(finished) - MAX_FINISHED_TASKS, 0)]:
+        del started[known]
     # The file is in the agent's internal filesystem, not on disk: file tools (agentpool's
-    # read, an external agent's own) don't reach it, only the vfs toolset's vfs_read does
-    if await ctx.agent.tools.get_tools(state="enabled", names=VFS_READ_TOOL):
+    # read, an external agent's own) don't reach it, only read_task_output and the vfs
+    # toolset's vfs_read do
+    if await ctx.agent.tools.get_tools(state="enabled", names=READ_OUTPUT_TOOL):
+        how_to_read = f"Use the {READ_OUTPUT_TOOL} tool with the task ID to read it."
+    elif await ctx.agent.tools.get_tools(state="enabled", names=VFS_READ_TOOL):
         how_to_read = f"Use the {VFS_READ_TOOL} tool to check the output file for results."
     else:
         how_to_read = (
@@ -279,11 +344,20 @@ class SubagentTools(StaticResourceProvider):
     ) -> None:
         super().__init__(name=name)
         self._batch_stream_deltas = batch_stream_deltas
+        self._started: dict[str, _BackgroundTask] = {}
+        """Tasks started in the background, by task ID (of all sessions)."""
         for tool in [
             self.create_tool(
                 self.list_available_nodes, category="search", read_only=True, idempotent=True
             ),
             self.create_tool(self.task, category="other"),
+            self.create_tool(
+                self.list_background_tasks, category="read", read_only=True, idempotent=True
+            ),
+            self.create_tool(
+                self.read_task_output, category="read", read_only=True, idempotent=True
+            ),
+            self.create_tool(self.stop_background_task, category="other"),
         ]:
             self.add_tool(tool)
 
@@ -330,6 +404,58 @@ class SubagentTools(StaticResourceProvider):
                 ])
 
         return "\n".join(lines) if lines else "No nodes available"
+
+    async def list_background_tasks(self, ctx: AgentContext) -> str:
+        """List the tasks started in the background in this conversation, and their status.
+
+        Returns:
+            Each task's ID, status and description
+        """
+        own = _session_id(ctx)
+        lines = [
+            f"{task_id} ({entry.status}): {entry.description}"
+            for task_id, entry in self._started.items()
+            if entry.session_id == own
+        ]
+        return "\n".join(lines) or "No background tasks"
+
+    async def read_task_output(self, ctx: AgentContext, task_id: str) -> str:  # noqa: D417
+        """Read what a background task has written so far, or its result once it finished.
+
+        Args:
+            task_id: ID of the task, as returned when it was started
+        """
+        entry = self._background_task(ctx, task_id)
+        result = await _read_task_output(WrapperFileSystem(ctx.internal_fs), entry.output_path)
+        text = result.output[-MAX_OUTPUT_CHARS:]
+        cut = len(text) < len(result.output)
+        note = f", the last {len(text)} characters of {len(result.output)}" if cut else ""
+        return f"Status: {entry.status}{note}\n\n{text or '(no output yet)'}"
+
+    async def stop_background_task(self, ctx: AgentContext, task_id: str) -> str:  # noqa: D417
+        """Stop a task running in the background.
+
+        Args:
+            task_id: ID of the task, as returned when it was started
+        """
+        entry = self._background_task(ctx, task_id)
+        if entry.task.done():
+            return f"Task {task_id} is not running any more ({entry.status})"
+        entry.task.cancel()
+        await asyncio.wait([entry.task], timeout=STOP_TIMEOUT)
+        return f"Task {task_id}: {entry.status}"
+
+    def _background_task(self, ctx: AgentContext, task_id: str) -> _BackgroundTask:
+        """Background task ``task_id`` of the conversation calling.
+
+        Raises:
+            ToolError: It started none with this ID.
+        """
+        entry = self._started.get(task_id)
+        if entry is None or entry.session_id != _session_id(ctx):
+            msg = f"No background task {task_id!r} in this conversation"
+            raise ToolError(msg)
+        return entry
 
     async def _resolve_child_session(
         self,
@@ -396,8 +522,8 @@ class SubagentTools(StaticResourceProvider):
         and returns the result when complete.
 
         In async mode, the task starts in the background and returns immediately
-        with a task ID. The output is streamed to /tasks/{task_id}/output.md in
-        the internal filesystem, which the vfs_read tool (vfs toolset) reads.
+        with a task ID: list_background_tasks shows what became of it, read_task_output
+        its output (so far), stop_background_task stops it.
 
         Args:
             agent_or_team: The agent or team to execute the task
@@ -469,6 +595,7 @@ class SubagentTools(StaticResourceProvider):
                 agent_or_team,
                 run_stream,
                 session_id=child_session.session_id if child_session else None,
+                started=self._started,
             )
             return f"{started}{continue_note}"
 

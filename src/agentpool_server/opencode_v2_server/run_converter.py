@@ -39,6 +39,7 @@ from agentpool.agents.events import (
     FileContentItem,
     LocationContentItem,
     NoticeEvent,
+    PatchContentItem,
     PlanUpdateEvent,
     RetryEvent,
     RunErrorEvent,
@@ -54,7 +55,7 @@ from agentpool.agents.events import (
 )
 from agentpool.log import get_logger
 from agentpool.utils.time_utils import now_ms
-from agentpool_server.opencode_v2_server.diffs import file_diff
+from agentpool_server.opencode_v2_server.diffs import file_diff, patch_diff
 from agentpool_server.opencode_v2_server.events import new_message_id
 from agentpool_server.opencode_v2_server.tool_display import (
     ORIGINAL_TOOL_KEY,
@@ -207,6 +208,7 @@ def _content_item_text(item: ToolCallContentItem) -> str:
         case (
             LocationContentItem()
             | DiffContentItem()
+            | PatchContentItem()
             | TerminalContentItem()
             | StatsContentItem()
             | AnswersContentItem()
@@ -231,6 +233,8 @@ class _ToolState:
     """Changed files: path -> (content before the call, latest content)."""
     file_diffs: list[dict[str, Any]] | None = None
     """``diffs`` as OpenCode ``FileDiff`` records (cached until a diff arrives)."""
+    patches: list[dict[str, Any]] = field(default_factory=list)
+    """Changed files known by their patch only, as ``FileDiff`` records."""
     exit: int | None = None
     killed: bool = False
     todos: list[dict[str, Any]] | None = None
@@ -577,6 +581,8 @@ class RunEventConverter:
                     for path, (before, after) in tool.diffs.items()
                 ]
             metadata["files"] = tool.file_diffs
+        if tool.patches:
+            metadata["files"] = [*metadata.get("files", []), *tool.patches]
         if tool.exit is not None:
             metadata["exit"] = tool.exit
         if tool.killed:
@@ -857,6 +863,8 @@ class RunEventConverter:
             match item:
                 case DiffContentItem():
                     self._record_diff(tool, item)
+                case PatchContentItem():
+                    self._record_patch(tool, item)
                 case StatsContentItem():
                     tool.stats = item
                 case AnswersContentItem(answers=answers):
@@ -888,6 +896,17 @@ class RunEventConverter:
             step.files.append(item.path)
         event = "add" if item.old_text is None else "change"
         self.emit(FilesystemChanged, FilesystemChangedData(file=item.path, event=event))
+
+    def _record_patch(self, tool: _ToolState, item: PatchContentItem) -> None:
+        """Keep a changed file of which only the patch is known, and announce the change."""
+        info = patch_diff(item.path, item.patch, item.status)
+        tool.patches.append(info.model_dump(exclude_none=True))
+        step = self.step
+        if step is not None and step.message_id == tool.message_id and item.path not in step.files:
+            step.files.append(item.path)
+        event = {"added": "add", "deleted": "unlink", "modified": "change"}[item.status]
+        data = FilesystemChangedData.model_validate({"file": item.path, "event": event})
+        self.emit(FilesystemChanged, data)
 
     def _on_compaction(
         self, phase: str, trigger: Literal["auto", "manual"], error: str | None

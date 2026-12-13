@@ -7,6 +7,7 @@ protocol content blocks, MCP server configs, config options, auth status, quota,
 import base64
 from datetime import UTC
 import difflib
+from pathlib import PureWindowsPath
 from typing import TYPE_CHECKING, Any, assert_never, overload
 
 from aclientp.exceptions import RequestError
@@ -63,6 +64,7 @@ if TYPE_CHECKING:
     from pydantic_ai.usage import UsageBase
 
     from agentpool.agents.auth import AuthStatus
+    from agentpool.agents.events.events import FileChangeStatus
     from agentpool.agents.modes import ModeCategory, ModeInfo
     from agentpool.agents.quota import (
         QuotaExceeded,
@@ -82,9 +84,16 @@ def given[T](value: T | None) -> T | Any:
     return MISSING if value is None else value
 
 
+def _patch_path(path: str) -> str:
+    """``path`` as patch headers have it: with forward slashes, relative."""
+    if PureWindowsPath(path).drive:
+        path = PureWindowsPath(path).as_posix()
+    return path.lstrip("/")
+
+
 def git_patch(path: str, old_text: str | None, new_text: str) -> str:
     """A ``diff --git`` section for one file, as v2's ``git_patch`` format expects."""
-    rel = path.lstrip("/")
+    rel = _patch_path(path)
     old_lines = (old_text or "").splitlines(keepends=True)
     new_lines = new_text.splitlines(keepends=True)
     header = [f"diff --git a/{rel} b/{rel}\n"]
@@ -102,6 +111,22 @@ def git_patch(path: str, old_text: str | None, new_text: str) -> str:
         line if line.endswith("\n") else f"{line}\n\\ No newline at end of file\n" for line in body
     ]
     return "".join([*header, *lines])
+
+
+def to_git_patch(path: str, patch: str, status: FileChangeStatus) -> str | None:
+    """A unified diff of one file as a ``diff --git`` section (None without hunks)."""
+    lines = patch.splitlines(keepends=True)
+    start = next((i for i, line in enumerate(lines) if line.startswith("@@")), None)
+    if start is None:
+        return None
+    rel = _patch_path(path)
+    if not lines[-1].endswith("\n"):  # Else git calls the patch corrupt
+        lines[-1] += "\n"
+    mode = {"added": "new file mode 100644\n", "deleted": "deleted file mode 100644\n"}
+    old = "/dev/null" if status == "added" else f"a/{rel}"
+    new = "/dev/null" if status == "deleted" else f"b/{rel}"
+    header = f"diff --git a/{rel} b/{rel}\n{mode.get(status, '')}--- {old}\n+++ {new}\n"
+    return header + "".join(lines[start:])
 
 
 @overload

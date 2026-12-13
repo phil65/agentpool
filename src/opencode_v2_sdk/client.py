@@ -188,6 +188,11 @@ def _dump_body(model: BaseModel) -> dict[str, Any]:
     return model.model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
+def _location(directory: str | None) -> dict[str, str] | None:
+    """Query parameters for a request about ``directory`` (``location``, deepObject)."""
+    return {"location[directory]": directory} if directory is not None else None
+
+
 class OpenCodeV2Client:
     """Typed async HTTP + SSE client for the OpenCode V2 HTTP API.
 
@@ -317,35 +322,44 @@ class OpenCodeV2Client:
 
     # --- MCP servers ------------------------------------------------------------------
 
-    async def list_mcp_servers(self) -> list[McpServer]:
+    # The server runs MCP servers per directory: ``directory`` names one other than the
+    # client's own (``x-opencode-directory``).
+
+    async def list_mcp_servers(self, *, directory: str | None = None) -> list[McpServer]:
         """List MCP servers configured on the server (``GET /api/mcp``)."""
-        resp = await self._request("GET", "/api/mcp")
+        resp = await self._request("GET", "/api/mcp", params=_location(directory))
         return McpListResponse.model_validate_json(resp.content).data
 
     async def add_mcp_server(
         self,
         name: str,
         config: McpLocalConfigEncoded | McpRemoteConfigEncoded,
+        *,
+        directory: str | None = None,
     ) -> None:
         """Register an MCP server (``PUT /api/experimental/mcp/{name}``)."""
         body = ExperimentalMcpAddBody(config=config)
         await self._request(
             "PUT",
             f"/api/experimental/mcp/{quote(name, safe='')}",
+            params=_location(directory),
             json_body=_dump_body(body),
         )
 
-    async def connect_mcp_server(self, name: str) -> None:
+    async def connect_mcp_server(self, name: str, *, directory: str | None = None) -> None:
         """Connect a registered MCP server (``POST /api/experimental/mcp/{name}/connect``)."""
-        await self._request("POST", f"/api/experimental/mcp/{quote(name, safe='')}/connect")
+        path = f"/api/experimental/mcp/{quote(name, safe='')}/connect"
+        await self._request("POST", path, params=_location(directory))
 
-    async def disconnect_mcp_server(self, name: str) -> None:
+    async def disconnect_mcp_server(self, name: str, *, directory: str | None = None) -> None:
         """Disconnect an MCP server (``POST /api/experimental/mcp/{name}/disconnect``)."""
-        await self._request("POST", f"/api/experimental/mcp/{quote(name, safe='')}/disconnect")
+        path = f"/api/experimental/mcp/{quote(name, safe='')}/disconnect"
+        await self._request("POST", path, params=_location(directory))
 
-    async def remove_mcp_server(self, name: str) -> None:
+    async def remove_mcp_server(self, name: str, *, directory: str | None = None) -> None:
         """Remove a registered MCP server (``DELETE /api/experimental/mcp/{name}``)."""
-        await self._request("DELETE", f"/api/experimental/mcp/{quote(name, safe='')}")
+        path = f"/api/experimental/mcp/{quote(name, safe='')}"
+        await self._request("DELETE", path, params=_location(directory))
 
     # --- Sessions ---------------------------------------------------------------------
 

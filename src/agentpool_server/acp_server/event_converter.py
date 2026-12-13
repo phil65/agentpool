@@ -34,6 +34,7 @@ from agentpool.agents.events import (
     FileContentItem,
     LocationContentItem,
     NoticeEvent,
+    PatchContentItem,
     PlanUpdateEvent,
     PromptSuggestionEvent,
     RetryEvent,
@@ -51,20 +52,35 @@ from agentpool.agents.events import (
 )
 from agentpool.log import get_logger
 from agentpool.messaging.message_utils import context_tokens
-from agentpool_server.acp_server.converters import git_patch, given, to_usage
+from agentpool_server.acp_server.converters import git_patch, given, to_git_patch, to_usage
 
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
     from agentpool.agents.events import RichAgentStreamEvent
-    from agentpool.agents.events.events import NoticeSeverity
+    from agentpool.agents.events.events import FileChangeStatus, NoticeSeverity
 
 
 logger = get_logger(__name__)
 
 PLAN_ID = "agent-plan"
 """Stable id of the agent's plan for the session."""
+
+
+def _patch_content(path: str, patch: str, status: FileChangeStatus) -> v2.Diff:
+    """A file change known by its patch (without one: which file, and what happened)."""
+    change: v2.DiffChange
+    match status:
+        case "added":
+            change = v2.AddDiffChange(path=path)
+        case "deleted":
+            change = v2.DeleteDiffChange(path=path)
+        case "modified":
+            change = v2.ModifyDiffChange(path=path)
+    if (text := to_git_patch(path, patch, status)) is None:
+        return v2.Diff(changes=[change])
+    return v2.Diff(changes=[change], patch=v2.DiffPatch(format="git_patch", text=text))
 
 
 def _location(path: str, line: int | None = None) -> v2.ToolCallLocation:
@@ -345,6 +361,9 @@ class ACPEventConverter:
                             acp_content.append(v2.Diff(changes=[change], patch=patch))
                             locations.append(_location(diff_path))
                             state.has_content = True
+                        case PatchContentItem(path=diff_path, patch=patch_text, status=status):
+                            acp_content.append(_patch_content(diff_path, patch_text, status))
+                            locations.append(_location(diff_path))
                         case LocationContentItem(path=loc_path, line=loc_line):
                             locations.append(_location(loc_path, loc_line))
                         case StatsContentItem():

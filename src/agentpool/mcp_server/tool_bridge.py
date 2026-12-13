@@ -20,7 +20,7 @@ backends get in the MCP server config they are handed.
 """
 
 import asyncio
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, nullcontext, suppress
 from dataclasses import dataclass, field, replace
 import inspect
 import secrets
@@ -35,6 +35,7 @@ from pydantic_ai import RunContext, RunUsage
 from pydantic_ai.models.test import TestModel
 
 from agentpool.agents import Agent
+from agentpool.agents.runtime import activate
 from agentpool.log import get_logger
 from agentpool.sessions.environment import (
     SessionEnvironment,
@@ -468,7 +469,14 @@ class ToolManagerBridge:
                 ctx = replace(base, tool_name=self._tool.name, tool_call_id=tc_id, tool_input=args_)
                 # Invoke with context - copy args since invoke_tool_with_context
                 # modifies kwargs in-place to inject context parameters
-                with use_session_environment(route.environment):  # The turn's, not ours
+                # The turn's session acts (``agent.active_session``), in its environment:
+                # this is the server's task, which has neither
+                acting = (
+                    activate(self._bridge.node, ctx.runtime)
+                    if ctx.runtime is not None
+                    else nullcontext()
+                )
+                with acting, use_session_environment(route.environment):
                     result = await self._bridge.invoke_tool_with_context(
                         self._tool, ctx, args, prompt=route.prompt
                     )

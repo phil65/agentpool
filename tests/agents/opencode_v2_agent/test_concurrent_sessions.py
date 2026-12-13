@@ -5,11 +5,12 @@ prompts, model changes and cancels went to the resumed thread's session.
 """
 
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
 from aclientp.schema import v2
+from exxec import LocalExecutionEnvironment
 from fastmcp import Client
 import httpx2
 import pytest
@@ -21,6 +22,7 @@ from agentpool.agents.opencode_v2_agent.opencode_v2_agent import SESSION_META_KE
 from agentpool.agents.runtime import active_runtime
 from agentpool.resource_providers import StaticResourceProvider
 from agentpool.sessions import Session
+from agentpool.sessions.environment import SessionEnvironment, use_session_environment
 from agentpool.tools import FunctionTool
 from agentpool.tools.decisions import Approve, Deny
 from agentpool.ui.mock_provider import MockInputProvider
@@ -47,6 +49,9 @@ class _Server(_FakeV2Server):
         super().__init__()
         self.session_counter = 10
         self.parents: dict[str, str] = {}
+        self.mcp_calls: list[tuple[str, str, str | None]] = []
+        """Method, path and directory of each change of the MCP servers."""
+        self.fail_put_of: str | None = None
         self._seq = 0
 
     def _handle_session(self, method: str, path: str, body: Any) -> httpx2.Response | None:
@@ -83,6 +88,16 @@ class _Server(_FakeV2Server):
             }
             return httpx2.Response(200, json={"data": item})
         return super()._handle_session(method, path, body)
+
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
+        if "/mcp/" in request.url.path:
+            directory = request.url.params.get("location[directory]")
+            self.mcp_calls.append((request.method, request.url.path, directory))
+            if request.method == "PUT" and request.url.path.endswith(f"/{self.fail_put_of}"):
+                raise httpx2.ConnectError("gone")
+            if request.url.path.endswith("/disconnect"):
+                return httpx2.Response(204)
+        return super().handle(request)
 
     def push(self, sid: str, kind: str, **data: Any) -> None:
         self._seq += 1
@@ -240,6 +255,166 @@ async def test_permission_requests_go_to_the_provider_of_their_turn() -> None:
         for sid in ("ses_11", "ses_12"):
             server.end(sid)
         await asyncio.gather(*tasks)
+
+
+async def test_a_subagents_requests_are_answered_for_the_turn_it_works_in() -> None:
+    """They name the subagent's session: unanswered, the turn waited forever."""
+    async with _connected(enable_logging=False, permission_mode="ask") as (server, agent):
+        session = Session.create("oc")
+        provider = MockInputProvider(tool_confirmation=Approve())
+        task = asyncio.create_task(_run(agent, session, "go", input_provider=provider))
+        await server.wait_for_prompts(1)
+        server.parents = {"ses_child": "ses_sub", "ses_sub": "ses_11", "ses_x": "ses_y"}
+        for sid, request in [("ses_x", "perm_x"), ("ses_child", "perm_child")]:
+            server.push(sid, "permission.asked", id=request, action="bash", resources=["ls"])
+        async with asyncio.timeout(5):
+            while not server.permission_replies:
+                await asyncio.sleep(0.01)
+        assert provider.calls[0].args[0].runtime.session is session
+        server.end("ses_11")
+        await task
+        assert server.permission_replies == [("perm_child", {"decision": "once"})]
+
+
+async def test_a_background_subagents_requests_are_answered_after_the_turn() -> None:
+    """OpenCode runs subagents in the background: the turn that started one may be over."""
+    async with _connected(enable_logging=False, permission_mode="ask") as (server, agent):
+        session = Session.create("oc")
+        provider = MockInputProvider(tool_confirmation=Approve())
+        task = asyncio.create_task(_run(agent, session, "go", input_provider=provider))
+        await server.wait_for_prompts(1)
+        for child, parent in [("ses_c", "ses_11"), ("ses_cc", "ses_c"), ("ses_y", "ses_x")]:
+            server.push(
+                child,
+                "session.created",
+                parentID=parent,
+                projectID="proj_1",
+                slug="s",
+                version="2.5.1",
+                location={"directory": "/work"},
+            )
+        server.end("ses_11")
+        await task
+        for sid, request in [("ses_y", "perm_y"), ("ses_cc", "perm_cc")]:
+            server.push(sid, "permission.asked", id=request, action="bash", resources=["ls"])
+        async with asyncio.timeout(5):
+            while not server.permission_replies:
+                await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
+        assert server.permission_replies == [("perm_cc", {"decision": "once"})]
+        assert provider.calls[0].args[0].runtime.session is session
+
+
+async def test_a_subagent_is_known_after_one_lookup_until_its_session_closes() -> None:
+    """Its announcement can be missed (the event stream reconnects)."""
+    pool = AgentPool()
+    async with pool, _connected(agent_pool=pool, permission_mode="ask") as (server, agent):
+        pool.register("oc", agent)
+        session = pool.sessions.create("oc")
+        provider = MockInputProvider(tool_confirmation=Approve())
+
+        async def asked(sid: str, request: str, replies: int) -> None:
+            server.push(sid, "permission.asked", id=request, action="bash", resources=["ls"])
+            with suppress(TimeoutError):
+                async with asyncio.timeout(1):
+                    while len(server.permission_replies) <= replies:
+                        await asyncio.sleep(0.01)
+
+        task = asyncio.create_task(_run(agent, session, "go", input_provider=provider))
+        await server.wait_for_prompts(1)
+        server.parents = {"ses_c": "ses_11", "ses_cc": "ses_c"}  # Not announced
+        await asked("ses_c", "perm_1", 0)
+        server.end("ses_11")
+        await task
+        await asked("ses_c", "perm_2", 1)
+        await asked("ses_cc", "perm_3", 2)  # Its own subagent, found through it
+        answered = [request for request, _ in server.permission_replies]
+        assert answered == ["perm_1", "perm_2", "perm_3"]
+        pool.sessions.remove(session.session_id)
+        await asked("ses_c", "perm_4", 3)
+        assert len(server.permission_replies) == 3
+
+
+@pytest.mark.parametrize("mode", ["allow", "ask"])
+async def test_requests_of_another_clients_turn_are_left_to_it(mode: Any) -> None:
+    """On a session of ours too: its user is there to answer, ours may not be looking."""
+    provider = MockInputProvider(tool_confirmation=Deny())
+    async with _connected(enable_logging=False, permission_mode=mode, input_provider=provider) as (
+        server,
+        agent,
+    ):
+        session, busy = Session.create("oc"), Session.create("oc")
+        with agent.use_session(session):
+            assert await agent.load_session("ses_1") is not None
+        task = asyncio.create_task(_run(agent, busy, "work"))
+        await server.wait_for_prompts(1)
+        server.start("ses_1")
+        for sid, request in [("ses_1", "perm_theirs"), ("ses_11", "perm_ours")]:
+            server.push(sid, "permission.asked", id=request, action="bash", resources=["ls"])
+        async with asyncio.timeout(5):
+            while not server.permission_replies:
+                await asyncio.sleep(0.01)
+        server.end("ses_11")
+        await task
+        assert [request for request, _ in server.permission_replies] == ["perm_ours"]
+
+
+async def test_a_session_in_another_directory_gets_the_tools_there() -> None:
+    """The server runs MCP servers per directory: they were registered for the agent's."""
+    tools = StaticResourceProvider(name="t")
+    async with _connected(enable_logging=False, toolsets=[tools], env="/work") as (server, agent):
+
+        def registered(method: str = "PUT") -> list[str]:
+            return [d for m, p, d in server.mcp_calls if m == method and "/connect" not in p]
+
+        assert registered() == ["/work"]
+        here, there, also = (Session.create("oc") for _ in range(3))
+
+        async def turn(session: Session, sid: str, count: int) -> None:
+            task = asyncio.create_task(_run(agent, session, "go"))
+            await server.wait_for_prompts(count)
+            server.end(sid)
+            await task
+
+        await turn(here, "ses_11", 1)
+        assert registered() == ["/work"]
+        elsewhere = SessionEnvironment(env=LocalExecutionEnvironment(cwd="/other"))
+        with use_session_environment(elsewhere):
+            await turn(there, "ses_12", 2)
+            await turn(also, "ses_13", 3)
+        assert registered() == ["/work", "/other"]  # Once
+        await turn(there, "ses_12", 4)  # Known from its session, not the environment
+        assert registered() == ["/work", "/other"]
+    assert registered("DELETE") == ["/work", "/other"]
+
+
+async def test_mcp_servers_of_another_directory_before_the_first_turn() -> None:
+    tools = StaticResourceProvider(name="t")
+    async with _connected(enable_logging=False, toolsets=[tools], env="/work") as (server, agent):
+        elsewhere = SessionEnvironment(env=LocalExecutionEnvironment(cwd="/other"))
+        with use_session_environment(elsewhere), agent.use_session(Session.create("oc")):
+            [name] = await agent.get_mcp_server_info()
+            await agent.set_mcp_server_enabled(name, False)
+        assert server.mcp_calls[-1][1].endswith("/disconnect")
+        assert server.mcp_calls[-1][2] == "/other"
+
+
+async def test_a_registration_that_fails_midway_is_cleaned_up_and_continued() -> None:
+    tools = StaticResourceProvider(name="t")
+    servers = ["uvx first-server", "uvx second-server"]
+    async with _connected(
+        enable_logging=False, toolsets=[tools], env="/work", mcp_servers=servers
+    ) as (server, agent):
+        client = agent._require_client()
+        names = [name for name, _ in agent._mcp_configs]
+        assert len(names) == 3
+        server.fail_put_of = names[1]
+        with pytest.raises(httpx2.ConnectError):
+            await agent._register_mcp_servers(client, "/other")
+        assert agent._mcp_registered["/other"] == names[:1]
+        server.fail_put_of = None
+        await agent._register_mcp_servers(client, "/other")
+        assert agent._mcp_registered["/other"] == names
 
 
 async def test_settings_of_a_session_are_its_own() -> None:

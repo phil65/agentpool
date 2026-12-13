@@ -34,6 +34,9 @@ MarkupType = Literal["yaml", "json", "toml"]
 SubagentToolName = Literal[
     "list_available_nodes",
     "task",
+    "list_background_tasks",
+    "read_task_output",
+    "stop_background_task",
 ]
 ExecutionEnvironmentToolName = Literal[
     "execute_code",
@@ -179,7 +182,7 @@ class SubagentToolsetConfig(BaseToolsetConfig):
     )
 
     type: Literal["subagent"] = Field("subagent", init=False)
-    """Subagent interaction toolset (task, list_available_nodes)."""
+    """Subagent interaction toolset (task, list_available_nodes, background tasks)."""
 
     tools: dict[SubagentToolName, bool] | None = Field(
         default=None,

@@ -81,3 +81,19 @@ async def test_tool_calls_run_in_the_session_environment_of_their_turn() -> None
                     bridge.url_for(session.session_id), "where", bridge.token
                 )
         assert where_it_ran == "/srv/session"
+
+
+async def test_the_session_of_the_turn_acts_in_its_tool_calls() -> None:
+    """Tools asking the agent for its session (``task``: the parent) get the turn's."""
+
+    async def acting(ctx: AgentContext) -> str:
+        """Name the session acting."""
+        return ctx.agent.active_session.session_id
+
+    agent = Agent(name="bridged", model=TestModel(), tools=[acting])
+    async with agent, ToolManagerBridge(node=agent) as bridge:
+        session = Session.create("bridged")
+        context = replace(agent.get_context(), runtime=agent.runtime(session))
+        async with bridge.set_run_context(context, route=session.session_id):
+            url = bridge.url_for(session.session_id)
+            assert await _text(url, "acting", bridge.token) == session.session_id

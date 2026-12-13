@@ -1,6 +1,12 @@
 """Per-file diffs in OpenCode's ``FileDiff`` shape (session diffs, tool metadata)."""
 
+from typing import TYPE_CHECKING
+
 from opencode_v2_sdk.models import FileDiffInfo
+
+
+if TYPE_CHECKING:
+    from agentpool.agents.events.events import FileChangeStatus
 
 
 def file_diff(path: str, before: str | None, after: str | None) -> FileDiffInfo:
@@ -13,10 +19,15 @@ def file_diff(path: str, before: str | None, after: str | None) -> FileDiffInfo:
     elif after is None:
         header += "deleted file mode 100644\n"
     body = compute_unified_diff(before or "", after or "", fromfile=f"a/{path}", tofile=f"b/{path}")
-    lines = body.splitlines()
+    status = "added" if before is None else "deleted" if after is None else "modified"
+    return patch_diff(path, header + body, status)
+
+
+def patch_diff(path: str, patch: str, status: FileChangeStatus) -> FileDiffInfo:
+    """The ``FileDiff`` of a file whose ``patch`` is known."""
+    lines = patch.splitlines()
     additions = sum(1 for line in lines if line.startswith("+") and not line.startswith("+++"))
     deletions = sum(1 for line in lines if line.startswith("-") and not line.startswith("---"))
-    status = "added" if before is None else "deleted" if after is None else "modified"
     return FileDiffInfo(
-        file=path, patch=header + body, additions=additions, deletions=deletions, status=status
+        file=path, patch=patch, additions=additions, deletions=deletions, status=status
     )

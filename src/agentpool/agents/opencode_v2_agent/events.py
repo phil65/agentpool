@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 from decimal import Decimal
+from pathlib import PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Any
 
 from pydantic_ai import RunUsage
@@ -14,6 +15,7 @@ from agentpool.agents.events import (
     NoticeEvent,
     PartDeltaEvent,
     PartStartEvent,
+    PatchContentItem,
     PlanUpdateEvent,
     RetryEvent,
     RunErrorEvent,
@@ -21,6 +23,7 @@ from agentpool.agents.events import (
     SteerInsertedEvent,
     StepCompletedEvent,
     StepStartedEvent,
+    TextContentItem,
     ToolCallCompleteEvent,
     ToolCallProgressEvent,
     ToolCallStartEvent,
@@ -67,11 +70,12 @@ from opencode_v2_sdk.models import (
 
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Iterator, Mapping, Sequence
 
     from pydantic_ai import FinishReason
 
     from agentpool.agents.events import RichAgentStreamEvent
+    from agentpool.agents.events.events import ToolCallContentItem
     from agentpool.agents.prompt_injection import SteerHandle
     from agentpool.tools.base import ToolKind
 
@@ -97,6 +101,7 @@ _TOOL_KINDS: dict[str, ToolKind] = {
     "bash": "execute",
     "shell": "execute",
     "run_command": "execute",
+    "execute": "execute",
     "task": "think",
     "subagent": "think",
     "todowrite": "other",
@@ -105,6 +110,11 @@ _TOOL_KINDS: dict[str, ToolKind] = {
 
 _PATH_KEYS = ("filePath", "file_path", "path", "directory", "target_file")
 _COMMAND_KEYS = ("command", "cmd", "CommandLine")
+_QUERY_KEYS = ("pattern", "query", "url")
+
+_CODE_TOOL = "execute"
+"""OpenCode's Code Mode: one call runs a program that calls the other tools."""
+_MAX_TITLE_TOOLS = 4
 
 
 def _tool_kind(name: str) -> ToolKind:
@@ -114,37 +124,64 @@ def _tool_kind(name: str) -> ToolKind:
     return "other"
 
 
-def _tool_locations(tool_input: dict[str, Any]) -> list[LocationContentItem]:
+def _full_path(path: str, directory: str | None) -> str:
+    """``path`` as the server means it: relative to the session's ``directory``.
+
+    In the server's path style, which may be another than this machine's.
+    """
+    if not directory:
+        return path
+    windows = PureWindowsPath(directory).drive != ""
+    return str((PureWindowsPath if windows else PurePosixPath)(directory) / path)
+
+
+def _tool_locations(tool_input: dict[str, Any], directory: str | None) -> list[LocationContentItem]:
     for key in _PATH_KEYS:
         val = tool_input.get(key)
         if isinstance(val, str) and val:
-            return [LocationContentItem(path=val)]
+            return [LocationContentItem(path=_full_path(val, directory))]
     return []
 
 
 def tool_metadata_events(
-    call_id: str, name: str, tool_input: dict[str, Any], metadata: Mapping[str, Any] | None
+    call_id: str,
+    name: str,
+    tool_input: dict[str, Any],
+    metadata: Mapping[str, Any] | None,
+    *,
+    output: str = "",
+    directory: str | None = None,
 ) -> list[ToolCallProgressEvent | PlanUpdateEvent]:
-    """What OpenCode's metadata of a finished tool shows beyond its output.
+    """What OpenCode's metadata of a finished tool shows beyond its ``output``.
 
-    Changed files (edit, multiedit, apply_patch; write of a new file) as diffs: the turn
-    records them as file changes. Todos (todowrite, todoread) as the plan. grep / glob counts
+    Changed files as patches (``files`` of edit, patch, and the programs of Code Mode's
+    execute; paths relative to ``directory``), or where older servers send the contents as
+    diffs, which the turn records as file changes. The calls execute's program made.
+    Todos (todowrite, todoread) as the plan. grep / glob counts
     as result stats. The question tool's answers. Diagnostics are in the output already
     (OpenCode adds them for the model).
     """
+    title: str | None = None
+    items: list[ToolCallContentItem] = []
     match name, metadata:
         case "grep", {"matches": int(matches)}:
-            stats = StatsContentItem(matches=matches, truncated=metadata.get("truncated") is True)
-            return [ToolCallProgressEvent(tool_call_id=call_id, tool_name=name, items=[stats])]
+            truncated = metadata.get("truncated") is True
+            items = [StatsContentItem(matches=matches, truncated=truncated)]
         case "glob", {"count": int(count)}:
-            stats = StatsContentItem(files=count, truncated=metadata.get("truncated") is True)
-            return [ToolCallProgressEvent(tool_call_id=call_id, tool_name=name, items=[stats])]
+            items = [StatsContentItem(files=count, truncated=metadata.get("truncated") is True)]
         case "question", {"answers": list(given)}:
             answers = [
                 [str(a) for a in answer] if isinstance(answer, list) else [] for answer in given
             ]
-            item = AnswersContentItem(answers=answers)
-            return [ToolCallProgressEvent(tool_call_id=call_id, tool_name=name, items=[item])]
+            items = [AnswersContentItem(answers=answers)]
+        case "execute", {"toolCalls": list()}:
+            title = _tool_title(name, tool_input, metadata)
+            items = _program_items(metadata, output, directory)
+    if items:
+        return [
+            ToolCallProgressEvent(tool_call_id=call_id, tool_name=name, title=title, items=items)
+        ]
+    diffs: Sequence[ToolCallContentItem]
     match metadata:
         case {"todos": list(todos)}:
             entries = [entry for todo in todos if (entry := _plan_entry(todo)) is not None]
@@ -155,8 +192,10 @@ def tool_metadata_events(
             # Other tools' results (grep, ...) have no filediff
             filediffs = [r.get("filediff") for r in results if isinstance(r, dict)]
             diffs = _file_diffs([f for f in filediffs if isinstance(f, dict)])
-        case {"files": list(files)}:  # apply_patch
-            diffs = [diff for f in files if (diff := _patch_diff(f)) is not None]
+        case {"files": list(files)}:  # edit, patch; before 2.5 apply_patch
+            diffs = _patches(files, directory) or [
+                diff for f in files if (diff := _patch_diff(f)) is not None
+            ]
         case {"filepath": str(path), "exists": False}:  # write of a new file
             content = tool_input.get("content")
             diffs = (
@@ -170,6 +209,72 @@ def tool_metadata_events(
         tool_call_id=call_id, tool_name=name, items=diffs, replace_content=True
     )
     return [progress]
+
+
+def _patches(files: list[Any], directory: str | None) -> list[PatchContentItem]:
+    """OpenCode's ``FileDiff`` records: patches, without the files' contents."""
+    items: list[PatchContentItem] = []
+    for file in files:
+        match file:
+            case {"file": str(path), "status": "added" | "deleted" | "modified" as status}:
+                full = _full_path(path, directory)
+                patch = file.get("patch")  # Left out of execute's for large changes
+                text = patch if isinstance(patch, str) else ""
+                items.append(PatchContentItem(path=full, patch=text, status=status))
+    return items
+
+
+def _program_calls(metadata: Mapping[str, Any] | None) -> list[Mapping[str, Any]]:
+    """The tool calls execute's program made, in order (``toolCalls``)."""
+    calls = metadata.get("toolCalls") if metadata else None
+    if not isinstance(calls, list):
+        return []
+    return [c for c in calls if isinstance(c, dict) and isinstance(c.get("tool"), str)]
+
+
+def _program_call_title(call: Mapping[str, Any]) -> str:
+    name: str = call["tool"]
+    given = call.get("input")
+    tool_input: dict[str, Any] = given if isinstance(given, dict) else {}
+    title = _tool_title(name, tool_input)
+    if title == name:
+        for key in _QUERY_KEYS:
+            if isinstance(value := tool_input.get(key), str) and value:
+                return f"{name}: {value}"
+    return title
+
+
+def _program_title(calls: list[Mapping[str, Any]]) -> str:
+    """Title of an execute call: what its program calls."""
+    match calls:
+        case []:
+            return "Run script"
+        case [call]:
+            return _program_call_title(call)
+        case _:
+            names = list(dict.fromkeys(call["tool"] for call in calls))
+            more = ", …" if len(names) > _MAX_TITLE_TOOLS else ""
+            return f"{len(calls)} tool calls: {', '.join(names[:_MAX_TITLE_TOOLS])}{more}"
+
+
+def _program_items(
+    metadata: Mapping[str, Any], output: str, directory: str | None
+) -> list[ToolCallContentItem]:
+    """What to show of a finished execute call: its calls, changed files and output."""
+    items: list[ToolCallContentItem] = []
+    lines: list[str] = []
+    for call in _program_calls(metadata):
+        status = call.get("status")
+        ended = " (failed)" if status == "error" else ""
+        ended = " (interrupted)" if status == "interrupted" else ended
+        lines.append(f"- {' '.join(_program_call_title(call).split())}{ended}")
+    if lines:
+        items.append(TextContentItem(text="\n".join(lines)))
+    files = metadata.get("files")
+    items.extend(_patches(files, directory) if isinstance(files, list) else [])
+    if output:  # After the calls: content of its own replaces the result where shown
+        items.append(TextContentItem(text=f"\n\n{output}" if lines else output))
+    return items
 
 
 def _file_diffs(filediffs: list[Any]) -> list[DiffContentItem]:
@@ -228,10 +333,12 @@ def _priority(priority: str) -> TodoPriority:
 
 
 def _tool_title(
-    name: str, tool_input: dict[str, Any], metadata: dict[str, Any] | None = None
+    name: str, tool_input: dict[str, Any], metadata: Mapping[str, Any] | None = None
 ) -> str:
     if metadata and isinstance(title := metadata.get("title"), str) and title:
         return title
+    if name == _CODE_TOOL:
+        return _program_title(_program_calls(metadata))
     if isinstance(desc := tool_input.get("description"), str) and desc:
         return desc
     if name.lower() in ("bash", "shell", "run_command"):
@@ -262,6 +369,8 @@ class V2EventTracker:
     session_id: str
     agent_name: str
     message_id: str
+    directory: str | None = None
+    """Where the session works: what the server's relative paths are relative to."""
     done: bool = False
     failed: bool = False
     interrupted: bool = False
@@ -533,7 +642,7 @@ class V2EventTracker:
                     tool_name=state.name,
                     title=_tool_title(state.name, state.tool_input),
                     kind=_tool_kind(state.name),
-                    locations=_tool_locations(state.tool_input),
+                    locations=_tool_locations(state.tool_input, self.directory),
                     raw_input=state.tool_input,
                 )
             case SessionToolProgress(data=data):
@@ -560,13 +669,18 @@ class V2EventTracker:
                         tool_name=state.name,
                         title=_tool_title(state.name, state.tool_input, data.metadata),
                         kind=_tool_kind(state.name),
-                        locations=_tool_locations(state.tool_input),
+                        locations=_tool_locations(state.tool_input, self.directory),
                         raw_input=state.tool_input,
                     )
                 if not state.completed:
                     state.completed = True
                     yield from tool_metadata_events(
-                        data.id, state.name, state.tool_input, data.metadata
+                        data.id,
+                        state.name,
+                        state.tool_input,
+                        data.metadata,
+                        output=format_tool_content(data.content),
+                        directory=self.directory,
                     )
                     yield ToolCallCompleteEvent(
                         tool_name=state.name,
@@ -587,11 +701,18 @@ class V2EventTracker:
                         tool_name=state.name,
                         title=_tool_title(state.name, state.tool_input, data.metadata),
                         kind=_tool_kind(state.name),
-                        locations=_tool_locations(state.tool_input),
+                        locations=_tool_locations(state.tool_input, self.directory),
                         raw_input=state.tool_input,
                     )
                 if not state.completed:
                     state.completed = True
+                    yield from tool_metadata_events(  # What was done before it failed
+                        data.id,
+                        state.name,
+                        state.tool_input,
+                        data.metadata,
+                        directory=self.directory,
+                    )
                     output = format_tool_content(data.content) or data.error.message
                     yield ToolCallCompleteEvent(
                         tool_name=state.name,
