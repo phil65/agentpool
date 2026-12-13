@@ -64,6 +64,7 @@ from opencode_v2_sdk.models import (
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
+    from datetime import datetime
 
     from agentpool.agents.events import RichAgentStreamEvent, StreamWithCommandsEvent
     from agentpool_server.opencode_v2_server.catalog import Catalog
@@ -90,7 +91,13 @@ class ChildOpener(Protocol):
     """Opens the child session of a subagent run (``ServerState.open_child_session``)."""
 
     def __call__(
-        self, parent: V2Session, *, session_id: str | None, title: str, agent: str | None
+        self,
+        parent: V2Session,
+        *,
+        session_id: str | None,
+        title: str,
+        agent: str | None,
+        started_at: datetime | None = None,
     ) -> Awaitable[V2Session]: ...
 
 
@@ -265,7 +272,11 @@ class SubagentSessions:
         )
         assert self.open_child is not None
         session = await self.open_child(
-            parent, session_id=start.session_id if start else None, title=title, agent=agent
+            parent,
+            session_id=start.session_id if start else None,
+            title=title,
+            agent=agent,
+            started_at=start.started_at if start else None,
         )
         node = self.catalog.get_node(session.info.agent or "")
         model = session.info.model

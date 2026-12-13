@@ -44,12 +44,15 @@ from opencode_v2_sdk.models import (
 
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from exxec.pty_manager import PtyManagerProtocol
     from fsspec.asyn import AsyncFileSystem
     from pydantic import BaseModel
 
     from agentpool.agents.base_agent import BaseAgent
     from agentpool.delegation import AgentPool
+    from agentpool.messaging import ChatMessage
     from agentpool.storage import StorageManager
     from agentpool.storage.manager import SessionMetadataGeneratedEvent
 
@@ -215,17 +218,24 @@ class ServerState:
         return session
 
     async def open_child_session(
-        self, parent: V2Session, *, session_id: str | None, title: str, agent: str | None
+        self,
+        parent: V2Session,
+        *,
+        session_id: str | None,
+        title: str,
+        agent: str | None,
+        started_at: datetime | None = None,
     ) -> V2Session:
         """The child session of a subagent run of ``parent`` (see ``children.py``).
 
         ``session_id`` (the run's pool session) is reused when it is a child of ``parent``
         already (a continued task, or one stored before), else a new session is created
-        with it. ``agent`` falls back to the parent's agent when it is not a pool node
-        (e.g. a Claude Code subagent type).
+        with it. What storage has since ``started_at`` is the run itself, which may be
+        well under way (or done) by now: no history. ``agent`` falls back to the parent's
+        agent when it is not a pool node (e.g. a Claude Code subagent type).
         """
-        if session_id is not None and not await self._is_new_pool_session(session_id):
-            existing = await self.find_session(session_id)
+        if session_id is not None and not await self._is_new_pool_session(session_id, started_at):
+            existing = await self.find_session(session_id, before=started_at)
             if existing is not None and existing.info.parent_id == parent.id:
                 if not existing.info.title:
                     existing.emit(
@@ -238,14 +248,23 @@ class ServerState:
             session_id=session_id, parent_id=parent.id, title=title, agent=node_name
         )
 
-    async def _is_new_pool_session(self, session_id: str) -> bool:
+    async def _history(self, session_id: str, before: datetime | None) -> list[ChatMessage[Any]]:
+        """The stored messages of a session (only those from ``before`` a run started)."""
+        messages = await self.storage.get_session_messages(session_id)
+        return [m for m in messages if before is None or m.timestamp < before]
+
+    async def _is_new_pool_session(self, session_id: str, before: datetime | None) -> bool:
         """Whether a session is only a pool session without history (no V2 session yet)."""
         if session_id in self.sessions or await self.store.exists(session_id):
             return False
-        return not await self.storage.get_session_messages(session_id)
+        return not await self._history(session_id, before)
 
-    async def get_session(self, session_id: str) -> V2Session:
+    async def get_session(self, session_id: str, *, before: datetime | None = None) -> V2Session:
         """Get a session from the cache, its event log or the conversation storage.
+
+        Args:
+            session_id: The session's ID
+            before: Take only older messages from the conversation storage
 
         Raises:
             SessionNotFoundError: If the session does not exist
@@ -255,20 +274,22 @@ class ServerState:
         async with self._load_lock:
             if (session := self.sessions.get(session_id)) is not None:
                 return session
-            session = await self._load_session(session_id)
+            session = await self._load_session(session_id, before)
             if session is None:
                 raise SessionNotFoundError(session_id)
             self.sessions[session_id] = session
             return session
 
-    async def find_session(self, session_id: str) -> V2Session | None:
+    async def find_session(
+        self, session_id: str, *, before: datetime | None = None
+    ) -> V2Session | None:
         """Like :meth:`get_session`, but returns None for unknown sessions."""
         try:
-            return await self.get_session(session_id)
+            return await self.get_session(session_id, before=before)
         except SessionNotFoundError:
             return None
 
-    async def _load_session(self, session_id: str) -> V2Session | None:
+    async def _load_session(self, session_id: str, before: datetime | None) -> V2Session | None:
         if not session_id.startswith("ses") or not self.store.valid_id(session_id):
             return None  # No session of this server (and no file name)
         events = await self.store.load(session_id)
@@ -280,9 +301,9 @@ class ServerState:
         data = await self.storage.load_session(session_id)
         if data is None:
             return None
-        return await self._import_session(data)
+        return await self._import_session(data, before)
 
-    async def _import_session(self, data: SessionData) -> V2Session:
+    async def _import_session(self, data: SessionData, before: datetime | None) -> V2Session:
         """Build a V2 session (and its event log) from stored session data and history."""
         directory = normalize_directory(data.cwd or self.working_dir)
         project = await self.projects.resolve(directory)
@@ -311,7 +332,7 @@ class ServerState:
             directory=directory,
         )
         session = V2Session.from_events([created], bus=self.bus, store=self.store)
-        messages = await self.storage.get_session_messages(data.session_id)
+        messages = await self._history(data.session_id, before)
         if model is not None:
             replay_history(session, messages, agent_name=data.agent_name, model_ref=model)
         await session.flush()

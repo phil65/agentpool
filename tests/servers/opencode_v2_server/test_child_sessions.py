@@ -6,6 +6,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from httpx2 import ASGITransport, AsyncClient
+from pydantic_ai.messages import ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 import pytest
 
@@ -210,6 +211,80 @@ async def test_child_sessions_are_listed_and_loaded_like_upstream(
     after = await messages(client, child["id"])
     assert after == before
     assert (await client.get(f"/api/session/{child['id']}")).json()["data"]["parentID"] == sid
+
+
+def _user_texts(items: list[dict[str, Any]]) -> list[str]:
+    return [item["text"] for item in items if item["type"] == "user"]
+
+
+def _open_children_late(state: ServerState) -> list[int]:
+    """Let each subagent run store its turn before the server opens its child session.
+
+    To be called before the session's first prompt (its runner keeps the function). Returns
+    how many turns storage had at each opening: one per run so far.
+    """
+    open_child = state.open_child_session
+    turns: list[int] = []
+
+    async def late(*args: Any, **kwargs: Any) -> Any:
+        stored: list[Any] = []
+        for _ in range(500):
+            stored = await state.storage.get_session_messages(kwargs["session_id"])
+            if len(stored) > len(turns):
+                break
+            await asyncio.sleep(0.01)
+        turns.append(len(stored))
+        return await open_child(*args, **kwargs)
+
+    state.open_child_session = late  # type: ignore[method-assign]
+    return turns
+
+
+async def test_a_server_behind_its_subagent_shows_the_prompt_once(
+    client: AsyncClient, state: ServerState
+) -> None:
+    """The child opens when its run is over and stored already: that is no history."""
+    turns = _open_children_late(state)
+    sid = await create_session(client, agent="lead")
+    await prompt_and_wait(client, sid, "delegate")
+    assert turns == [1]
+    (child,) = await _children(client, sid)
+    items = await messages(client, child["id"])
+    assert _user_texts(items) == ["count to three"]
+    assert len(_tool_parts(items, "add")) == 1
+
+
+@pytest.mark.parametrize("has_log", [True, False])
+async def test_a_continued_task_goes_on_in_its_child_session(
+    client: AsyncClient, state: ServerState, pool: AgentPool[Any], has_log: bool
+) -> None:
+    """Also when the child's earlier run is only known from the conversation storage."""
+    earlier: list[str] = []
+
+    async def lead(messages: list[Any], info: AgentInfo) -> AsyncIterator[Any]:
+        if isinstance(messages[-1].parts[-1], ToolReturnPart):
+            yield "delegated"
+        else:
+            args = {**TASK_ARGS, **({"session_id": earlier[0]} if earlier else {})}
+            call_id = f"task{len(messages)}"
+            yield {0: DeltaToolCall(name="task", json_args=json.dumps(args), tool_call_id=call_id)}
+
+    _native(pool, "lead")._model = FunctionModel(stream_function=lead)
+    turns = _open_children_late(state)
+    sid = await create_session(client, agent="lead")
+    await prompt_and_wait(client, sid, "delegate")
+    (child,) = await _children(client, sid)
+    earlier.append(child["id"])
+    if not has_log:
+        await state.sessions.pop(child["id"]).flush()
+        await state.store.delete(child["id"])
+    await prompt_and_wait(client, sid, "again")
+    assert turns == [1, 2]
+    (same,) = await _children(client, sid)
+    assert same["id"] == child["id"]
+    items = await messages(client, child["id"])
+    assert _user_texts(items) == ["count to three", "count to three"]
+    assert len(_tool_parts(items, "add")) == 1  # The second run answers from its history
 
 
 async def test_the_subagent_job_names_the_child_session(

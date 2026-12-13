@@ -35,9 +35,12 @@ from pydantic_ai import (
 )
 from pydantic_ai.usage import RequestUsage
 
+from agentpool.utils.time_utils import get_now
+
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from datetime import datetime
     from decimal import Decimal
 
     from pydantic_ai.messages import FinishReason
@@ -798,6 +801,8 @@ class TaskStartedEvent:
     """Whether ``BaseAgent.stop_task`` can stop it (servers offer cancelling its tool call)."""
     session_id: str | None = None
     """Pool session the task runs in (a subagent's child session), if it has its own."""
+    started_at: datetime = field(default_factory=get_now, compare=False)
+    """What ``session_id`` has from before is an earlier task's, which this one continues."""
     event_kind: Literal["task_started"] = "task_started"
     """Event type identifier."""
 
