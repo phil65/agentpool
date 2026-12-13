@@ -12,8 +12,8 @@ import pytest
 from agentpool import Agent, AgentPool
 from agentpool.llm.model_info import ModelInfo
 from agentpool.models.manifest import AgentsManifest
-from agentpool_server.openai_api_server.conversations import ResponseRef
 from agentpool_server.openai_api_server.server import OpenAIAPIServer
+from agentpool_server.served_turns.conversations import ResponseRef
 
 
 if TYPE_CHECKING:

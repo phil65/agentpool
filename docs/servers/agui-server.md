@@ -95,11 +95,52 @@ Returns a list of all available agents:
 POST /{agent_name}
 ```
 
-Send requests to a specific agent using the AG-UI protocol. The server uses pydantic-ai's `AGUIAdapter.dispatch_request()` to handle the full AG-UI protocol, including:
+Runs the agent on a thread ([`RunAgentInput`](https://docs.ag-ui.com/spec/1.0/basic/run-input))
+and answers with the run's events (SSE). All agent types are served; the server speaks AG-UI 1.0
+and works with 0.x clients.
 
-- Request parsing
-- Agent execution
-- Streaming responses
+## Threads and sessions
+
+AG-UI clients send the whole conversation with every run. Each thread has a session of its own,
+so several users (and threads) run at once and don't see each other:
+
+- A request that goes on from the thread's last answer continues its session.
+- One that went back in the conversation (an edited or regenerated message) branches it there.
+- One whose messages the server doesn't know (after a restart, from another server) starts a new
+  session: native and AG-UI agents take the messages over as their history, others are told the
+  conversation so far in text.
+
+| Request field | What the agent gets |
+|---|---|
+| `messages` | The user's new messages are the prompt, with images and files where the agent takes them; system and developer messages are instructions |
+| `context`, `state` | Part of the instructions |
+| `tools` | Tools the agent can call and the application runs (native agents) |
+| `resume` | The answers to the turn's questions |
+
+## Tools of the application
+
+A native agent can call the tools a request brings along. The run then ends successfully, with the
+calls in `pendingToolCallIds`; the next run brings their results as tool messages and goes on
+with the turn.
+
+## Approvals and questions
+
+When an agent asks for something (to approve a tool call, for input an MCP server or a tool wants),
+the run ends with an [interrupt](https://docs.ag-ui.com/concepts/interrupts). Answer it with
+`resume` in the next run:
+
+```json
+{"interruptId": "...", "status": "resolved", "payload": {"approved": true}}
+```
+
+An approval may have `editedArgs` (run the call with these arguments instead), a `reason` (with a
+denial: what the model is told) and a `scope` (`"session"` decides for later calls of the tool in
+this thread too). A request that leaves a question open is refused with `RUN_ERROR`, and the
+question stays open.
+
+A turn waits 10 minutes for the application (`AGUIServer(wait_timeout=...)`, the interrupts'
+`expiresAt`), then it is cancelled. Results of the application's tools may still come later:
+native agents go on from them.
 
 ## Architecture
 
@@ -112,7 +153,7 @@ graph LR
     
     subgraph Server["AG-UI Server"]
         Router["Router"]
-        Adapter["AGUIAdapter"]
+        Threads["Threads"]
     end
     
     subgraph Pool["Agent Pool"]
@@ -122,9 +163,9 @@ graph LR
     
     AGUI -->|POST /agent1| Router
     Custom -->|POST /agent2| Router
-    Router --> Adapter
-    Adapter --> A1
-    Adapter --> A2
+    Router --> Threads
+    Threads -->|session| A1
+    Threads -->|session| A2
 ```
 
 ## Configuration

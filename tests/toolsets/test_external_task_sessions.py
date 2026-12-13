@@ -12,6 +12,7 @@ import pytest
 from agentpool import Agent, AgentContext, AgentPool
 from agentpool.agents.acp_agent import ACPAgent
 from agentpool.agents.agui_agent import AGUIAgent
+from agentpool.agents.capabilities import AgentCapabilities
 from agentpool.agents.opencode_v2_agent import OpenCodeV2Agent
 from agentpool.tools.base import FunctionTool
 from agentpool.tools.exceptions import ToolError
@@ -106,13 +107,19 @@ async def test_a_fork_an_agent_would_not_see_is_refused() -> None:
         assert _children(pool, ctx) == []
 
 
+class _OneSessionAgent(AGUIAgent):
+    """An agent whose backend has one session: turns of ours take turns on it."""
+
+    CAPABILITIES = AgentCapabilities()
+
+
 async def test_agents_and_teams_without_own_sessions_say_so() -> None:
     tools = SubagentTools()
     async with AgentPool() as pool:
         boss = Agent(name="boss", model=TestModel())
         await pool.add_agent(boss)
         await pool.add_agent(Agent(name="one", model=TestModel()))
-        pool.register("agui", AGUIAgent(endpoint="http://localhost:1/run", name="agui"))
+        pool.register("agui", _OneSessionAgent(endpoint="http://localhost:1/run", name="agui"))
         pool.create_team(["one"], name="team")
         ctx = boss.get_context()
         for node in ("agui", "team"):
@@ -159,7 +166,7 @@ async def test_an_external_worker_keeping_its_history_stays_in_its_session() -> 
 async def test_agents_taking_more_sessions_count_as_idle() -> None:
     tools = SubagentTools()
     async with _delegating() as (pool, server, ctx):
-        agui = AGUIAgent(endpoint="http://localhost:1/run", name="agui")
+        agui = _OneSessionAgent(endpoint="http://localhost:1/run", name="agui")
         pool.register("agui", agui)
         task = asyncio.create_task(tools.task(ctx, "oc", "to A", "A"))
         await server.wait_for_prompts(1)

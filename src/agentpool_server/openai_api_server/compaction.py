@@ -11,7 +11,7 @@ from agentpool.messaging.compaction import (
     TruncateToolOutputs,
 )
 from agentpool.utils.identifiers import generate_session_id
-from agentpool_server.openai_api_server.conversations import ContextMessage, context_messages
+from agentpool_server.served_turns.conversations import ContextMessage, context_messages
 
 
 if TYPE_CHECKING:

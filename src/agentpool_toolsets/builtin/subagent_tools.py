@@ -592,10 +592,12 @@ class SubagentTools(StaticResourceProvider):
         child_session = await self._resolve_child_session(
             ctx, node, context=context, session_id=session_id
         )
+        # The subagent asks (approvals, input) whoever its parent's turn asks
+        asks = ctx.input_provider
         run_stream = (
-            node.run_stream(prompt, session=child_session)
+            node.run_stream(prompt, session=child_session, input_provider=asks)
             if isinstance(node, BaseAgent) and child_session is not None
-            else node.run_stream(prompt)
+            else node.run_stream(prompt, input_provider=asks)
         )
         continue_note = (
             f"\n\nSession ID: {child_session.session_id} (pass it as session_id to continue)"

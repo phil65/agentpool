@@ -87,11 +87,13 @@ class WorkersTools(ResourceProvider):
                 # Registered while it runs only: nothing continues a worker's session
                 ctx.pool.sessions.register(child)
                 try:
-                    result = await worker.run(prompt, session=child)
+                    result = await worker.run(
+                        prompt, session=child, input_provider=ctx.input_provider
+                    )
                 finally:
                     ctx.pool.sessions.remove(child.session_id)
                 return result.data
-            result = await worker.run(prompt)
+            result = await worker.run(prompt, input_provider=ctx.input_provider)
             return result.data
 
         normalized_name = agent_name.replace("_", " ").title()
@@ -112,7 +114,7 @@ class WorkersTools(ResourceProvider):
                 raise ToolError(msg)
 
             worker = ctx.pool.nodes[node_name]
-            result = await worker.run(prompt)
+            result = await worker.run(prompt, input_provider=ctx.input_provider)
             # Teams get formatted output
             if isinstance(worker, BaseTeam):
                 return result.format(style="detailed", show_costs=True)

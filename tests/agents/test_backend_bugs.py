@@ -1,6 +1,7 @@
 """External agent backends: Claude Code, ACP, Codex, AG-UI (#74)."""
 
 from dataclasses import dataclass
+import json
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, Mock
 
@@ -9,7 +10,7 @@ import pytest
 
 from agentpool import AgentPool, AgentsManifest
 from agentpool.agents.acp_agent import ACPAgent
-from agentpool.agents.agui_agent.helpers import parse_sse_stream
+from agentpool.agents.agui_agent.helpers import sse_data
 from agentpool.agents.claude_code_agent import ClaudeCodeAgent
 from agentpool.agents.events import ToolCallProgressEvent
 from agentpool.agents.events.infer_info import derive_rich_tool_info
@@ -170,9 +171,9 @@ async def test_agui_events_are_parsed_with_any_line_ending(newline: str) -> None
 
     async with httpx2.AsyncClient(transport=httpx2.MockTransport(handle)) as client:
         response = await client.get("http://agui.test/")
-        events = [event async for event in parse_sse_stream(response)]
+        events = [json.loads(data) async for data in sse_data(response)]
 
-    assert [event.type for event in events] == ["RUN_STARTED"]
+    assert [event["type"] for event in events] == ["RUN_STARTED"]
 
 
 @pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])

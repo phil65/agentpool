@@ -1,10 +1,10 @@
 """Turns that outlive the request that started them.
 
-A turn with client tools can span several responses: one until its calls wait for the
-client, the next once the client sent their results. So it runs in its own task; its events
-go into a queue, which each response streams from. A response ending while the turn waits
-leaves it running; one cut off (the client went away) cancels it, and so does a wait for the
-client's results longer than the timeout (nobody reads the rest of the turn).
+A turn can span several responses: one until it waits for the client (calls of its tools, or
+questions to its user), the next once the client sent the answers. So it runs in its own
+task; its events go into a queue, which each response streams from. A response ending while
+the turn waits leaves it running; one cut off (the client went away) cancels it, and so does
+a wait for the client's answers longer than the timeout (nobody reads the rest of the turn).
 """
 
 import asyncio
@@ -21,8 +21,8 @@ if TYPE_CHECKING:
     from pydantic_ai import UserContent
 
     from agentpool.agents.events import RichAgentStreamEvent
-    from agentpool_server.openai_api_server.client_tools import ClientTools
-    from agentpool_server.openai_api_server.conversations import Turn
+    from agentpool_server.served_turns.client_tools import ClientTools
+    from agentpool_server.served_turns.conversations import Turn
 
 
 logger = get_logger(__name__)
@@ -72,6 +72,9 @@ class LiveTurn:
         self._prompts = list(prompts)
         self._queue: asyncio.Queue[TurnItem] = asyncio.Queue()
         self._task: asyncio.Task[None] | None = None
+        self._holds_stack = False
+        """Whether the task has begun (and closes the stack, however it ends)."""
+        self._cancelled = False
         self._end_callbacks: list[Callable[[], None]] = []
 
     def start(self) -> None:
@@ -85,6 +88,14 @@ class LiveTurn:
     def calls_waiting(self) -> None:
         """Note that a client tool call started waiting (called from the turn's task)."""
         self._queue.put_nowait(CallsWaiting())
+
+    async def next_item(self, timeout: float | None = None) -> TurnItem | None:
+        """The turn's next item (None: none came within ``timeout`` seconds)."""
+        try:
+            async with asyncio.timeout(timeout):
+                return await self._queue.get()
+        except TimeoutError:
+            return None
 
     async def items(self) -> AsyncIterator[TurnItem]:
         """The turn's next items, until it ends (or the caller stops reading)."""
@@ -101,7 +112,12 @@ class LiveTurn:
 
     def cancel(self) -> None:
         """Stop the turn (its response was cut off, or nobody waits for it anymore)."""
-        if self._task is not None and not self._task.done():
+        if self._task is None or self._task.done():
+            return
+        self._cancelled = True
+        # A task cancelled before its first step never runs at all: nothing would close the
+        # stack. So one that has yet to begin stops itself.
+        if self._holds_stack:
             self._task.cancel()
 
     async def stop(self) -> None:
@@ -112,8 +128,11 @@ class LiveTurn:
 
     async def _run(self) -> None:
         error: BaseException | None = None
+        self._holds_stack = True
         try:
             async with self._stack:
+                if self._cancelled:
+                    raise asyncio.CancelledError  # noqa: TRY301
                 async for event in self.turn.run_stream(self._prompts):
                     self._queue.put_nowait(event)
         except asyncio.CancelledError as e:

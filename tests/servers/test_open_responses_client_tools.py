@@ -428,7 +428,7 @@ async def test_unusable_client_tool_schemas_are_400(
 
 
 async def test_another_agents_session_is_not_found() -> None:
-    from agentpool_server.openai_api_server.conversations import ResponseRef
+    from agentpool_server.served_turns.conversations import ResponseRef
 
     pool = AgentPool(AgentsManifest.model_validate({}))
     await pool.__aenter__()

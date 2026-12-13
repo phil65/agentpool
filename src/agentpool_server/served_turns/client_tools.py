@@ -2,8 +2,9 @@
 
 A call waits in the running turn for the client's result, like a tool confirmation waits
 for the user: the session is ``requires_action`` meanwhile. The response ends with the
-call as a ``function_call`` item; the client sends the result as ``function_call_output``
-in its next request, which hands it to the waiting call and streams the rest of the turn.
+call (OpenAI: a ``function_call`` item; AG-UI: a tool call without a result); the client
+sends the result with its next request, which hands it to the waiting call and streams the
+rest of the turn.
 A turn whose results don't come in time is cancelled (``live_turns``).
 """
 
@@ -11,7 +12,7 @@ import asyncio
 from dataclasses import dataclass, field
 import inspect
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic_ai import ModelResponse, RunContext, ToolCallPart
 from schemez.functionschema.typedefs import ToolParameters
@@ -22,15 +23,35 @@ from agentpool.tools.base import FunctionTool
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
+    from pydantic_ai import UserContent
     from schemez import OpenAIFunctionDefinition
 
-    from agentpool_server.openai_api_server.open_responses.models import FunctionToolParam
+    type ClientResult = str | list[UserContent]
 
 
 AGENT_CTX_PARAM = "_agentpool_agent_ctx"
 """Where the tool gets its agent context (a name client schemas can't use)."""
+
+
+class ClientTool(Protocol):
+    """A tool a request offers."""
+
+    @property
+    def name(self) -> str:
+        """Its name."""
+        ...
+
+    @property
+    def description(self) -> str | None:
+        """What it does."""
+        ...
+
+    @property
+    def parameters(self) -> Any:
+        """The JSON schema of its parameters (None: it takes none)."""
+        ...
 
 
 class ClientToolError(LookupError):
@@ -49,16 +70,16 @@ class PendingCall:
     name: str
     arguments: str
     """The arguments, as JSON."""
-    result: asyncio.Future[str] = field(repr=False)
+    result: asyncio.Future[ClientResult] = field(repr=False)
 
 
-def _parameters(tool_name: str, schema: dict[str, Any]) -> ToolParameters:
+def _parameters(tool_name: str, schema: Any) -> ToolParameters:
     """The parameters of a client tool (an object schema).
 
     Raises:
         ClientToolSchemaError: Not an object schema, or a reserved parameter name
     """
-    if schema.get("type", "object") != "object":
+    if not isinstance(schema, dict) or schema.get("type", "object") != "object":
         msg = f"Tool {tool_name!r}: parameters must be an object schema"
         raise ClientToolSchemaError(msg)
     properties = schema.get("properties", {})
@@ -79,7 +100,7 @@ def _parameters(tool_name: str, schema: dict[str, Any]) -> ToolParameters:
 class ClientTools:
     """The function tools of a turn's requests, and their calls waiting for the client."""
 
-    def __init__(self, tools: Sequence[FunctionToolParam]) -> None:
+    def __init__(self, tools: Sequence[ClientTool]) -> None:
         """Offer ``tools`` to the turn.
 
         Args:
@@ -103,7 +124,7 @@ class ClientTools:
         """
         self._on_waiting = on_waiting
 
-    def resolve(self, outputs: dict[str, str]) -> None:
+    def resolve(self, outputs: Mapping[str, ClientResult]) -> None:
         """Hand the client's results to the calls waiting for them.
 
         Results of other calls (earlier rounds, a client replaying its conversation) are
@@ -122,13 +143,13 @@ class ClientTools:
             if not call.result.done():
                 call.result.set_result(output)
 
-    def _tool(self, tool: FunctionToolParam) -> FunctionTool[str]:
+    def _tool(self, tool: ClientTool) -> FunctionTool[Any]:
         name = tool.name
         parameters = _parameters(name, tool.parameters or {})
 
         # The client's schema is the tool's (any property names, even ones that are no
         # Python identifiers): the arguments arrive as they are, in ``kwargs``
-        async def call(ctx: RunContext[Any], /, **kwargs: Any) -> str:
+        async def call(ctx: RunContext[Any], /, **kwargs: Any) -> ClientResult:
             agent_ctx = kwargs.pop(AGENT_CTX_PARAM)
             assert isinstance(agent_ctx, AgentContext)
             return await self._wait(ctx, agent_ctx, ctx.tool_call_id or "", name, kwargs)
@@ -170,7 +191,7 @@ class ClientTools:
         call_id: str,
         name: str,
         arguments: dict[str, Any],
-    ) -> str:
+    ) -> ClientResult:
         loop = asyncio.get_running_loop()
         call = PendingCall(call_id, name, json.dumps(arguments), loop.create_future())
         # Every call of this model step: the response ends only once all of them wait for

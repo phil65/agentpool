@@ -58,4 +58,21 @@ agents:
 - The server process is automatically terminated when the agent pool closes
 - AgentPool waits up to `startup_timeout` seconds until the server accepts connections;
   `startup_delay` adds extra seconds after that
-- The `timeout` setting controls the maximum time for agent responses
+- The `timeout` setting is the longest wait for the server: for the connection, and between two
+  events of a run
+
+## How It Works
+
+The agent speaks [AG-UI 1.0](https://docs.ag-ui.com/spec/1.0) and works with 0.x servers:
+
+- **Conversation**: each request brings the whole thread, in the server's own messages (ids,
+  metadata and encrypted reasoning included), and the state it left. They are kept with the
+  answers in the history, so sessions can be resumed and forked. Each session is a thread of its
+  own; sessions run at once.
+- **Tools**: the configured `tools` (and MCP servers) are offered to the server's agent and run
+  here. Arguments are checked against the tool's schema first.
+- **Interrupts**: an approval the server's agent asks for is a tool confirmation here, any other
+  question an elicitation. The answer goes back and the turn continues.
+- **Failures**: a run that reports an error, breaks off or violates the protocol fails the turn;
+  what it streamed until then is kept, and none of the tools it called are run. One that was
+  cancelled on the server's side ends the turn as cancelled.

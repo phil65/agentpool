@@ -5,7 +5,6 @@ import binascii
 import json
 from typing import TYPE_CHECKING, assert_never
 
-from agentpool_server.openai_api_server.conversations import ContextMessage, RequestInput
 from agentpool_server.openai_api_server.media import (
     MediaError,
     file_content,
@@ -29,6 +28,7 @@ from agentpool_server.openai_api_server.open_responses.models import (
     SystemMessageItemParam,
     UserMessageItemParam,
 )
+from agentpool_server.served_turns.conversations import ContextMessage, RequestInput
 
 
 if TYPE_CHECKING:

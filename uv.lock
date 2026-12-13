@@ -228,7 +228,7 @@ lint = [
 [package.metadata]
 requires-dist = [
     { name = "aclientp", extras = ["bridge", "fastmcp", "http2", "tracing", "websocket"], specifier = ">=0.15.0" },
-    { name = "ag-ui-protocol", marker = "extra == 'ag-ui'", specifier = ">=0.1.10" },
+    { name = "ag-ui-protocol", marker = "extra == 'ag-ui'", specifier = ">=1.0.0" },
     { name = "alembic", specifier = ">=1.16.5" },
     { name = "anyenv", extras = ["httpx2"], specifier = ">=3.0.0" },
     { name = "anyvoice-rs", marker = "extra == 'tts'", specifier = ">=0.2.0" },
