@@ -39,11 +39,10 @@ def literal(name: str, values: list[str], doc: str) -> str:
 async def main() -> None:
     oldest = datetime.now() - MAX_AGE
     models: dict[str, set[str]] = defaultdict(set)
-    for model in await fetch_models([MODELS_DEV]):
+    for model in await fetch_models(MODELS_DEV):
         if model.is_deprecated or (model.created_at and model.created_at < oldest):
             continue
-        if "text" in model.output_modalities:
-            models[model.provider].add(model.id)
+        models[model.provider].add(model.id)
     with warnings.catch_warnings(action="ignore"):
         usable = sorted(p for p in models if provider_status(f"{p}:model") != "unsupported")
     if not set(NAMES_OF) <= set(usable):

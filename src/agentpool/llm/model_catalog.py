@@ -1,21 +1,21 @@
 """Process-wide cache of the model catalogue native agents pick their models from.
 
-:mod:`agentpool.llm.discovery` reads a provider's whole catalogue (about 10k models for
-models.dev). Agents ask for it on hot paths, so the result is kept here and shared by all
-agents that discover from the same providers: the whole catalogue, once, with the
-release-date cut-off (``max_age``) applied as it is read. A model picker can leave out old
-models, and those of providers that can't run here (most of models.dev's), while a lookup
-still finds them.
+:mod:`agentpool.llm.discovery` reads whole sources (about 10k models for models.dev).
+Agents ask for them on hot paths, so each is kept here once, shared by all agents, with
+providers and the release-date cut-off (``max_age``) chosen as it is read. A model picker
+can leave out old models, and those of providers that can't run here (most of
+models.dev's), while a lookup still finds them.
 """
 
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 import weakref
 
-from agentpool.llm.discovery import OLLAMA, provider_name
+from agentpool.llm.discovery import MODELS_DEV, OLLAMA, current_model_id, provider_name
+from agentpool.log import get_logger
 
 
 if TYPE_CHECKING:
@@ -26,7 +26,9 @@ if TYPE_CHECKING:
     from agentpool.llm.model_info import ModelInfo
 
 
-type _CacheKey = tuple[str, ...]
+logger = get_logger(__name__)
+
+type _Source = Literal["models.dev", "ollama"]
 
 CATALOG_TTL_SECONDS = 3600.0
 """How long a fetched catalogue is reused before it is fetched again."""
@@ -39,7 +41,7 @@ timeout.
 """
 
 OLLAMA_TTL_SECONDS = 60.0
-"""How long a catalogue with the local Ollama's models is reused."""
+"""How long the list of the local Ollama's models is reused."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,11 +51,11 @@ class _Entry:
 
 
 _clock = time.monotonic
-_cache: dict[_CacheKey, _Entry] = {}
+_cache: dict[_Source, _Entry] = {}
 _provider_status: dict[str, ProviderStatus] = {}
-"""Whether each provider's models can run, checked again when a catalogue is fetched."""
+"""Whether each provider's models can run, checked again when models.dev is fetched."""
 # An asyncio.Lock binds to the loop it first waits in, so locks are per loop.
-_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[_CacheKey, asyncio.Lock]] = (
+_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[_Source, asyncio.Lock]] = (
     weakref.WeakKeyDictionary()
 )
 
@@ -64,30 +66,33 @@ async def discover_models(
 ) -> list[ModelInfo]:
     """Return the models of ``providers``, fetching them at most once per TTL.
 
-    Concurrent callers for the same providers share one fetch. An empty result (a source
-    that failed has no models, e.g. without network) is kept only for
-    ``FAILED_FETCH_TTL_SECONDS``, so a later caller retries.
+    Concurrent callers share one fetch. An empty result (a source that failed has no
+    models, e.g. without network) is kept only for ``FAILED_FETCH_TTL_SECONDS``, so a
+    later caller retries.
 
     Args:
-        providers: Providers to discover from, e.g. ``["models.dev"]``.
+        providers: Provider names, or ``"models.dev"`` for all it lists (which a local
+            ``"ollama"`` is not part of).
         max_age: Only current models, for a picker: released within this duration (or
             without a release date) and not deprecated. None for all.
 
     Returns:
         A new list with the discovered models; callers may modify it.
     """
-    from agentpool.llm import discovery
-
-    key: _CacheKey = tuple(providers)
-    if (models := _fresh(key)) is None:
-        loop_locks = _locks.setdefault(asyncio.get_running_loop(), {})
-        async with loop_locks.setdefault(key, asyncio.Lock()):
-            if (models := _fresh(key)) is None:  # Else fetched while we waited
-                models = await discovery.fetch_models(key)
-                _cache[key] = _Entry(models=models, fetched_at=_clock())
-                _provider_status.clear()
+    names = {provider_name(provider) for provider in providers}
+    sources: list[_Source] = []
+    if names - {OLLAMA}:
+        sources.append(MODELS_DEV)
+    if OLLAMA in names:
+        sources.append(OLLAMA)
+    fetched = await asyncio.gather(*(_models_of(source) for source in sources))
+    models = [model for found in fetched for model in found]
+    if MODELS_DEV not in names:
+        models = [model for model in models if model.provider in names]
+        if models and (unknown := names - {OLLAMA} - {model.provider for model in models}):
+            logger.warning("No models known of these providers", providers=sorted(unknown))
     if max_age is None:
-        return list(models)
+        return models
     cutoff = datetime.now() - max_age
     recent = [m for m in models if m.created_at is None or m.created_at >= cutoff]
     return [m for m in recent if not m.is_deprecated]
@@ -119,13 +124,27 @@ def _check_providers(models: dict[str, str]) -> dict[str, ProviderStatus]:
     return {provider: provider_status(model) for provider, model in models.items()}
 
 
+async def _models_of(source: _Source) -> list[ModelInfo]:
+    """All models of a source, fetched if those kept are too old."""
+    from agentpool.llm import discovery
+
+    if (models := _fresh(source)) is not None:
+        return models
+    loop_locks = _locks.setdefault(asyncio.get_running_loop(), {})
+    async with loop_locks.setdefault(source, asyncio.Lock()):
+        if (models := _fresh(source)) is None:  # Else fetched while we waited
+            models = await discovery.fetch_models(source)
+            _cache[source] = _Entry(models=models, fetched_at=_clock())
+            if source == MODELS_DEV:
+                _provider_status.clear()
+    return models
+
+
 def find_model(models: Sequence[ModelInfo], name: str) -> ModelInfo | None:
     """The model called ``name``, with its provider (``openai:gpt-5``) or without."""
-    prefix, separator, model_id = name.partition(":")
-    if separator:
-        wanted = f"{provider_name(prefix)}:{model_id}"
-        if (found := next((m for m in models if m.pydantic_ai_id == wanted), None)) is not None:
-            return found
+    wanted = current_model_id(name)
+    if (found := next((m for m in models if m.pydantic_ai_id == wanted), None)) is not None:
+        return found
     return next((m for m in models if m.id == name), None)
 
 
@@ -135,12 +154,12 @@ def clear_model_catalog() -> None:
     _provider_status.clear()
 
 
-def _fresh(key: _CacheKey) -> list[ModelInfo] | None:
-    entry = _cache.get(key)
+def _fresh(source: _Source) -> list[ModelInfo] | None:
+    entry = _cache.get(source)
     if entry is None:
         return None
     ttl = CATALOG_TTL_SECONDS if entry.models else FAILED_FETCH_TTL_SECONDS
-    if OLLAMA in key:  # Changes with every ``ollama pull``
+    if source == OLLAMA:  # Changes with every ``ollama pull``
         ttl = min(ttl, OLLAMA_TTL_SECONDS)
     if _clock() - entry.fetched_at > ttl:
         return None

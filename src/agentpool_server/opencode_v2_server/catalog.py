@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from agentpool.agents.base_agent import BaseAgent
 from agentpool.delegation.base_team import BaseTeam
+from agentpool.llm.discovery import current_model_id, provider_name
 from agentpool.log import get_logger
 from opencode_v2_sdk.models import (
     AgentInfo,
@@ -193,9 +194,10 @@ def leaf_agents(node: MessageNode[Any, Any]) -> list[BaseAgent[Any, Any]]:
 
 def _match_target(targets: dict[tuple[str, str], str], identifier: str) -> tuple[str, str] | None:
     """Key of the target matching a model identifier (``provider:model``, ID or target)."""
-    for key, target in targets.items():
-        if identifier in (target, key[1], f"{key[0]}:{key[1]}"):
-            return key
+    for name in (identifier, current_model_id(identifier)):  # Stored with a former provider name
+        for key, target in targets.items():
+            if name in (target, key[1], f"{key[0]}:{key[1]}"):
+                return key
     return None
 
 
@@ -355,7 +357,11 @@ class Catalog:
         models = await self.models_for(node)
         if models.synthetic:
             return "" if model_ref_key(ref) == model_ref_key(synthetic_ref(node.name)) else None
-        return models.targets.get(model_ref_key(ref))
+        provider, model_id = model_ref_key(ref)
+        if (target := models.targets.get((provider, model_id))) is not None:
+            return target
+        # Sessions and clients remember models with the name their provider had then
+        return models.targets.get((provider_name(provider), model_id))
 
     def invalidate(self, node_name: str | None = None) -> None:
         """Drop cached models (of one node, or all)."""

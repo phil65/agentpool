@@ -60,6 +60,8 @@ class CodexStreamedResponse(StreamedResponse):
     _model_name: str | None = None
     turn_usage: RunUsage | None = None
     """Usage of the turn's model requests, summed (None until Codex reported one)."""
+    request_usages: list[RunUsage] = field(default_factory=list)
+    """Usage of each of the turn's model requests."""
     _turn_status: TurnStatus | None = None
     turn_error: TurnError | None = None
     """Why the turn failed (``turn/completed`` with status ``failed``)."""
@@ -144,7 +146,9 @@ class CodexStreamedResponse(StreamedResponse):
                     if total != reported_total:
                         reported_total = total
                         self.turn_usage = self.turn_usage or RunUsage()
-                        self.turn_usage.incr(to_run_usage(data.token_usage.last))
+                        request_usage = to_run_usage(data.token_usage.last)
+                        self.request_usages.append(request_usage)
+                        self.turn_usage.incr(request_usage)
                         yield StepCompletedEvent(
                             step_id=str(uuid4()),
                             usage=to_request_usage(data.token_usage.last),

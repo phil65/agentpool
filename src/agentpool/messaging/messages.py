@@ -125,7 +125,7 @@ class TokenCost:
         """What ``usage`` of ``model`` costs, or None if its price isn't known.
 
         Args:
-            usage: Token counts from model response
+            usage: Token counts of one or more (``requests``) model requests
             model: Name of the model used
             provider: Provider ID (e.g. 'openrouter', 'openai'). If not provided,
                      will try to extract from model string (e.g. 'openrouter:model')
@@ -133,17 +133,33 @@ class TokenCost:
         from agentpool.utils.pricing import price_of
 
         logger.debug("Token usage", usage=usage)
-        # pydantic-ai's local models (TestModel is "test", FunctionModel is "function:<name>")
-        if model in {"None", "test"} or model.startswith("function:"):
+        if _is_test_model(model):
             return cls(total_cost=Decimal(0))
         price = price_of(usage, model, provider)
         return cls(total_cost=price) if price is not None else None
+
+    @classmethod
+    def from_response(cls, response: ModelResponse) -> TokenCost | None:
+        """What a model request of pydantic-ai cost, or None if that isn't known.
+
+        The cost the provider reported (OpenRouter does), else what pydantic-ai priced it.
+        """
+        if (reported := (response.provider_details or {}).get("cost")) is not None:
+            return cls(total_cost=Decimal(str(reported)))
+        if response.usage.cost is not None:
+            return cls(total_cost=response.usage.cost)
+        return cls(total_cost=Decimal(0)) if _is_test_model(response.model_name or "") else None
 
     @classmethod
     def total(cls, costs: Iterable[TokenCost | None]) -> TokenCost | None:
         """The sum of the known ``costs``, or None if none is known."""
         known = [cost.total_cost for cost in costs if cost is not None]
         return cls(total_cost=sum(known, Decimal(0))) if known else None
+
+
+def _is_test_model(name: str) -> bool:
+    """Whether it is a local model of pydantic-ai: TestModel, or FunctionModel."""
+    return name in {"None", "test"} or name.startswith("function:")
 
 
 @dataclass(kw_only=True)
@@ -377,29 +393,23 @@ class ChatMessage[TContent]:
         Returns:
             A ChatMessage with all fields populated from the result
         """
-        # Calculate costs - prefer provider-reported cost if available
-        run_usage = result.usage
-        provider_cost = (result.response.provider_details or {}).get("cost")
-        if provider_cost is not None:
-            # Use actual cost from provider (e.g., OpenRouter returns this)
-            cost_info: TokenCost | None = TokenCost(total_cost=Decimal(str(provider_cost)))
+        messages = result.new_messages()
+        responses = [message for message in messages if isinstance(message, ModelResponse)]
+        usage = result.usage
+        reported = any((r.provider_details or {}).get("cost") is not None for r in responses)
+        if usage.cost is not None and not reported:
+            cost_info: TokenCost | None = TokenCost(total_cost=usage.cost)
         else:
-            # Fall back to calculated cost
-            cost_info = TokenCost.from_usage(
-                model=result.response.model_name or "",
-                usage=run_usage,
-                provider=result.response.provider_name,
-            )
-
+            cost_info = TokenCost.total(TokenCost.from_response(r) for r in responses)
         return ChatMessage[OutputDataT](
             content=result.output,
             role="assistant",
             name=agent_name,
             model_name=result.response.model_name,
             finish_reason=result.response.finish_reason,
-            messages=result.new_messages(),
+            messages=messages,
             provider_response_id=result.response.provider_response_id,
-            usage=run_usage,
+            usage=usage,
             provider_name=result.response.provider_name,
             message_id=message_id or str(uuid.uuid4()),
             session_id=session_id,

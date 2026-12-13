@@ -800,7 +800,10 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         if (usage := adapter.turn_usage) is not None:  # All of the turn's model requests
             run_usage = usage
             # What the API would bill (ChatGPT plans don't bill turns)
-            cost_info = TokenCost.from_usage(run_usage, self.model_name or "", "openai")
+            cost_info = TokenCost.total(
+                TokenCost.from_usage(request, self.model_name or "", "openai")
+                for request in adapter.request_usages
+            )
         # Parse structured output if output_type is not str
         final_content: OutputDataT
         if self._output_type not in (str, None):

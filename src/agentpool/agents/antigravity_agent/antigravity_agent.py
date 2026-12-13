@@ -942,7 +942,8 @@ class AntigravityAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputD
                         yield event
                     if completed := await self._completed_request(conversation, usage_seen):
                         usage_seen = conversation.total_usage
-                        step_costs.append(completed.cost or Decimal(0))
+                        if completed.cost is not None:
+                            step_costs.append(completed.cost)
                         yield completed
         except AntigravityCancelledError:
             self.log.info("Antigravity turn cancelled", run_id=run_id)
@@ -958,7 +959,8 @@ class AntigravityAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputD
             yield event
 
         if completed := await self._completed_request(conversation, usage_seen):
-            step_costs.append(completed.cost or Decimal(0))
+            if completed.cost is not None:
+                step_costs.append(completed.cost)
             yield completed
         await self._sync_sdk_session_id(conversation.conversation_id)
         stop_reason: StopReason | None = conversation._last_turn_stop_reason

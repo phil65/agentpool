@@ -1633,6 +1633,8 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         From the bundled price data first (no network), else the agent's model list
         (:meth:`models_for_lookup`), looked up once per model.
         """
+        from agentpool.llm.model_catalog import find_model
+
         if not (model := self.model_name):
             return None
         if (window := self.known_context_window) is not None:
@@ -1643,14 +1645,8 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
             except Exception:
                 self.log.debug("Could not fetch models for context window lookup", exc_info=True)
                 models = None
-            self._model_context_windows[model] = next(
-                (
-                    info.context_window
-                    for info in models or []
-                    if model in (info.id, info.pydantic_ai_id)
-                ),
-                None,
-            )
+            found = find_model(models or [], model)
+            self._model_context_windows[model] = found.context_window if found else None
         return self._model_context_windows[model]
 
     @property

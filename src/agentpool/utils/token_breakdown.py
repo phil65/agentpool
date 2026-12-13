@@ -112,7 +112,6 @@ def calculate_usage_from_parts(
     response_parts: Sequence[ModelResponsePart],
     text_content: str,
     model_name: str | None = None,
-    provider: str | None = None,
 ) -> tuple[RunUsage, TokenCost | None]:
     """Calculate token usage and cost from input/output parts.
 
@@ -124,7 +123,6 @@ def calculate_usage_from_parts(
         response_parts: Response parts received (text, thinking, tool calls)
         text_content: The final text content of the response
         model_name: Model name for token counting and cost calculation
-        provider: Provider name for cost calculation
 
     Returns:
         Tuple of (RunUsage, TokenCost or None)
@@ -153,7 +151,6 @@ def calculate_usage_from_parts(
     cost_info = TokenCost.from_usage(
         usage=run_usage,
         model=model_name or "unknown",
-        provider=provider,
     )
 
     return usage, cost_info

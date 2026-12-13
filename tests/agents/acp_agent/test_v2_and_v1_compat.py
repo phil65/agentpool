@@ -408,6 +408,7 @@ async def test_acp_agent_drives_native_v2_agent_turns() -> None:
         assert final[0].message.content == "V2 reply: hello"
         assert final[0].message.usage.input_tokens == 10
         assert final[0].message.usage.output_tokens == 20
+        assert final[0].message.usage.requests == 2  # The tool call, and the answer after it
         assert len(provider.calls) == 1
 
         # Error turn via idle state_update with stopReason="error"

@@ -18,6 +18,7 @@ from google.antigravity.types import (
     UsageMetadata,
 )
 from pydantic import BaseModel
+import pytest
 
 from agentpool.agents.antigravity_agent import AntigravityAgent
 from agentpool.agents.events import (
@@ -38,7 +39,6 @@ if TYPE_CHECKING:
     from types import TracebackType
 
     from google.antigravity import AgentConfig as SDKAgentConfig
-    import pytest
 
 
 @dataclass
@@ -235,7 +235,8 @@ async def test_stream_text_tool_and_usage(tmp_path: Path) -> None:
     assert msg.usage.output_tokens == 20
 
 
-async def test_cost_and_a_step_per_model_invocation(tmp_path: Path) -> None:
+@pytest.mark.parametrize("model", ["gemini-2.5-flash", "gemini-of-unknown-price"])
+async def test_cost_and_a_step_per_model_invocation(tmp_path: Path, model: str) -> None:
     """Usage the SDK reports per model invocation becomes a step; the answer is priced."""
     call = ToolCall(id="t:1", step_id="t:1", name="view_file", args={"path": "/tmp/a.py"})
     tool_step = Step(
@@ -272,7 +273,7 @@ async def test_cost_and_a_step_per_model_invocation(tmp_path: Path) -> None:
     agent = AntigravityAgent(
         name="test-agy",
         api_key="test-key",
-        model="gemini-2.5-flash",
+        model=model,
         save_dir=str(tmp_path),
         enable_logging=False,
         sdk_agent_factory=factory,
@@ -285,10 +286,14 @@ async def test_cost_and_a_step_per_model_invocation(tmp_path: Path) -> None:
         (1000, 100),
         (1500, 200),
     ]
-    assert all(s.cost is not None and s.cost > 0 for s in steps)
-    assert all(s.model_name == "gemini-2.5-flash" for s in steps)
+    assert all(s.model_name == model for s in steps)
     message = events[-1].message
     assert message.usage.input_tokens == 2500
+    if model == "gemini-of-unknown-price":
+        assert [s.cost for s in steps] == [None, None]
+        assert message.cost_info is None  # Not a cost of 0
+        return
+    assert all(s.cost is not None and s.cost > 0 for s in steps)
     assert message.cost_info is not None
     assert message.cost_info.total_cost == sum(s.cost or 0 for s in steps)
 
@@ -546,8 +551,6 @@ async def test_missing_optional_dependency_raises_helpful_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import sys
-
-    import pytest
 
     monkeypatch.setitem(sys.modules, "google.antigravity", None)
     agent = AntigravityAgent(api_key="test-key", enable_logging=False)

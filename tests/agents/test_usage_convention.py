@@ -314,6 +314,7 @@ async def test_codex_counts_one_request_per_step() -> None:
     assert response.turn_usage is not None
     assert response.turn_usage.requests == 2
     assert response.turn_usage.input_tokens == 2_200
+    assert [usage.input_tokens for usage in response.request_usages] == [1_000, 1_200]
 
 
 # --- Reconstructor -----------------------------------------------------------------

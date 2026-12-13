@@ -71,7 +71,7 @@ from aclientp.schema.v2 import (
 )
 import anyio
 from pydantic import MISSING
-from pydantic_ai import RunUsage
+from pydantic_ai import ModelResponse, RunUsage
 
 from agentpool.agents.acp_agent.config_defaults import (
     ConfigDefaults,
@@ -1147,18 +1147,15 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             usage = RunUsage()
             for turn_usage in usage_updates:
                 usage.incr(turn_usage)
-            cost_info = TokenCost.from_usage(
-                usage=usage,
-                model=self.model_name or "unknown",
-                provider=self._provider_type,
-            )
+            # ACP doesn't say how many model requests these are: as many as it answered with
+            usage.requests = sum(isinstance(m, ModelResponse) for m in reconstructor.model_messages)
+            cost_info = TokenCost.from_usage(usage, self.model_name or "unknown")
         else:
             usage, cost_info = calculate_usage_from_parts(
                 input_parts=prompts,
                 response_parts=reconstructor.all_response_parts,
                 text_content=text_content,
                 model_name=self.model_name,
-                provider=self._provider_type,
             )
 
         message = ChatMessage[str](

@@ -1,7 +1,6 @@
 """The main Agent. Can do all sort of crazy things."""
 
 from dataclasses import dataclass, field
-from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from pydantic_ai import (
@@ -27,6 +26,7 @@ from agentpool.utils.pydantic_ai_helpers import safe_args_as_dict
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterable, AsyncIterator
+    from decimal import Decimal
 
     from pydantic_ai import AgentStreamEvent as PydanticAIStreamEvent, ModelMessage
     from pydantic_ai.models import Model
@@ -190,17 +190,8 @@ def extract_text_from_messages(
 
 
 def response_cost(response: ModelResponse) -> Decimal | None:
-    """Cost of a single model response (provider-reported cost, else calculated)."""
-    from pydantic_ai.usage import RunUsage
-
+    """Cost of a single model response in USD, if known."""
     from agentpool.messaging.messages import TokenCost
 
-    provider_cost = (response.provider_details or {}).get("cost")
-    if provider_cost is not None:
-        return Decimal(str(provider_cost))
-    usage = RunUsage(requests=1)
-    usage.incr(response.usage)
-    cost = TokenCost.from_usage(
-        model=response.model_name or "", usage=usage, provider=response.provider_name
-    )
+    cost = TokenCost.from_response(response)
     return cost.total_cost if cost is not None else None
