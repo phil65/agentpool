@@ -3,13 +3,15 @@
 import asyncio
 from collections import deque
 from contextlib import nullcontext, suppress
+from contextvars import Context, copy_context
 import os
 from pathlib import Path
 import secrets
 import socket
 import time
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, cast
 from uuid import uuid4
+import weakref
 
 from anyenv.processes import hard_kill
 import anyio
@@ -40,6 +42,7 @@ from agentpool.agents.opencode_v2_agent.converters import (
     v2_messages_to_chat_messages,
 )
 from agentpool.agents.opencode_v2_agent.events import V2EventTracker
+from agentpool.agents.opencode_v2_agent.session_state import IdleTurn, V2SessionState, V2Turn
 from agentpool.agents.prompt_injection import SteerHandle
 from agentpool.agents.runtime import activate
 from agentpool.log import get_logger
@@ -66,7 +69,7 @@ from opencode_v2_sdk.models import (
 
 if TYPE_CHECKING:
     from asyncio.subprocess import Process
-    from collections.abc import AsyncIterator, Sequence
+    from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequence
     from types import TracebackType
 
     from exxec import ExecutionEnvironment
@@ -113,6 +116,9 @@ _SSE_RECONNECT_DELAY_SECONDS = 0.25
 _SSE_RECONNECT_MAX_DELAY_SECONDS = 5.0
 _STREAM_CLOSED = object()
 
+SESSION_META_KEY = "ai.opencode/sessionID"
+"""Key of an MCP tool call's ``_meta`` under which OpenCode names the calling session."""
+
 
 def _pick_free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -128,6 +134,11 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
     to an existing OpenCode V2 server at ``url``. One AgentPool session maps to
     one OpenCode V2 session, streaming live events from ``GET /api/event`` while
     bridging permissions, forms, and AgentPool toolsets (via MCP).
+
+    Turns of different sessions run concurrently over the one server and event stream.
+    Settings set within a session (``use_session``) are that session's. OpenCode connects
+    MCP servers per directory, not per session: the bridge finds the turn of a tool call
+    by the session OpenCode names in the request (:data:`SESSION_META_KEY`).
     """
 
     AGENT_TYPE: ClassVar = "opencode_v2"
@@ -137,6 +148,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         live_model_discovery=True,
         native_compaction=True,
         native_fork=True,
+        concurrent_sessions=True,  # An OpenCode session per session over one event stream
         background_events=True,
         quota=True,  # The OpenCode Go plan's usage meters, read on request
     )
@@ -227,17 +239,18 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         self._startup_timeout = startup_timeout
         self._headers = dict(headers or {})
         self._env_vars = dict(env_vars or {})
-        self._opencode_agent = agent
-        self._model = model
-        self._variant = variant
-        self._permission_mode: OpenCodePermissionMode = permission_mode
+        # Settings of the agent; a session's own where set within it (see the properties)
+        self._own_opencode_agent = agent
+        self._own_model = model
+        self._own_variant = variant
+        self._own_permission_mode: OpenCodePermissionMode = permission_mode
         self._explicit_permissions = list(permissions) if permissions is not None else None
         self._toolsets = toolsets or []
         self._external_mcp_servers = [
             BaseMCPServerConfig.from_string(s) if isinstance(s, str) else s
             for s in mcp_servers or []
         ]
-        self._tool_bridge = ToolManagerBridge(node=self)
+        self._tool_bridge = ToolManagerBridge(node=self, find_route=self._find_route)
         self._bridge_started = False
         self._registered_mcp_names: list[str] = []
 
@@ -249,21 +262,136 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         self._stderr_task: asyncio.Task[None] | None = None
         self._sdk_session_id = session_id
         self._cached_models: list[ModelInfo] | None = None
-        self._active_model_name: str | None = model
+        self._own_active_model: str | None = model
+        """Model of the default session, as last known."""
 
-        # Persistent session-lifetime SSE listener & multiplexing state
+        # Event stream of the server (all sessions), and what it is distributed to
         self._sse_task: asyncio.Task[None] | None = None
         self._sse_ready = asyncio.Event()
         self._sse_error: BaseException | None = None
-        self._turn_queue: asyncio.Queue[Any] | None = None
-        self._turn_tracker: V2EventTracker | None = None
-        self._turn_v2_session_id: str | None = None
-        """V2 session of the running turn (the SSE task can't see the turn's session)."""
-        self._turn_input_provider: InputProvider | None = None
+        self._turns: dict[str, V2Turn] = {}
+        """Running turns, by OpenCode session."""
+        self._states: dict[str, V2SessionState] = {}
+        """OpenCode sessions bound to ours, least recently used first."""
         self._interaction_tasks: set[asyncio.Task[Any]] = set()
-        self._idle_tracker: V2EventTracker | None = None
-        self._idle_reconstructor: MessageReconstructor | None = None
-        self._idle_message_id: str | None = None
+
+    # --- Settings: per session when set within one (``use_session``), else the agent's ---
+
+    @property
+    def _model(self) -> str | None:
+        return self._session_model() or self._own_model
+
+    @_model.setter
+    def _model(self, value: str) -> None:
+        if not self._set_session_model(value):
+            self._own_model = value
+
+    @property
+    def _variant(self) -> str | None:
+        value = self._session_mode("thought_level")
+        return (value or None) if value is not None else self._own_variant
+
+    @_variant.setter
+    def _variant(self, value: str | None) -> None:
+        if not self._set_session_mode("thought_level", value or ""):  # "": the model's default
+            self._own_variant = value
+
+    @property
+    def _opencode_agent(self) -> str | None:
+        return self._session_mode("agent") or self._own_opencode_agent
+
+    @_opencode_agent.setter
+    def _opencode_agent(self, value: str) -> None:
+        if not self._set_session_mode("agent", value):
+            self._own_opencode_agent = value
+
+    @property
+    def _permission_mode(self) -> OpenCodePermissionMode:
+        value = self._session_mode("mode")
+        if value is not None:
+            return cast("OpenCodePermissionMode", value)
+        return self._own_permission_mode
+
+    @_permission_mode.setter
+    def _permission_mode(self, value: OpenCodePermissionMode) -> None:
+        """Choosing a mode replaces configured rules: the mode's one rule applies."""
+        if not self._set_session_mode("mode", value):
+            self._own_permission_mode = value
+            self._explicit_permissions = None
+
+    @property
+    def _active_permissions(self) -> list[OpenCodePermissionRuleConfig] | None:
+        """The configured rules, unless a mode was chosen for the session acting."""
+        return self._explicit_permissions if self._session_mode("mode") is None else None
+
+    @property
+    def _active_model_name(self) -> str | None:
+        """Model of the session acting, as last known (None before it has one)."""
+        if self._explicit_session is None:
+            return self._own_active_model
+        state = self._states.get(self._sdk_session_id or "")
+        return state.active_model if state is not None else None
+
+    @_active_model_name.setter
+    def _active_model_name(self, value: str | None) -> None:
+        if self._explicit_session is None:
+            self._own_active_model = value
+        elif (state := self._states.get(self._sdk_session_id or "")) is not None:
+            state.active_model = value
+
+    # --- OpenCode sessions bound to ours ---------------------------------------------
+
+    def _bind_state(self, v2_session_id: str) -> V2SessionState:
+        """Make ``v2_session_id`` the OpenCode session of the session acting."""
+        self._sdk_session_id = v2_session_id
+        for dead in [sid for sid in self._states if self._live_state(sid) is None]:
+            del self._states[dead]
+            if dead not in self._turns:
+                self._tool_bridge.drop_route(dead)
+        state = self._states.pop(v2_session_id, None) or V2SessionState(v2_session_id)
+        session = self._explicit_session
+        state.owner = weakref.ref(session) if session is not None else None
+        self._states[v2_session_id] = state  # Last: the most recently used one
+        return state
+
+    def _live_state(self, v2_session_id: str) -> V2SessionState | None:
+        """The binding of ``v2_session_id``, if its session still exists and still uses it."""
+        if (state := self._states.get(v2_session_id)) is None:
+            return None
+        if state.owner is None:
+            return state if self._own_sdk_session_id == v2_session_id else None
+        if (session := state.owner()) is None or session.sdk_session_id != v2_session_id:
+            return None
+        # Closed or dropped: something (its idle runtime) may still hold the object
+        if self.agent_pool is not None and session.session_id not in self.agent_pool.sessions:
+            return None
+        return state
+
+    async def _find_route(self, meta: Mapping[str, Any]) -> str | None:
+        """Bridge route of a tool call: the OpenCode session whose turn it belongs to.
+
+        That is the calling session, or for a subagent's the session it descends from.
+        None for a session without a turn of ours (e.g. another client's on the server).
+        """
+        session_id = meta.get(SESSION_META_KEY)
+        if not isinstance(session_id, str):  # Not named: clear only if just one turn runs
+            return next(iter(self._turns)) if len(self._turns) == 1 else None
+        current: str | None = session_id
+        seen: set[str] = set()
+        while current is not None and current not in seen:
+            if current in self._turns:
+                return current
+            seen.add(current)
+            try:
+                current = (await self._require_client().get_session(current)).parent_id
+            except (OpenCodeV2Error, httpx2.HTTPError) as exc:
+                self.log.warning(
+                    "Failed to look up the session of a tool call",
+                    v2_session_id=current,
+                    error=str(exc),
+                )
+                return None
+        return None
 
     @classmethod
     def from_config(
@@ -521,13 +649,12 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         With explicit rules the server asks only where a rule says ``ask``: those go to the
         input provider, whatever the mode (it applies without explicit rules).
         """
-        return self._permission_mode if self._explicit_permissions is None else "ask"
+        return self._permission_mode if self._active_permissions is None else "ask"
 
     def _permission_rules(self) -> list[PermissionRule]:
-        if self._explicit_permissions is not None:
+        if (rules := self._active_permissions) is not None:
             return [
-                PermissionRule(action=r.action, resource=r.resource, effect=r.effect)
-                for r in self._explicit_permissions
+                PermissionRule(action=r.action, resource=r.resource, effect=r.effect) for r in rules
             ]
         effect: Literal["allow", "deny", "ask"] = self._permission_mode
         return [PermissionRule(action="*", resource="*", effect=effect)]
@@ -579,8 +706,10 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             return
         models = self._cached_models or await self._fetch_models_raw()
         ref = parse_model_ref(target, variant=self._variant, available_models=models)
-        if self._sdk_session_id is not None:
-            await self._client.switch_model(self._sdk_session_id, ref)
+        if (v2_session_id := self._sdk_session_id) is not None:
+            await self._client.switch_model(v2_session_id, ref)
+            if (state := self._states.get(v2_session_id)) is not None:
+                state.applied_model = (self._model, self._variant)
         self._active_model_name = format_model_ref(ref)
 
     async def _sync_session_permissions(self) -> None:
@@ -592,8 +721,17 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         )
 
     async def _ensure_session(self, client: OpenCodeV2Client) -> str:
-        if self._sdk_session_id is not None:
-            return self._sdk_session_id
+        """The OpenCode session of the session acting, created for its first turn.
+
+        An existing one gets the model setting if that changed without being applied (a
+        server sets a session's model between turns).
+        """
+        if (v2_session_id := self._sdk_session_id) is not None:
+            state = self._bind_state(v2_session_id)
+            setting = (self._model, self._variant)
+            if self._model is not None and state.applied_model != setting:
+                await self._sync_session_model()
+            return v2_session_id
         model_ref = await self._resolve_configured_model_ref()
         body = SessionCreateBody(
             agent=self._opencode_agent,
@@ -602,11 +740,12 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             permissions=self._permission_rules(),
         )
         info = await client.create_session(body)
-        self._sdk_session_id = info.id
+        state = self._bind_state(info.id)
+        state.applied_model = (self._model, self._variant)
         if info.model is not None:
             self._active_model_name = format_model_ref(info.model)
-        if self.storage is not None and self.session_id is not None:
-            await self.storage.update_sdk_session_id(self.session_id, info.id)
+        if self.storage is not None and (session_id := self._acting_session_id) is not None:
+            await self.storage.update_sdk_session_id(session_id, info.id)
         return info.id
 
     # --- Streaming turns --------------------------------------------------------------
@@ -676,14 +815,16 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
 
     async def _ensure_sse_loop(self) -> None:
         """Ensure the persistent ``GET /api/event`` SSE reader task is running."""
-        if self._sse_task is not None and not self._sse_task.done():
-            return
-        client = self._require_client()
-        self._sse_ready.clear()
-        self._sse_error = None
-        self._sse_task = asyncio.create_task(
-            self._sse_loop(client), name=f"opencode-v2-sse-{self.name}"
-        )
+        if self._sse_task is None or self._sse_task.done():
+            client = self._require_client()
+            self._sse_ready.clear()
+            self._sse_error = None
+            self._sse_task = asyncio.create_task(
+                self._sse_loop(client),
+                name=f"opencode-v2-sse-{self.name}",
+                context=Context(),  # All sessions': not that of the turn that (re)starts it
+            )
+        # Also when another session's turn just started it
         with suppress(TimeoutError):
             await asyncio.wait_for(self._sse_ready.wait(), timeout=_SSE_CONNECT_WAIT_SECONDS)
 
@@ -699,9 +840,8 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         if self._interaction_tasks:
             await asyncio.gather(*self._interaction_tasks, return_exceptions=True)
             self._interaction_tasks.clear()
-        self._idle_tracker = None
-        self._idle_reconstructor = None
-        self._idle_message_id = None
+        for state in self._states.values():
+            state.idle = None
 
     async def _sse_loop(self, client: OpenCodeV2Client) -> None:
         """Maintain a session-lifetime SSE subscription and multiplex events.
@@ -737,8 +877,8 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                 else:
                     self.log.debug("OpenCode V2 event stream ended, reconnecting")
                 self._sse_ready.set()
-                if self._turn_queue is not None:
-                    await self._turn_queue.put(_STREAM_CLOSED)
+                for turn in self._turns.values():
+                    turn.queue.put_nowait(_STREAM_CLOSED)
                 delay = _SSE_RECONNECT_DELAY_SECONDS * 2 ** max(failures - 1, 0)
                 await anyio.sleep(min(delay, _SSE_RECONNECT_MAX_DELAY_SECONDS))
         finally:
@@ -759,77 +899,121 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             )
 
     async def _dispatch_sse_event(self, client: OpenCodeV2Client, event: Any) -> None:
-        # The SSE task runs outside any session context, so ``_sdk_session_id`` is the
-        # default session's here: a turn of an explicit session has its own V2 session.
-        ours = {self._sdk_session_id, self._turn_v2_session_id} - {None}
-        provider = self._turn_input_provider or self._input_provider
-        if isinstance(event, PermissionAsked) and event.data.session_id in ours:
-            task = asyncio.create_task(self._handle_permission(client, event.data, provider))
-            self._interaction_tasks.add(task)
-            task.add_done_callback(self._interaction_tasks.discard)
-            return
-        if isinstance(event, FormCreated) and event.data.form.session_id in ours:
-            task = asyncio.create_task(self._handle_form(client, event.data.form, provider))
-            self._interaction_tasks.add(task)
-            task.add_done_callback(self._interaction_tasks.discard)
-            return
-        if self._turn_queue is not None:
-            await self._turn_queue.put(event)
-            return
+        """Pass an event on to the turn or the idle session it belongs to."""
+        match event:
+            case PermissionAsked(data=request):
+                self._start_interaction(
+                    request.session_id,
+                    lambda provider: self._handle_permission(client, request, provider),
+                )
+                return
+            case FormCreated(data=created):
+                form = created.form
+                self._start_interaction(
+                    form.session_id, lambda provider: self._handle_form(client, form, provider)
+                )
+                return
+        for turn in self._turns.values():  # Each turn's tracker picks its session's events
+            turn.queue.put_nowait(event)
         await self._handle_idle_event(event)
 
+    def _start_interaction(
+        self,
+        v2_session_id: str,
+        handle: Callable[[InputProvider | None], Coroutine[Any, Any, None]],
+    ) -> None:
+        """Answer a request of ``v2_session_id`` in a task, acting for the session it is of.
+
+        Requests of sessions that aren't ours are left to the server's other clients.
+        """
+        if (turn := self._turns.get(v2_session_id)) is not None:
+            task = asyncio.create_task(handle(turn.input_provider), context=turn.context.copy())
+        elif (state := self._live_state(v2_session_id)) is not None:
+            session = state.owner() if state.owner is not None else None
+            with self.use_session(session):  # The task starts with a copy of this context
+                task = asyncio.create_task(handle(self._input_provider))
+        else:
+            return
+        self._interaction_tasks.add(task)
+        task.add_done_callback(self._interaction_tasks.discard)
+
     async def _handle_idle_event(self, event: Any) -> None:
-        """Forward unsolicited/background V2 events via ``BaseAgent.emit_event``."""
-        sid = self._sdk_session_id
-        if sid is not None and isinstance(event, SessionExecutionStarted):
-            if event.data.session_id != sid:
-                return
-            self._idle_message_id = str(uuid4())
-            self._idle_tracker = V2EventTracker(
-                session_id=sid,
-                agent_name=self.name,
-                message_id=self._idle_message_id,
-            )
-            self._idle_reconstructor = MessageReconstructor(
-                model_name=self.model_name,
-                provider_name="opencode_v2",
+        """Forward events of sessions without a turn of ours via ``BaseAgent.emit_event``."""
+        match event:
+            case SessionExecutionStarted(data=data):
+                if data.session_id not in self._turns:
+                    await self._start_idle_turn(data.session_id)
+            case TuiToastShow(data=toast) if not self._turns:
+                severity: Literal["info", "warning", "error"] = (
+                    "error"
+                    if toast.variant == "error"
+                    else "warning"
+                    if toast.variant == "warning"
+                    else "info"
+                )
+                notice = NoticeEvent(
+                    title=toast.title or toast.message,
+                    description=toast.message if toast.title else None,
+                    severity=severity,
+                )
+                with self.use_session(self._last_used_session()):
+                    await self.emit_event(notice)
+            case _:
+                for state in list(self._states.values()):
+                    if state.idle is None or state.session_id in self._turns:
+                        continue
+                    if self._live_state(state.session_id) is None:  # Closed meanwhile
+                        state.idle = None
+                        continue
+                    await self._continue_idle_turn(state, state.idle, event)
+
+    def _last_used_session(self) -> Session | None:
+        """The session whose OpenCode session was used last (None: the default one).
+
+        For what the server says to its user without naming a session (a toast).
+        """
+        for v2_session_id in reversed(self._states):
+            if (state := self._live_state(v2_session_id)) is not None:
+                return state.owner() if state.owner is not None else None
+        return None
+
+    async def _start_idle_turn(self, v2_session_id: str) -> None:
+        """Follow a turn another client started on ``v2_session_id``, if that is ours."""
+        if (state := self._live_state(v2_session_id)) is None:
+            return
+        session = state.owner() if state.owner is not None else None
+        with self.use_session(session):
+            message_id = str(uuid4())
+            state.idle = IdleTurn(
+                tracker=V2EventTracker(
+                    session_id=v2_session_id, agent_name=self.name, message_id=message_id
+                ),
+                reconstructor=MessageReconstructor(
+                    model_name=self.model_name, provider_name="opencode_v2"
+                ),
+                message_id=message_id,
+                session=session,
             )
             await self.emit_event(
                 RunStartedEvent(
-                    session_id=self.session_id or sid,
+                    session_id=self._acting_session_id or v2_session_id,
                     run_id=str(uuid4()),
                     agent_name=self.name,
                 )
             )
-            return
 
-        if self._idle_tracker is not None and self._idle_reconstructor is not None:
-            for native_event in self._idle_tracker.handle(event):
-                self._idle_reconstructor.observe(native_event)
+    async def _continue_idle_turn(self, state: V2SessionState, idle: IdleTurn, event: Any) -> None:
+        with self.use_session(idle.session):
+            for native_event in idle.tracker.handle(event):
+                idle.reconstructor.observe(native_event)
                 await self.emit_event(native_event)
-            if self._idle_tracker.done:
-                await self._finish_idle_turn()
-            return
+            if idle.tracker.done:
+                state.idle = None
+                await self._finish_idle_turn(idle)
 
-        if isinstance(event, TuiToastShow):
-            variant = event.data.variant
-            severity: Literal["info", "warning", "error"] = (
-                "error" if variant == "error" else "warning" if variant == "warning" else "info"
-            )
-            await self.emit_event(
-                NoticeEvent(
-                    title=event.data.title or event.data.message,
-                    description=event.data.message if event.data.title else None,
-                    severity=severity,
-                )
-            )
-
-    async def _finish_idle_turn(self) -> None:
-        tracker, self._idle_tracker = self._idle_tracker, None
-        reconstructor, self._idle_reconstructor = self._idle_reconstructor, None
-        reply_id, self._idle_message_id = self._idle_message_id, None
-        if tracker is None or reconstructor is None:
-            return
+    async def _finish_idle_turn(self, idle: IdleTurn) -> None:
+        """Emit the end of a turn another client drove (its session is the one acting)."""
+        tracker, reconstructor = idle.tracker, idle.reconstructor
         for open_tool_event in tracker.flush_open_tools():
             reconstructor.observe(open_tool_event)
             await self.emit_event(open_tool_event)
@@ -841,8 +1025,8 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             content=reconstructor.text_content,
             role="assistant",
             name=self.name,
-            message_id=reply_id or str(uuid4()),
-            session_id=self.session_id or self._sdk_session_id,
+            message_id=idle.message_id,
+            session_id=self._acting_session_id or tracker.session_id,
             usage=tracker.total_usage,
             cost_info=cost_info,
             model_name=self.model_name,
@@ -867,15 +1051,12 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         :class:`SteerHandle` that resolves on ``session.inbox.delivered`` (or can be
         withdrawn via ``DELETE /api/session/{id}/inbox/{inbox_id}``).
         """
-        running = self._turn_v2_session_id  # The V2 session of the turn in progress
-        if session_id is not None:  # Only if that turn is this session's
-            runtimes = self._runtimes_of(session_id)
-            with activate(self, runtimes[0]) if runtimes else nullcontext():
-                target = self._sdk_session_id
-            if target != running:
-                running = None
-        if self._client is not None and running is not None and self._turn_queue is not None:
-            client = self._client
+        runtimes = self._runtimes_of(session_id)
+        with activate(self, runtimes[0]) if runtimes else nullcontext():  # That session's
+            running = self._sdk_session_id if runtimes else None
+        turn = self._turns.get(running) if running is not None else None
+        if self._client is not None and running is not None and turn is not None:
+            client, tracker = self._client, turn.tracker
             if interrupt:
                 self.queue_prompt(message, session_id=session_id)
                 await client.interrupt_session(running, resume=False)
@@ -883,9 +1064,6 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             body = SessionPromptBody(text=message, delivery="steer")
             inbox_item = await client.send_prompt(running, body)
             inbox_id = inbox_item.id if isinstance(inbox_item, SessionInboxUser) else str(uuid4())
-            tracker = self._turn_tracker
-            if tracker is None:
-                return SteerHandle(steer_id=inbox_id)
 
             async def _withdraw() -> bool:
                 if inbox_id not in tracker._pending_steers:
@@ -952,20 +1130,27 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         run_context = self.get_context(data=deps, input_provider=provider)
         prompt_body = user_content_to_prompt_body(prompts)
 
-        queue: asyncio.Queue[Any] = asyncio.Queue()
-        self._turn_queue = queue
-        self._turn_tracker = tracker
-        self._turn_v2_session_id = v2_session_id
-        self._turn_input_provider = provider
+        turn = V2Turn(
+            session_id=v2_session_id,
+            tracker=tracker,
+            input_provider=provider,
+            context=copy_context(),
+        )
+        outer = self._turns.get(v2_session_id)  # Of a turn this one runs nested in
+        self._turns[v2_session_id] = turn
+        if (state := self._states.get(v2_session_id)) is not None:
+            state.idle = None  # Its events are this turn's from here on
         try:
-            async with self._tool_bridge.set_run_context(run_context, prompt=prompts):
+            async with self._tool_bridge.set_run_context(
+                run_context, prompt=prompts, route=v2_session_id
+            ):
                 await client.send_prompt(v2_session_id, prompt_body)
                 if self._cancelled:
                     # Interrupted before the prompt went out (OpenCode's interrupt only
                     # stops a running execution): stop the one it starts now
                     await self._interrupt()
                 while not tracker.done:
-                    item = await queue.get()
+                    item = await turn.queue.get()
                     if item is _STREAM_CLOSED:
                         if self._sse_error is not None:
                             raise self._sse_error
@@ -980,11 +1165,12 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                             reconstructor.observe(native_event)
                         yield native_event
         finally:
+            # First: the cleanup can be cancelled, and the turn must not stay behind
+            if outer is not None:
+                self._turns[v2_session_id] = outer
+            else:
+                self._turns.pop(v2_session_id, None)
             await self._cleanup_turn_steers(client, v2_session_id, tracker)
-            self._turn_queue = None
-            self._turn_tracker = None
-            self._turn_v2_session_id = None
-            self._turn_input_provider = None
 
         for event in tracker.flush_open_tools():
             reconstructor.observe(event)
@@ -1021,11 +1207,11 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                     await client.cancel_inbox(v2_session_id, inbox_id)
 
     async def _interrupt(self) -> None:
-        v2_session_id = self._turn_v2_session_id or self._sdk_session_id
+        v2_session_id = self._sdk_session_id  # Of the session being interrupted
         if self._client is None or v2_session_id is None:
             return
-        if self._turn_tracker is not None:
-            for inbox_id in self._turn_tracker.pending_steer_ids:
+        if (turn := self._turns.get(v2_session_id)) is not None:
+            for inbox_id in turn.tracker.pending_steer_ids:
                 with suppress(Exception):
                     await self._client.cancel_inbox(v2_session_id, inbox_id)
         try:
@@ -1046,18 +1232,20 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         *,
         session: Session | None = None,
     ) -> tuple[int, int]:
-        """Compact the agent's OpenCode V2 session (``POST /api/session/{id}/compact``).
+        """Compact the OpenCode V2 session of ``session`` (or the default one).
 
         Raises:
-            UnsupportedOperationError: For another session, or without a server session.
+            UnsupportedOperationError: Without a session on the server.
         """
         from agentpool.agents.exceptions import UnsupportedOperationError
 
-        if session is None and self._client is not None and self._sdk_session_id is not None:
-            before = len(self.conversation.get_history())
-            await self._client.compact_session(self._sdk_session_id)
+        with self.use_session(session):
+            v2_session_id = self._sdk_session_id
+            before = len(self._history.get_history())
+        if self._client is not None and v2_session_id is not None:
+            await self._client.compact_session(v2_session_id)
             return (before, before)
-        reason = "only its own server session, once one exists"
+        reason = "only a session that exists on the server, once it ran a turn"
         raise UnsupportedOperationError(self.name, "compact", reason)
 
     async def fork_session(
@@ -1066,26 +1254,32 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         at_message_id: str | None = None,
         session: Session | None = None,
     ) -> Session:
-        """Fork the agent's session together with its OpenCode V2 session on the server.
+        """Fork ``session`` (or the default one) together with its OpenCode V2 session.
 
         Raises:
-            UnsupportedOperationError: For another session, without a server session, or
-                at a message: the server's ``before`` takes its own message IDs, not
-                ours (``ARCHITECTURE_SESSIONS_AGENTS.md`` §10.4).
+            UnsupportedOperationError: Without a session on the server, or at a message:
+                the server's ``before`` takes its own message IDs, not ours
+                (``ARCHITECTURE_SESSIONS_AGENTS.md`` §10.4).
         """
         from agentpool.agents.exceptions import UnsupportedOperationError
 
-        if (
-            session is not None
-            or at_message_id is not None
-            or self._client is None
-            or self._sdk_session_id is None
-        ):
-            reason = "only the whole of its own server session, once one exists"
+        with self.use_session(session):
+            v2_session_id = self._sdk_session_id
+        if at_message_id is not None or self._client is None or v2_session_id is None:
+            reason = "only the whole of a session that exists on the server"
             raise UnsupportedOperationError(self.name, "fork this", reason)
-        forked = await self._fork_history(None, None)
-        forked_info = await self._client.fork_session(self._sdk_session_id)
-        forked.set_sdk_session_id(forked_info.id)
+        forked = await self._fork_history(None, session)
+        forked_info = await self._client.fork_session(v2_session_id)
+        source = self._states.get(v2_session_id)
+        with self.use_session(forked):
+            state = self._bind_state(forked_info.id)
+            if source is not None:  # The server's copy runs what the original does
+                state.active_model = source.active_model
+                state.applied_model = source.applied_model
+            if forked_info.model is not None:
+                state.active_model = format_model_ref(forked_info.model)
+        if self.enable_db_logging and self.storage:  # Its turns go on there after a restart
+            await self.storage.update_sdk_session_id(forked.session_id, forked_info.id)
         return forked
 
     # --- Models, modes, auth, MCP & usage limits -------------------------------------
@@ -1251,17 +1445,23 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             )
             return None
 
-        self._sdk_session_id = info.id
+        state = self._bind_state(info.id)
         if info.agent:
             self._opencode_agent = info.agent
         if info.model is not None:
-            self._active_model_name = format_model_ref(info.model)
+            model_name = format_model_ref(info.model)
+            self._active_model_name = model_name
             self._variant = info.model.variant
+            # Another client may have switched it: the server's model is the session's
+            self._set_session_model(model_name)
+            state.applied_model = (self._model, self._variant)
+        else:  # The next turn applies the configured one, if any
+            state.applied_model = None
         messages = v2_messages_to_chat_messages(
             raw_messages, session_id=session_id, agent_name=self.name
         )
-        self.conversation.chat_messages.clear()
-        self.conversation.chat_messages.extend(messages)
+        self._history.chat_messages.clear()
+        self._history.chat_messages.extend(messages)
         if pool_session is not None:
             return pool_session
         return to_session_data(info, agent_name=self.name)

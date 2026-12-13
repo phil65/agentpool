@@ -102,8 +102,10 @@ async def test_listed_server_session_can_be_resumed() -> None:
         listed = await acp.list_sessions(v2.ListSessionsRequest())
         assert [s.session_id for s in listed.sessions] == ["ses_1"]
         await acp.resume_session(v2.ResumeSessionRequest(session_id="ses_1", cwd="/work"))
-        assert agent._sdk_session_id == "ses_1"
-        assert [m.content for m in agent.conversation.chat_messages] == [
+        session = pool.sessions.get("ses_1")
+        assert session is not None
+        assert session.sdk_session_id == "ses_1"
+        assert [m.content for m in session.history.chat_messages] == [
             "Earlier question",
             "Earlier answer",
         ]
@@ -142,7 +144,7 @@ async def test_external_turn_streams_to_resumed_idle_session() -> None:
         await pool.storage.update_sdk_session_id("pool_1", "ses_1")
         acp, conn = await _acp(agent)
         await acp.resume_session(v2.ResumeSessionRequest(session_id="pool_1", cwd="/work"))
-        assert agent.session_id == "pool_1"
+        assert agent.session_id is None  # Resumed in its own session, not the agent's
         _push_external_turn(server)
         async with asyncio.timeout(5):
             while not any(isinstance(b.event, StreamCompleteEvent) for b in bg):

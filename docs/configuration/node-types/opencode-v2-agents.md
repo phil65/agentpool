@@ -16,6 +16,7 @@ OpenCode V2 agents connect to an [OpenCode](https://github.com/anomalyco/opencod
 - **Live SSE streaming**: Each turn subscribes to `GET /api/event`, enqueues the prompt via `POST /api/session/{id}/prompt`, and translates V2 step, reasoning, text, tool, compaction, retry, and toast events into AgentPool's stream events.
 - **Permissions and forms**: When `permission_mode: ask`, `permission.asked` events route through AgentPool's `InputProvider.get_tool_confirmation()` and reply via `POST /api/session/{id}/permission/{requestID}/reply`. Interactive `form.created` requests route through `InputProvider.get_elicitation()` and reply via `POST /api/session/{id}/form/{formID}/reply`.
 - **MCP toolset bridging**: AgentPool `tools` and toolsets are exposed via an in-process Streamable HTTP MCP bridge (`ToolManagerBridge`) registered through `/api/experimental/mcp/{server}`, alongside any configured `mcp_servers`.
+- **Concurrent sessions**: Each AgentPool session (e.g. an editor thread) has its own OpenCode session, history and settings, and turns of different sessions run at the same time over one server. Turns another OpenCode client drives on a session show up in the AgentPool session it belongs to.
 - **Session management & config options**: `list_sessions` and `load_session` read and replay projected V2 session messages; `mode` (permissions), `agent`, `thought_level` (model variant), and `model` are exposed as switchable config options.
 
 ## Configuration Reference

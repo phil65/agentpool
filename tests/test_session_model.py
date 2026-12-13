@@ -258,7 +258,7 @@ async def test_codex_and_opencode_v2_native_compact_and_fork() -> None:
 
         async def fork_session(self, session_id: str, *, before: str | None = None) -> Any:
             self.forked.append((session_id, before))
-            return SimpleNamespace(id="ses_v2_fork")
+            return SimpleNamespace(id="ses_v2_fork", model=None)
 
     v2_client = _FakeV2Client()
     oc = OpenCodeV2Agent(

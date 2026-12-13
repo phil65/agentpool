@@ -9,7 +9,8 @@ The bridge runs in-process on the same event loop, providing direct access to
 the pool and avoiding IPC serialization overhead.
 
 One bridge serves every session of its agent. Each session reaches it through its own
-route (:meth:`ToolManagerBridge.url_for`): a tool call runs with the context of the turn
+route (:meth:`ToolManagerBridge.url_for`, or ``find_route`` for a backend that shares one
+connection between its sessions): a tool call runs with the context of the turn
 running on its route, so turns of different sessions on one agent don't share their
 input provider, deps or injections.
 
@@ -49,7 +50,7 @@ from agentpool.utils.signatures import (
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Callable, Sequence
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 
     from fastmcp import Context, FastMCP
     from fastmcp.tools import ToolResult as FastMCPToolResult
@@ -203,6 +204,12 @@ class ToolManagerBridge:
     server_name: str | None = None
     """Name for the MCP server."""
 
+    find_route: Callable[[Mapping[str, Any]], Awaitable[str | None]] | None = None
+    """Finds the route of a tool call from its request's ``_meta`` (None: by the URL).
+
+    For a backend that reaches the bridge over one connection for all its sessions, so on
+    one URL, and names the session in the request instead (OpenCode)."""
+
     token: str = field(default_factory=lambda: secrets.token_urlsafe(32), init=False, repr=False)
     """Bearer token a caller must send (see :attr:`headers`)."""
 
@@ -239,6 +246,15 @@ class ToolManagerBridge:
         """Context of the turn running on route ``key``, if one is."""
         route = self._routes.get(key)
         return route.context if route is not None else None
+
+    async def call_route(self, context: Context | None) -> BridgeRoute:
+        """The route of the tool call with request context ``context``."""
+        if self.find_route is not None:
+            request = context.request_context if context is not None else None
+            meta = request.meta if request is not None else None
+            if (key := await self.find_route(meta or {})) is not None:
+                return self.route(key)
+        return self.route(_request_route())
 
     async def __aenter__(self) -> Self:
         """Start the MCP server."""
@@ -446,7 +462,7 @@ class ToolManagerBridge:
                 # Try to get Claude's original tool_call_id from request metadata
                 tc_id = _extract_tool_call_id(mcp_context)
                 # Derive per-call context from the context of the turn on this route
-                route = self._bridge.route(_request_route())
+                route = await self._bridge.call_route(mcp_context)
                 base = route.context or self._bridge.node.get_context()
                 args_ = args.copy()
                 ctx = replace(base, tool_name=self._tool.name, tool_call_id=tc_id, tool_input=args_)

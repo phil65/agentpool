@@ -256,15 +256,23 @@ need to stay distinct:
    checked when one opens or goes idle; their session resumes on its next turn. Tested live:
    two sessions in parallel (own processes, CLI sessions, tool contexts and follow-ups), and
    with `max_processes=1` an evicted session resuming its conversation. Agents still
-   serialized: AG-UI, OpenCode V2, Antigravity. **Tool bridge routes (2026-11-22):** the bridge (`ToolManagerBridge`) serves
+   serialized: AG-UI, Antigravity. **Tool bridge routes (2026-11-22):** the bridge (`ToolManagerBridge`) serves
    every session of its agent; each session reaches it through its own route
    (`url_for(session_id)`, the plain URL for the default session). A tool call runs with the
    context of the turn on its route (`set_run_context(..., route=...)`: input provider, deps,
    runtime, so its injections) and keeps its tool metadata there. What a backend needs for
    concurrent sessions is one MCP connection per session pointed at its route: Codex takes MCP
    servers per thread (and builds an `McpConnectionManager` per session); ACP takes them in
-   `session/new`; Claude Code needs a CLI process per session anyway. OpenCode V2 configures
-   MCP server-wide, so it stays serialized. `AgentDefinition`: see §9.1 status.
+   `session/new`; Claude Code needs a CLI process per session anyway. OpenCode V2 connects
+   MCP servers per directory, so all its sessions share one connection, but names the calling
+   session in each tool call's `_meta` (`ai.opencode/sessionID`): the bridge finds the route
+   from that (`ToolManagerBridge.find_route`; a subagent's call belongs to the turn of the
+   session it descends from). **OpenCode V2 (2026-12-13):** `concurrent_sessions`: an OpenCode
+   session per session over one server and event stream (`V2SessionState`, `V2Turn`), which
+   passes events, permission requests and turns other clients drive on to their session;
+   model, variant, agent and permission mode per session. Tested live with 2.5.1: two sessions
+   inside a tool call at once, each call with its own session's context.
+   `AgentDefinition`: see §9.1 status.
 
 Steps 1–3 already unblock a clean OpenCode V2 server (session ↔ agent binding, child sessions,
 inbox). The V2 server now exists with stopgaps for exactly these gaps. §10 lists them, with the
@@ -831,7 +839,7 @@ agent's review, largely matching §3–§10).
    on one agent run in parallel, and `AgentBinder`'s native path is gone. `BaseAgent` went from
    1,700 to 1,500 lines. `AgentDefinition` exists, with R2 (§9.1 status); the instance is
    still the definition's only runtime factory. Runtimes for the other external agents: T3,
-   Codex, ACP and Claude Code done; AG-UI, OpenCode V2 and Antigravity still serialized. Until then their turns of different
+   Codex, ACP, Claude Code and OpenCode V2 done; AG-UI and Antigravity still serialized. Until then their turns of different
    sessions are serialized (`BaseAgent.session_turn()`, `capabilities.concurrent_sessions`).
 2. **Stable message identity (§10.4).** `run_stream` takes the user message ID and exposes stable
    IDs per model response from the first chunk. Removes turn counting and timestamp matching in
