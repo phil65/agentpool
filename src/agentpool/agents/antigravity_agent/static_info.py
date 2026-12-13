@@ -1,8 +1,7 @@
 """Static model catalog and mode definitions for the Antigravity agent."""
 
-from tokonomics.model_discovery.model_info import Modality, ModelInfo
-
 from agentpool.agents.modes import ModeInfo
+from agentpool.llm.model_info import Modality, ModelInfo
 
 
 DEFAULT_MODEL = "gemini-4-hydrogen"

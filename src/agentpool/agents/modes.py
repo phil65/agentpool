@@ -12,9 +12,8 @@ from agentpool.agents.exceptions import UnknownModeError
 
 
 if TYPE_CHECKING:
-    from tokonomics.model_discovery.model_info import ModelInfo
-
     from agentpool.agents.base_agent import BaseAgent
+    from agentpool.llm.model_info import ModelInfo
 
 
 # Standard config option IDs aligned with ACP's SessionConfigOptionCategory.

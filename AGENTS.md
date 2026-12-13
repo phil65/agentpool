@@ -113,7 +113,8 @@ The codebase is organized into focused packages under `src/`:
   - `tool_impls/` - Concrete tool implementations (bash, read, grep, etc.)
   - `models/` - Pydantic data models and configuration schemas
   - `llm/` - pydantic-ai model helpers: `infer_model` (string ids), `function_to_model`,
-    `FixedArgsTestModel` (formerly the llmling-models package)
+    `FixedArgsTestModel` (formerly the llmling-models package); which models there are:
+    `discovery.py` (models.dev, Ollama), `model_catalog.py` (cached, formerly tokonomics)
   - `prompts/` - Prompt management and templating
   - `storage/` - Interaction tracking and analytics
   - `mcp_server/` - MCP server integration
@@ -184,8 +185,8 @@ agent.add_connection(other_agent)  # Forward messages to other_agent
 
 #### Team Patterns
 Teams combine multiple agents:
-- **Sequential (chain)**: `agent1 | agent2 | agent3` - Output flows through pipeline
-- **Parallel**: `agent1 & agent2 & agent3` - All process same input concurrently
+- **Sequential (chain)**: `TeamRun([agent1, agent2])` - Output flows through pipeline
+- **Parallel**: `Team([agent1, agent2])` - All process same input concurrently
 - **YAML configuration**: Define teams in manifest with mode and members
 
 #### Tool System
@@ -384,6 +385,8 @@ Use `UPath` (universal_pathlib) not `Path` - supports remote filesystems (s3://,
 ### Model Configuration
 Prefer string shorthand in YAML: `model: "openai:gpt-4o"`
 Fallback models: `type: fallback, models: [primary, backup]`
+Model names editors complete (`agentpool_config/model_names.py`) are generated:
+`uv run python scripts/generate_model_names.py`. Any other name works too.
 
 ### Entry Points
 The project uses entry points for extensibility:

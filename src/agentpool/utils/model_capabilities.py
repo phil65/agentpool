@@ -12,17 +12,13 @@ async def supports_vision(model_name: str | None) -> bool:
     Returns:
         True if the model supports vision, False otherwise
     """
+    from agentpool.llm.discovery import MODELS_DEV
+    from agentpool.llm.model_catalog import discover_models, find_model
+
     if not model_name:
         return False
-
-    try:
-        import tokonomics
-
-        caps = await tokonomics.get_model_capabilities(model_name)
-        return bool(caps and caps.supports_vision)
-    except ImportError:
-        # If tokonomics is not available, return False
-        return False
+    model = find_model(await discover_models([MODELS_DEV]), model_name)
+    return model is not None and "image" in model.input_modalities
 
 
 @functools.lru_cache(maxsize=512)

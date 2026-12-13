@@ -35,9 +35,9 @@ from agentpool.agents.opencode_v2_agent.converters import (
     mcp_config_to_v2,
     parse_model_ref,
     sanitize_mcp_name,
+    to_agent_model_info,
     to_mcp_server_status,
     to_session_data,
-    to_tokonomics_model_info,
     user_content_to_prompt_body,
     v2_messages_to_chat_messages,
 )
@@ -77,7 +77,6 @@ if TYPE_CHECKING:
     from exxec import ExecutionEnvironment
     from pydantic_ai import UserContent
     from slashed import BaseCommand
-    from tokonomics.model_discovery.model_info import ModelInfo as TokoModelInfo
 
     from agentpool.agents.auth import AuthStatus
     from agentpool.agents.events import RichAgentStreamEvent
@@ -86,6 +85,7 @@ if TYPE_CHECKING:
     from agentpool.common_types import AnyEventHandlerType, MCPServerStatus, StrPath
     from agentpool.delegation import AgentPool
     from agentpool.hooks import AgentHooks
+    from agentpool.llm.model_info import ModelInfo as AgentModelInfo
     from agentpool.messaging import MessageHistory
     from agentpool.messaging.compaction import CompactionPipeline
     from agentpool.models.opencode_v2_agents import (
@@ -1375,12 +1375,12 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         """Switch the model on the active session."""
         await self._set_mode(model, "model")
 
-    async def get_available_models(self) -> list[TokoModelInfo] | None:
+    async def get_available_models(self) -> list[AgentModelInfo] | None:
         """List models reported by ``GET /api/model``."""
         if self._client is None:
             return None
         models = await self._fetch_models_raw()
-        return [to_tokonomics_model_info(m) for m in models if m.enabled]
+        return [to_agent_model_info(m) for m in models if m.enabled]
 
     @property
     def config_options(self) -> Sequence[ConfigOption[Self]]:

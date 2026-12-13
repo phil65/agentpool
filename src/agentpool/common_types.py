@@ -14,8 +14,9 @@ from typing import (
 from pydantic import BaseModel, ConfigDict, field_validator
 from pydantic_ai import UserContent
 from pydantic_ai.models import Model
-from tokonomics.model_names import ModelId
 from upathtools import JoinablePathLike
+
+from agentpool_config.model_names import ModelId
 
 
 if TYPE_CHECKING:

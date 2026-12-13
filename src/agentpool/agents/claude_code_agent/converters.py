@@ -80,10 +80,10 @@ if TYPE_CHECKING:
     from clawd_code_sdk.models.server_info import ClaudeCodeAccountInfo, ClaudeCodeModelInfo
     from exxec import ExecutionEnvironment
     from pydantic_ai import FinishReason, UserContent
-    from tokonomics.model_discovery.model_info import ModelInfo
 
     from agentpool.agents.auth import AuthStatus
     from agentpool.hooks import AgentHooks
+    from agentpool.llm.model_info import ModelInfo
     from agentpool.tools.decisions import ToolDecision
     from agentpool_config.mcp_server import MCPServerConfig as NativeMCPServerConfig
 
@@ -123,7 +123,7 @@ def to_model_info(model: ClaudeCodeModelInfo, *, context_window: int) -> ModelIn
 
     The model list does not report context windows: the caller passes what it knows.
     """
-    from tokonomics.model_discovery.model_info import ModelInfo
+    from agentpool.llm.model_info import ModelInfo
 
     return ModelInfo(
         id=model.value,

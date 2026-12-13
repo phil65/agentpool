@@ -11,7 +11,6 @@ metadata_packages = [
     "pydantic-ai-slim",
     "genai_prices",
     "schemez",
-    "tokonomics",
     "pydantic",
     "fastmcp",
     "mcp",

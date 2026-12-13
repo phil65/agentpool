@@ -128,7 +128,6 @@ if TYPE_CHECKING:
     from exxec import ExecutionEnvironment
     from pydantic_ai import FinishReason, UserContent
     from slashed import BaseCommand
-    from tokonomics.model_discovery.model_info import ModelInfo
 
     from agentpool.agents.acp_agent.client_handler import ACPClientHandler
     from agentpool.agents.auth import AuthStatus
@@ -138,6 +137,7 @@ if TYPE_CHECKING:
     from agentpool.common_types import AnyEventHandlerType
     from agentpool.delegation import AgentPool
     from agentpool.hooks import AgentHooks
+    from agentpool.llm.model_info import ModelInfo
     from agentpool.messaging import MessageHistory
     from agentpool.models.acp_agents import BaseACPAgentConfig
     from agentpool.resource_providers import ResourceProvider
@@ -1440,7 +1440,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
 
     async def get_available_models(self) -> list[ModelInfo] | None:
         """Get available models from the ACP session state."""
-        from tokonomics.model_discovery.model_info import ModelInfo
+        from agentpool.llm.model_info import ModelInfo
 
         if not (option := self._model_option()):
             return None

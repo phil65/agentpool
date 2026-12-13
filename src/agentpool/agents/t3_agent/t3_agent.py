@@ -46,7 +46,6 @@ if TYPE_CHECKING:
     )
     from pyt3client.native import ApprovalDecision, T3NativeClient, TurnItem
     from slashed import BaseCommand
-    from tokonomics.model_discovery.model_info import ModelInfo
 
     from agentpool.agents.auth import AuthStatus
     from agentpool.agents.events import RichAgentStreamEvent
@@ -55,6 +54,7 @@ if TYPE_CHECKING:
     from agentpool.common_types import AnyEventHandlerType, StrPath
     from agentpool.delegation import AgentPool
     from agentpool.hooks import AgentHooks
+    from agentpool.llm.model_info import ModelInfo
     from agentpool.messaging import MessageHistory
     from agentpool.models.t3_agents import T3AgentConfig, T3InteractionMode, T3RuntimeMode
     from agentpool.sessions import SessionData
@@ -715,7 +715,7 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
 
     async def get_available_models(self) -> list[ModelInfo] | None:
         """The models of T3's providers that can run work, as ``provider/model``."""
-        from tokonomics.model_discovery.model_info import ModelInfo
+        from agentpool.llm.model_info import ModelInfo
 
         if (capabilities := await self._capabilities()) is None:
             return None

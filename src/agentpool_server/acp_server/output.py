@@ -8,10 +8,10 @@ if TYPE_CHECKING:
 
     from aclientp.schema.v2 import AvailableCommandsUpdate
     from slashed import BaseCommand
-    from tokonomics.model_discovery.model_info import ModelInfo
 
     from agentpool.agents.events import RichAgentStreamEvent
     from agentpool.agents.modes import ConfigOptionChanged, ModeInfo
+    from agentpool.llm.model_info import ModelInfo
     from agentpool_server.acp_server.turns import TurnOutput
 
 

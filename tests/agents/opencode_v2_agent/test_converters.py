@@ -10,10 +10,10 @@ from agentpool.agents.opencode_v2_agent.converters import (
     from_usage_info,
     mcp_config_to_v2,
     parse_model_ref,
+    to_agent_model_info,
     to_finish_reason,
     to_mcp_server_status,
     to_run_usage,
-    to_tokonomics_model_info,
     user_content_to_prompt_body,
     v2_messages_to_chat_messages,
 )
@@ -98,9 +98,9 @@ def test_parse_model_ref_handles_slashed_ids_and_bare_ids() -> None:
         parse_model_ref("unknown-bare-model", available_models=models)
 
 
-def test_to_tokonomics_model_info_and_usage() -> None:
+def test_to_agent_model_info_and_usage() -> None:
     model = _sample_model("anthropic", "claude-sonnet-4-5", ["medium", "high"])
-    info = to_tokonomics_model_info(model)
+    info = to_agent_model_info(model)
     assert info.id == "anthropic/claude-sonnet-4-5"
     assert info.provider == "anthropic"
     assert info.context_window == 128000

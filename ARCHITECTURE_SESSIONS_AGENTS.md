@@ -795,7 +795,7 @@ and the migration step (§6) that should make the stopgap unnecessary.
 ### 10.11 Model identity is per agent, but V2 lists models per location
 
 - **Symptom:** V2 has one model list per location. Ours depends on the agent:
-  `get_available_models()`, tokonomics IDs and `id_override`, versus `agent.model_name` strings.
+  `get_available_models()`, `ModelInfo` IDs and `id_override`, versus `agent.model_name` strings.
   The configured model of an agent (e.g. `test`, custom or fallback models) is often missing from
   discovery.
 - **Stopgaps:** `catalog.py` lists the union of all agents' models, always adds the configured

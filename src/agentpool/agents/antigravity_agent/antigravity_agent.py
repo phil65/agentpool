@@ -62,7 +62,6 @@ if TYPE_CHECKING:
     )
     from pydantic_ai import UserContent
     from slashed import BaseCommand
-    from tokonomics.model_discovery.model_info import ModelInfo
 
     from agentpool.agents.auth import AuthStatus
     from agentpool.agents.events import RichAgentStreamEvent
@@ -71,6 +70,7 @@ if TYPE_CHECKING:
     from agentpool.common_types import AnyEventHandlerType, StrPath, SystemPromptInput
     from agentpool.delegation import AgentPool
     from agentpool.hooks import AgentHooks
+    from agentpool.llm.model_info import ModelInfo
     from agentpool.messaging import MessageHistory
     from agentpool.models.antigravity_agents import (
         AntigravityAgentConfig,

@@ -9,9 +9,8 @@ from agentpool.log import get_logger
 
 
 if TYPE_CHECKING:
-    from tokonomics.model_discovery.model_info import ModelInfo
-
     from agentpool.agents.base_agent import BaseAgent
+    from agentpool.llm.model_info import ModelInfo
 
 
 logger = get_logger(__name__)

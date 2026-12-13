@@ -66,7 +66,6 @@ if TYPE_CHECKING:
     from codexed.request_handlers import ApprovalParams, ApprovalResponse
     from exxec import ExecutionEnvironment
     from pydantic_ai import UserContent
-    from tokonomics.model_discovery.model_info import ModelInfo
 
     from agentpool.agents.auth import AuthStatus
     from agentpool.agents.context import AgentContext
@@ -76,6 +75,7 @@ if TYPE_CHECKING:
     from agentpool.common_types import AnyEventHandlerType, MCPServerStatus, StrPath
     from agentpool.delegation import AgentPool
     from agentpool.hooks import AgentHooks
+    from agentpool.llm.model_info import ModelInfo
     from agentpool.messaging import MessageHistory
     from agentpool.messaging.compaction import CompactionPipeline
     from agentpool.models.codex_agents import ApprovalPolicy, CodexAgentConfig
@@ -1013,7 +1013,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         """Get available models from Codex server.
 
         Returns:
-            List of tokonomics ModelInfo for available models, or None if not connected
+            List of ModelInfo for available models, or None if not connected
             or the request failed
         """
         if not self._client:

@@ -13,13 +13,13 @@ from searchly_config import (
     WebSearchProviderName,
     get_config_class,
 )
-from tokonomics.model_names import ModelId
 from upathtools import UPath, core
 from upathtools_config import FilesystemConfigType
 from upathtools_config.base import FileSystemConfig
 
 from agentpool_config.converters import ConversionConfig
 from agentpool_config.model_configs import AnyModelConfig
+from agentpool_config.model_names import ModelId
 from agentpool_config.tools import ImportToolConfig
 from agentpool_config.workers import AgentWorkerConfig, WorkerConfig
 

@@ -1,0 +1,163 @@
+"""Models listed from models.dev's catalogue and a local Ollama."""
+
+from datetime import datetime
+from typing import TYPE_CHECKING, Any, get_args
+
+import anyenv
+import pytest
+
+from agentpool import Agent
+from agentpool.llm.discovery import fetch_models, provider_name
+from agentpool.llm.model_catalog import clear_model_catalog, find_model
+from agentpool.llm.model_info import ModelInfo
+from agentpool.models.agents import NativeAgentConfig
+from agentpool.utils.model_capabilities import supports_vision
+from agentpool_config.model_names import ModelId, ModelProvider
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+
+CATALOGUE = {
+    "openai": {
+        "models": {
+            "gpt-6": {
+                "name": "GPT-6",
+                "description": "A model",
+                "release_date": "2026-09-22",
+                "modalities": {"input": ["text", "image", "pdf"], "output": ["text"]},
+                "limit": {"context": 1000, "output": 100},
+                "cost": {"input": 4, "output": 20, "cache_read": 0.4},
+            },
+            "gpt-3": {"name": "GPT-3", "status": "deprecated", "release_date": "2022-05"},
+            "text-embedding-4": {"name": "Embedding 4"},
+        }
+    },
+    "xai": {"models": {"grok-5": {"name": "Grok 5"}}},
+    "amazon-bedrock": {"models": {"nova": {}, "broken": "not a model"}},
+}
+
+
+class _Http:
+    """Answers anyenv's JSON requests."""
+
+    def __init__(self) -> None:
+        self.answers: dict[str, Any] = {"https://models.dev/api.json": CATALOGUE}
+        self.shown: dict[str, Any] = {}
+
+    async def get_json(self, url: str, **_: Any) -> Any:
+        if url not in self.answers:
+            raise ConnectionError(url)
+        return self.answers[url]
+
+    async def post_json(self, url: str, json_data: Any, **_: Any) -> Any:
+        return self.shown[json_data["model"]]
+
+
+@pytest.fixture(autouse=True)
+def http(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Http]:
+    fake = _Http()
+    monkeypatch.setattr(anyenv, "get_json", fake.get_json)
+    monkeypatch.setattr(anyenv, "post_json", fake.post_json)
+    monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
+    clear_model_catalog()
+    yield fake
+    clear_model_catalog()
+
+
+async def test_a_model_of_models_dev() -> None:
+    model = next(m for m in await fetch_models(["openai"]) if m.id == "gpt-6")
+    assert (model.name, model.description, model.provider) == ("GPT-6", "A model", "openai")
+    assert (model.context_window, model.max_output_tokens) == (1000, 100)
+    assert model.input_modalities == {"text", "image", "file"}
+    assert model.created_at == datetime(2026, 9, 22)
+    assert model.pricing is not None
+    assert model.pricing.prompt == pytest.approx(4e-6)
+    assert model.pricing.completion == pytest.approx(20e-6)
+    assert model.pricing.input_cache_read == pytest.approx(0.4e-6)
+    assert model.pricing.input_cache_write is None
+    assert model.pydantic_ai_id == "openai:gpt-6"
+
+
+async def test_the_whole_catalogue_without_embeddings_and_unreadable_entries() -> None:
+    models = {m.pydantic_ai_id: m for m in await fetch_models(["models.dev"])}
+    assert set(models) == {"openai:gpt-6", "openai:gpt-3", "xai:grok-5", "bedrock:nova"}
+    assert models["openai:gpt-3"].is_deprecated
+    assert models["openai:gpt-3"].created_at == datetime(2022, 5, 1)
+    assert models["bedrock:nova"].name == "nova"
+
+
+@pytest.mark.parametrize("name", ["xai", "grok"])
+async def test_xai_models_have_the_id_that_runs(name: str) -> None:
+    """They were listed as ``grok:``, which pydantic-ai dropped."""
+    assert [m.pydantic_ai_id for m in await fetch_models([name])] == ["xai:grok-5"]
+
+
+def test_provider_names() -> None:
+    assert provider_name("amazon-bedrock") == provider_name("bedrock") == "bedrock"
+    assert provider_name("gemini") == provider_name("google-gla") == "google"
+    assert provider_name("google-vertex") == "google-cloud"
+    assert provider_name("anything-else") == "anything-else"
+
+
+async def test_a_source_that_fails_leaves_the_others(http: _Http) -> None:
+    models = await fetch_models(["openai", "ollama"])  # No Ollama runs
+    assert {m.provider for m in models} == {"openai"}
+    http.answers.clear()
+    assert await fetch_models(["openai"]) == []
+
+
+async def test_the_models_of_ollama(http: _Http, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://box:11434/v1")
+    names = ["llava:7b", "nomic-embed"]
+    http.answers["http://box:11434/api/tags"] = {"models": [{"name": name} for name in names]}
+    http.shown = {
+        "llava:7b": {
+            "details": {"family": "llama"},
+            "model_info": {"llama.context_length": 32768},
+            "capabilities": ["completion", "vision"],
+        },
+        "nomic-embed": {"capabilities": ["embedding"]},
+    }
+    [model] = await fetch_models(["ollama"])
+    assert model == ModelInfo(
+        id="llava:7b",
+        name="llava:7b",
+        provider="ollama",
+        owned_by="llama",
+        context_window=32768,
+        input_modalities={"text", "image"},
+    )
+
+
+async def test_vision_support_comes_from_the_catalogue() -> None:
+    assert await supports_vision("openai:gpt-6")
+    assert await supports_vision("gpt-6")
+    assert not await supports_vision("openai:gpt-3")
+    assert not await supports_vision("grok:grok-5")
+    assert not await supports_vision("no-such-model")
+    assert not await supports_vision(None)
+
+
+async def test_a_model_is_found_by_its_former_provider_name() -> None:
+    models = await fetch_models(["models.dev"])
+    found = find_model(models, "grok:grok-5")
+    assert found is not None
+    assert found.pydantic_ai_id == "xai:grok-5"
+    assert find_model(models, "openai:grok-5") is None
+
+
+async def test_a_picker_leaves_out_deprecated_models() -> None:
+    agent = Agent(name="a", model="test", providers=["openai"])
+    assert [m.id for m in await agent.get_available_models() or []] == ["gpt-6"]
+    assert {m.id for m in await agent.models_for_lookup() or []} == {"gpt-6", "gpt-3"}
+
+
+def test_configs_take_listed_and_other_providers() -> None:
+    for providers in (["models.dev"], ["openai", "ollama"], ["gemini"], ["some-new-one"]):
+        config = NativeAgentConfig(model="test", model_providers=providers)
+        assert config.model_providers == providers
+    assert {"models.dev", "ollama", "openai", "xai"} <= set(get_args(ModelProvider))
+    prefixes = {model.split(":")[0] for model in get_args(ModelId)}
+    assert prefixes == set(get_args(ModelProvider)) - {"models.dev", "ollama"}

@@ -33,9 +33,8 @@ from opencode_v2_sdk.models import (
 
 
 if TYPE_CHECKING:
-    from tokonomics.model_discovery.model_info import ModelInfo as TokoModelInfo
-
     from agentpool.delegation import AgentPool
+    from agentpool.llm.model_info import ModelInfo as AgentModelInfo
     from agentpool.messaging import MessageNode
 
 
@@ -110,16 +109,16 @@ def synthetic_ref(node_name: str) -> ModelRef:
     return ModelRef(id=node_name, provider_id=SYNTHETIC_PROVIDER)
 
 
-def toko_model_ref(model: TokoModelInfo) -> ModelRef:
-    """V2 model reference of a tokonomics model."""
+def agent_model_ref(model: AgentModelInfo) -> ModelRef:
+    """V2 model reference of an agent's model."""
     return ModelRef(id=model.id_override or model.id, provider_id=model.provider or "unknown")
 
 
-def toko_to_v2_model(model: TokoModelInfo, variants: list[str]) -> ModelInfo:
-    """Convert a tokonomics model into a V2 ``Model.Info``."""
-    from tokonomics.model_discovery.model_info import ModelPricing
+def to_v2_model(model: AgentModelInfo, variants: list[str]) -> ModelInfo:
+    """Convert an agent's model into a V2 ``Model.Info``."""
+    from agentpool.llm.model_info import ModelPricing
 
-    ref = toko_model_ref(model)
+    ref = agent_model_ref(model)
     pricing = model.pricing or ModelPricing()
     per_million = 1_000_000
     cost = ModelCost(
@@ -294,14 +293,14 @@ class Catalog:
         variants = await agent_variants(node)
         models: list[ModelInfo] = []
         targets: dict[tuple[str, str], str] = {}
-        for toko in discovered:
-            if toko.is_embedding:
+        for info in discovered:
+            if info.is_embedding:
                 continue
-            ref = toko_model_ref(toko)
+            ref = agent_model_ref(info)
             if model_ref_key(ref) in targets:
                 continue
-            targets[model_ref_key(ref)] = toko.pydantic_ai_id
-            models.append(toko_to_v2_model(toko, variants))
+            targets[model_ref_key(ref)] = info.pydantic_ai_id
+            models.append(to_v2_model(info, variants))
         # The configured model must always be selectable, even if discovery doesn't list it
         # (custom/test models, fallback models, ...).
         if (current := node.model_name) and _match_target(targets, current) is None:

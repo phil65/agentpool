@@ -48,7 +48,6 @@ if TYPE_CHECKING:
     from fsspec import AbstractFileSystem
     from pydantic_ai import UserContent
     from slashed import BaseCommand, CommandStore
-    from tokonomics.model_discovery.model_info import ModelInfo
     from upathtools.filesystems import OverlayFileSystem
 
     from agentpool.agents.agent_tasks import LocalTask, RunningTask, TaskOutput
@@ -79,6 +78,7 @@ if TYPE_CHECKING:
         StrPath,
     )
     from agentpool.delegation import AgentPool
+    from agentpool.llm.model_info import ModelInfo
     from agentpool.messaging import ChatMessage
     from agentpool.messaging.compaction import CompactionPipeline
     from agentpool.resource_providers.mcp_provider import MCPResourceProvider
@@ -1682,11 +1682,11 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         Returns a list of models that can be used with this agent, or None
         if model discovery is not supported for this agent type.
 
-        Uses tokonomics.ModelInfo which includes pricing, capabilities,
+        Uses ModelInfo which includes pricing, capabilities,
         and limits. Can be converted to protocol-specific formats (OpenCode, ACP).
 
         Returns:
-            List of tokonomics ModelInfo, or None if not supported
+            List of ModelInfo, or None if not supported
         """
 
     @property
