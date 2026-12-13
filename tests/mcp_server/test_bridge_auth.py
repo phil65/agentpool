@@ -140,10 +140,10 @@ async def test_antigravity_config_carries_the_token() -> None:
 class _FakeOpenCode:
     added: dict[str, Any] = field(default_factory=dict)
 
-    async def add_mcp_server(self, name: str, cfg: Any) -> None:
+    async def add_mcp_server(self, name: str, cfg: Any, *, directory: str) -> None:
         self.added[name] = cfg
 
-    async def connect_mcp_server(self, name: str) -> None:
+    async def connect_mcp_server(self, name: str, *, directory: str) -> None:
         pass
 
 
@@ -154,7 +154,8 @@ async def test_opencode_config_carries_the_token() -> None:
     agent = OpenCodeV2Agent(name="oc", toolsets=[StaticResourceProvider(name="t")])
     client = _FakeOpenCode()
     try:
-        await agent._register_mcp_servers(client)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+        await agent._setup_mcp_servers()
+        await agent._register_mcp_servers(client, "/work")  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
         [cfg] = client.added.values()
         assert cfg.headers == {"Authorization": _bearer(agent._tool_bridge)}
     finally:

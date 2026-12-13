@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from agentpool.agents.events.reconstructor import MessageReconstructor
     from agentpool.agents.opencode_v2_agent.events import V2EventTracker
     from agentpool.sessions import Session
+    from agentpool.sessions.environment import SessionEnvironment
     from agentpool.ui.base import InputProvider
 
 
@@ -56,9 +57,15 @@ class V2SessionState:
     owner: weakref.ref[Session] | None = None
     """The agentpool session it belongs to; None for the agent's default session. Weak, and
     void once the session is closed (``OpenCodeV2Agent._live_state``)."""
+    directory: str | None = None
+    """Where it works (None: not known yet). The server runs MCP servers per directory."""
     active_model: str | None = None
     """The model it runs, as last known (``provider/model``)."""
     applied_model: tuple[str | None, str | None] | None = None
     """Model and variant setting last applied to it (None: not known, e.g. restored)."""
+    input_provider: InputProvider | None = None
+    """Of our last turn on it: answers the subagents it left running in the background."""
+    environment: SessionEnvironment | None = None
+    """Session environment of our last turn on it."""
     idle: IdleTurn | None = None
     """The turn another client drives on it, if one runs."""

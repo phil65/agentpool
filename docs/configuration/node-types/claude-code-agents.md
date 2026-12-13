@@ -212,7 +212,7 @@ agents:
   smart_coder:
     type: claude_code
     tools:
-      # Delegate to the pool's other agents (task, list_available_nodes)
+      # Delegate to the pool's other agents (task, list_available_nodes, background tasks)
       - type: subagent
 
       # Access the manifest's resources

@@ -802,6 +802,21 @@ def active_runtime(agent: object) -> SessionRuntime[Any, Any] | None:
 
 
 @contextmanager
+def outside_turns() -> Generator[None]:
+    """Run the block (and tasks started in it) as no part of any running turn.
+
+    For work a turn starts but doesn't wait for: a run of the turn's own agent in it then
+    queues behind the turn instead of running nested inside it.
+    """
+    previous = _ACTIVE.get()
+    _ACTIVE.set(MappingProxyType({}))
+    try:
+        yield
+    finally:
+        _ACTIVE.set(previous)
+
+
+@contextmanager
 def activate(agent: object, runtime: SessionRuntime[Any, Any]) -> Generator[None]:
     """Make ``runtime`` the active runtime of ``agent`` in this context while the block runs.
 

@@ -41289,7 +41289,10 @@
               "propertyNames": {
                 "enum": [
                   "list_available_nodes",
-                  "task"
+                  "task",
+                  "list_background_tasks",
+                  "read_task_output",
+                  "stop_background_task"
                 ]
               },
               "type": "object"

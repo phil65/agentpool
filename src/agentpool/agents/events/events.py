@@ -179,6 +179,27 @@ class DiffContentItem:
     """The new content after modification."""
 
 
+type FileChangeStatus = Literal["added", "deleted", "modified"]
+"""What happened to a changed file."""
+
+
+@dataclass(kw_only=True)
+class PatchContentItem:
+    """File modification of which only the patch is known, not the file's contents.
+
+    For display only: unlike a :class:`DiffContentItem` it can't be reverted from.
+    """
+
+    type: Literal["patch"] = "patch"
+    """Content type identifier."""
+    path: str
+    """The file path being modified."""
+    patch: str
+    """Unified diff (hunks, with or without file headers); empty if not known."""
+    status: FileChangeStatus = "modified"
+    """What happened to the file."""
+
+
 @dataclass(kw_only=True)
 class LocationContentItem:
     """A file location being accessed or modified.
@@ -267,6 +288,7 @@ class AnswersContentItem:
 ToolCallContentItem = (
     TerminalContentItem
     | DiffContentItem
+    | PatchContentItem
     | LocationContentItem
     | TextContentItem
     | FileContentItem

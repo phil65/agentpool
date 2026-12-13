@@ -2,11 +2,15 @@
 
 from typing import Any
 
+import pytest
+
 from agentpool.agents.events import (
     AnswersContentItem,
     DiffContentItem,
+    PatchContentItem,
     PlanUpdateEvent,
     StatsContentItem,
+    TextContentItem,
     ToolCallProgressEvent,
 )
 from agentpool.agents.opencode_v2_agent.events import tool_metadata_events
@@ -109,3 +113,69 @@ def test_question_answers_are_kept() -> None:
     [event] = tool_metadata_events("t", "question", {}, metadata)
     assert isinstance(event, ToolCallProgressEvent)
     assert event.items == [AnswersContentItem(answers=[["Postgres"], ["Auth", "Billing"], []])]
+
+
+PATCH = "Index: a.py\n===\n--- a.py\n+++ a.py\n@@ -1,1 +1,1 @@\n-x\n+y\n"
+
+
+def test_changed_files_of_2_5_become_patches() -> None:
+    """Edit and patch send ``FileDiff`` records: hunks, not the files' contents."""
+    files = [
+        {"file": "a.py", "status": "modified", "patch": PATCH, "additions": 1, "deletions": 1},
+        {"file": "/abs/b.py", "status": "deleted", "patch": ""},
+    ]
+    [event] = tool_metadata_events("t", "edit", {}, {"files": files}, directory="/work")
+    assert isinstance(event, ToolCallProgressEvent)
+    assert event.items == [
+        PatchContentItem(path="/work/a.py", patch=PATCH),
+        PatchContentItem(path="/abs/b.py", patch="", status="deleted"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("directory", "path", "full"),
+    [
+        ("/work", "src/a.py", "/work/src/a.py"),
+        ("/work", "/abs/a.py", "/abs/a.py"),
+        ("C:\\repo", "src/a.py", "C:\\repo\\src\\a.py"),
+        ("C:\\repo", "C:\\repo\\a.py", "C:\\repo\\a.py"),
+    ],
+)
+def test_paths_are_resolved_in_the_servers_style(directory: str, path: str, full: str) -> None:
+    """Whatever this machine runs: the server may be a remote one."""
+    files = [{"file": path, "status": "modified", "patch": PATCH}]
+    [event] = tool_metadata_events("t", "edit", {}, {"files": files}, directory=directory)
+    assert isinstance(event, ToolCallProgressEvent)
+    assert event.items == [PatchContentItem(path=full, patch=PATCH)]
+
+
+def test_execute_shows_its_programs_calls_files_and_output() -> None:
+    calls = [
+        {"tool": "shell", "status": "completed", "input": {"command": "ls\n-la"}},
+        {"tool": "grep", "status": "completed", "input": {"pattern": "foo"}},
+        {"tool": "edit", "status": "error", "input": {"path": "a.py"}},
+        {"tool": "agentpool-tools.whoami", "status": "interrupted"},
+    ]
+    files = [{"file": "/a.py", "status": "modified", "patch": PATCH}]
+    metadata = {"toolCalls": calls, "files": files}
+    [event] = tool_metadata_events("t", "execute", {"code": "..."}, metadata, output="done")
+    assert isinstance(event, ToolCallProgressEvent)
+    assert event.title == "4 tool calls: shell, grep, edit, agentpool-tools.whoami"
+    [listed, patch, output] = event.items
+    assert listed == TextContentItem(
+        text="- `ls -la`\n- grep: foo\n- edit: a.py (failed)\n"
+        "- agentpool-tools.whoami (interrupted)"
+    )
+    assert patch == PatchContentItem(path="/a.py", patch=PATCH)
+    assert output == TextContentItem(text="\n\ndone")
+
+
+def test_execute_of_one_call_has_its_title() -> None:
+    call = {"tool": "read", "status": "running", "input": {"path": "a.py"}}
+    [event] = tool_metadata_events("t", "execute", {}, {"toolCalls": [call]})
+    assert isinstance(event, ToolCallProgressEvent)
+    assert event.title == "read: a.py"
+    # No calls: the output alone, as any tool's result
+    [event] = tool_metadata_events("t", "execute", {}, {"toolCalls": []}, output="42")
+    assert isinstance(event, ToolCallProgressEvent)
+    assert (event.title, event.items) == ("Run script", [TextContentItem(text="42")])
