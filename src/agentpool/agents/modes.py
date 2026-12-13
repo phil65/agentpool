@@ -12,6 +12,8 @@ from agentpool.agents.exceptions import UnknownModeError
 
 
 if TYPE_CHECKING:
+    from tokonomics.model_discovery.model_info import ModelInfo
+
     from agentpool.agents.base_agent import BaseAgent
 
 
@@ -179,6 +181,9 @@ class ModelOption[AgentT: BaseAgent[Any, Any]](ConfigOption[AgentT]):
 
     Not strict by default, since agents usually accept models outside their list
     (e.g. any ``provider:model`` string). Subclasses implement :meth:`_apply`.
+
+    Models of several providers are named with theirs, ``GPT-5 (openrouter)``: providers
+    offer the same models under the same names, and the provider decides what is billed.
     """
 
     id = "model"
@@ -186,14 +191,19 @@ class ModelOption[AgentT: BaseAgent[Any, Any]](ConfigOption[AgentT]):
     category = "model"
     strict = False
 
+    names_have_provider: ClassVar[bool] = False
+    """Whether the agent's model names say the provider already."""
+
     async def choices(self, agent: AgentT) -> list[ModeInfo]:
         models = await agent.get_available_models() or []
+        several = len({m.provider for m in models}) > 1 and not self.names_have_provider
+
+        def name(model: ModelInfo) -> str:
+            label = model.name or model.id
+            return f"{label} ({model.provider})" if several and model.provider else label
+
         return [
-            ModeInfo(
-                value=m.id_override or m.id,
-                name=m.name or m.id,
-                description=m.description or "",
-            )
+            ModeInfo(value=m.id_override or m.id, name=name(m), description=m.description or "")
             for m in models
         ]
 
