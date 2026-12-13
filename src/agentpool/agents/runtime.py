@@ -273,6 +273,8 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
                 await self._log_new_session(
                     prompts, model=self.session.overrides.model, session_id=effective_session_id
                 )
+                if not self.session.overrides.is_empty():  # Set before it was stored
+                    await agent._save_session_overrides(self.session)
             if (notice := await self._follow_definition(new=new)) is not None:
                 yield notice
 

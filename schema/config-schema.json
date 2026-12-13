@@ -704,6 +704,35 @@
           "title": "Auto-approve permissions",
           "type": "boolean"
         },
+        "defaults": {
+          "$ref": "#/$defs/ACPConfigDefaults",
+          "description": "Default values of the agent's session config options, by ACP v2 category.\n\nApplied to every session the node opens on the agent (new and resumed). A value\nset with a session's picker wins over them for that session.",
+          "examples": [
+            {
+              "mode": "code",
+              "model": "claude-sonnet-4.5",
+              "thought_level": "high"
+            }
+          ],
+          "title": "Config option defaults"
+        },
+        "config_options": {
+          "additionalProperties": {
+            "type": [
+              "string",
+              "boolean"
+            ]
+          },
+          "description": "Default values of the agent's session config options, by the agent's option ID.\n\nFor options without a category, or when a category matches several options. Wins\nover ``defaults`` for the same option.",
+          "examples": [
+            {
+              "_sandbox": "strict",
+              "auto_approve": true
+            }
+          ],
+          "title": "Config options",
+          "type": "object"
+        },
         "provider": {
           "const": "custom",
           "default": "custom",
@@ -772,6 +801,81 @@
         "name"
       ],
       "title": "ACPAgentWorkerConfig",
+      "type": "object"
+    },
+    "ACPConfigDefaults": {
+      "additionalProperties": false,
+      "description": "Default values of an ACP agent's session config options, by ACP v2 category.\n\nEach key is a category of ACP v2 config options (``SessionConfigOptionCategory``);\nthe value is one of the values the agent offers for the option of that category\n(agent-defined, e.g. a model ID). They are applied to each session the node opens on\nthe agent (new and resumed); a value a session's picker set wins over them.\n\nA category the agent offers no option for, or more than one, and a value it doesn't\noffer are skipped with a warning naming what the agent offers (use\n``config_options`` to address an option by its ID).",
+      "properties": {
+        "mode": {
+          "default": null,
+          "description": "Session mode (category ``mode``), e.g. a permission or behavior preset.",
+          "examples": [
+            "code",
+            "ask",
+            "plan"
+          ],
+          "title": "Mode",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "default": null,
+          "description": "Model (category ``model``).",
+          "examples": [
+            "claude-sonnet-4.5",
+            "gpt-5",
+            "gemini-2.5-pro"
+          ],
+          "title": "Model",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model_config": {
+          "default": null,
+          "description": "Model configuration, e.g. a context window variant (category ``model_config``).",
+          "examples": [
+            "1m"
+          ],
+          "title": "Model configuration",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "speed": {
+          "default": null,
+          "description": "Output speed, e.g. a fast mode (category ``speed``).",
+          "examples": [
+            "fast",
+            "standard"
+          ],
+          "title": "Speed",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thought_level": {
+          "default": null,
+          "description": "Thinking / reasoning effort (category ``thought_level``).",
+          "examples": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "title": "Thought level",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "ACPConfigDefaults",
       "type": "object"
     },
     "ACPStorageConfig": {
@@ -32952,6 +33056,35 @@
           "title": "Auto-approve permissions",
           "type": "boolean"
         },
+        "defaults": {
+          "$ref": "#/$defs/ACPConfigDefaults",
+          "description": "Default values of the agent's session config options, by ACP v2 category.\n\nApplied to every session the node opens on the agent (new and resumed). A value\nset with a session's picker wins over them for that session.",
+          "examples": [
+            {
+              "mode": "code",
+              "model": "claude-sonnet-4.5",
+              "thought_level": "high"
+            }
+          ],
+          "title": "Config option defaults"
+        },
+        "config_options": {
+          "additionalProperties": {
+            "type": [
+              "string",
+              "boolean"
+            ]
+          },
+          "description": "Default values of the agent's session config options, by the agent's option ID.\n\nFor options without a category, or when a category matches several options. Wins\nover ``defaults`` for the same option.",
+          "examples": [
+            {
+              "_sandbox": "strict",
+              "auto_approve": true
+            }
+          ],
+          "title": "Config options",
+          "type": "object"
+        },
         "provider": {
           "const": "registry",
           "default": "registry",
@@ -33700,6 +33833,35 @@
           "description": "If True, automatically approve all permission requests from the remote agent.",
           "title": "Auto-approve permissions",
           "type": "boolean"
+        },
+        "defaults": {
+          "$ref": "#/$defs/ACPConfigDefaults",
+          "description": "Default values of the agent's session config options, by ACP v2 category.\n\nApplied to every session the node opens on the agent (new and resumed). A value\nset with a session's picker wins over them for that session.",
+          "examples": [
+            {
+              "mode": "code",
+              "model": "claude-sonnet-4.5",
+              "thought_level": "high"
+            }
+          ],
+          "title": "Config option defaults"
+        },
+        "config_options": {
+          "additionalProperties": {
+            "type": [
+              "string",
+              "boolean"
+            ]
+          },
+          "description": "Default values of the agent's session config options, by the agent's option ID.\n\nFor options without a category, or when a category matches several options. Wins\nover ``defaults`` for the same option.",
+          "examples": [
+            {
+              "_sandbox": "strict",
+              "auto_approve": true
+            }
+          ],
+          "title": "Config options",
+          "type": "object"
         },
         "provider": {
           "const": "remote",

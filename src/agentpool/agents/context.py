@@ -123,6 +123,7 @@ class AgentContext[TDeps = Any](NodeContext[TDeps]):
             decision = await provider.get_tool_confirmation(self, tool_description)
         if decision.scope == "session" and session is not None:
             session.overrides.tool_decisions[name] = decision.remembered()
+            await self.agent._save_session_overrides(session)  # Kept across a restart
         return decision
 
     @property

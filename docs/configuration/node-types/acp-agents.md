@@ -49,6 +49,55 @@ These agents can be configured to work alongside AgentPool agents, enabling hybr
 - Environment variables can be used for API keys and secrets
 - Agents are started on-demand and terminated when the pool closes
 
+## Model, Thought Level and Other Settings
+
+An ACP agent offers its settings (model, mode, thought level, ...) as ACP v2 *config options*,
+the pickers a client shows. Which options and values there are is up to the agent. Set their
+defaults with `defaults` (by the option's category) or `config_options` (by the agent's own
+option ID):
+
+```yaml
+agents:
+  coder:
+    type: acp
+    provider: custom
+    command: agy
+    args: ["acp"]
+    defaults:              # by ACP v2 config option category
+      model: claude-sonnet-4.5
+      thought_level: high
+      mode: code
+    config_options:        # by the agent's option ID: options without a category
+      _sandbox: strict
+      auto_approve: true   # a boolean option
+```
+
+- `defaults` takes the ACP v2 categories `mode`, `model`, `model_config` (e.g. a context
+  window variant), `speed` and `thought_level`. Each resolves to the agent's one option of
+  that category.
+- `config_options` addresses an option by its ID (`configId`), for options without a
+  category or when several options share one. It wins over `defaults` for the same option.
+- The values are applied to every session the node opens on the agent, new and resumed:
+  sent with `session/new` / `session/resume`, and set with `session/set_config_option` right
+  after if the agent didn't take them.
+- **A value the agent doesn't offer is skipped with a warning** naming the values it offers
+  (likewise a category it has no option for, or more than one). The options belong to the
+  agent and change with its version or account (a model is retired, a plan lacks one), so
+  a stale default doesn't stop the node from starting: check the log after changing them.
+- A value picked for a session (a client's picker, `session/set_config_option`) wins over
+  the defaults. It is stored with the session and set again when the session is resumed,
+  also after a restart.
+- Behind `agentpool serve-acp`, a session's options are reported from `session/new` on,
+  before the node has created the session on the agent (it does that with the first prompt):
+  the options of the node's own session, with the values the session will get. Values picked
+  before the first prompt are applied when it is created.
+
+The categories correspond to fields of the other agent types: `model` to their `model`,
+`thought_level` to Claude Code's and Codex's `reasoning_effort` (the Antigravity agent's
+`thinking_level`), `mode` to Claude Code's `permission_mode` and Codex's `approval_policy`,
+`speed` to Claude Code's fast mode (a config option there, no field). `model_config` has no
+counterpart there.
+
 ## Google Antigravity (agy)
 
 Google Antigravity's `agy` CLI provides a built-in ACP stdio server (`agy acp`) that authenticates with your existing Google login (run `agy acp --login` once if you are not yet signed in) and draws from that account's quota.
