@@ -1,0 +1,68 @@
+#:schema https://raw.githubusercontent.com/phil65/repodeck/main/schema/repodeck.schema.json
+schema_version = 1
+
+[[watch]]
+name = "OpenCode V2 HTTP API"
+type = "github-release"
+repo = "anomalyco/opencode"
+prefix = "v"
+pin_regex = { file = "src/opencode_v2_sdk/_version.py", pattern = 'OPENCODE_VERSION = "([^"]+)"' }
+code = ["src/opencode_v2_sdk/", "src/agentpool_server/opencode_v2_server/", "src/agentpool/agents/opencode_v2_agent/"]
+playbook = "AGENTS.md"
+
+[[watch]]
+name = "Model Context Protocol (MCP)"
+type = "github-release"
+repo = "modelcontextprotocol/modelcontextprotocol"
+pin = "2026-07-28"
+url = "https://modelcontextprotocol.io/specification/2026-07-28"
+code = ["src/agentpool_server/mcp_server/", "src/agentpool/mcp_server/"]
+
+[[watch]]
+name = "MCP Events extension (SEP-3415)"
+type = "github-pr"
+repo = "modelcontextprotocol/modelcontextprotocol"
+number = 3415
+code = ["src/agentpool/talk/mcp_events.py", "src/agentpool_server/mcp_server/"]
+
+[[watch]]
+name = "Agent2Agent (A2A)"
+type = "github-release"
+repo = "a2aproject/A2A"
+prefix = "v"
+pin = "v1.0.0"
+url = "https://a2a-protocol.org/v1.0.0/specification/"
+code = ["src/agentpool_server/a2a_server/"]
+
+[[watch]]
+name = "AG-UI"
+type = "pypi"
+package = "ag-ui-protocol"
+pin = "1.0.0"
+url = "https://docs.ag-ui.com/introduction"
+code = ["src/agentpool_server/agui_server/", "src/agentpool/agents/agui_agent/"]
+
+[[watch]]
+name = "Open Responses"
+type = "manual"
+url = "https://www.openresponses.org/changelog"
+pin_regex = { file = "src/agentpool_server/openai_api_server/open_responses/_version.py", pattern = 'OPEN_RESPONSES_SPEC = "([^"]+)"' }
+last_checked = "2026-12-12"
+cadence = "30d"
+code = ["src/agentpool_server/openai_api_server/"]
+
+[[tasks]]
+id = "open-responses-compliance"
+name = "Run Open Responses compliance suite"
+kind = "verify"
+watch = "Open Responses"
+cmd = "uv run duty open-responses-compliance"
+cadence = "14d"
+
+[[tasks]]
+id = "sync-opencode"
+name = "Bump OpenCode V2 API models"
+kind = "sync"
+watch = "OpenCode V2 HTTP API"
+playbook = "AGENTS.md"
+prompt = "Bump agentpool's OpenCode V2 SDK to the latest anomalyco/opencode release using `duty bump-opencode <version>`, verify server/agent compatibility, run tests, and update AGENTS.md."
