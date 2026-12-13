@@ -22,11 +22,6 @@ from agentpool.agents.native_agent import Agent
 from agentpool.log import get_logger
 from agentpool_server import BaseServer
 from agentpool_server.base import is_loopback_host
-from agentpool_server.openai_api_server.client_tools import (
-    ClientToolError,
-    ClientTools,
-    ClientToolSchemaError,
-)
 from agentpool_server.openai_api_server.compaction import compact_context
 from agentpool_server.openai_api_server.completions.helpers import (
     completion_usage,
@@ -37,21 +32,7 @@ from agentpool_server.openai_api_server.completions.models import (
     OpenAIModelInfo,
     parse_messages,
 )
-from agentpool_server.openai_api_server.conversations import (
-    ContextMessage,
-    ConversationConflictError,
-    Conversations,
-    ResponseNotFoundError,
-    as_context,
-)
 from agentpool_server.openai_api_server.errors import ApiError, install_error_handlers
-from agentpool_server.openai_api_server.live_turns import (
-    DEFAULT_TIMEOUT as DEFAULT_CLIENT_TOOL_TIMEOUT,
-    CallsWaiting,
-    LiveTurn,
-    LiveTurns,
-    TurnEnded,
-)
 from agentpool_server.openai_api_server.model_choices import ModelChoices, UnknownModelError
 from agentpool_server.openai_api_server.open_responses.models import (
     CompactionBody,
@@ -73,6 +54,25 @@ from agentpool_server.openai_api_server.websocket import (
     POLICY_VIOLATION,
     ResponsesSocket,
 )
+from agentpool_server.served_turns.client_tools import (
+    ClientToolError,
+    ClientTools,
+    ClientToolSchemaError,
+)
+from agentpool_server.served_turns.conversations import (
+    ContextMessage,
+    ConversationConflictError,
+    Conversations,
+    ResponseNotFoundError,
+    as_context,
+)
+from agentpool_server.served_turns.live_turns import (
+    DEFAULT_TIMEOUT as DEFAULT_CLIENT_TOOL_TIMEOUT,
+    CallsWaiting,
+    LiveTurn,
+    LiveTurns,
+    TurnEnded,
+)
 
 
 if TYPE_CHECKING:
@@ -81,8 +81,8 @@ if TYPE_CHECKING:
     from agentpool import AgentPool
     from agentpool.agents.base_agent import BaseAgent
     from agentpool.resource_providers import ResourceProvider
-    from agentpool_server.openai_api_server.conversations import RequestInput, Turn
     from agentpool_server.openai_api_server.responses.builder import Event
+    from agentpool_server.served_turns.conversations import RequestInput, Turn
 
 logger = get_logger(__name__)
 

@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
     from pydantic_ai import RunUsage, UserContent
 
-    from agentpool_server.openai_api_server.conversations import Turn
+    from agentpool_server.served_turns.conversations import Turn
 
 logger = get_logger(__name__)
 

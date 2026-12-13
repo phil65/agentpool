@@ -27,20 +27,18 @@ In agentpool, `AGUIAgent` acts as a **client** that connects **to** remote AG-UI
 - Maintain unified messaging and event systems
 
 !!! note "Client vs Server"
-    Currently, agentpool provides the **client side** (consuming AG-UI agents). 
-    Server-side support (exposing agentpools as AG-UI endpoints) is planned for future releases.
+    This page is about the **client side** (consuming AG-UI agents). To expose your own agents
+    to AG-UI frontends, see [AG-UI Server](../servers/agui-server.md).
 
 ## Installation
 
-No additional installation required - AG-UI support is included in agentpool:
+AG-UI support needs the `ag-ui` extra (the protocol's types):
 
 ```bash
-pip install agentpool
+pip install "agentpool[ag-ui]"
 # or
-uv add agentpool
+uv add "agentpool[ag-ui]"
 ```
-
-The `ag-ui` Python package is a dependency and provides the protocol types.
 
 ## Basic Usage
 
@@ -298,7 +296,7 @@ async with AGUIAgent(
 | **Transport** | HTTP + SSE | stdio + JSON-RPC |
 | **Tools** | Frontend-defined (client-side) | Agent-defined (server-side) |
 | **Use Case** | Chat UIs, web apps | Code editors, terminals |
-| **AgentPool Role** | Client (consumer) | Both client & server |
+| **AgentPool Role** | Both client & server | Both client & server |
 
 ## Best Practices
 
@@ -311,7 +309,8 @@ async with AGUIAgent(
 
 ### Security
 
-1. **Validate tool inputs**: Don't trust arguments from remote agents
+1. **Validate tool inputs**: Arguments are checked against the tool's schema, but their values
+   are still the remote model's
 2. **Use confirmation for destructive actions**: Critical operations need user approval
 3. **Limit tool scope**: Only expose necessary capabilities
 4. **Use authentication**: Secure your AG-UI endpoints with headers
@@ -322,31 +321,8 @@ async with AGUIAgent(
 2. **Consider tool complexity**: Heavy operations might need async execution
 3. **Monitor streaming**: Handle SSE connection issues gracefully
 
-## Troubleshooting
-
-
-## Future: AG-UI Server Support
-
-Future versions will support exposing agentpools **as** AG-UI servers:
-
-```yaml title="Future feature"
-agui_server:
-  port: 8000
-  agents:
-    - my_local_agent
-  cors_origins:
-    - http://localhost:3000
-```
-
-This will enable:
-
-- Frontends directly connecting to agentpools
-- Web UI integration
-- Bidirectional AG-UI workflows
-
-
 ## External Resources
 
-- [AG-UI Protocol Specification](https://docs.ag-ui.com/)
-- [AG-UI GitHub Repository](https://github.com/CopilotKit/ag-ui)
+- [AG-UI Protocol Specification](https://docs.ag-ui.com/spec/1.0)
+- [AG-UI GitHub Repository](https://github.com/ag-ui-protocol/ag-ui)
 - [CopilotKit Documentation](https://docs.copilotkit.ai/)

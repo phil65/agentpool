@@ -190,7 +190,7 @@ need to stay distinct:
    `concurrent_sessions`** (native ones first; external ones 2026-12-13, #89): `task` returns the
    ID; `session_id` must name a child of the calling conversation; history swapping is gone.
    `context="fork"` is native only (a backend session starts empty) and refused otherwise.
-   `only_idle` remains for AG-UI and Antigravity, which run their one native session.
+   `only_idle` remains for Antigravity, which runs its one native session.
 4. Definition versioning (content hash) plus recording it in session metadata.
 5. Session-scoped definitions plus promotion, with the append-only announcement mechanism.
 6. Connections and teams: per-connection session policy.
@@ -261,7 +261,7 @@ need to stay distinct:
    checked when one opens or goes idle; their session resumes on its next turn. Tested live:
    two sessions in parallel (own processes, CLI sessions, tool contexts and follow-ups), and
    with `max_processes=1` an evicted session resuming its conversation. Agents still
-   serialized: AG-UI, Antigravity. **Tool bridge routes (2026-11-22):** the bridge (`ToolManagerBridge`) serves
+   serialized: Antigravity (AG-UI runs a thread per session since 2026-12-13). **Tool bridge routes (2026-11-22):** the bridge (`ToolManagerBridge`) serves
    every session of its agent; each session reaches it through its own route
    (`url_for(session_id)`, the plain URL for the default session). A tool call runs with the
    context of the turn on its route (`set_run_context(..., route=...)`: input provider, deps,
@@ -844,7 +844,7 @@ agent's review, largely matching §3–§10).
    on one agent run in parallel, and `AgentBinder`'s native path is gone. `BaseAgent` went from
    1,700 to 1,500 lines. `AgentDefinition` exists, with R2 (§9.1 status); the instance is
    still the definition's only runtime factory. Runtimes for the other external agents: T3,
-   Codex, ACP, Claude Code and OpenCode V2 done; AG-UI and Antigravity still serialized. Until then their turns of different
+   Codex, ACP, Claude Code and OpenCode V2 and AG-UI done; Antigravity still serialized. Until then their turns of different
    sessions are serialized (`BaseAgent.session_turn()`, `capabilities.concurrent_sessions`).
 2. **Stable message identity (§10.4).** `run_stream` takes the user message ID and exposes stable
    IDs per model response from the first chunk. Removes turn counting and timestamp matching in

@@ -214,7 +214,7 @@ async def echo_stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIte
 
 
 def test_compaction_content_round_trips() -> None:
-    from agentpool_server.openai_api_server.conversations import ContextMessage
+    from agentpool_server.served_turns.conversations import ContextMessage
 
     context = [ContextMessage("user", "a"), ContextMessage("assistant", "b")]
     assert decode_compaction(encode_compaction(context)) == context

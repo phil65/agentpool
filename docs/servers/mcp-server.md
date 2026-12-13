@@ -26,8 +26,8 @@ that node with an empty conversation history and returns the new session ID (`se
 alongside the answer. Pass that ID back as `session` on a later call to continue the same
 conversation (for follow-ups, multi-turn work, or answering a question from the agent);
 passing an ID the node does not know returns a tool error. Native agents and concurrent
-external backends (ACP, Claude Code, Codex, OpenCode V2, T3) run distinct sessions in
-parallel; backends that hold one session at a time (AG-UI, Antigravity) serialize turns
+external backends (ACP, Claude Code, Codex, OpenCode V2, T3, AG-UI) run distinct sessions in
+parallel; backends that hold one session at a time (Antigravity) serialize turns
 across sessions.
 
 ## Quick Start

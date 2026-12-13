@@ -1,7 +1,7 @@
 """Conversations of the served agent: which session a request's turn runs in.
 
 A response id names a point in a session: the session and the id of the response's
-final message. ``previous_response_id`` then picks the session to run in:
+final message (AG-UI's threads keep theirs to themselves). It picks the session to run in:
 
 - none: a new session;
 - the latest response of a session, while no turn of it runs: that session;
@@ -16,12 +16,13 @@ gets an id that can't be continued.
 import base64
 import binascii
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Self
 from uuid import uuid4
 
 from pydantic_ai import ModelResponse, TextPart
 
+from agentpool.agents.agui_agent import AGUIAgent
 from agentpool.agents.events import StreamCompleteEvent
 from agentpool.agents.exceptions import UnsupportedOperationError
 from agentpool.agents.native_agent import Agent
@@ -41,6 +42,7 @@ if TYPE_CHECKING:
     from agentpool.agents.events import RichAgentStreamEvent
     from agentpool.resource_providers import ResourceProvider
     from agentpool.sessions import Session
+    from agentpool.ui.base import InputProvider
 
 
 logger = get_logger(__name__)
@@ -141,9 +143,11 @@ def transcript(context: Sequence[ContextMessage]) -> str:
     return "<conversation>\n" + "\n\n".join(lines) + "\n</conversation>"
 
 
-def context_messages(context: Sequence[ContextMessage], session_id: str) -> list[ChatMessage[str]]:
+def context_messages(
+    context: Sequence[ContextMessage], session_id: str | None = None
+) -> list[ChatMessage[Any]]:
     """``context`` as history messages of ``session_id``, each pointing at the one before."""
-    messages: list[ChatMessage[str]] = []
+    messages: list[ChatMessage[Any]] = []
     parent: str | None = None
     for item in context:
         match item.role:
@@ -174,6 +178,8 @@ class Turn:
     """Sent before the request's prompts (instructions, for agents that don't take them)."""
     environment: SessionEnvironment | None = None
     """The turn's session environment (instructions, client tools), if it has one."""
+    input_provider: InputProvider | None = None
+    """Who the turn asks (approvals, input); None: the agent's own provider."""
     reply_id: str = field(default_factory=lambda: str(uuid4()))
     """The id of the turn's final message, set before it runs (the response id holds it)."""
     part: int | None = None
@@ -203,6 +209,7 @@ class Turn:
                 session_id=self.session_id,
                 store_history=self.store,
                 message_id=self.reply_id,
+                input_provider=self.input_provider,
             ):
                 yield event
 
@@ -246,6 +253,7 @@ class Conversations:
         instructions: str | None,
         store: bool = True,
         context: Sequence[ContextMessage] = (),
+        history: Sequence[ChatMessage[Any]] | None = None,
         providers: Sequence[ResourceProvider] = (),
     ) -> AsyncGenerator[Turn]:
         """The turn of a request, ready to run while the block runs.
@@ -256,8 +264,10 @@ class Conversations:
             instructions: The request's instructions, for this turn only
             store: Whether the turn is added to the session's history
             context: Messages the request brings before its prompt. A new conversation of
-                a native agent starts with them as history; otherwise (agents whose backend
-                keeps the history, a continued conversation) they go before the prompt.
+                an agent whose history is ours starts with them as history; otherwise
+                (agents whose backend keeps it, a continued conversation) they go before
+                the prompt.
+            history: The same messages in full (tool calls, media), if the request has them
             providers: Tools of this turn only (the request's client tools)
 
         Raises:
@@ -281,8 +291,10 @@ class Conversations:
             environment = SessionEnvironment(
                 env=self.agent.env, instructions=session_instructions, providers=tuple(providers)
             )
-        seed = list(context) if ref is None and self._keeps_history else []
-        if context and not seed:
+        seed: list[ChatMessage[Any]] = []
+        if ref is None and self.keeps_history:
+            seed = list(history) if history is not None else context_messages(context)
+        elif context:
             prefix.append(transcript(context))
         if self.agent.capabilities.concurrent_sessions:
             session_turn = self._session_turn(ref, model, store, previous_response_id, seed)
@@ -304,7 +316,7 @@ class Conversations:
         model: str | None,
         store: bool,
         response_id: str | None,
-        seed: Sequence[ContextMessage],
+        seed: Sequence[ChatMessage[Any]],
     ) -> AsyncGenerator[Turn]:
         """A turn in a pool session (agents running sessions concurrently)."""
         created = False  # A session made for this turn (removed again if nothing is stored)
@@ -354,14 +366,14 @@ class Conversations:
         return list(messages[: ids.index(ref.message_id) + 1])
 
     @property
-    def _keeps_history(self) -> bool:
-        """Whether the agent's history is ours (native agents), so it can be seeded."""
-        return isinstance(self.agent, Agent)
+    def keeps_history(self) -> bool:
+        """Whether the agent's history is ours, so it can be seeded."""
+        return isinstance(self.agent, Agent | AGUIAgent)
 
-    async def _new_session(self, seed: Sequence[ContextMessage], store: bool) -> Session:
+    async def _new_session(self, seed: Sequence[ChatMessage[Any]], store: bool) -> Session:
         """A new pool session, starting with ``seed`` as its history (stored with ``store``)."""
         session_id = generate_session_id()
-        messages = context_messages(seed, session_id)
+        messages = [replace(message, session_id=session_id) for message in seed]
         session = self.pool.sessions.create(
             self.agent.name,
             session_id=session_id,

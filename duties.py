@@ -300,6 +300,12 @@ def open_responses_compliance(ctx):
 
 
 @duty(capture=False)
+def agui_compliance(ctx):
+    """Run AG-UI's reference client against serve-agui (needs bun)."""
+    ctx.run("uv run python scripts/agui_compliance.py")
+
+
+@duty(capture=False)
 def bump_open_responses(ctx, version: str):
     """Pin another Open Responses spec release: download its spec, regenerate models, run tests.
 

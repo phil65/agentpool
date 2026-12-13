@@ -28,7 +28,7 @@ def agui_command(
     """Run agents as an AG-UI server.
 
     This creates an AG-UI protocol server that makes your agents available
-    through the AG-UI interface, compatible with AG-UI clients like Toad.
+    through the AG-UI interface, to AG-UI clients like CopilotKit.
 
     Each agent is accessible at /{agent_name} route.
     """

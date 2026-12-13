@@ -25,7 +25,6 @@ from pydantic import ValidationError
 from starlette.websockets import WebSocketDisconnect
 
 from agentpool.log import get_logger
-from agentpool_server.openai_api_server.conversations import ContextMessage, as_context
 from agentpool_server.openai_api_server.errors import ApiError
 from agentpool_server.openai_api_server.open_responses.models import (
     FunctionCall,
@@ -34,6 +33,7 @@ from agentpool_server.openai_api_server.open_responses.models import (
     WebSocketResponseCreateEvent,
 )
 from agentpool_server.openai_api_server.responses.items import dump
+from agentpool_server.served_turns.conversations import ContextMessage, as_context
 
 
 if TYPE_CHECKING:
@@ -42,8 +42,8 @@ if TYPE_CHECKING:
     from fastapi import WebSocket
     from pydantic_ai import UserContent
 
-    from agentpool_server.openai_api_server.live_turns import LiveTurn
     from agentpool_server.openai_api_server.server import OpenAIAPIServer, PreparedResponse
+    from agentpool_server.served_turns.live_turns import LiveTurn
 
 
 logger = get_logger(__name__)

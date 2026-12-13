@@ -36,7 +36,7 @@ Each task on an agent runs in a session of its own, so tasks on the same agent r
 |-------|----------------------|----------------------------------------------------------|
 | Native | yes | yes |
 | Claude Code, Codex, ACP, OpenCode V2, T3 Code | yes | no, refused with an error |
-| AG-UI, Antigravity | no: one session, tasks run one after another | no, refused with an error |
+| Antigravity | no: one session, tasks run one after another | no, refused with an error |
 | Teams | no | no, refused with an error |
 
 ## Configuration Reference

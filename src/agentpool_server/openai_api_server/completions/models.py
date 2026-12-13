@@ -11,8 +11,8 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, assert_never
 from openai.types import Model
 from pydantic import BaseModel, ConfigDict, Field
 
-from agentpool_server.openai_api_server.conversations import ContextMessage, RequestInput
 from agentpool_server.openai_api_server.media import file_content, image_content
+from agentpool_server.served_turns.conversations import ContextMessage, RequestInput
 
 
 if TYPE_CHECKING:

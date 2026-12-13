@@ -144,6 +144,8 @@ def split_exchange(
     match response.messages:
         case [ModelRequest() as request, *rest]:
             return [replace(user_msg, messages=[request]), replace(response, messages=list(rest))]
+        case _ if not user_msg.content:  # A run without a prompt (it went on from results)
+            return [response]
         case _:
             return [user_msg, response]
 

@@ -299,9 +299,9 @@ class ServedRuns:
         """Resolve or create the session for ``node`` and return the run coroutine.
 
         Agents with ``capabilities.concurrent_sessions`` (native, ACP, Claude Code,
-        Codex, OpenCode V2, T3) and teams run on their own pool :class:`Session`, so
+        Codex, OpenCode V2, T3, AG-UI) and teams run on their own pool :class:`Session`, so
         distinct sessions can run in parallel. Agents without ``concurrent_sessions``
-        (AG-UI, Antigravity) serialize turns with :meth:`BaseAgent.session_turn`,
+        (Antigravity) serialize turns with :meth:`BaseAgent.session_turn`,
         resetting on new sessions and loading previous ones when requested.
         """
         from fastmcp.exceptions import ToolError

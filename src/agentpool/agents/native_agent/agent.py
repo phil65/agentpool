@@ -770,7 +770,7 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
         response_msg: ChatMessage[Any] | None = None
         # Prepend pending context parts (prompts are already pydantic-ai UserContent format)
         async with agentlet.iter(
-            prompts,
+            prompts or None,  # None: the history has what the model answers (tool results)
             deps=deps,  # type: ignore[arg-type]  # ty: ignore[invalid-argument-type]
             message_history=[m for run in history_list for m in run.to_pydantic_ai()],
             usage_limits=self._default_usage_limits,

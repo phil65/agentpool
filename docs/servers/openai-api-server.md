@@ -80,7 +80,7 @@ from there:
 | the latest response while a turn of it is still running | a new branch, so two clients never mix one history |
 
 Response ids keep working after a restart (the history comes from storage). Agents with one
-native session (AG-UI, Antigravity, OpenCode) continue only from the latest response (HTTP
+native session (Antigravity) continue only from the latest response (HTTP
 409 otherwise), as does Claude Code for branches (it forks whole sessions only).
 
 ```json

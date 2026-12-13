@@ -72,10 +72,14 @@ async def test_sequential_teams_use_child_sessions_too() -> None:
 
 async def test_agents_with_one_native_session_run_in_their_own() -> None:
     from agentpool.agents import AGUIAgent
+    from agentpool.agents.capabilities import AgentCapabilities
+
+    class OneSessionAgent(AGUIAgent):
+        CAPABILITIES = AgentCapabilities()
 
     async with AgentPool(AgentsManifest()) as pool:
         await pool.add_agent(Agent(name="a", model=_echo_history()))
-        await pool.add_agent(AGUIAgent(endpoint="http://agui.test", name="remote"))
+        await pool.add_agent(OneSessionAgent(endpoint="http://agui.test", name="remote"))
         team = pool.create_team([pool.get_agent("a"), pool.get_agent("remote")], name="mixed")
         session = Session.create("mixed")
         assert await team.member_session(pool.get_agent("remote"), session) is None

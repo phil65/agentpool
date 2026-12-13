@@ -541,14 +541,20 @@ async def test_turns_on_a_shared_external_agent_are_serialized(server: AgentPool
     from contextlib import nullcontext
 
     from agentpool.agents import AGUIAgent, ClaudeCodeAgent
+    from agentpool.agents.capabilities import AgentCapabilities
 
-    external = AGUIAgent(endpoint="http://agui.test", name="agui")
+    class OneSessionAgent(AGUIAgent):
+        CAPABILITIES = AgentCapabilities()
+
+    external = OneSessionAgent(endpoint="http://agui.test", name="agui")
     assert not external.capabilities.concurrent_sessions
     lock = external.session_turn()
     assert isinstance(lock, asyncio.Lock)
     assert external.session_turn() is lock  # Every session holds the same one
     assert isinstance(server.default_agent.session_turn(), nullcontext)
     assert isinstance(ClaudeCodeAgent(name="claude").session_turn(), nullcontext)  # A process each
+    remote = AGUIAgent(endpoint="http://agui.test", name="remote")
+    assert isinstance(remote.session_turn(), nullcontext)  # A thread each
 
 
 async def test_config_options_of_a_native_agent_are_per_acp_session(
