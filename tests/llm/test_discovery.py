@@ -1,13 +1,15 @@
 """Models listed from models.dev's catalogue and a local Ollama."""
 
+import contextlib
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, get_args
 
 import anyenv
+from pydantic_ai.providers import infer_provider_class
 import pytest
 
 from agentpool import Agent
-from agentpool.llm.discovery import fetch_models, provider_name
+from agentpool.llm.discovery import _PROVIDER_NAMES, fetch_models, provider_name
 from agentpool.llm.model_catalog import clear_model_catalog, find_model
 from agentpool.llm.model_info import ModelInfo
 from agentpool.models.agents import NativeAgentConfig
@@ -94,10 +96,52 @@ async def test_xai_models_have_the_id_that_runs(name: str) -> None:
     assert [m.pydantic_ai_id for m in await fetch_models([name])] == ["xai:grok-5"]
 
 
+@pytest.mark.parametrize("name", sorted(set(_PROVIDER_NAMES.values())))
+def test_mapped_providers_are_pydantic_ais(name: str) -> None:
+    with contextlib.suppress(ImportError):  # Known, its package isn't installed
+        infer_provider_class(name)
+
+
+async def test_models_are_listed_for_the_provider_that_can_call_them(http: _Http) -> None:
+    """Some providers serve models with several APIs; pydantic-ai's provider speaks one."""
+    mantle = {"provider": {"npm": "@ai-sdk/amazon-bedrock/mantle"}}
+    claude = {"provider": {"npm": "@ai-sdk/anthropic"}}
+    http.answers["https://models.dev/api.json"] = {
+        "amazon-bedrock": {"models": {"nova": {}, "openai.gpt-6": mantle, "xai.grok-5": mantle}},
+        "azure": {
+            "models": {
+                "gpt-6": {"provider": {"shape": "completions"}},
+                "router": {"provider": {"npm": "@ai-sdk/azure"}},
+                "claude-5": claude,
+            }
+        },
+        "github-copilot": {"models": {"claude-5": claude}},
+        "google-vertex": {
+            "models": {
+                "gemini-4": {},
+                "claude-5@default": {"provider": {"npm": "@ai-sdk/google-vertex/anthropic"}},
+                "meta/llama-4-maas": {"provider": {"npm": "@ai-sdk/openai-compatible"}},
+            }
+        },
+    }
+    assert {m.pydantic_ai_id for m in await fetch_models(["models.dev"])} == {
+        "bedrock:nova",
+        "bedrock-mantle:openai.gpt-6",
+        "azure:gpt-6",
+        "azure:router",
+        "github-copilot:claude-5",
+        "google-cloud:gemini-4",
+    }
+    assert [m.id for m in await fetch_models(["bedrock"])] == ["nova"]
+    assert [m.id for m in await fetch_models(["bedrock-mantle"])] == ["openai.gpt-6"]
+
+
 def test_provider_names() -> None:
     assert provider_name("amazon-bedrock") == provider_name("bedrock") == "bedrock"
     assert provider_name("gemini") == provider_name("google-gla") == "google"
     assert provider_name("google-vertex") == "google-cloud"
+    assert provider_name("cloudflare-workers-ai") == "cloudflare"
+    assert provider_name("snowflake-cortex") == "snowflake"
     assert provider_name("anything-else") == "anything-else"
 
 

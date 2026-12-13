@@ -33,8 +33,10 @@ _HTTP_CACHE_TTL = 24 * 3600
 
 _PROVIDER_NAMES = {
     "amazon-bedrock": "bedrock",
+    "cloudflare-workers-ai": "cloudflare",
     "fireworks-ai": "fireworks",
     "google-vertex": "google-cloud",
+    "snowflake-cortex": "snowflake",
     "togetherai": "together",
 }
 """pydantic-ai's names of providers models.dev names differently."""
@@ -104,15 +106,34 @@ def parse_models_dev(data: dict[str, Any], providers: AbstractSet[str]) -> list[
     """The models of ``providers`` in models.dev's ``api.json``."""
     models: list[ModelInfo] = []
     for provider_id, provider in data.items():
-        name = provider_name(provider_id)
-        if MODELS_DEV not in providers and name not in providers:
-            continue
         for model_id, model in provider.get("models", {}).items():
             try:
-                models.append(_parse_models_dev_model(model_id, model, name))
+                name = _provider_of(provider_id, model_id, model)
+                if name and (MODELS_DEV in providers or name in providers):
+                    models.append(_parse_models_dev_model(model_id, model, name))
             except (ValueError, TypeError, AttributeError) as exc:
-                logger.warning("Unreadable model", provider=name, model=model_id, error=str(exc))
+                logger.warning(
+                    "Unreadable model", provider=provider_id, model=model_id, error=str(exc)
+                )
     return models
+
+
+def _provider_of(provider_id: str, model_id: str, data: dict[str, Any]) -> str | None:
+    """pydantic-ai's provider that can call a model, None if there is none.
+
+    Some providers serve models with several APIs, of which pydantic-ai's provider speaks
+    one. models.dev names the AI SDK package of a model that needs another one.
+    """
+    package = (data.get("provider") or {}).get("npm")
+    match provider_id, package:
+        case "amazon-bedrock", "@ai-sdk/amazon-bedrock/mantle":
+            return "bedrock-mantle" if model_id.startswith("openai.") else None
+        case "azure", "@ai-sdk/anthropic":
+            return None
+        case "google-vertex", str() if package != "@ai-sdk/google-vertex":
+            return None  # Claude, Mistral and open models: not with Gemini's API
+        case _:
+            return provider_name(provider_id)
 
 
 def _parse_models_dev_model(model_id: str, data: dict[str, Any], provider: str) -> ModelInfo:
