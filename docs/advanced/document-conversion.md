@@ -73,6 +73,17 @@ conversion:
       delimiter: semicolon
 ```
 
+For tables, invoices and statements, `pdf_layout` gives plain text that keeps the layout of the
+page, with columns lined up by spaces: Markdown converters lose empty cells and merged headers
+there. Columns of prose stay side by side, so `unpdf` remains the default:
+
+```yaml
+conversion:
+  providers:
+    - type: pdf_layout
+    - type: undoc
+```
+
 Scanned PDFs need OCR. `hybrid` classifies each page locally and sends only the pages without
 a text layer to a remote OCR converter (here Mistral, which reads `MISTRAL_API_KEY`):
 

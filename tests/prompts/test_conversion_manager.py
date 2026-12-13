@@ -64,6 +64,15 @@ async def test_paged_documents_keep_their_page_markers() -> None:
     )
 
 
+async def test_pdf_layout_is_configurable() -> None:
+    config = ConversionConfig.model_validate({"providers": [{"type": "pdf_layout"}]})
+    pdf = Path(__file__).parent / "data" / "two_pages.pdf"
+    markdown = await ConversionManager(config).convert_file(pdf)
+    first, second = markdown.split('<!-- docler:page_break {"next_page":2} -->')
+    assert "```text\nFirst page text\n```" in first
+    assert "```text\nSecond page text\n```" in second
+
+
 async def test_first_supporting_converter_wins(html_file: Path) -> None:
     manager = ConversionManager([Converter({"type": "text"}), Converter({"type": "html"})])
     assert await manager.convert_file(html_file) == "# Hi\n\na **b**"

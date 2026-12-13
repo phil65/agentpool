@@ -37,7 +37,7 @@ dependencies = [
   "clawd-code-sdk>=1.10.1",  # 1.10.1: CLI 2.1.341 (initialize, messages, usage rows)
   # "clawd-code-sdk@git+https://github.com/phil65/claude-agent-sdk-python.git@efbaa798",
   "codexed>=1.10.0",  # 1.10.0: sparse rate limit updates merged, buckets per limit_id
-  "docler-rs>=0.5.2",  # 0.5.2: PDF images referenced only on the pages that paint them
+  "docler-rs>=0.7.0",  # 0.6.0: pdf_layout converter; 0.7.0: page images
   "docstring-parser>=0.17.0",
   "evented>=1.3.0",
   "exxec>=0.13.0",  # 0.13.0: process output streams as raw chunks (bash/execute_code rely on it)
