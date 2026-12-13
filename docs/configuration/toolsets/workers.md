@@ -59,7 +59,9 @@ tools:
 | Option | Default | Description |
 |--------|---------|-------------|
 | `reset_history_on_run` | `true` | Clear worker's conversation history before each run |
-| `pass_message_history` | `false` | Pass parent agent's message history to worker |
+| `pass_message_history` | `false` | Pass parent agent's message history to worker (native agents only) |
+
+With `reset_history_on_run`, each call runs in a session of its own, so calls of the same worker can run at the same time. This also applies to external agents that run several sessions (Claude Code, Codex, ACP, OpenCode V2, T3 Code).
 
 ### Team Workers
 

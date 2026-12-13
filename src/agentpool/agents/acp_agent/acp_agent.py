@@ -420,19 +420,36 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
     ) -> None:
         """Forward the permission requests of pool session ``session_id`` to ``callback``.
 
-        For nested ACP agents: a server session forwards its own to its client. Without a
-        callback for the session, the latest one set is used (or the input provider).
+        For nested ACP agents: a server session forwards its own to its client, and those of
+        its child sessions (see :meth:`permission_callback`).
         """
         self._permission_callbacks.pop(session_id, None)
         if callback is not None:
             self._permission_callbacks[session_id] = callback
 
     def permission_callback(self, session_id: str | None) -> PermissionCallback | None:
-        """Where to forward the permission requests of pool session ``session_id``."""
-        if (callback := self._permission_callbacks.get(session_id)) is not None:
-            return callback
-        if session_id is None and self._permission_callbacks:
-            return next(reversed(self._permission_callbacks.values()))
+        """Where to forward the permission requests of pool session ``session_id``.
+
+        A child session (a task's, a team member's) has no client of its own: its requests
+        go to the closest parent session with one. Those of the default session (None) go
+        to its callback, else to the latest one set. Without a callback, the input provider
+        is asked.
+        """
+        if session_id is None:
+            latest = next(reversed(self._permission_callbacks.values()), None)
+            return self._permission_callbacks.get(None, latest)
+        seen: set[str] = set()
+        current: str | None = session_id
+        while current is not None and current not in seen:
+            if (callback := self._permission_callbacks.get(current)) is not None:
+                return callback
+            seen.add(current)
+            if (
+                self.agent_pool is None
+                or (session := self.agent_pool.sessions.get(current)) is None
+            ):
+                return None
+            current = session.parent_id
         return None
 
     @classmethod

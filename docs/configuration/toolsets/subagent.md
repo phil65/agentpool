@@ -28,6 +28,17 @@ toolset = SubagentTools()
 print(generate_tool_docs(toolset))
 ```
 
+## Sessions
+
+Each task on an agent runs in a session of its own, so tasks on the same agent run at the same time and don't see each other's conversation. The result names the session; passing it as `session_id` continues the task, also after a restart.
+
+| Agent | Own session per task | `context: fork` (start from a copy of the conversation) |
+|-------|----------------------|----------------------------------------------------------|
+| Native | yes | yes |
+| Claude Code, Codex, ACP, OpenCode V2, T3 Code | yes | no, refused with an error |
+| AG-UI, Antigravity | no: one session, tasks run one after another | no, refused with an error |
+| Teams | no | no, refused with an error |
+
 ## Configuration Reference
 
 /// mknodes

@@ -14,7 +14,8 @@ finishes, the delegating call completes, or the parent's turn ends (interrupted 
 turn is cancelled). A background task's child goes on after the turn and ends with its
 ``TaskFinishedEvent`` (its activity is not streamed).
 
-A native subagent runs in a pool child session; its child session has that session's ID
+A subagent of an agent that runs several sessions (native agents and most external ones)
+runs in a pool child session; its child session has that session's ID
 (``TaskStartedEvent.session_id``), so continuing the task (``session_id``) continues the
 same child session, and its history is the pool session's. Other runs get a new ID.
 """

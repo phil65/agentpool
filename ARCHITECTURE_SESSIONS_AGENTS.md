@@ -186,9 +186,11 @@ need to stay distinct:
    OpenCode V2 servers run native agents in their own pool `Session`. External agents ignore
    the session's history (their backend keeps the conversation) until step 7.
 3. Rework `task`: child sessions, return the child session ID, accept `session_id` to continue.
-   Remove history swapping in `workers.py` and `only_idle`. **Done for native agents** (`task`
-   returns the ID; `session_id` must name a child of the calling conversation; history swapping is
-   gone). `only_idle` remains, since external agents still run their one native session.
+   Remove history swapping in `workers.py` and `only_idle`. **Done for agents with
+   `concurrent_sessions`** (native ones first; external ones 2026-12-13, #89): `task` returns the
+   ID; `session_id` must name a child of the calling conversation; history swapping is gone.
+   `context="fork"` is native only (a backend session starts empty) and refused otherwise.
+   `only_idle` remains for AG-UI and Antigravity, which run their one native session.
 4. Definition versioning (content hash) plus recording it in session metadata.
 5. Session-scoped definitions plus promotion, with the append-only announcement mechanism.
 6. Connections and teams: per-connection session policy.
@@ -719,7 +721,7 @@ and the migration step (§6) that should make the stopgap unnecessary.
   sessions or subagent jobs are exposed.
 - **Fix:** step 3 (child sessions, return the child session ID). The V2 server then maps child
   sessions 1:1 and reports them via the parent inbox.
-- **Status (2026-11-22):** step 3 done for native agents. The V2 server doesn't map child sessions
+- **Status (2026-11-22):** step 3 done for native agents (others: 2026-12-13). The V2 server doesn't map child sessions
   to V2 children and inbox jobs yet; subagents still show as tool progress.
 
 ### 10.8 History we can't rewrite

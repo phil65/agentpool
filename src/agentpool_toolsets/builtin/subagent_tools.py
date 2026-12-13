@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     from fsspec.asyn import AsyncFileSystem
 
     from agentpool.agents.agent_tasks import TaskOutput
+    from agentpool.agents.base_agent import BaseAgent
     from agentpool.agents.events import RichAgentStreamEvent
     from agentpool.agents.events.events import SubAgentType
     from agentpool.messaging import MessageNode
@@ -93,6 +94,13 @@ def _session_id(ctx: AgentContext) -> str:
     """The session whose turn calls the tool."""
     session = ctx.runtime.session if ctx.runtime is not None else ctx.agent.active_session
     return session.session_id
+
+
+def _takes_tasks(agent: BaseAgent[Any, Any]) -> bool:
+    """Whether a task given to ``agent`` now starts right away, instead of waiting."""
+    if agent.capabilities.concurrent_sessions:  # It gets a session of its own
+        return True
+    return not agent.is_busy() and not agent.turn_running()
 
 
 def _generate_task_id(description: str) -> str:
@@ -371,7 +379,8 @@ class SubagentTools(StaticResourceProvider):
 
         Args:
             node_type: Filter by node type - "all", "agent", or "team"
-            only_idle: If True, only returns nodes that aren't currently busy
+            only_idle: If True, only returns nodes that can start a task right away (agents
+                that run several sessions at once always can)
 
         Returns:
             List of node names that can be used with the task tool
@@ -383,7 +392,7 @@ class SubagentTools(StaticResourceProvider):
         if node_type in ("all", "agent"):
             agents = dict(ctx.pool.all_agents)
             if only_idle:
-                agents = {n: a for n, a in agents.items() if not a.is_busy()}
+                agents = {n: a for n, a in agents.items() if _takes_tasks(a)}
             for name, agent in agents.items():
                 lines.extend([
                     f"name: {name}",
@@ -467,10 +476,13 @@ class SubagentTools(StaticResourceProvider):
     ) -> Session | None:
         """The child session a task on ``node`` runs in, or None to run ``node`` as is.
 
-        Only native agents get one: they run on the history they are given. External
-        agents (Claude Code, Codex, ACP, ...) continue their own native session whatever
-        history they are given, so a child session would only be bookkeeping until each
-        session gets its own runtime (``ARCHITECTURE_SESSIONS_AGENTS.md`` §6 step 7).
+        Agents with ``capabilities.concurrent_sessions`` get one: native agents run on its
+        history, external ones (Claude Code, Codex, ACP, ...) start a backend session for
+        it and resume that when it continues. The others have one native session per
+        instance, and teams none: their tasks run one at a time, in that session.
+
+        Only native agents start from a copy of this conversation (``context="fork"``): a
+        backend session starts empty, whatever history its child session has.
 
         A ``session_id`` no longer in the pool's registry (after a restart, or once the
         registry dropped the idle session) is restored from storage, which records the
@@ -478,13 +490,24 @@ class SubagentTools(StaticResourceProvider):
 
         Raises:
             ToolError: ``session_id`` names no child session of this conversation and
-                ``node``, or ``node`` is not a native agent.
+                ``node``, or ``node`` can't run in one, or not start from a copy.
         """
+        from agentpool.agents.base_agent import BaseAgent
         from agentpool.agents.native_agent import Agent
 
-        if ctx.pool is None or not isinstance(node, Agent):
+        if context == "fork" and session_id is None and not isinstance(node, Agent):
+            msg = (
+                f"{node.name} cannot start from a copy of this conversation: only native "
+                'agents can. Use context="isolated" and put what it needs to know in the prompt.'
+            )
+            raise ToolError(msg)
+        if (
+            ctx.pool is None
+            or not isinstance(node, BaseAgent)
+            or not node.capabilities.concurrent_sessions
+        ):
             if session_id is not None:
-                msg = f"{node.name} cannot continue a session: only native agents run in one"
+                msg = f"{node.name} cannot continue a session: its tasks have none of their own"
                 raise ToolError(msg)
             return None
         parent = ctx.agent.active_session
@@ -530,10 +553,10 @@ class SubagentTools(StaticResourceProvider):
             prompt: The task instructions for the agent or team
             description: A short (3-5 words) description of the task
             async_mode: If True, run in background and return task ID immediately
-            context: For native agents: start the task with an empty history ("isolated")
-                or with a copy of this conversation ("fork")
-            session_id: Continue an earlier task's session (native agents; the result of
-                that task names it)
+            context: Start the task with an empty history ("isolated") or with a copy of
+                this conversation ("fork", native agents only)
+            session_id: Continue an earlier task's session (the result of that task names
+                it, if the agent can continue one)
         """
         from agentpool import Team, TeamRun
         from agentpool.agents.base_agent import BaseAgent

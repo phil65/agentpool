@@ -75,16 +75,21 @@ class WorkersTools(ResourceProvider):
                 raise ToolError(msg)
 
             worker = agents[agent_name]
-            # Only native agents run on the history they are given; external ones keep
-            # their native session (see SubagentTools._resolve_child_session)
-            if isinstance(worker, Agent) and (pass_message_history or reset_history_on_run):
+            # Only native agents run on the history they are given: an external one's
+            # backend session starts empty (see SubagentTools._resolve_child_session)
+            fork = pass_message_history and isinstance(worker, Agent)
+            if pass_message_history and not fork:
+                logger.warning("Worker can't take over the message history", worker=agent_name)
+            if worker.capabilities.concurrent_sessions and (fork or reset_history_on_run):
                 child = ctx.agent.active_session.child(
-                    worker.name,
-                    fork_history=pass_message_history,
-                    agent_type=worker.AGENT_TYPE,
+                    worker.name, fork_history=fork, agent_type=worker.AGENT_TYPE
                 )
-                # Not registered: nothing continues a worker's session
-                result = await worker.run(prompt, session=child)
+                # Registered while it runs only: nothing continues a worker's session
+                ctx.pool.sessions.register(child)
+                try:
+                    result = await worker.run(prompt, session=child)
+                finally:
+                    ctx.pool.sessions.remove(child.session_id)
                 return result.data
             result = await worker.run(prompt)
             return result.data
