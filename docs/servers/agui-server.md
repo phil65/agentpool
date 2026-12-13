@@ -24,19 +24,27 @@ GET  http://localhost:8002/        -> List all agents
 # Run with default settings
 agentpool serve-agui config.yml
 
-# Custom host and port
-agentpool serve-agui config.yml --host 0.0.0.0 --port 8002
+# Custom port
+agentpool serve-agui config.yml --port 8002
+
+# Reachable from other machines: needs a token
+AGENTPOOL_AGUI_TOKEN=<secret> agentpool serve-agui config.yml --host 0.0.0.0
 ```
 
 See [`serve-agui`](../cli/serve-agui.md) for all CLI options.
 
-!!! warning "No authentication"
-    The AG-UI server (like the A2A server) has no auth: whoever reaches its address runs
-    the agents and their tools. Keep it on `localhost`, or put a proxy with auth in front of
-    it. Browser requests sent by a page of another origin (an `Origin` other than the
-    server's own, or a cross-site navigation) are refused with `403`, so a web page can't
-    drive a local server through your browser; a frontend calls it from its own backend or
-    from a page the same origin serves.
+## Authentication
+
+With `--token` (or `AGENTPOOL_AGUI_TOKEN`), every request must carry
+`Authorization: Bearer <token>`; others get `401`. Without a token the server has no
+auth: whoever reaches its address runs the agents and their tools, so it only binds to a
+loopback host (`localhost`, `127.0.0.1`, `::1`) then and refuses to start on any other.
+`AGUIServer(pool, token=...)` and `A2AServer(pool, token=...)` work the same way.
+
+Browser requests sent by a page of another origin (an `Origin` other than the server's
+own, or a cross-site navigation) are refused with `403` either way, so a web page can't
+drive a local server through your browser; a frontend calls it from its own backend or
+from a page the same origin serves.
 
 ## Programmatic Usage
 
