@@ -1,0 +1,37 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.phil65/agentpool",
+  "title": "AgentPool",
+  "description": "Serve the agents and teams of an AgentPool YAML config as MCP tools.",
+  "version": "2.34.0",
+  "websiteUrl": "https://phil65.github.io/agentpool/",
+  "repository": {
+    "url": "https://github.com/phil65/agentpool",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "agentpool",
+      "version": "2.34.0",
+      "runtimeHint": "uvx",
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "serve-mcp"
+        },
+        {
+          "type": "positional",
+          "valueHint": "config",
+          "description": "Path to the AgentPool YAML config",
+          "format": "filepath",
+          "isRequired": true
+        }
+      ],
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

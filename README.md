@@ -229,3 +229,5 @@ async with AgentPool("agents.yml") as pool:
 ## Documentation
 
 For complete documentation including advanced configuration, connection patterns, and API reference, visit [phil65.github.io/agentpool](https://phil65.github.io/agentpool/).
+
+<!-- mcp-name: io.github.phil65/agentpool -->
