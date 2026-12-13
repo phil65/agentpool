@@ -66,6 +66,8 @@ class InteractionModeOption(ConfigOption["AnyT3Agent"]):
 class T3ModelOption(ModelOption["AnyT3Agent"]):
     """Provider and model, as ``provider/model``."""
 
+    names_have_provider = True
+
     async def _apply(self, agent: AnyT3Agent, value: str) -> None:
         provider, sep, model = value.partition("/")
         if not sep or not provider or not model:
