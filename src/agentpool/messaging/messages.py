@@ -6,7 +6,6 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal, Self, TypeVar, assert_never
 import uuid
 
-from genai_prices import calc_price
 from pydantic import BaseModel
 from pydantic_ai import (
     AudioUrl,
@@ -26,7 +25,6 @@ from pydantic_ai import (
     UserPromptPart,
     VideoUrl,
 )
-import tokonomics
 
 from agentpool.common_types import MessageRole, SimpleJsonType  # noqa: TC001
 from agentpool.log import get_logger
@@ -36,6 +34,7 @@ from agentpool.utils.time_utils import get_now
 
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from datetime import datetime
 
     from pydantic_ai import (
@@ -117,50 +116,34 @@ class TokenCost:
         self.total_cost += other.total_cost
 
     @classmethod
-    async def from_usage(
+    def from_usage(
         cls,
         usage: RunUsage,
         model: str,
         provider: str | None = None,
     ) -> TokenCost | None:
-        """Create result from usage data.
+        """What ``usage`` of ``model`` costs, or None if its price isn't known.
 
         Args:
             usage: Token counts from model response
             model: Name of the model used
             provider: Provider ID (e.g. 'openrouter', 'openai'). If not provided,
                      will try to extract from model string (e.g. 'openrouter:model')
-
-        Returns:
-            TokenCost if usage data available, None otherwise
         """
+        from agentpool.utils.pricing import price_of
+
         logger.debug("Token usage", usage=usage)
-        # pydantic-ai's local models (TestModel is "test", FunctionModel is
-        # "function:<name>") are never priced; looking them up would download
-        # the whole LiteLLM price list on every call, since misses aren't cached.
+        # pydantic-ai's local models (TestModel is "test", FunctionModel is "function:<name>")
         if model in {"None", "test"} or model.startswith("function:"):
-            price = Decimal(0)
-        else:
-            # Determine provider and model ref
-            parts = model.split(":", 1)
-            if len(parts) > 1:
-                # Model string has provider prefix (e.g. 'openrouter:google/gemini')
-                provider_id = parts[0]
-                model_ref = parts[1]
-            else:
-                # Use explicit provider or default to openai
-                provider_id = provider or "openai"
-                model_ref = parts[0]
+            return cls(total_cost=Decimal(0))
+        price = price_of(usage, model, provider)
+        return cls(total_cost=price) if price is not None else None
 
-            try:
-                price_data = calc_price(usage, model_ref=model_ref, provider_id=provider_id)
-                price = price_data.total_price
-            except Exception:  # noqa: BLE001
-                # Cache reads and writes at their own prices, not the input price
-                cost = await tokonomics.calculate_pydantic_cost(model, usage)
-                price = Decimal(cost.total_cost if cost else 0)
-
-        return cls(total_cost=price)
+    @classmethod
+    def total(cls, costs: Iterable[TokenCost | None]) -> TokenCost | None:
+        """The sum of the known ``costs``, or None if none is known."""
+        known = [cost.total_cost for cost in costs if cost is not None]
+        return cls(total_cost=sum(known, Decimal(0))) if known else None
 
 
 @dataclass(kw_only=True)
@@ -402,7 +385,7 @@ class ChatMessage[TContent]:
             cost_info: TokenCost | None = TokenCost(total_cost=Decimal(str(provider_cost)))
         else:
             # Fall back to calculated cost
-            cost_info = await TokenCost.from_usage(
+            cost_info = TokenCost.from_usage(
                 model=result.response.model_name or "",
                 usage=run_usage,
                 provider=result.response.provider_name,

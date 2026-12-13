@@ -1,7 +1,6 @@
 """Sequential, ordered group of agents / nodes."""
 
 from dataclasses import dataclass, field
-from decimal import Decimal
 from itertools import pairwise
 from time import perf_counter
 from typing import TYPE_CHECKING, Any, overload
@@ -151,18 +150,15 @@ class TeamRun[TDeps, TResult](BaseTeam[TDeps, TResult]):
             case _:
                 raise ValueError(f"Invalid result mode: {self.result_mode}")
         run_usage = RunUsage()
-        cost = TokenCost(total_cost=Decimal(0))
         for chat_message in all_messages:
             run_usage.incr(chat_message.usage)
-            if chat_message.cost_info:
-                cost.incr(chat_message.cost_info)
         message = ChatMessage(
             content=content,
             messages=[m for chat_message in all_messages for m in chat_message.messages],
             role="assistant",
             name=self.name,
             usage=run_usage,
-            cost_info=cost,
+            cost_info=TokenCost.total(m.cost_info for m in all_messages),
             associated_messages=all_messages,
             message_id=message_id,
             session_id=user_msg.session_id,

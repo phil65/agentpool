@@ -44,6 +44,7 @@ dependencies = [
   "fastapi",
   "fastmcp[events]>=4.2.6",  # 4.2.6: MCP Events in fastmcp-events (model-based server API)
   "fsspec",
+  "genai-prices>=0.3.0",  # What runs cost
   "httpx2>=2.16",
   "jinjarope>=2.0.0",
   "jsonlscan>=0.1.0",  # Claude storage: session metadata, stats and search in parallel (Rust)

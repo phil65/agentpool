@@ -139,7 +139,7 @@ async def test_function_model_usage_is_not_priced(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(tokonomics, "calculate_token_cost", fail)
     monkeypatch.setattr(tokonomics, "calculate_pydantic_cost", fail)
     usage = RunUsage(input_tokens=10, output_tokens=5)
-    cost = await TokenCost.from_usage(usage, "function::stream")
+    cost = TokenCost.from_usage(usage, "function::stream")
     assert cost is not None
     assert cost.total_cost == 0
 
