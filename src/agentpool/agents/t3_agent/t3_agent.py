@@ -5,7 +5,7 @@ One agentpool session is one T3 thread: the first prompt launches the thread
 is in progress, the agent reads the run's items (``t3_thread_read``, ``activity``)
 every ``poll_interval`` seconds and reports what changed (``ItemTracker``).
 
-Talks to the environment's MCP endpoint through ``pyt3client`` (see its CLAUDE.md
+Talks to the environment's MCP endpoint through ``pyt3client`` (see its AGENTS.md
 for the upstream map). T3's MCP endpoint answers an agent's questions but not its
 permission requests, so a run that waits for an approval waits until someone
 approves it in T3 Code.

@@ -150,7 +150,7 @@ kept on the connection to continue it there, error envelopes, the 60-minute limi
    tools via deferred calls, `/v1/responses/compact`.
 5. **Compliance**: run the Open Responses compliance suite (`bin/compliance-test.ts` in
    `openresponses/openresponses`) in CI against `serve-api` with a `model: test` agent; add the
-   spec to the Specs table in `CLAUDE.md` (pinned to a dated release of the OpenAPI schema).
+   spec to the Specs table in `AGENTS.md` (pinned to a dated release of the OpenAPI schema).
 6. **Clients**: OpenAI SDK (`client.responses`), Open WebUI (Open Responses connection), a
    Chat Completions client; docs (`docs/servers/openai-api-server.md`, Docker page).
 7. Later: WebSocket transport; `serve-api` as one of the servers of a combined

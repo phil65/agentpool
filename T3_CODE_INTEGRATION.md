@@ -10,7 +10,7 @@ clients one interface to them. Each environment is a Node server that owns proje
 flow.
 
 The Python client is in `~/dev/oss/pyt3client` (`pair()`, `T3Client`, typed models generated
-for all ~50 MCP tools, plus the `pyt3` CLI). Its `CLAUDE.md` maps where each protocol detail
+for all ~50 MCP tools, plus the `pyt3` CLI). Its `AGENTS.md` maps where each protocol detail
 lives upstream. Read it before working on any of the items below.
 
 ## What T3 exposes
