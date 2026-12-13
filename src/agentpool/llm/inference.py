@@ -1,6 +1,6 @@
 """Model inference from string identifiers."""
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ImportString
 from pydantic_ai.models import infer_model as infer_model_
@@ -22,6 +22,33 @@ _REMOVED_PREFIXES = {
     "remote_input": "no replacement (the remote human-input model is gone)",
 }
 """Prefixes that used to be resolved here, and what replaces each."""
+
+_RENAMED_PREFIXES = {"gemini": "google", "google-gla": "google", "google-vertex": "google-cloud"}
+"""Prefixes pydantic-ai v2 renamed, and their names now."""
+
+ProviderStatus = Literal["ready", "not_set_up", "unsupported"]
+"""Whether models of a provider can run: yes, not without its key (or package), or never."""
+
+
+def provider_status(model: str) -> ProviderStatus:
+    """Whether models of ``model``'s provider (``provider:model``) can run here.
+
+    Imports the provider's SDK, so the first check of a provider can take a while.
+    """
+    from pydantic_ai.providers import infer_provider_class
+
+    try:
+        infer_model(model)
+    except Exception:  # noqa: BLE001  (each provider has its own for a missing key)
+        provider = model.split(":", 1)[0]
+        try:
+            infer_provider_class(_RENAMED_PREFIXES.get(provider, provider))
+        except ValueError:
+            return "unsupported"
+        except ImportError:
+            pass  # Its package is missing
+        return "not_set_up"
+    return "ready"
 
 
 def infer_model(model: str | Model) -> Model:
@@ -75,9 +102,7 @@ def _infer_single_model(model: str | Model) -> Model:
         from pydantic_ai.models.test import TestModel
 
         return TestModel(custom_output_text=model.removeprefix("test:"))
-    # pydantic-ai v2 renamed google-gla -> google and google-vertex -> google-cloud
-    if model.startswith(("gemini:", "google-gla:")):
-        model = "google:" + model.split(":", maxsplit=1)[1]
-    elif model.startswith("google-vertex:"):
-        model = "google-cloud:" + model.removeprefix("google-vertex:")
+    prefix, sep, name = model.partition(":")
+    if sep and prefix in _RENAMED_PREFIXES:
+        model = f"{_RENAMED_PREFIXES[prefix]}:{name}"
     return infer_model_(model)

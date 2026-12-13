@@ -993,17 +993,22 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
     async def get_available_models(self) -> list[ModelInfo] | None:
         """Get available models for this agent.
 
-        Uses tokonomics model discovery to fetch models from configured providers.
-        Defaults to models.dev if no providers specified.
+        Those of the configured providers (``model_providers``), else those on models.dev
+        whose provider has a key set (of all supported providers if none has).
 
         Returns:
             List of tokonomics ModelInfo, or None if discovery fails
         """
-        from agentpool.agents.native_agent.model_catalog import discover_models
+        from agentpool.agents.native_agent.model_catalog import (
+            discover_models,
+            discover_runnable_models,
+        )
 
         # Pickers leave out models older than this: old ones can be costly (OpenRouter)
         delta = timedelta(days=200)
-        return await discover_models(self._providers or ["models.dev"], max_age=delta)
+        if self._providers:  # Chosen: their keys may be set elsewhere than in the environment
+            return await discover_models(self._providers, max_age=delta)
+        return await discover_runnable_models(["models.dev"], max_age=delta)
 
     async def models_for_lookup(self) -> list[ModelInfo] | None:
         """The whole catalogue: a model's details are found whatever its age."""

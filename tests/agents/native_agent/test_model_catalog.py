@@ -176,3 +176,62 @@ def test_bundled_price_data_knows_context_windows() -> None:
     assert context_window_of("anthropic:claude-sonnet-4-5-20250929") == 200_000  # Dated name
     assert context_window_of("gpt-4o-mini") == 128_000  # No provider
     assert context_window_of("function:stream") is None
+
+
+def _of(*providers: str) -> list[ModelInfo]:
+    return [ModelInfo(id="m", name="M", provider=provider) for provider in providers]
+
+
+async def _picker(agent: Agent[None, str]) -> list[str]:
+    models = await agent.get_available_models()
+    assert models is not None
+    return [m.provider for m in models]
+
+
+@pytest.fixture
+def _only_openai_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("ANTHROPIC_API_KEY", "MISTRAL_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "key")
+
+
+@pytest.mark.usefixtures("_only_openai_key")
+async def test_the_picker_has_the_models_of_providers_with_a_key(discovery: FakeDiscovery) -> None:
+    discovery.models = _of("openai", "anthropic", "some-reseller", "grok")
+    agent = Agent(name="a", model="test")
+    assert await _picker(agent) == ["openai"]
+    # A model's details are found whatever its provider
+    assert len(await agent.models_for_lookup() or []) == 4
+
+
+async def test_without_any_key_the_picker_has_all_supported_providers(
+    discovery: FakeDiscovery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    discovery.models = _of("openai", "anthropic", "google-gla", "some-reseller", "grok")
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    agent = Agent(name="a", model="test")
+    assert await _picker(agent) == ["openai", "anthropic", "google-gla"]
+
+
+@pytest.mark.usefixtures("_only_openai_key")
+async def test_providers_chosen_in_the_config_are_not_filtered(discovery: FakeDiscovery) -> None:
+    """Their key may be set elsewhere, e.g. in a model config."""
+    discovery.models = _of("anthropic", "some-reseller")
+    agent = Agent(name="a", model="test", providers=["anthropic"])
+    assert await _picker(agent) == ["anthropic", "some-reseller"]
+
+
+@pytest.mark.usefixtures("_only_openai_key")
+async def test_providers_are_checked_once_per_catalogue(
+    discovery: FakeDiscovery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    discovery.models = _of("openai", "anthropic")
+    agent = Agent(name="a", model="test")
+    assert await _picker(agent) == ["openai"]
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "key")
+    assert await _picker(agent) == ["openai"]
+    clear_model_catalog()
+    assert await _picker(agent) == ["openai", "anthropic"]

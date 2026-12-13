@@ -4,7 +4,8 @@
 models for models.dev). Agents ask for it on hot paths, so the result is kept here
 and shared by all agents that discover from the same providers: the whole
 catalogue, once, with the release-date cut-off (``max_age``) applied as it is read.
-A model picker can leave out old models while a lookup still finds them.
+A model picker can leave out old models, and those of providers that can't run here
+(most of models.dev's), while a lookup still finds them.
 """
 
 import asyncio
@@ -21,6 +22,8 @@ if TYPE_CHECKING:
 
     from tokonomics.model_discovery import ProviderType
     from tokonomics.model_discovery.model_info import ModelInfo
+
+    from agentpool.llm.inference import ProviderStatus
 
 
 type DiscoverySource = ProviderType | Literal["models.dev"]
@@ -45,6 +48,8 @@ class _Entry:
 
 _clock = time.monotonic
 _cache: dict[_CacheKey, _Entry] = {}
+_provider_status: dict[str, ProviderStatus] = {}
+"""Whether each provider's models can run, checked again when a catalogue is fetched."""
 # An asyncio.Lock binds to the loop it first waits in, so locks are per loop.
 _locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[_CacheKey, asyncio.Lock]] = (
     weakref.WeakKeyDictionary()
@@ -78,15 +83,43 @@ async def discover_models(
             if (models := _fresh(key)) is None:  # Else fetched while we waited
                 models = await get_all_models(providers=key)
                 _cache[key] = _Entry(models=models, fetched_at=_clock())
+                _provider_status.clear()
     if max_age is None:
         return list(models)
     cutoff = datetime.now() - max_age
     return [m for m in models if m.created_at is None or m.created_at >= cutoff]
 
 
+async def discover_runnable_models(
+    providers: Sequence[DiscoverySource],
+    max_age: timedelta | None = None,
+) -> list[ModelInfo]:
+    """The models of :func:`discover_models` that can run here: their provider has a key.
+
+    Without a key for any provider, those of all providers that are supported.
+    """
+    models = await discover_models(providers, max_age)
+    # A model of each provider not checked yet (checking imports SDKs: not on the loop)
+    unchecked = {m.provider: m.pydantic_ai_id for m in models if m.provider}
+    unchecked = {p: model for p, model in unchecked.items() if p not in _provider_status}
+    if unchecked:
+        _provider_status.update(await asyncio.to_thread(_check_providers, unchecked))
+    statuses = [(m, _provider_status.get(m.provider, "ready")) for m in models]
+    ready = [m for m, status in statuses if status == "ready"]
+    return ready or [m for m, status in statuses if status != "unsupported"]
+
+
+def _check_providers(models: dict[str, str]) -> dict[str, ProviderStatus]:
+    """Status of each provider, by a model ID of it."""
+    from agentpool.llm.inference import provider_status
+
+    return {provider: provider_status(model) for provider, model in models.items()}
+
+
 def clear_model_catalog() -> None:
     """Drop all cached catalogues, so the next lookup fetches again."""
     _cache.clear()
+    _provider_status.clear()
 
 
 def _fresh(key: _CacheKey) -> list[ModelInfo] | None:
