@@ -98,8 +98,8 @@ async def test_capability_tools(default_model: str):
         agent_3 = Agent(name="helper", system_prompt="You help with tasks", model=default_model)
         await pool.add_agent(agent_3)
         result = await agent_2.run("Execute task 'say hello' on agent with name `helper`")
-        assert result.get_tool_calls()
-        assert result.get_tool_calls()[0].tool_name == "task"
+        # The model may look up the nodes first
+        assert "task" in [call.tool_name for call in result.get_tool_calls()]
 
 
 @pytest.mark.integration
