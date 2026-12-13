@@ -72,7 +72,7 @@ wheels = [
 
 [[package]]
 name = "agentpool"
-version = "2.31.0"
+version = "2.32.0"
 source = { editable = "." }
 default-groups = ["dev", "docs", "lint"]
 dependencies = [
