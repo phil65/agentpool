@@ -11,6 +11,7 @@ from agentpool.acp_utils import DEFAULT_PERMISSION_OPTIONS
 from agentpool.log import get_logger
 from agentpool.tools.decisions import Approve, Deny
 from agentpool.ui.base import InputProvider
+from agentpool.ui.elicitation import enum_options
 from agentpool_server.acp_server.converters import given
 
 
@@ -23,25 +24,23 @@ logger = get_logger(__name__)
 
 
 def _create_enum_elicitation_options(schema: dict[str, Any]) -> list[v2.PermissionOption] | None:
-    """Create permission options for enum elicitation.
+    """Create permission options for enum elicitation (``enum`` or titled ``oneOf``).
 
     max 4 options (not more ids available)
     """
-    enum_values = schema.get("enum", [])
-    enum_names = schema.get("enumNames", enum_values)  # Use enumNames if available
+    choices = enum_options(schema) or []
     # Limit to 3 choices + cancel to keep ACP UI reasonable
-    if len(enum_values) > 3:  # noqa: PLR2004
-        logger.warning("Enum truncated for UI", enum_count=len(enum_values), showing_count=3)
-        enum_values = enum_values[:3]
-        enum_names = enum_names[:3]
+    if len(choices) > 3:  # noqa: PLR2004
+        logger.warning("Enum truncated for UI", enum_count=len(choices), showing_count=3)
+        choices = choices[:3]
 
-    if not enum_values:
+    if not choices:
         return None
 
     options = []
-    for i, (value, name) in enumerate(zip(enum_values, enum_names, strict=False)):
-        opt_id = f"enum_{i}_{value}"
-        option = v2.PermissionOption(option_id=opt_id, name=str(name), kind="allow_once")
+    for i, choice in enumerate(choices):
+        opt_id = f"enum_{i}_{choice.value}"
+        option = v2.PermissionOption(option_id=opt_id, name=choice.title, kind="allow_once")
         options.append(option)
     # Add cancel option
     options.append(v2.PermissionOption(option_id="cancel", name="Cancel", kind="reject_always"))
@@ -68,11 +67,11 @@ def _enum_field(schema: dict[str, Any]) -> tuple[str | None, dict[str, Any]] | N
     property (name returned). A bare string enum schema is accepted too (name None).
     """
     match schema:
-        case {"type": "string", "enum": list()}:
+        case {"type": "string", "enum": list()} | {"type": "string", "oneOf": list()}:
             return None, schema
         case {"type": "object", "properties": dict() as props} if len(props) == 1:
             name, prop = next(iter(props.items()))
-            if isinstance(prop, dict) and prop.get("type") == "string" and "enum" in prop:
+            if isinstance(prop, dict) and prop.get("type") == "string" and enum_options(prop):
                 return name, prop
             return None
         case _:
@@ -381,7 +380,7 @@ def _handle_enum_elicitation_response(
     Args:
         response: The client's choice
         name: Property the form asks for (the answer's key), None for a bare enum
-        schema: Schema of the enum (``enum`` holds the values)
+        schema: Schema of the enum (``enum`` or ``oneOf`` hold the values)
     """
     match response.outcome:
         case v2.SelectedPermissionOutcome(option_id="cancel"):
@@ -391,7 +390,7 @@ def _handle_enum_elicitation_response(
                 parts = option_id.split("_", 2)  # Split into ["enum", index, value]
                 if len(parts) >= 3:  # noqa: PLR2004
                     enum_index = int(parts[1])
-                    enum_values = schema.get("enum", [])
+                    enum_values = [choice.value for choice in enum_options(schema) or []]
                     if 0 <= enum_index < len(enum_values):
                         selected_value = enum_values[enum_index]
                         return types.ElicitResult(

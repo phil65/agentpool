@@ -6,6 +6,10 @@ translated for display only: the agent's own history keeps the original names an
 and the original tool name is kept in the tool metadata (``agentpoolTool``).
 
 Unknown tools keep their name and arguments and use OpenCode's generic renderer.
+
+Permission requests use OpenCode's action names too (``permission_action``): its prompt picks
+the view by action (``edit``: the diff, ``shell``: the command, ...), and its permission rules
+(saved "always" answers, session rules) are keyed by them.
 """
 
 from dataclasses import dataclass, field
@@ -39,7 +43,9 @@ TOOL_DISPLAYS: dict[str, ToolDisplay] = {
     "edit": ToolDisplay("edit", _EDIT),
     "regex_replace_lines": ToolDisplay("edit"),
     "grep": ToolDisplay("grep", {"file_pattern": "include"}),
-    "list_directory": ToolDisplay("list"),
+    # OpenCode lists folders through read since its list tool went (2026-04); the TUI has no
+    # list renderer (the web still has one)
+    "list_directory": ToolDisplay("read"),
     "load_skill": ToolDisplay("skill", {"skill_name": "id"}),
     "set_plan": ToolDisplay("todowrite", {"entries": "todos"}),
     "task": ToolDisplay("subagent", {"agent_or_team": "agent"}),
@@ -50,13 +56,14 @@ TOOL_DISPLAYS: dict[str, ToolDisplay] = {
     "Edit": ToolDisplay("edit", _FILE | _EDIT),
     "Glob": ToolDisplay("glob"),
     "Grep": ToolDisplay("grep", {"glob": "include"}),
-    "LS": ToolDisplay("list"),
+    "LS": ToolDisplay("read"),
     "WebFetch": ToolDisplay("webfetch"),
     "WebSearch": ToolDisplay("websearch"),
     "Task": ToolDisplay("subagent", {"subagent_type": "agent"}),
     "Agent": ToolDisplay("subagent", {"subagent_type": "agent"}),
     "Skill": ToolDisplay("skill", {"skill": "id"}),
     "TodoWrite": ToolDisplay("todowrite"),
+    "AskUserQuestion": ToolDisplay("question"),
     # Codex tools
     "web_search": ToolDisplay("websearch"),
 }
@@ -74,3 +81,27 @@ def display_input(tool_name: str, tool_input: dict[str, Any]) -> dict[str, Any]:
     if display is None or not display.rename:
         return tool_input
     return {display.rename.get(key, key): value for key, value in tool_input.items()}
+
+
+_PERMISSION_ACTIONS: dict[str, str] = {
+    # OpenCode's write and patch tools ask for "edit" (one rule covers every file change)
+    "write": "edit",
+    "patch": "edit",
+    # Tools without a renderer of their own
+    "MultiEdit": "edit",
+    "NotebookEdit": "edit",
+    # Codex approvals (``CodexAgent._on_approval``)
+    "command_execution": "shell",
+    "file_change": "edit",
+}
+
+
+def permission_action(tool_name: str) -> str:
+    """OpenCode permission action for a tool call (unknown tools keep their name).
+
+    Codex asks for skills as ``skill:<name>``: the action is ``skill``.
+    """
+    if tool_name.startswith("skill:"):
+        return "skill"
+    name = _PERMISSION_ACTIONS.get(tool_name, display_name(tool_name))
+    return _PERMISSION_ACTIONS.get(name, name)

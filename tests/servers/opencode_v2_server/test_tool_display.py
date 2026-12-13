@@ -18,7 +18,9 @@ if TYPE_CHECKING:
 def test_known_tools_map_to_opencode_renderers() -> None:
     assert display_name("bash") == "shell"
     assert display_name("Bash") == "shell"
-    assert display_name("list_directory") == "list"
+    # OpenCode lists folders through read (its list tool went in 2026-04)
+    assert display_name("list_directory") == "read"
+    assert display_name("LS") == "read"
     assert display_input("Edit", {"file_path": "a.py", "old_string": "x", "new_string": "y"}) == {
         "path": "a.py",
         "oldString": "x",
@@ -48,6 +50,6 @@ async def test_tool_call_is_shown_with_opencode_name(client: AsyncClient, pool: 
     await prompt_and_wait(client, sid, "list")
     assistant = next(m for m in await messages(client, sid) if m["type"] == "assistant")
     tool = assistant["content"][0]
-    assert tool["name"] == "list"
+    assert tool["name"] == "read"  # The TUI shows "→ Read <path>"
     assert set(tool["state"]["input"]) == {"path"}
     assert tool["state"]["metadata"][ORIGINAL_TOOL_KEY] == "list_directory"

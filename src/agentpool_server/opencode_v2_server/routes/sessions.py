@@ -201,7 +201,7 @@ async def session_create(
 @router.get("/api/session/active")
 async def session_active(state: StateDep) -> Response:
     """Sessions with a running execution."""
-    data = {sid: SessionActive() for sid, runner in state.runners.items() if runner.active}
+    data = {sid: SessionActive() for sid in state.active_session_ids()}
     return ok(SessionActiveResponse(data=data))
 
 

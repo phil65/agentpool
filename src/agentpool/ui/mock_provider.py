@@ -81,6 +81,11 @@ class MockInputProvider(InputProvider):
         from mcp import types
 
         result = types.ElicitResult(action="accept", content=self.elicitation_response)
-        call = InputCall(method="get_elicitation", args=(params,), kwargs={}, result=result)
+        call = InputCall(
+            method="get_elicitation",
+            args=(params,),
+            kwargs={"tool_call_id": tool_call_id},
+            result=result,
+        )
         self.calls.append(call)
         return result

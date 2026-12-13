@@ -814,7 +814,7 @@ and the migration step (§6) that should make the stopgap unnecessary.
 | Turn-counting history cut for fork/revert | `opencode_v2_server/session_ops.py` | stable message IDs (10.4) |
 | Timestamp-based file change selection | `opencode_v2_server/session_ops.py` | stable message IDs (10.4) |
 | Step-boundary inference, end-of-run usage | `opencode_v2_server/run_converter.py` | step events (10.5): done for native/Claude Code, inference kept for Codex/ACP/AG-UI |
-| Subagents as tool progress | `opencode_v2_server/run_converter.py` | step 3 |
+| Subagents as tool progress | `opencode_v2_server/run_converter.py` | done (2026-12-12): subagent runs are V2 child sessions (`children.py`) |
 | `pending_context` for skills and instructions | `opencode_v2_server/runner.py` | runtime instructions (10.9) |
 | Manual compaction flow | `opencode_v2_server/runner.py` | `compact()` on runtimes (10.9): now calls `node.compact()`; the summary turn stays |
 | Team member locking, synthetic team model | `opencode_v2_server/runner.py`, `catalog.py` | team runtimes (10.10) |
@@ -874,4 +874,18 @@ agent's review, largely matching §3–§10).
    diffs and reverts cover external agents' edits too. Plans have a `cancelled` status (ACP,
    which lacks it, gets `completed`). Fixed on the way: fsspec's write reported an overwritten
    file as new (old text ""), so a revert emptied it instead of restoring it.
+   The content items (`agents/events/events.py`, union `ToolCallContentItem`): `TextContentItem`,
+   `FileContentItem` (content with its path and line range), `DiffContentItem`,
+   `TerminalContentItem`, `LocationContentItem`, and (2026-12-12) `StatsContentItem`: how much a
+   search or listing found (`matches`, `files`, `truncated`; the latest per call wins). grep and
+   list_directory emit it, and so do Claude Code's Glob/Grep results and the OpenCode V2 agent's
+   grep/glob metadata. OpenCode V2 shows it as `matches` / `count` / `truncated` ("grep x (3
+   matches)"); ACP skips it (no place for counts, and a text line would repeat the tool's own
+   text and grep's title); AG-UI and the OpenAI API server don't see tool progress at all.
+   `AnswersContentItem` (2026-12-12): the user's answers to a call's questions, one list per
+   question (the question tool, Claude Code's AskUserQuestion result, the OpenCode V2 agent's
+   question metadata). OpenCode V2 shows it as `metadata.answers` (its question part lists the
+   answers); ACP skips it (the tool's text gives them). A
+   server's `match` over the items lists every type, so a new item is a deliberate decision per
+   server.
 7. **ACP v2 as the core of the ACP server** once Zed speaks v2 (`ACP_V2_SERVER.md`, Open).

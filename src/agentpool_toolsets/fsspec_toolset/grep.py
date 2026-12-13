@@ -162,7 +162,7 @@ async def grep_with_subprocess(
         path: Directory or file path to search
         backend: Grep backend to use (auto-detected if None)
         case_sensitive: Whether search is case-sensitive
-        max_matches: Maximum number of matches per file
+        max_matches: Maximum number of matches in total (more are reported as truncated)
         max_output_bytes: Maximum total output bytes
         exclude_patterns: Patterns to exclude from search
         use_gitignore: Whether to respect .gitignore files
@@ -225,10 +225,14 @@ async def grep_with_subprocess(
                 "was_truncated": False,
             }
 
-        # Use appropriate parser based on backend
-        if backend == "ripgrep":
-            return _parse_ripgrep_json_output(result.stdout or "", max_output_bytes)
-        return _parse_gnu_grep_output(result.stdout or "", max_output_bytes)
+        # Both tools limit matches per file (`--max-count`): the parsers cap the total
+        parse = _parse_ripgrep_json_output if backend == "ripgrep" else _parse_gnu_grep_output
+        return parse(
+            result.stdout or "",
+            max_output_bytes,
+            max_matches=max_matches,
+            context_lines=context_lines,
+        )
 
     except Exception as e:
         logger.exception("Error running grep command")
@@ -256,7 +260,7 @@ def _build_ripgrep_command(
         "--json",  # Use JSON output for robust parsing
         "--no-binary",
         "--max-count",
-        str(max_matches + 1),  # Request one extra to detect truncation
+        str(max_matches + 1),  # Per file; one extra to detect truncation (total: parser)
     ]
 
     if not case_sensitive:
@@ -336,7 +340,13 @@ def _build_gnu_grep_command(
     return cmd
 
 
-def _parse_ripgrep_json_output(stdout: str, max_output_bytes: int) -> dict[str, Any]:
+def _parse_ripgrep_json_output(
+    stdout: str,
+    max_output_bytes: int,
+    *,
+    max_matches: int | None = None,
+    context_lines: int = 0,
+) -> dict[str, Any]:
     """Parse ripgrep JSON output and format as markdown table.
 
     Ripgrep --json outputs one JSON object per line with type field:
@@ -345,99 +355,83 @@ def _parse_ripgrep_json_output(stdout: str, max_output_bytes: int) -> dict[str, 
     - "begin"/"end": file boundaries
     - "summary": final statistics
     """
-    if not stdout:
-        return {"matches": "", "match_count": 0, "was_truncated": False}
-
-    matches: list[dict[str, Any]] = []
-    total_bytes = 0
-    was_truncated = False
-    match_count = 0  # Track actual matches (not context lines)
-
+    entries: list[dict[str, Any]] = []
     for line in stdout.splitlines():
         if not line.strip():
             continue
         try:
             data = anyenv.load_json(line, return_type=dict)
-            entry_type = data.get("type")
-
-            if entry_type in ("match", "context"):
-                match_data = data.get("data", {})
-                path = match_data.get("path", {}).get("text", "")
-                line_num = match_data.get("line_number", 0)
-                content = match_data.get("lines", {}).get("text", "").rstrip("\n")
-
-                match_entry = {
-                    "path": path,
-                    "line": line_num,
-                    "content": content,
-                    "is_match": entry_type == "match",
-                }
-                entry_size = len(path) + len(str(line_num)) + len(content) + 10
-
-                if total_bytes + entry_size > max_output_bytes:
-                    was_truncated = True
-                    break
-
-                matches.append(match_entry)
-                total_bytes += entry_size
-
-                if entry_type == "match":
-                    match_count += 1
         except anyenv.JsonLoadError:
             continue
-
-    # Format as markdown table
-    if not matches:
-        return {"matches": "", "match_count": 0, "was_truncated": False}
-
-    table_lines = ["| File | Line | Content |", "|------|------|---------|"]
-    for m in matches:
-        # Escape pipe characters in content for markdown table
-        content = m["content"].replace("|", "\\|")
-        # Truncate long lines for readability
-        if len(content) > 100:  # noqa: PLR2004
-            content = content[:97] + "..."
-        # Mark match lines with indicator if there are context lines
-        prefix = "→ " if m.get("is_match") and match_count < len(matches) else ""
-        table_lines.append(f"| {m['path']} | {m['line']} | {prefix}{content} |")
-
-    return {
-        "matches": "\n".join(table_lines),
-        "match_count": match_count,
-        "was_truncated": was_truncated,
-    }
+        entry_type = data.get("type")
+        if entry_type in ("match", "context"):
+            match_data = data.get("data", {})
+            entries.append({
+                "path": match_data.get("path", {}).get("text", ""),
+                "line": match_data.get("line_number", 0),
+                "content": match_data.get("lines", {}).get("text", "").rstrip("\n"),
+                "is_match": entry_type == "match",
+            })
+    return _format_matches(*_limit_entries(entries, max_output_bytes, max_matches, context_lines))
 
 
-def _parse_gnu_grep_output(stdout: str, max_output_bytes: int) -> dict[str, Any]:
+def _limit_entries(
+    entries: list[dict[str, Any]],
+    max_output_bytes: int,
+    max_matches: int | None,
+    context_lines: int,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Keep entries up to `max_matches` matches in total and `max_output_bytes`.
+
+    Truncated means something was left out: a match beyond the limit, or an entry over
+    the size limit. Context lines after the last kept match belong to it only within
+    `context_lines`; the others lead up to a cut match and are dropped too.
+    """
+    kept: list[dict[str, Any]] = []
+    total_bytes = 0
+    match_count = 0
+    last_match: dict[str, Any] | None = None
+    for entry in entries:
+        limit_reached = max_matches is not None and match_count >= max_matches
+        if limit_reached:
+            if entry["is_match"]:
+                return kept, True
+            if last_match is None or not (
+                entry["path"] == last_match["path"]
+                and entry["line"] <= last_match["line"] + context_lines
+            ):
+                continue
+        entry_size = len(entry["path"]) + len(str(entry["line"])) + len(entry["content"]) + 10
+        if total_bytes + entry_size > max_output_bytes:
+            return kept, True
+        kept.append(entry)
+        total_bytes += entry_size
+        if entry["is_match"]:
+            match_count += 1
+            last_match = entry
+    return kept, False
+
+
+def _parse_gnu_grep_output(
+    stdout: str,
+    max_output_bytes: int,
+    *,
+    max_matches: int | None = None,
+    context_lines: int = 0,
+) -> dict[str, Any]:
     """Parse GNU grep output and format as markdown table.
 
     GNU grep output format (with `--null`): `file<NUL>linenum:content` for matches and
     `file<NUL>linenum-content` for context lines.
     """
-    if not stdout:
-        return {"matches": "", "match_count": 0, "was_truncated": False}
-
-    matches: list[dict[str, Any]] = []
-    total_bytes = 0
-    was_truncated = False
     line_pattern = re.compile(r"^(.*?)\0(\d+)([:-])(.*)$")
-
-    for line in stdout.splitlines():
-        if line.strip() and line != "--" and (match := line_pattern.match(line)):
-            path, line_num, sep, content = match.groups()
-            entry_size = len(path) + len(line_num) + len(content) + 10
-            if total_bytes + entry_size > max_output_bytes:
-                was_truncated = True
-                break
-            matches.append({
-                "path": path,
-                "line": int(line_num),
-                "content": content,
-                "is_match": sep == ":",
-            })
-            total_bytes += entry_size
-
-    return _format_matches(matches, was_truncated)
+    entries = [
+        {"path": path, "line": int(line_num), "content": content, "is_match": sep == ":"}
+        for line in stdout.splitlines()
+        if line.strip() and line != "--" and (match := line_pattern.match(line))
+        for path, line_num, sep, content in [match.groups()]
+    ]
+    return _format_matches(*_limit_entries(entries, max_output_bytes, max_matches, context_lines))
 
 
 def _format_matches(matches: list[dict[str, Any]], was_truncated: bool) -> dict[str, Any]:
@@ -504,7 +498,7 @@ async def grep_with_fsspec(
     try:
         file_paths = await filter_listing(fs, path, await fs._glob(glob_path))
         for file_path in file_paths:
-            if was_truncated or match_count >= max_matches or total_bytes >= max_output_bytes:
+            if was_truncated or total_bytes >= max_output_bytes:
                 was_truncated = True
                 break
 
@@ -522,11 +516,12 @@ async def grep_with_fsspec(
 
                 last_emitted = 0  # Last line number (1-based) added for this file
                 for idx, line in enumerate(lines):
+                    if not regex.search(line):
+                        continue
+                    # Truncated only if there is a match beyond the limit
                     if match_count >= max_matches or total_bytes >= max_output_bytes:
                         was_truncated = True
                         break
-                    if not regex.search(line):
-                        continue
                     start = max(idx - context_lines, last_emitted)
                     end = min(idx + context_lines + 1, len(lines))
                     for i in range(start, end):

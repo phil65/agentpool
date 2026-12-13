@@ -28,6 +28,7 @@ from agentpool.agents.quota import QuotaMeter, QuotaPool, QuotaStatus, from_time
 from agentpool.common_types import MCPServerStatus
 from agentpool.messaging import ChatMessage
 from agentpool.sessions import SessionData
+from agentpool.ui.elicitation import allow_custom_answer
 from agentpool.utils.pydantic_ai_helpers import get_builtin_tool_parts
 from opencode_v2_sdk.models import (
     FormBooleanField1,
@@ -480,10 +481,11 @@ def form_to_elicitation(form: FormInfo1) -> ElicitRequestFormParams:
         if fld.description:
             prop["description"] = fld.description
         match fld:
-            case FormStringField1(options=options, default=default):
+            case FormStringField1(options=options, default=default, custom=custom):
                 prop["type"] = "string"
                 if options:
                     prop["enum"] = [opt.label for opt in options]
+                    prop = allow_custom_answer(prop, allow=bool(custom))
                 if default is not None:
                     prop["default"] = default
             case FormNumberField1(default=default):
@@ -498,9 +500,10 @@ def form_to_elicitation(form: FormInfo1) -> ElicitRequestFormParams:
                 prop["type"] = "boolean"
                 if default is not None:
                     prop["default"] = default
-            case FormMultiselectField1(options=options, default=default):
+            case FormMultiselectField1(options=options, default=default, custom=custom):
                 prop["type"] = "array"
                 prop["items"] = {"type": "string", "enum": [opt.label for opt in options]}
+                prop = allow_custom_answer(prop, allow=bool(custom))
                 if default is not None:
                     prop["default"] = list(default)
             case FormExternalField(url=url):

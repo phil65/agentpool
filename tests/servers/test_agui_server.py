@@ -139,3 +139,18 @@ async def test_agui_server_custom_name(simple_agent_pool: AgentPool):
 
 if __name__ == "__main__":
     pytest.main(["-v", __file__])
+
+
+async def test_agui_ignores_result_stats():
+    """AG-UI has no tool progress: an event carrying result stats is dropped, not an error."""
+    from ag_ui.core import RunAgentInput
+    from pydantic_ai.ui.ag_ui import AGUIEventStream
+
+    from agentpool.agents.events import StatsContentItem, ToolCallProgressEvent
+
+    run_input = RunAgentInput(
+        thread_id="t", run_id="r", state=None, messages=[], tools=[], context=[], forwarded_props={}
+    )
+    stream = AGUIEventStream(run_input)
+    event = ToolCallProgressEvent(tool_call_id="c1", items=[StatsContentItem(matches=3)])
+    assert [e async for e in stream.handle_event(event)] == []  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]

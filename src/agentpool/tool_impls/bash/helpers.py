@@ -9,6 +9,16 @@ def truncate_output(output: str, limit: int) -> tuple[str, bool]:
     return f"...[truncated]\n{truncated}", True
 
 
+def join_streams(stdout: str, stderr: str) -> str:
+    """Stdout followed by stderr, the stderr part starting on a line of its own.
+
+    Streamed output comes as raw chunks: stdout need not end with a line break.
+    """
+    if stdout and stderr and not stdout.endswith("\n"):
+        return f"{stdout}\n{stderr}"
+    return stdout + stderr
+
+
 def format_output(
     stdout: str,
     stderr: str,
@@ -37,12 +47,3 @@ def format_output(
     if suffix_parts:
         return f"{output}\n\n{' | '.join(suffix_parts)}"
     return output
-
-
-def output_line(data: str) -> str:
-    """A chunk of streamed process output, ending with its line break.
-
-    Most exxec environments (the local one among them) stream output line by line with
-    the line breaks stripped; joined as they come, every line would run into the next.
-    """
-    return data if not data or data.endswith("\n") else data + "\n"

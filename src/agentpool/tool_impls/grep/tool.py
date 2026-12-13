@@ -181,11 +181,12 @@ class GrepTool(Tool[ToolResult]):
                     output += "\n\n[Results truncated]"
 
             # Emit formatted content for UI display
-            from agentpool.agents.events import TextContentItem
+            from agentpool.agents.events import StatsContentItem, TextContentItem
 
+            stats = StatsContentItem(matches=match_count, truncated=was_truncated)
             await ctx.events.tool_call_progress(
                 title=f"Found {match_count} matches",
-                items=[TextContentItem(text=output)],
+                items=[TextContentItem(text=output), stats],
                 replace_content=True,
             )
         except Exception as e:  # noqa: BLE001

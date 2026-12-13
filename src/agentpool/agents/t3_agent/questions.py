@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING, Any
 from mcp.types import ElicitRequestFormParams, ElicitResult
 from pydantic import BaseModel, ConfigDict, Field
 
+from agentpool.ui.elicitation import allow_custom_answer
+
 
 if TYPE_CHECKING:
     from mcp.types import ErrorData
@@ -70,8 +72,9 @@ class PendingQuestions(_Model):
 def to_elicitation(question: Question) -> ElicitRequestFormParams:
     """An MCP form asking one question.
 
-    Options become an enum of their labels (an array of them for multi-select);
-    without options the question takes free text.
+    Options become an enum of their labels (an array of them for multi-select), flagged
+    ``agentpool/allowCustom`` when T3 allows an own answer; without options the question
+    takes free text.
     """
     prop: dict[str, Any] = {"title": question.header or question.id}
     if question.question:
@@ -81,7 +84,9 @@ def to_elicitation(question: Question) -> ElicitRequestFormParams:
         prop |= {"type": "array", "items": {"type": "string", "enum": labels}}
     elif labels:
         prop |= {"type": "string", "enum": labels}
-    else:
+    if labels and question.allow_custom_answer:
+        prop = allow_custom_answer(prop)
+    elif not labels:
         prop["type"] = "string"
         if question.initial_answer is not None:
             prop["default"] = question.initial_answer

@@ -227,9 +227,51 @@ class FileContentItem:
     """Ending line number (1-based) if showing a range."""
 
 
+@dataclass(kw_only=True)
+class StatsContentItem:
+    """How much a search or listing found, for clients that show counts ("grep x (3 matches)").
+
+    Display only: the tool's text result says the same for the model. Servers map it onto
+    their protocol where it has a place for counts (OpenCode: ``matches``, ``count``,
+    ``truncated`` in the tool metadata) and skip it otherwise (ACP). The latest item of a
+    call wins.
+    """
+
+    type: Literal["stats"] = "stats"
+    """Content type identifier."""
+    matches: int | None = None
+    """Matching lines (content searches)."""
+    files: int | None = None
+    """Files (or directory entries) found or listed."""
+    truncated: bool = False
+    """Whether the result stopped at a limit (there is more than reported)."""
+
+
+@dataclass(kw_only=True)
+class AnswersContentItem:
+    """The user's answers to the questions a tool asked (question tool, AskUserQuestion).
+
+    Display only: the tool's text result says the same for the model. Servers map it onto
+    their protocol where a question call can show its answers (OpenCode:
+    ``metadata.answers``) and skip it otherwise (ACP).
+    """
+
+    type: Literal["answers"] = "answers"
+    """Content type identifier."""
+    answers: list[list[str]]
+    """One list per question, in the order asked: the chosen options or own answers
+    (empty: unanswered)."""
+
+
 # Union type for all tool call content items
 ToolCallContentItem = (
-    TerminalContentItem | DiffContentItem | LocationContentItem | TextContentItem | FileContentItem
+    TerminalContentItem
+    | DiffContentItem
+    | LocationContentItem
+    | TextContentItem
+    | FileContentItem
+    | StatsContentItem
+    | AnswersContentItem
 )
 
 
@@ -732,6 +774,8 @@ class TaskStartedEvent:
     """Nesting depth (1 = started by the main agent)."""
     stoppable: bool = False
     """Whether ``BaseAgent.stop_task`` can stop it (servers offer cancelling its tool call)."""
+    session_id: str | None = None
+    """Pool session the task runs in (a subagent's child session), if it has its own."""
     event_kind: Literal["task_started"] = "task_started"
     """Event type identifier."""
 

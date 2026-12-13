@@ -29,6 +29,13 @@ type _CacheKey = tuple[DiscoverySource, ...]
 CATALOG_TTL_SECONDS = 3600.0
 """How long a fetched catalogue is reused before it is fetched again."""
 
+FAILED_FETCH_TTL_SECONDS = 60.0
+"""How long an empty (failed) fetch is remembered before the next caller retries.
+
+Without it every caller retried at once: offline, each one waited for its own
+timeout (the same storm tokonomics' price list had).
+"""
+
 
 @dataclass(frozen=True, slots=True)
 class _Entry:
@@ -50,9 +57,9 @@ async def discover_models(
 ) -> list[ModelInfo]:
     """Return the models of ``providers``, fetching them at most once per TTL.
 
-    Concurrent callers for the same providers share one fetch. Empty results
-    are not cached: tokonomics reports a failed provider as no models, and
-    such a failure (no network, say) should be retried by the next caller.
+    Concurrent callers for the same providers share one fetch. An empty result
+    (tokonomics reports a failed provider as no models, e.g. no network) is kept
+    only for ``FAILED_FETCH_TTL_SECONDS``, so a later caller retries.
 
     Args:
         providers: Providers to discover from, e.g. ``["models.dev"]``.
@@ -70,8 +77,7 @@ async def discover_models(
         async with loop_locks.setdefault(key, asyncio.Lock()):
             if (models := _fresh(key)) is None:  # Else fetched while we waited
                 models = await get_all_models(providers=key)
-                if models:
-                    _cache[key] = _Entry(models=models, fetched_at=_clock())
+                _cache[key] = _Entry(models=models, fetched_at=_clock())
     if max_age is None:
         return list(models)
     cutoff = datetime.now() - max_age
@@ -85,6 +91,9 @@ def clear_model_catalog() -> None:
 
 def _fresh(key: _CacheKey) -> list[ModelInfo] | None:
     entry = _cache.get(key)
-    if entry is None or _clock() - entry.fetched_at > CATALOG_TTL_SECONDS:
+    if entry is None:
+        return None
+    ttl = CATALOG_TTL_SECONDS if entry.models else FAILED_FETCH_TTL_SECONDS
+    if _clock() - entry.fetched_at > ttl:
         return None
     return entry.models

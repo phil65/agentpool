@@ -263,3 +263,26 @@ def test_mcp_and_usage_limits_converters() -> None:
         ("monthly", 10.0, "P1M"),
     ]
     assert from_usage_info(None).pools == []
+
+
+def test_form_custom_fields_get_the_custom_answer_flag() -> None:
+    form = FormInfo1(
+        id="frm_1",
+        session_id="ses_1",
+        title="Questions",
+        fields=[
+            FormStringField1(
+                key="q0", options=[FormOption(value="a", label="A")], custom=True, required=True
+            ),
+            FormMultiselectField1(
+                key="q1", options=[FormOption(value="b", label="B")], custom=True
+            ),
+            FormStringField1(key="q2", options=[FormOption(value="c", label="C")], custom=False),
+        ],
+    )
+    props = form_to_elicitation(form).requested_schema["properties"]
+    assert props["q0"]["_meta"] == {"agentpool/allowCustom": True}
+    assert props["q1"]["_meta"] == {"agentpool/allowCustom": True}
+    assert "_meta" not in props["q2"]
+    accepted = ElicitResult(action="accept", content={"q0": "own text", "q1": ["B", "more"]})
+    assert elicitation_to_form_answer(form, accepted) == {"q0": "own text", "q1": ["b", "more"]}

@@ -4,10 +4,14 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
+import pytest
 
 from agentpool.agents.events import (
+    AnswersContentItem,
     DiffContentItem,
     PlanUpdateEvent,
+    StatsContentItem,
+    TextContentItem,
     ToolCallCompleteEvent,
     ToolCallProgressEvent,
     ToolCallStartEvent,
@@ -15,7 +19,11 @@ from agentpool.agents.events import (
 from agentpool.utils.todos import PlanEntry
 from agentpool_server.opencode_v2_server.events import new_session_id
 from agentpool_server.opencode_v2_server.run_converter import RunEventConverter
-from agentpool_server.opencode_v2_server.tool_display import display_input, display_name
+from agentpool_server.opencode_v2_server.tool_display import (
+    display_input,
+    display_name,
+    permission_action,
+)
 from opencode_v2_sdk import models
 
 from .conftest import create_session, wait_for
@@ -229,3 +237,225 @@ async def test_an_edit_permission_shows_the_diff(
         f"/api/session/{sid}/permission/{request['id']}/reply", json={"decision": "reject"}
     )
     await client.post(f"/api/experimental/session/{sid}/wait")
+
+
+@pytest.mark.parametrize(
+    ("tool", "stats", "expected"),
+    [
+        ("grep", StatsContentItem(matches=3), {"matches": 3, "truncated": False}),
+        ("Glob", StatsContentItem(files=7, truncated=True), {"count": 7, "truncated": True}),
+        ("list_directory", StatsContentItem(files=2), {"count": 2, "truncated": False}),
+    ],
+)
+def test_result_stats_become_the_counts_opencode_renders(
+    tool: str, stats: StatsContentItem, expected: dict[str, Any]
+) -> None:
+    """The grep renderer reads ``metadata.matches``, glob ``metadata.count`` ("(3 matches)")."""
+    converter, emitted = _converter()
+    found = ToolCallProgressEvent(
+        tool_call_id="c1", items=[TextContentItem(text="found"), stats], replace_content=True
+    )
+    _run_tool(converter, tool, {"pattern": "x"}, found)
+    converter.finish()
+
+    metadata = _success(emitted).metadata or {}
+    assert {k: metadata[k] for k in ("matches", "count", "truncated") if k in metadata} == expected
+    assert metadata["output"] == "found"  # The item adds no text
+
+
+def test_the_latest_result_stats_win() -> None:
+    converter, emitted = _converter()
+    first = ToolCallProgressEvent(tool_call_id="c1", items=[StatsContentItem(matches=1)])
+    second = ToolCallProgressEvent(tool_call_id="c1", items=[StatsContentItem(matches=4)])
+    _run_tool(converter, "grep", {"pattern": "x"}, first, second)
+    converter.finish()
+
+    assert (_success(emitted).metadata or {})["matches"] == 4
+
+
+def test_tools_without_result_stats_send_no_counts() -> None:
+    converter, emitted = _converter()
+    _run_tool(converter, "grep", {"pattern": "x"})
+    converter.finish()
+
+    metadata = _success(emitted).metadata or {}
+    assert not {"matches", "count", "truncated"} & metadata.keys()
+
+
+def _plan(*entries: tuple[str, str]) -> PlanUpdateEvent:
+    plan = [PlanEntry(content=c, status=s) for c, s in entries]  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+    return PlanUpdateEvent(entries=plan, tool_call_id="c1")
+
+
+def test_step_plan_tools_are_followed_by_the_todo_checklist() -> None:
+    """The TUI's checklist and sidebar read ``input.todos`` of the latest ``todowrite``."""
+    converter, emitted = _converter()
+    plan = _plan(("Fix", "in_progress"), ("Test", "pending"))
+    _run_tool(converter, "update_plan_entry", {"index": 0, "status": "in_progress"}, plan)
+    converter.finish()
+
+    started = [d for cls, d in emitted if cls is models.SessionToolInputStarted]
+    assert [(d.id, d.name) for d in started] == [
+        ("c1", "update_plan_entry"),
+        ("c1-plan", "todowrite"),
+    ]
+    todos = [
+        {"content": "Fix", "status": "in_progress", "priority": "medium"},
+        {"content": "Test", "status": "pending", "priority": "medium"},
+    ]
+    (called,) = [d for cls, d in emitted if cls is models.SessionToolCalled and d.id == "c1-plan"]
+    assert called.input == {"todos": todos}
+    (done,) = [d for cls, d in emitted if cls is models.SessionToolSuccess and d.id == "c1-plan"]
+    assert (done.metadata or {})["todos"] == todos
+    assert done.assistant_message_id == called.assistant_message_id
+
+
+def test_no_extra_checklist_without_a_plan_change() -> None:
+    """``set_plan`` is a todowrite itself; a failed step tool changed nothing."""
+    converter, emitted = _converter()
+    _run_tool(converter, "set_plan", {"entries": []}, _plan(("Fix", "pending")))
+    converter.handle(
+        ToolCallStartEvent(tool_call_id="c2", tool_name="update_plan_entry", title="u")
+    )
+    converter.handle(
+        ToolCallCompleteEvent(
+            tool_call_id="c2",
+            tool_name="update_plan_entry",
+            tool_input={"index": 9},
+            tool_result="Error: Index 9 out of range (0-0)",
+            agent_name="a",
+            message_id="",
+        )
+    )
+    converter.finish()
+
+    names = [d.name for cls, d in emitted if cls is models.SessionToolInputStarted]
+    assert names == ["todowrite", "update_plan_entry"]
+
+
+@pytest.mark.parametrize(
+    ("tool", "action"),
+    [
+        # AgentPool tools
+        ("bash", "shell"),
+        ("sandbox_bash", "shell"),
+        ("write", "edit"),
+        ("edit", "edit"),
+        ("regex_replace_lines", "edit"),
+        ("read", "read"),
+        ("list_directory", "read"),
+        ("grep", "grep"),
+        ("load_skill", "skill"),
+        ("task", "subagent"),
+        # Claude Code tools
+        ("Bash", "shell"),
+        ("Write", "edit"),
+        ("Edit", "edit"),
+        ("MultiEdit", "edit"),
+        ("NotebookEdit", "edit"),
+        ("Read", "read"),
+        ("Glob", "glob"),
+        ("WebFetch", "webfetch"),
+        ("WebSearch", "websearch"),
+        ("Task", "subagent"),
+        # Codex approvals
+        ("command_execution", "shell"),
+        ("file_change", "edit"),
+        ("skill:pdf", "skill"),
+        # Anything else keeps its name (generic "Call tool X")
+        ("add", "add"),
+    ],
+)
+def test_permission_actions_are_opencodes(tool: str, action: str) -> None:
+    """OpenCode's prompt picks its view by action (``edit``: the diff, ``shell``: the command)."""
+    assert permission_action(tool) == action
+
+
+async def _permission_request(
+    client: AsyncClient, pool: Any, tool: Any, name: str, args: dict[str, Any]
+) -> dict[str, Any]:
+    """The permission request of one ``guarded`` call of ``tool`` (named ``name``)."""
+
+    async def stream(messages: list[Any], info: AgentInfo) -> AsyncIterator[Any]:
+        if len(messages) == 1:
+            yield {0: DeltaToolCall(name=name, json_args=json.dumps(args), tool_call_id="c1")}
+        else:
+            yield "done"
+
+    agent = pool.all_agents["guarded"]
+    agent.tools.register_tool(tool, name_override=name)
+    agent._model = FunctionModel(stream_function=stream)
+    sid = await create_session(client, agent="guarded")
+    await client.post(f"/api/session/{sid}/prompt", json={"text": "go"})
+
+    async def asked() -> bool:
+        return bool((await client.get(f"/api/session/{sid}/permission")).json()["data"])
+
+    await wait_for(asked)
+    request: dict[str, Any] = (await client.get(f"/api/session/{sid}/permission")).json()["data"][0]
+    await client.post(
+        f"/api/session/{sid}/permission/{request['id']}/reply", json={"decision": "reject"}
+    )
+    await client.post(f"/api/experimental/session/{sid}/wait")
+    return request
+
+
+async def test_a_write_permission_is_an_edit_with_its_diff(
+    client: AsyncClient, pool: Any, tmp_path: Path
+) -> None:
+    target = tmp_path / "new.txt"
+
+    def write(path: str, content: str) -> str:
+        """Write a file."""
+        return "written"
+
+    args = {"path": str(target), "content": "one\ntwo\n"}
+    request = await _permission_request(client, pool, write, "write", args)
+    assert request["action"] == "edit"
+    assert request["resources"] == [str(target)]
+    (file,) = request["metadata"]["files"]
+    assert "+one" in file["patch"]
+
+
+async def test_claude_code_permissions_use_opencode_actions(
+    client: AsyncClient, pool: Any, tmp_path: Path
+) -> None:
+    target = tmp_path / "a.py"
+    target.write_text("x = 1\n")
+
+    def edit(file_path: str, old_string: str, new_string: str) -> str:
+        """Edit a file (Claude Code's arguments)."""
+        return "edited"
+
+    args = {"file_path": str(target), "old_string": "x = 1", "new_string": "x = 2"}
+    request = await _permission_request(client, pool, edit, "Edit", args)
+    assert request["action"] == "edit"
+    (file,) = request["metadata"]["files"]
+    assert "-x = 1" in file["patch"]
+    assert "+x = 2" in file["patch"]
+
+
+async def test_a_shell_permission_is_a_shell_action(client: AsyncClient, pool: Any) -> None:
+    def bash(command: str) -> str:
+        """Run a command (Claude Code's Bash)."""
+        return ""
+
+    request = await _permission_request(client, pool, bash, "Bash", {"command": "echo hi"})
+    assert request["action"] == "shell"
+    assert request["resources"] == ["echo hi"]
+
+
+@pytest.mark.parametrize("tool", ["question", "AskUserQuestion"])
+def test_question_answers_go_to_the_question_renderer(tool: str) -> None:
+    """OpenCode's question part lists ``metadata.answers`` (else "Asked N questions")."""
+    converter, emitted = _converter()
+    args = {"questions": [{"question": "Which database?", "header": "DB", "options": []}]}
+    answers = ToolCallProgressEvent(
+        tool_call_id="c1", items=[AnswersContentItem(answers=[["MariaDB"]])]
+    )
+    _run_tool(converter, tool, args, answers)
+    (started,) = [d for cls, d in emitted if cls is models.SessionToolInputStarted]
+    assert started.name == "question"
+    success = _success(emitted)
+    assert success.metadata is not None
+    assert success.metadata["answers"] == [["MariaDB"]]

@@ -15,7 +15,7 @@ from exxec.events import (
 
 from agentpool.agents.context import AgentContext  # noqa: TC001
 from agentpool.log import get_logger
-from agentpool.tool_impls.bash.helpers import format_output, output_line, truncate_output
+from agentpool.tool_impls.bash.helpers import format_output, join_streams, truncate_output
 from agentpool.tools.base import Tool, ToolResult
 from agentpool.utils.streams import closing
 
@@ -106,7 +106,6 @@ class BashTool(Tool[ToolResult]):
                             process_id = pid
                             await ctx.events.process_started(pid, cmd, success=True)
                         case OutputEvent(process_id=pid, data=data, stream=stream):
-                            data = output_line(data)
                             if stream == "stderr":
                                 stderr_parts.append(data)
                             else:
@@ -114,7 +113,7 @@ class BashTool(Tool[ToolResult]):
                             await ctx.events.process_output(pid, data)
                         case ProcessCompletedEvent(process_id=pid, exit_code=code_):
                             exit_code = code_
-                            combined = "".join(stdout_parts) + "".join(stderr_parts)
+                            combined = join_streams("".join(stdout_parts), "".join(stderr_parts))
                             await ctx.events.process_exit(pid, exit_code, final_output=combined)
                         case ProcessErrorEvent(error=err, exit_code=code_):
                             error_msg = err
@@ -141,7 +140,7 @@ class BashTool(Tool[ToolResult]):
             truncated = stdout_truncated or stderr_truncated
         # Format error response
         if error_msg:
-            output = stdout + stderr if stdout or stderr else ""
+            output = join_streams(stdout, stderr)
             result_output = f"{output}\n\nError: {error_msg}\nExit code: {exit_code}"
             return ToolResult(content=result_output)
 

@@ -121,3 +121,14 @@ def test_server_paths(first: str, second: str, *, same: bool) -> None:
 @pytest.mark.parametrize("text", ["proj_123", "~/src/app", "src/app"])
 def test_project_ids_and_relative_paths_are_not_server_paths(text: str) -> None:
     assert server_path(text) is None
+
+
+def test_custom_answers_are_flagged() -> None:
+    """T3 questions allow own answers by default: the enum gets agentpool's flag."""
+    question = Question.model_validate({"id": "c", "question": "Which?", "options": _OPTIONS})
+    prop = to_elicitation(question).requested_schema["properties"]["c"]
+    assert prop["_meta"] == {"agentpool/allowCustom": True}
+    accept = types.ElicitResult(action="accept", content={"c": "Green"})
+    assert to_answer(question, accept) == "Green"
+    closed = question.model_copy(update={"allow_custom_answer": False})
+    assert "_meta" not in to_elicitation(closed).requested_schema["properties"]["c"]
