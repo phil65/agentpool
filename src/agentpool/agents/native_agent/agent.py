@@ -807,7 +807,7 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
                                     step_id=step_id,
                                     usage=last.usage,
                                     finish_reason=last.finish_reason,
-                                    cost=await response_cost(last),
+                                    cost=response_cost(last),
                                     model_name=last.model_name,
                                 )
                         # Stream events from tool call nodes

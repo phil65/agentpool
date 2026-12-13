@@ -36,16 +36,13 @@ class ChatMessageList(EventedList[ChatMessage[Any]]):
     def get_history_tokens(self, fallback_model: str | None = None) -> int:
         """Get total token count for all messages.
 
-        Uses cost_info when available, falls back to tiktoken estimation
-        for messages without usage information.
+        Uses the messages' usage, and estimates it (tiktoken) for those without.
 
         Returns:
             Total token count across all messages
         """
-        # Use cost_info if available
-        total = sum(m.usage.total_tokens for m in self if m.cost_info)
-        # For messages without cost_info, estimate using tiktoken
-        if msgs := [msg for msg in self if not msg.cost_info]:
+        total = sum(m.usage.total_tokens for m in self)
+        if msgs := [msg for msg in self if not msg.usage.total_tokens]:
             if fallback_model:
                 model_name = fallback_model
             else:

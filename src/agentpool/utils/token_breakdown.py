@@ -107,7 +107,7 @@ def count_tokens(text: str, model_name: str | None = None) -> int:
     return encoded_length(text, model_name or DEFAULT_ENCODING_MODEL)
 
 
-async def calculate_usage_from_parts(
+def calculate_usage_from_parts(
     input_parts: Sequence[UserContent],
     response_parts: Sequence[ModelResponsePart],
     text_content: str,
@@ -150,7 +150,7 @@ async def calculate_usage_from_parts(
     run_usage = RunUsage(input_tokens=input_tokens, output_tokens=output_tokens)
 
     # Calculate cost
-    cost_info = await TokenCost.from_usage(
+    cost_info = TokenCost.from_usage(
         usage=run_usage,
         model=model_name or "unknown",
         provider=provider,

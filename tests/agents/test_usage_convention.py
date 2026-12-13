@@ -275,7 +275,7 @@ async def test_cost_of_a_cached_turn_bills_cache_once() -> None:
         )
     )
     usage.requests = 1
-    cost = await TokenCost.from_usage(usage, "claude-sonnet-4-5", provider="anthropic")
+    cost = TokenCost.from_usage(usage, "claude-sonnet-4-5", provider="anthropic")
     assert cost is not None
     # Sonnet 4.5: $3 input, $0.30 cache read, $3.75 cache write, $15 output per MTok
     expected = (110 * 3 + 10_000 * 0.3 + 1_000 * 3.75 + 100 * 15) / 1_000_000

@@ -179,6 +179,12 @@ class AgentPool[TPoolDeps = None](BaseRegistry[NodeName, MessageNode[Any, Any]])
                     agent.tools.add_provider(aggregating_provider)
                 # Initialize storage
                 await self.exit_stack.enter_async_context(self.storage)
+                if self.manifest.update_prices:
+                    from genai_prices import UpdatePrices
+
+                    prices = UpdatePrices()  # In a background thread, shared by all pools
+                    prices.start()
+                    self.exit_stack.callback(prices.stop)
                 await self._enter_nodes([*agents, *teams])  # Can be parallel
                 # Triggers last (they run nodes), so they stop first
                 await self.exit_stack.enter_async_context(self.router.triggers)

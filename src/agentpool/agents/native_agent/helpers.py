@@ -189,7 +189,7 @@ def extract_text_from_messages(
     return content
 
 
-async def response_cost(response: ModelResponse) -> Decimal | None:
+def response_cost(response: ModelResponse) -> Decimal | None:
     """Cost of a single model response (provider-reported cost, else calculated)."""
     from pydantic_ai.usage import RunUsage
 
@@ -200,7 +200,7 @@ async def response_cost(response: ModelResponse) -> Decimal | None:
         return Decimal(str(provider_cost))
     usage = RunUsage(requests=1)
     usage.incr(response.usage)
-    cost = await TokenCost.from_usage(
+    cost = TokenCost.from_usage(
         model=response.model_name or "", usage=usage, provider=response.provider_name
     )
     return cost.total_cost if cost is not None else None

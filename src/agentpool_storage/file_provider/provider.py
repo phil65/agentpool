@@ -543,7 +543,8 @@ class FileProvider(StorageProvider):
 
 def _to_chat_message(msg: MessageData) -> ChatMessage[str]:
     """Convert stored message data to ChatMessage."""
-    cost_info = TokenCost(total_cost=Decimal(str(msg.get("cost") or 0)))
+    cost = msg.get("cost")
+    cost_info = TokenCost(total_cost=Decimal(str(cost))) if cost is not None else None
     # Build kwargs, only including timestamp/message_id if they have values
     kwargs: dict[str, Any] = {
         "content": msg["content"],

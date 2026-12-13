@@ -243,6 +243,14 @@ class AgentsManifest(Schema):
     conversion: ConversionConfig = Field(default_factory=ConversionConfig)
     """Document conversion configuration."""
 
+    update_prices: bool = Field(default=True, title="Update model prices")
+    """Whether to download current model prices while the pool runs (hourly, from GitHub).
+
+    They are used to calculate what runs cost. Without it, costs come from the prices
+    the installed ``genai-prices`` package has: newer models have none, and prices that
+    changed since are wrong.
+    """
+
     responses: dict[str, StructuredResponseConfig] = Field(
         default_factory=dict,
         json_schema_extra={

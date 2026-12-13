@@ -1147,13 +1147,13 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             usage = RunUsage()
             for turn_usage in usage_updates:
                 usage.incr(turn_usage)
-            cost_info = await TokenCost.from_usage(
+            cost_info = TokenCost.from_usage(
                 usage=usage,
                 model=self.model_name or "unknown",
                 provider=self._provider_type,
             )
         else:
-            usage, cost_info = await calculate_usage_from_parts(
+            usage, cost_info = calculate_usage_from_parts(
                 input_parts=prompts,
                 response_parts=reconstructor.all_response_parts,
                 text_content=text_content,

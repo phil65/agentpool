@@ -1,7 +1,6 @@
 """Parallel, unordered group of agents / nodes."""
 
 import asyncio
-from decimal import Decimal
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -130,12 +129,9 @@ class Team[TDeps = None](BaseTeam[TDeps, Any]):
         result = await self.execute(*processed_prompts, **kwargs)
         message_id = str(uuid4())  # Always generate unique response ID
         run_usage = RunUsage()
-        cost = TokenCost(total_cost=Decimal(0))
         for msg in result:
             if msg.message:
                 run_usage.incr(msg.message.usage)
-                if msg.message.cost_info:
-                    cost.incr(msg.message.cost_info)
         message = ChatMessage(
             content=[r.message.content for r in result if r.message],
             messages=[m for r in result if r.message for m in r.message.messages],
@@ -143,7 +139,7 @@ class Team[TDeps = None](BaseTeam[TDeps, Any]):
             name=self.name,
             message_id=message_id,
             usage=run_usage,
-            cost_info=cost,
+            cost_info=TokenCost.total(r.message.cost_info for r in result if r.message),
             session_id=user_msg.session_id,
             parent_id=user_msg.message_id,
             metadata={

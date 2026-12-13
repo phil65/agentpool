@@ -9,8 +9,9 @@ os.environ["OPENCODE_V2_SDK_STRICT_MODELS"] = "1"
 
 import annotationlib
 import inspect
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from genai_prices import UpdatePrices
 from pydantic_ai.models import Model
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.settings import ModelSettings, merge_model_settings
@@ -18,6 +19,10 @@ import pytest
 import yamling
 
 from agentpool import Agent, AgentPool, AgentsManifest, NativeAgentConfig
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 TEST_RESPONSE = "I am a test response"
@@ -78,6 +83,14 @@ def live_model_settings(request: pytest.FixtureRequest, monkeypatch: pytest.Monk
         return merge_model_settings(LIVE_MODEL_SETTINGS, own_settings(self))
 
     monkeypatch.setattr(Model, "settings", property(settings))
+
+
+@pytest.fixture(scope="session", autouse=True)
+def no_price_updates() -> Iterator[None]:
+    """Pools don't download model prices in tests: costs come from the installed ones."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(UpdatePrices, "start", lambda self, *, wait=False: None)
+        yield
 
 
 @pytest.fixture(scope="session", autouse=True)

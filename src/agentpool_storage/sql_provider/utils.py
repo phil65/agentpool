@@ -41,8 +41,8 @@ def aggregate_token_usage(messages: Sequence[ChatMessage[str]]) -> RunUsage:
 def to_chat_message(db_message: Message) -> ChatMessage[str]:
     """Convert database message to ChatMessage."""
     cost_info = None
-    if db_message.total_tokens is not None:
-        cost_info = TokenCost(total_cost=Decimal(db_message.cost or 0.0))
+    if db_message.cost is not None:
+        cost_info = TokenCost(total_cost=Decimal(db_message.cost))
     return ChatMessage[str](
         message_id=db_message.id,
         session_id=db_message.session_id,

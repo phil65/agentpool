@@ -448,7 +448,7 @@ class AGUIAgent[TDeps = None](BaseAgent[TDeps, str]):
         async for e in self._drain_event_queue():
             yield e
         # Calculate approximate token usage from what we can observe
-        usage, cost_info = await calculate_usage_from_parts(
+        usage, cost_info = calculate_usage_from_parts(
             input_parts=prompts,
             response_parts=reconstructor.all_response_parts,
             text_content=reconstructor.text_content,

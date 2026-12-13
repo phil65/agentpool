@@ -1,7 +1,6 @@
 """Claude storage converters."""
 
 import base64
-from decimal import Decimal
 from typing import TYPE_CHECKING, Any, assert_never, cast
 
 from clawd_code_sdk.models import (
@@ -40,7 +39,7 @@ from pydantic_ai import (
 )
 
 from agentpool.log import get_logger
-from agentpool.messaging import ChatMessage, TokenCost
+from agentpool.messaging import ChatMessage
 from agentpool.utils.time_utils import parse_iso_timestamp
 
 
@@ -175,8 +174,7 @@ def entry_to_chat_message(
     content = extract_text_content(message)
     # Build pydantic-ai message
     pydantic_message = build_pydantic_message(entry, message, timestamp, tool_id_mapping or {})
-    # Extract token usage and cost
-    cost_info = None
+    # Extract token usage (Claude doesn't store what it cost)
     model = None
     finish_reason = None
     input_tokens = 0
@@ -187,8 +185,6 @@ def entry_to_chat_message(
             usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens
         )
         output_tokens = usage.output_tokens
-        if input_tokens or output_tokens:
-            cost_info = TokenCost(total_cost=Decimal(0))  # Claude doesn't store cost directly
         model = normalize_model_name(message.model)
         finish_reason = message.stop_reason
 
@@ -199,7 +195,6 @@ def entry_to_chat_message(
         message_id=entry.uuid,
         name="claude" if isinstance(entry, ClaudeAssistantEntry) else None,
         model_name=model,
-        cost_info=cost_info,
         usage=RunUsage(input_tokens=input_tokens, output_tokens=output_tokens),
         timestamp=timestamp,
         parent_id=entry.parent_uuid,

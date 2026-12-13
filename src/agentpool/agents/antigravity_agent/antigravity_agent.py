@@ -973,7 +973,7 @@ class AntigravityAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputD
         if step_costs:
             cost_info: TokenCost | None = TokenCost(total_cost=sum(step_costs, Decimal(0)))
         else:
-            cost_info = await TokenCost.from_usage(
+            cost_info = TokenCost.from_usage(
                 usage=run_usage, model=self.model_name, provider="google"
             )
 
@@ -1002,7 +1002,7 @@ class AntigravityAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputD
         usage = to_request_usage(current - seen)
         run_usage = RunUsage(requests=1)
         run_usage.incr(usage)
-        cost = await TokenCost.from_usage(usage=run_usage, model=self.model_name, provider="google")
+        cost = TokenCost.from_usage(usage=run_usage, model=self.model_name, provider="google")
         return StepCompletedEvent(
             step_id=str(uuid4()),
             usage=usage,
