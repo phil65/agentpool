@@ -48,8 +48,6 @@ class PermissionModeOption(ConfigOption["AnyOpenCodeV2Agent"]):
         return agent._answer_mode
 
     async def _apply(self, agent: AnyOpenCodeV2Agent, value: str) -> None:
-        # Choosing a mode replaces configured rules: the mode's one rule applies
-        agent._explicit_permissions = None
         agent._permission_mode = cast("OpenCodePermissionMode", value)
         await agent._sync_session_permissions()
 

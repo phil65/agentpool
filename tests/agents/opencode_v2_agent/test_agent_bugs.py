@@ -1,6 +1,7 @@
 """Permissions, metadata, steering, variants and startup of the OpenCode V2 agent (#73)."""
 
 import asyncio
+from contextvars import copy_context
 import sys
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
@@ -13,8 +14,9 @@ from agentpool.agents.opencode_v2_agent.config_options import (
     PermissionModeOption,
     VariantOption,
 )
-from agentpool.agents.opencode_v2_agent.events import tool_metadata_events
+from agentpool.agents.opencode_v2_agent.events import V2EventTracker, tool_metadata_events
 from agentpool.agents.opencode_v2_agent.opencode_v2_agent import OpenCodeV2Agent
+from agentpool.agents.opencode_v2_agent.session_state import V2Turn
 from agentpool.models.opencode_v2_agents import OpenCodePermissionRuleConfig
 from agentpool.sessions import Session
 from agentpool.tools.decisions import Deny
@@ -30,6 +32,11 @@ def _agent(**kwargs: Any) -> tuple[OpenCodeV2Agent, AsyncMock]:
     client = AsyncMock()
     agent = OpenCodeV2Agent(name="oc", client=client, enable_logging=False, **kwargs)
     return agent, client
+
+
+def _turn(session_id: str) -> V2Turn:
+    tracker = V2EventTracker(session_id=session_id, agent_name="oc", message_id="m1")
+    return V2Turn(session_id, tracker, None, copy_context())
 
 
 async def test_explicit_ask_rules_go_to_the_input_provider() -> None:
@@ -73,8 +80,7 @@ async def test_steering_an_explicit_sessions_turn_reaches_its_v2_session() -> No
     session = Session.create(agent.name)
     session.set_sdk_session_id("ses_explicit")
     agent.runtime(session)
-    agent._turn_queue = asyncio.Queue()
-    agent._turn_v2_session_id = "ses_explicit"
+    agent._turns["ses_explicit"] = _turn("ses_explicit")
 
     await agent.steer("pivot", session_id=session.session_id)
 
@@ -88,8 +94,7 @@ async def test_steering_another_session_waits_for_its_turn() -> None:
     other = Session.create(agent.name)
     other.set_sdk_session_id("ses_other")
     agent.runtime(other)
-    agent._turn_queue = asyncio.Queue()
-    agent._turn_v2_session_id = "ses_running"
+    agent._turns["ses_running"] = _turn("ses_running")
 
     await agent.steer("later", session_id=other.session_id)
 

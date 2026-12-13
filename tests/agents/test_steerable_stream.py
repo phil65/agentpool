@@ -1,6 +1,7 @@
 """Native steering of a running turn (``steer()``, ``SteerHandle``, ``SteerInsertedEvent``)."""
 
 import asyncio
+from contextvars import copy_context
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
@@ -22,6 +23,7 @@ from agentpool.agents.events import (
     ToolCallCompleteEvent,
 )
 from agentpool.agents.opencode_v2_agent.events import V2EventTracker
+from agentpool.agents.opencode_v2_agent.session_state import V2Turn
 from agentpool.tools.decisions import Deny
 from agentpool.ui.mock_provider import MockInputProvider
 from opencode_v2_sdk.models import (
@@ -328,9 +330,7 @@ async def test_opencode_v2_steer_delivery_withdrawal_and_interrupt() -> None:
 
     agent = OpenCodeV2Agent(name="oc", client=client, enable_logging=False)
     tracker = V2EventTracker(session_id="ses_1", agent_name="oc", message_id="m1")
-    agent._turn_queue = asyncio.Queue()
-    agent._turn_tracker = tracker
-    agent._turn_v2_session_id = "ses_1"
+    agent._turns["ses_1"] = V2Turn("ses_1", tracker, None, copy_context())
     agent._own_sdk_session_id = "ses_1"
 
     h1 = await agent.steer("first", fallback_to_queue=False)
