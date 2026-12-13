@@ -214,6 +214,11 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
             self._run_done = None
             self._turn_lock.release()
 
+    async def run_ended(self) -> None:
+        """Wait until the run in progress ended, storage and hooks included (if one is)."""
+        if (done := self._run_done) is not None:
+            await asyncio.wait([done])
+
     def _steerable(self, prompts: Sequence[PromptCompatible]) -> str | None:
         """The text to steer with, if the prompts are text and the backend takes steering."""
         if not self.agent.capabilities.native_steer:

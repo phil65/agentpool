@@ -236,7 +236,10 @@ need to stay distinct:
    provider per ACP session (`ACPSessionState`), the client handler routing by `session_id`;
    permission forwarding of nested agents per pool session (`set_permission_callback`). Tested
    live with `claude-agent-acp`: two sessions in parallel, each tool call with its own
-   session's context. Agents' config changes carry their session
+   session's context. Idle ACP sessions of child sessions (tasks, workers, team members)
+   beyond `max_task_sessions` (default 8) close, least recently used first, and resume on
+   their next turn (2026-12-13; only agents that can close and resume sessions). Agents'
+   config changes carry their session
    (`ConfigOptionChanged.session_id`): an ACP server session forwards only its own, with the
    options as it sees them. **Session environment (2026-11-22):** a session's execution
    environment and instructions (`SessionEnvironment`: the client's file system and

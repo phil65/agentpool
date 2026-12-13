@@ -139,6 +139,14 @@ class BaseACPAgentConfig(BaseAgentConfig):
     over ``defaults`` for the same option.
     """
 
+    max_task_sessions: int = Field(default=8, ge=1, title="Max task sessions")
+    """Most sessions of tasks (``task`` tool, workers, team members) kept open on the agent.
+
+    Each task runs in an ACP session of its own, for which some agents keep a process
+    running. Idle ones beyond this are closed, least recently used first, and resumed when
+    their task is continued. Agents that can't close or resume sessions keep them all.
+    """
+
     def get_command(self) -> str | None:
         """Get the command to spawn the ACP server.
 

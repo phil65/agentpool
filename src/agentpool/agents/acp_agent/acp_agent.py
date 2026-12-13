@@ -34,6 +34,7 @@ from datetime import datetime
 from importlib.metadata import metadata as pkg_metadata
 import os
 from pathlib import Path
+import time
 from typing import TYPE_CHECKING, Any, ClassVar, Self
 import uuid
 
@@ -80,6 +81,7 @@ from agentpool.agents.acp_agent.config_defaults import (
     value_options,
     with_value,
 )
+from agentpool.agents.acp_agent.session_closing import InitializeTap, sessions_to_close
 from agentpool.agents.acp_agent.session_state import PROTOCOL_VERSION, ACPSessionState, PendingSteer
 from agentpool.agents.base_agent import BaseAgent
 from agentpool.agents.capabilities import AgentCapabilities as RuntimeCapabilities
@@ -96,7 +98,7 @@ from agentpool.agents.exceptions import (
     UnknownModeError,
 )
 from agentpool.agents.prompt_injection import SteerHandle
-from agentpool.agents.runtime import activate
+from agentpool.agents.runtime import activate, active_runtime
 from agentpool.log import get_logger
 from agentpool.mcp_server.tool_bridge import DEFAULT_ROUTE
 from agentpool.messaging import ChatMessage
@@ -255,6 +257,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         session_id: str | None = None,
         config_defaults: Mapping[str, str] | None = None,
         config_options: Mapping[str, str | bool] | None = None,
+        max_task_sessions: int = 8,
     ) -> None:
         """Initialize ACP agent (exactly one of ``command``, ``registry_id`` or ``url``).
 
@@ -290,6 +293,8 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
                 category (``model``, ``thought_level``, ...), set on each session
             config_options: Values of the agent's session config options by option ID,
                 set on each session (win over ``config_defaults``)
+            max_task_sessions: Most ACP sessions of tasks kept open on the agent; idle
+                ones beyond it close, and resume when their task continues
         """
         from agentpool.mcp_server.tool_bridge import ToolManagerBridge
 
@@ -345,6 +350,13 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         self._sdk_session_id = session_id
         self._states: dict[str, ACPSessionState] = {}
         """State of each session of the ACP server we use, by its ID."""
+        self._max_task_sessions = max_task_sessions
+        self._reopens_sessions = False
+        """Whether the remote closes sessions and resumes closed ones."""
+        self._closing: dict[str, asyncio.Task[None]] = {}
+        """ACP sessions being closed, by ID."""
+        self._sweeps: set[asyncio.Task[None]] = set()
+        """Runs whose end is awaited to close idle sessions."""
         self._outgoing_steers: dict[str, PendingSteer] = {}
         """In-flight steers awaiting their outgoing JSON-RPC request ID, keyed by steer_id."""
         self._sessions_cache: list[SessionData] | None = None
@@ -387,6 +399,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         state = ACPSessionState(
             session_id=acp_session_id,
             pool_session_id=pool_session_id,
+            of_task=session is not None and session.parent_id is not None,
         )
         self._states[acp_session_id] = state
         self._sdk_session_id = acp_session_id
@@ -495,6 +508,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             hooks=config.hooks.get_agent_hooks(),
             config_defaults=config.defaults.by_category(),
             config_options=config.config_options,
+            max_task_sessions=config.max_task_sessions,
         )
 
     async def _setup_toolsets(self) -> None:
@@ -653,7 +667,8 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         from agentpool.agents.acp_agent.client_handler import ACPClientHandler
 
         self._client_handler = ACPClientHandler(self)
-        compat_writer, compat_reader = wrap_v1_compat(writer, reader)
+        tap = InitializeTap(reader)
+        compat_writer, compat_reader = wrap_v1_compat(writer, tap)
         self._connection = ClientSideConnection(
             to_client=self._client_handler,
             input_stream=compat_writer,
@@ -661,6 +676,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             observers=[self._observe_stream],
         )
         init_response = await self._connection.initialize(self._init_request)
+        self._reopens_sessions = tap.finish()
         self._agent_info = init_response.info
         self._caps = init_response.capabilities if is_set(init_response.capabilities) else None
         self._conn_watcher = asyncio.create_task(self._watch_connection_close(self._connection))
@@ -786,7 +802,8 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             request = SetConfigOptionIdRequest(
                 session_id=state.session_id, config_id=option.config_id, value=value
             )
-        response = await self._connection.set_session_config_option(request)
+        with state.held():
+            response = await self._connection.set_session_config_option(request)
         if response and response.config_options:
             state.config_options = list(response.config_options)
 
@@ -796,8 +813,76 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             await self._connection.close_session(CloseSessionRequest(session_id=session_id))
         self._states.pop(session_id, None)
 
+    def _schedule_closing(self) -> None:
+        """Close idle sessions once the run of the turn ending here is over.
+
+        Until then its session counts as busy: turns ending together would each find the
+        others busy, and leave them all open.
+        """
+        runtime = active_runtime(self)
+
+        async def sweep() -> None:
+            if runtime is not None:
+                await runtime.run_ended()
+            self._close_idle_sessions()
+
+        task = asyncio.create_task(sweep())
+        self._sweeps.add(task)
+        task.add_done_callback(self._sweeps.discard)
+
+    def _close_idle_sessions(self) -> None:
+        """Close idle ACP sessions of tasks beyond the limit, least recently used first.
+
+        Those whose task can't be continued (its session left the pool's registry, like a
+        worker call's) close whatever the limit. The others resume on their next turn, as
+        after a restart. Sessions of a server's clients and the default one stay open.
+        """
+        if not self._reopens_sessions or self._connection is None:
+            return
+        # (A turn without history has its state under the ID of its fork, too)
+        of_tasks = [s for sid, s in self._states.items() if s.of_task and sid == s.session_id]
+        idle = [state for state in of_tasks if self._session_idle(state)]
+        registry = self.agent_pool.sessions if self.agent_pool is not None else None
+        gone = {
+            state.session_id
+            for state in idle
+            if registry is not None and state.pool_session_id not in registry
+        }
+        for state in sessions_to_close(
+            idle, limit=self._max_task_sessions, open_count=len(of_tasks), gone=gone
+        ):
+            acp_session_id = state.session_id
+            del self._states[acp_session_id]  # Now, so a turn starting meanwhile resumes it
+            if state.pool_session_id is not None:
+                self._tool_bridge.drop_route(state.pool_session_id)
+            closing = asyncio.create_task(self._close_remote_session(acp_session_id))
+            self._closing[acp_session_id] = closing
+            closing.add_done_callback(lambda _, sid=acp_session_id: self._closing.pop(sid, None))
+
+    def _session_idle(self, state: ACPSessionState) -> bool:
+        """Whether nothing of ours or the remote's runs in the session of ``state``."""
+        runtime = self._runtimes.get(state.pool_session_id or "")
+        ours = runtime is not None and (runtime.running or not runtime.idle)
+        return not ours and not state.working
+
+    async def _close_remote_session(self, acp_session_id: str) -> None:
+        """Close a session on the remote; a failure only leaves it open there."""
+        if self._connection is None:
+            return
+        self.log.info("Closing an idle ACP session", acp_session_id=acp_session_id)
+        try:
+            await self._connection.close_session(CloseSessionRequest(session_id=acp_session_id))
+        except Exception as exc:  # noqa: BLE001
+            self.log.warning(
+                "Failed to close an ACP session", acp_session_id=acp_session_id, error=str(exc)
+            )
+
     async def _cleanup(self) -> None:
         """Clean up resources."""
+        closing = [*self._sweeps, *self._closing.values()]
+        for task in closing:
+            task.cancel()
+        await asyncio.gather(*closing, return_exceptions=True)
         if self._conn_watcher is not None:
             self._conn_watcher.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -867,6 +952,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             await self._load_acp_session(self._sdk_session_id, replay=False)
         state = self._state
         assert state is not None
+        state.last_used = time.monotonic()
         state.input_provider = effective_input_provider
         run_session_id = session_id or self.session_id
         assert run_session_id is not None
@@ -1023,6 +1109,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
                     await self._connection.close_session(
                         CloseSessionRequest(session_id=acp_session_id)
                     )
+            self._schedule_closing()
 
         if not turn_done.done() or turn_done.cancelled():
             reconstructor.flush()
@@ -1544,42 +1631,46 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         """
         if not self._connection:
             raise AgentNotInitializedError
+        # However long that takes: a close arriving after the resume would end the session
+        if (closing := self._closing.get(acp_session_id)) is not None:
+            await asyncio.wait([closing])
         mcp_servers = self._session_mcp_servers()
         initial = self._initial_config_options()
         previous_id, previous_state = self._sdk_session_id, self._states.get(acp_session_id)
         state = self._open_state(acp_session_id)
-        if replay:
-            state.start_load()
-        try:
-            response = await self._connection.resume_session(
-                ResumeSessionRequest(
-                    session_id=acp_session_id,
-                    cwd=self._resolve_cwd(),
-                    mcp_servers=mcp_servers or MISSING,
-                    replay_from=ReplayFromStart() if replay else MISSING,
-                    config_options=initial or MISSING,
+        with state.held():  # Not closed as idle meanwhile
+            if replay:
+                state.start_load()
+            try:
+                response = await self._connection.resume_session(
+                    ResumeSessionRequest(
+                        session_id=acp_session_id,
+                        cwd=self._resolve_cwd(),
+                        mcp_servers=mcp_servers or MISSING,
+                        replay_from=ReplayFromStart() if replay else MISSING,
+                        config_options=initial or MISSING,
+                    )
                 )
-            )
-        except BaseException:  # The session acting keeps the ACP session it had
-            state.finish_load()
-            if previous_state is not None:
-                self._states[acp_session_id] = previous_state
-            else:
-                self._states.pop(acp_session_id, None)
-            self._sdk_session_id = previous_id
-            raise
-        raw_updates = state.finish_load()
-        if replay and not state.replay_complete:
-            self.log.debug(
-                "Session resume ended without replay_complete",
-                session_id=acp_session_id,
-                updates_received=len(raw_updates),
-            )
-        state.clear()  # Replayed, not the next turn's
-        if is_set(response.config_options):
-            state.config_options = list(response.config_options)
-        self._apply_initial_commands(state, response.available_commands)
-        await self._apply_config_values(state)
+            except BaseException:  # The session acting keeps the ACP session it had
+                state.finish_load()
+                if previous_state is not None:
+                    self._states[acp_session_id] = previous_state
+                else:
+                    self._states.pop(acp_session_id, None)
+                self._sdk_session_id = previous_id
+                raise
+            raw_updates = state.finish_load()
+            if replay and not state.replay_complete:
+                self.log.debug(
+                    "Session resume ended without replay_complete",
+                    session_id=acp_session_id,
+                    updates_received=len(raw_updates),
+                )
+            state.clear()  # Replayed, not the next turn's
+            if is_set(response.config_options):
+                state.config_options = list(response.config_options)
+            self._apply_initial_commands(state, response.available_commands)
+            await self._apply_config_values(state)
         return raw_updates
 
     async def load_session(self, session_id: str) -> SessionData | None:

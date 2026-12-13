@@ -2,7 +2,9 @@
 
 import asyncio
 from collections import deque
+from contextlib import contextmanager
 from dataclasses import dataclass, field as dataclass_field
+import time
 from typing import TYPE_CHECKING
 
 from aclientp.schema.v2 import IdleStateSessionUpdate, UserMessage
@@ -13,6 +15,8 @@ from agentpool.log import get_logger
 
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+
     from aclientp.schema.v2 import (
         AvailableCommandsUpdate,
         Cost,
@@ -88,6 +92,15 @@ class ACPSessionState:
     pool_session_id: str | None = None
     """The pool session this ACP session belongs to; None for the agent's default one."""
 
+    of_task: bool = False
+    """Whether that is a child session (a task's, a worker's, a team member's)."""
+
+    last_used: float = dataclass_field(default_factory=time.monotonic)
+    """When a turn last started in it."""
+
+    holds: int = 0
+    """Requests outside of turns that need it open (see :meth:`held`)."""
+
     update_event: TimeoutableEvent = dataclass_field(default_factory=TimeoutableEvent)
     """Set when an update of this session arrives (the turn's stream waits on it)."""
 
@@ -102,6 +115,9 @@ class ACPSessionState:
 
     foreground_state: str | None = None
     """Latest foreground state reported via ``state_update``."""
+
+    background: bool = False
+    """Whether the latest ``state_update`` names background work that still runs."""
 
     tool_event_order: ToolEventOrder = dataclass_field(default_factory=ToolEventOrder)
     """Holds a bridge tool's progress until the remote agent announced its call (per
@@ -160,6 +176,24 @@ class ACPSessionState:
 
     _load_updates: list[SessionUpdate] = dataclass_field(default_factory=list)
     """Separate list for collecting updates during replay (not consumed by streaming)."""
+
+    @property
+    def working(self) -> bool:
+        """Whether it is needed open: held, or the remote runs something in it.
+
+        The remote also does on its own, between our turns.
+        """
+        remote = self.background or self.foreground_state in ("running", "requires_action")
+        return self.holds > 0 or remote
+
+    @contextmanager
+    def held(self) -> Generator[None]:
+        """Keep it open while the block runs (it isn't closed as idle)."""
+        self.holds += 1
+        try:
+            yield
+        finally:
+            self.holds -= 1
 
     def clear(self) -> None:
         """Clear stream-related state for a new prompt turn."""

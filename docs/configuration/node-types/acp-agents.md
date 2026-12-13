@@ -48,6 +48,7 @@ These agents can be configured to work alongside AgentPool agents, enabling hybr
 - MCP servers can be attached to capable agents for extended functionality
 - Environment variables can be used for API keys and secrets
 - Agents are started on-demand and terminated when the pool closes
+- Each task given to the agent (`task` tool, workers, team members) runs in an ACP session of its own. `max_task_sessions` (default 8) limits how many stay open: idle ones beyond it are closed, least recently used first, and resumed when their task is continued. Agents that can't close or resume sessions keep them all
 
 ## Model, Thought Level and Other Settings
 

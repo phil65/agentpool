@@ -135,6 +135,7 @@ class ACPClientHandler(Client):
 
             case IdleStateSessionUpdate() as idle:
                 state.foreground_state = idle.state
+                state.background = is_set(idle.background) and bool(idle.background)
                 state.add_idle(idle)
 
             case (
@@ -144,6 +145,9 @@ class ACPClientHandler(Client):
                 | OtherStateSessionUpdate()
             ) as state_upd:
                 state.foreground_state = state_upd.state
+                if not isinstance(state_upd, OtherStateSessionUpdate):
+                    background = state_upd.background
+                    state.background = is_set(background) and bool(background)
                 state.update_event.set()
 
             case _:
