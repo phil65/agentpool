@@ -364,20 +364,33 @@ class McpToolFilters:
     allowed_only: dict[str, frozenset[str]]
     """Tools allowed of the servers that have a list (``enabled_tools``), by the prefix of
     the server's tools. The CLI has no setting for this: the rest is denied when called."""
+    unrestricted: tuple[str, ...] = ()
+    """Prefixes of the other servers (one can start with a restricted server's)."""
+
+    def denies(self, tool: str) -> bool:
+        """Whether ``tool`` is left out of its server's list."""
+        prefixes = [p for p in (*self.allowed_only, *self.unrestricted) if tool.startswith(p)]
+        server = max(prefixes, key=len, default="")
+        return server in self.allowed_only and tool not in self.allowed_only[server]
 
 
 def mcp_tool_filters(mcp_servers: Sequence[NativeMCPServerConfig]) -> McpToolFilters:
     """The ``enabled_tools`` / ``disabled_tools`` of the servers, for Claude Code."""
     disallowed: list[str] = []
     allowed_only: dict[str, frozenset[str]] = {}
+    unrestricted: list[str] = []
     for idx, server in enumerate(mcp_servers):
+        if not server.enabled:
+            continue
         # The CLI names tools mcp__<server>__<tool>, other characters become "_"
         prefix = f"mcp__{_cli_name(_mcp_server_name(server, idx))}__"
         disallowed += [f"{prefix}{_cli_name(tool)}" for tool in server.disabled_tools or []]
-        if server.enabled_tools is not None:
+        if server.enabled_tools is None:
+            unrestricted.append(prefix)
+        else:
             allowed = (f"{prefix}{_cli_name(tool)}" for tool in server.enabled_tools)
             allowed_only[prefix] = frozenset(allowed)
-    return McpToolFilters(disallowed=disallowed, allowed_only=allowed_only)
+    return McpToolFilters(disallowed, allowed_only, tuple(unrestricted))
 
 
 def _cli_name(name: str) -> str:

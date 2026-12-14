@@ -120,6 +120,11 @@ class CodexSubagents:
     def get(self, thread_id: str) -> CodexSubagent | None:
         return self._agents.get(thread_id)
 
+    @property
+    def running(self) -> bool:
+        """Whether one of them works at something."""
+        return any(agent.adapter is not None for agent in self._agents.values())
+
     def root(self, thread_id: str) -> str:
         """The thread whose turn ``thread_id`` works for (itself, if it's no subagent's)."""
         while (agent := self._agents.get(thread_id)) is not None:
@@ -139,7 +144,9 @@ class CodexSubagents:
             case _ as unreachable:
                 assert_never(unreachable)
         parent = self._agents.get(parent_thread_id)
-        new = {k: v for k, v in names.items() if k not in self._agents and k != parent_thread_id}
+        # A subagent can message the thread it works for, which is no subagent itself
+        root = self.root(parent_thread_id)
+        new = {k: v for k, v in names.items() if k not in self._agents and k != root}
         for thread_id, name in new.items():
             description = " ".join(prompt.split())[:DESCRIPTION_CHARS] if prompt else name
             self._agents[thread_id] = CodexSubagent(
@@ -158,7 +165,7 @@ class CodexSubagents:
 
     def drop_early(self) -> None:
         """Forget the events of threads nobody named."""
-        self._early.clear()
+        self._early = {k: v for k, v in self._early.items() if k in self._agents}
 
     def clear(self) -> None:
         self._agents.clear()
@@ -208,18 +215,23 @@ class CodexSubagents:
                 case _:
                     pass
             yield self._wrap(agent, inner)
-        if not isinstance(event, TurnCompletedEvent):
-            return
+        match event:
+            case TurnCompletedEvent(params=data):
+                status, duration = data.turn.status, data.turn.duration_ms
+            case ErrorMessage(params=data) if not data.will_retry:  # The turn is over
+                status, duration = "failed", None
+            case _:
+                return
         for inner in adapter.close_part():
             yield self._wrap(agent, inner)
         agent.text = adapter.final_response or ""
         agent.adapter = None
-        turn = event.params.turn
-        agent.usage.duration_ms = turn.duration_ms or 0
+        agent.usage.duration_ms = duration or 0
+        error = adapter.turn_error
         yield TaskFinishedEvent(
             task_id=agent.thread_id,
-            status=task_outcome(turn.status),
-            summary=(turn.error.message if turn.error is not None else agent.text) or None,
+            status=task_outcome(status),
+            summary=(error.message if error is not None else agent.text) or None,
             usage=agent.usage,
         )
 

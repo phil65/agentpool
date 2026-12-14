@@ -13,7 +13,7 @@ from agentpool.log import get_logger
 
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Mapping
+    from collections.abc import Awaitable, Callable
 
     from clawd_code_sdk.models import (
         HookContext,
@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     )
     from exxec import ExecutionEnvironment
 
+    from agentpool.agents.claude_code_agent.converters import McpToolFilters
     from agentpool.agents.prompt_injection import PromptInjectionManager
     from agentpool.hooks import AgentHooks
 
@@ -47,7 +48,7 @@ class ClaudeCodeHookManager:
         injections: Callable[[], PromptInjectionManager] | None = None,
         set_mode: Callable[[str, str], Awaitable[None]] | None = None,
         env: ExecutionEnvironment | None = None,
-        allowed_mcp_tools: Mapping[str, frozenset[str]] | None = None,
+        mcp_filters: McpToolFilters | None = None,
     ) -> None:
         """Initialize hook manager.
 
@@ -58,15 +59,14 @@ class ClaudeCodeHookManager:
                 tool call (the SDK runs hooks outside the turn's context)
             set_mode: Callback to set agent mode (mode_id, category_id)
             env: Agent's execution environment, passed to command hooks
-            allowed_mcp_tools: The only tools allowed of some MCP servers, by the prefix of
-                the server's tools (see ``McpToolFilters``)
+            mcp_filters: Which tools of the MCP servers may be used
         """
         self.agent_name = agent_name
         self.agent_hooks = agent_hooks
         self._injections = injections
         self._set_mode = set_mode
         self._env = env
-        self._allowed_mcp_tools = allowed_mcp_tools or {}
+        self._mcp_filters = mcp_filters
 
     def build_hooks(self) -> dict[HookEvent, list[HookMatcher]]:
         """Build complete SDK hooks configuration.
@@ -85,8 +85,8 @@ class ClaudeCodeHookManager:
         result: dict[HookEvent, list[HookMatcher]] = {}
         # Add PostToolUse hook for injection
         result["PostToolUse"] = [HookMatcher(matcher="*", hooks=[self._on_post_tool_use])]
-        if self._allowed_mcp_tools:
-            servers = "|".join(f"{re.escape(prefix)}.*" for prefix in self._allowed_mcp_tools)
+        if self._mcp_filters is not None and (limited := self._mcp_filters.allowed_only):
+            servers = "|".join(f"{re.escape(prefix)}.*" for prefix in limited)
             matcher = HookMatcher(matcher=servers, hooks=[self._on_filtered_mcp_tool])
             result["PreToolUse"] = [matcher]
         # Merge AgentHooks if present
@@ -107,16 +107,15 @@ class ClaudeCodeHookManager:
     ) -> SyncHookJSONOutput:
         """Deny the tools an MCP server's ``enabled_tools`` leaves out."""
         tool = str(input_data.get("tool_name", ""))
-        for prefix, allowed in self._allowed_mcp_tools.items():
-            if tool.startswith(prefix) and tool not in allowed:
-                return {
-                    "hookSpecificOutput": {
-                        "hookEventName": "PreToolUse",
-                        "permissionDecision": "deny",
-                        "permissionDecisionReason": f"The tool {tool} is not enabled.",
-                    }
-                }
-        return {}
+        if self._mcp_filters is None or not self._mcp_filters.denies(tool):
+            return {}
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": f"The tool {tool} is not enabled.",
+            }
+        }
 
     async def _on_post_tool_use(
         self,

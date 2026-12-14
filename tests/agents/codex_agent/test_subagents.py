@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-from codexed.models import ThreadItemCollabAgentToolCall
+from codexed.models import ThreadItemCollabAgentToolCall, ThreadItemSubAgentActivity
 from codexed.models.events import codex_event_adapter
 import pytest
 
@@ -46,7 +46,9 @@ class _ReplayThread:
     """A Codex thread replaying the turn; other threads' events go to the listeners."""
 
     thread_id = "root"
-    response = SimpleNamespace(model="gpt-6-luna")
+    response = SimpleNamespace(
+        model="gpt-6-luna", cwd="/work", thread=SimpleNamespace(ephemeral=False)
+    )
 
     def __init__(self, agent: CodexAgent[Any, Any], *, child_first: bool) -> None:
         self.agent = agent
@@ -60,9 +62,7 @@ class _ReplayThread:
             if thread_of(event) == "child":
                 await self.agent._on_codex_event(event)
             else:
-                await asyncio.sleep(0)
                 yield event
-                await asyncio.sleep(0.001)
 
     async def turn_interrupt(self, turn_id: str) -> None: ...
 
@@ -71,12 +71,13 @@ async def _run(agent: CodexAgent[Any, Any], session: Session | None, **kwargs: A
     thread = _ReplayThread(agent, **kwargs)
     agent._client = SimpleNamespace()  # type: ignore[assignment]  # ty:ignore[invalid-assignment]
     with agent.use_session(session):
-        agent._open_thread(thread)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
-    worker = asyncio.create_task(agent._handle_thread_events())
+        agent._open_thread(thread, {})  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+    worker = agent._thread_events_task = asyncio.create_task(agent._handle_thread_events())
     try:
         return [event async for event in agent.run_stream("go", session=session)]
     finally:
         worker.cancel()
+        agent._thread_events_task = None
         agent._client = None
 
 
@@ -162,6 +163,51 @@ async def test_a_subagent_still_running_after_the_turn() -> None:
     agent._client = None
 
 
+async def test_a_subagent_that_fails() -> None:
+    """Its task ends with the error, with or without a ``turn/completed`` after it."""
+    agent = CodexAgent(name="cx", enable_logging=False)
+    agent._thread_routes["root"] = ""
+    item = ThreadItemSubAgentActivity(
+        id="c", agent_path="/root/x", agent_thread_id="child", kind="started"
+    )
+    agent._on_subagent(item, "root")
+    seen: list[Any] = []
+
+    async def collect(event: Any) -> None:
+        seen.append(event.event)
+
+    agent.background_event.connect(collect)
+    started, *_, completed = [e for e in _recorded() if thread_of(e) == "child"]
+    params = {
+        "threadId": "child",
+        "turnId": "turn-child",
+        "error": {"message": "Usage limit"},
+        "willRetry": False,
+    }
+    error = codex_event_adapter.validate_python({"method": "error", "params": params})
+    for event in (started, error, completed):
+        await agent._handle_thread_event(event)
+    [finished] = [e for e in seen if isinstance(e, TaskFinishedEvent)]
+    assert (finished.status, finished.summary) == ("failed", "Usage limit")
+    assert agent.running_tasks() == []
+
+
+async def test_a_subagent_that_messages_its_parent() -> None:
+    """Its item names the parent as an agent: that one is still nobody's subagent."""
+    agent = CodexAgent(name="cx", enable_logging=False)
+
+    def activity(thread_id: str, kind: str) -> ThreadItemSubAgentActivity:
+        raw = {"id": thread_id, "agentPath": "/root", "agentThreadId": thread_id, "kind": kind}
+        return ThreadItemSubAgentActivity.model_validate(raw)
+
+    agent._on_subagent(activity("child", "started"), "root")
+    agent._on_subagent(activity("grandchild", "started"), "child")
+    agent._on_subagent(activity("root", "interacted"), "grandchild")
+    agent._on_subagent(activity("child", "interacted"), "grandchild")
+    assert agent._subagents.get("root") is None
+    assert agent._subagents.root("grandchild") == "root"
+
+
 async def test_callbacks_of_a_subagent_get_its_parents_context() -> None:
     """Its approvals are asked in the turn it works for, known yet or not."""
     agent = CodexAgent(name="cx", enable_logging=False)
@@ -179,4 +225,6 @@ async def test_callbacks_of_a_subagent_get_its_parents_context() -> None:
     async with agent._tool_bridge.set_run_context(context, route=session.session_id):
         assert await agent._thread_context("root") is context
         assert await agent._thread_context("grandchild") is context
+        # Nobody's we know: must not be decided by whoever runs right now
+        assert await agent._thread_context("stranger") is None
     agent._client = None

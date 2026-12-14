@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
     from codexed.models.v2_protocol import FileUpdateChange
 
-_HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+_HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 
 
 def proposed_changes(
@@ -61,7 +61,10 @@ async def applied_changes(
         moved = change.kind.move_path
         target = moved or change.path
         new = await asyncio.to_thread(_read, Path(cwd or ".") / target)
-        old = reverse_patch(new, change.diff) if new is not None else None
+        if new is not None and moved is not None and not _HUNK.search(change.diff):
+            old: str | None = new  # Only moved
+        else:
+            old = reverse_patch(new, change.diff) if new is not None else None
         if new is None or old is None:
             items.extend(proposed_changes([change]))
         elif moved is None:
@@ -79,11 +82,13 @@ def _read(path: Path) -> str | None:
         return None
 
 
-def reverse_patch(new_text: str, diff: str) -> str | None:
+def reverse_patch(new_text: str, diff: str) -> str | None:  # noqa: PLR0911
     """The text ``diff`` (unified, without file headers) turned into ``new_text``.
 
-    None if ``new_text`` isn't what the diff produces.
+    None if ``new_text`` isn't what the diff produces, or the diff has no hunks.
     """
+    if not _HUNK.search(diff):
+        return None
     new_lines = _lines(new_text)
     diff_lines = _lines(diff)
     old_lines: list[str] = []
@@ -125,6 +130,8 @@ def reverse_patch(new_text: str, diff: str) -> str | None:
             if position >= len(new_lines) or new_lines[position] != text:
                 return None
             position += 1
+        if old_left or new_left:  # More lines of one kind than the header says
+            return None
     return "".join([*old_lines, *new_lines[position:]])
 
 

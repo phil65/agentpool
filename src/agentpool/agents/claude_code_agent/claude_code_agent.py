@@ -363,7 +363,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
             injections=lambda: self._turn_runtime().injections,
             set_mode=self._set_mode,
             env=self.env,
-            allowed_mcp_tools=self._mcp_tool_filters.allowed_only,
+            mcp_filters=self._mcp_tool_filters,
         )
 
     # --- Settings: per session when set within one (``use_session``), else the agent's ---

@@ -5,12 +5,15 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from codexed.exceptions import TransportClosedError, TurnFailedError
+from codexed.models import ThreadItemSubAgentActivity
 from codexed.models.events import codex_event_adapter
 from pydantic import BaseModel
 import pytest
 
 from agentpool.agents.codex_agent import CodexAgent
 from agentpool.agents.events import NoticeEvent, RunErrorEvent, StreamCompleteEvent
+from agentpool.agents.exceptions import UnsupportedOperationError
+from agentpool.sessions import Session
 from agentpool_config.mcp_server import StdioMCPServerConfig
 
 
@@ -34,7 +37,9 @@ def _message(text: str) -> list[Any]:
 
 class _Thread:
     thread_id = "t"
-    response = SimpleNamespace(model="gpt-6-luna")
+    response = SimpleNamespace(
+        model="gpt-6-luna", cwd="/work", thread=SimpleNamespace(ephemeral=False)
+    )
 
     def __init__(self, *events: Any, agent: CodexAgent[Any, Any] | None = None) -> None:
         self.events = events
@@ -57,7 +62,7 @@ class _Thread:
 
 async def _run(agent: CodexAgent[Any, Any], thread: _Thread) -> list[Any]:
     agent._client = SimpleNamespace()  # type: ignore[assignment]  # ty:ignore[invalid-assignment]
-    agent._open_thread(thread)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+    agent._open_thread(thread, agent._thread_mcp_servers())  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
     try:
         return [event async for event in agent.run_stream("go")]
     finally:
@@ -155,14 +160,20 @@ async def test_a_server_that_takes_too_long_is_named() -> None:
     assert events[-1].message.content == "a"
 
 
-async def test_an_interrupt_ends_the_wait_for_mcp_servers() -> None:
+@pytest.mark.parametrize("reported", [True, False])
+async def test_an_interrupt_ends_the_wait_for_mcp_servers(reported: bool) -> None:
     servers = [StdioMCPServerConfig(name="slow", command="x")]
     agent = CodexAgent(name="cx", mcp_servers=servers, enable_logging=False)
-    await agent._on_codex_event(_server("slow", "starting"))
-    run = asyncio.create_task(_run(agent, _Thread()))
+    if reported:
+        await agent._on_codex_event(_server("slow", "starting"))
+    thread = _Thread(*_message("a"))
+    run = asyncio.create_task(_run(agent, thread))
     await asyncio.sleep(0.02)
     await agent.interrupt()
-    await asyncio.wait_for(run, 5)
+    events = await asyncio.wait_for(run, 5)
+    assert not thread.options  # The prompt never went out
+    assert not [e for e in events if isinstance(e, NoticeEvent)]
+    assert agent._mcp_status["t"].get("slow") == ("starting" if reported else None)
 
 
 async def test_servers_codex_does_not_report_cost_the_first_turn_only(
@@ -176,3 +187,102 @@ async def test_servers_codex_does_not_report_cost_the_first_turn_only(
     agent = CodexAgent(name="cx", mcp_servers=servers, enable_logging=False)
     await _run(agent, _Thread(*_message("a")))
     assert agent._mcp_status["t"] == {"codes": "cancelled"}
+
+
+class _PolicyClient:
+    """Opens threads, recording how the server ``codes`` was configured."""
+
+    def __init__(self, *, ephemeral: bool) -> None:
+        self.ephemeral = ephemeral
+        self.modes: list[str | None] = []
+        self.threads: list[_Thread] = []
+        self.unsubscribed = 0
+
+    def _open(self, mcp_servers: dict[str, Any]) -> _Thread:
+        thread = _Thread(*_message("a"))
+        thread.response = SimpleNamespace(
+            model="m", cwd="/work", thread=SimpleNamespace(ephemeral=self.ephemeral)
+        )
+        thread.unsubscribe = self._unsubscribe  # type: ignore[attr-defined]  # ty:ignore[unresolved-attribute]
+        self.modes.append(mcp_servers["codes"].default_tools_approval_mode)
+        self.threads.append(thread)
+        return thread
+
+    async def _unsubscribe(self) -> None:
+        self.unsubscribed += 1
+
+    async def thread_start(self, *, mcp_servers: dict[str, Any], **kwargs: Any) -> _Thread:
+        return self._open(mcp_servers)
+
+    async def thread_resume(
+        self, thread_id: str, *, mcp_servers: dict[str, Any] | None = None, **kwargs: Any
+    ) -> _Thread:
+        assert mcp_servers is not None
+        return self._open(mcp_servers)
+
+
+def _policy_agent(client: _PolicyClient, monkeypatch: pytest.MonkeyPatch) -> CodexAgent[Any, Any]:
+    monkeypatch.setattr("agentpool.agents.codex_agent.codex_agent.MCP_REPORT_TIMEOUT", 0.01)
+    servers = [StdioMCPServerConfig(name="codes", command="x")]
+    agent = CodexAgent(name="cx", mcp_servers=servers, enable_logging=False)
+    agent._client = client  # type: ignore[assignment]  # ty:ignore[invalid-assignment]
+    return agent
+
+
+async def test_mcp_servers_follow_a_changed_approval_policy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An open thread keeps its config: it would go on running their tools unasked."""
+    client = _PolicyClient(ephemeral=False)
+    agent = _policy_agent(client, monkeypatch)
+    await agent.run("go")
+    await agent.run("go")  # Unchanged: same thread
+    assert (client.modes, client.unsubscribed) == (["approve"], 0)
+    await agent.set_approval_policy("on-request")
+    await agent.run("go")
+    assert (client.modes, client.unsubscribed) == (["approve", None], 1)
+    assert client.threads[-1].options["approval_policy"] == "on-request"
+    await agent.set_approval_policy("never")
+    await agent.run("go")
+    assert client.modes == ["approve", None, "approve"]
+    agent._client = None
+
+
+async def test_an_ephemeral_thread_refuses_a_stricter_policy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _PolicyClient(ephemeral=True)
+    agent = _policy_agent(client, monkeypatch)
+    await agent.run("go")
+    await agent.set_approval_policy("untrusted")
+    with pytest.raises(UnsupportedOperationError, match="start a new one"):
+        await agent.run("go")
+    agent._client = None
+
+
+async def test_notices_wait_for_their_thread_and_reach_only_its_session() -> None:
+    """Not another session that happens to run."""
+    agent = CodexAgent(name="cx", enable_logging=False)
+    raw = {"method": "warning", "params": {"threadId": "child", "message": "careful"}}
+    warning = codex_event_adapter.validate_python(raw)
+    other, session = Session.create("cx"), Session.create("cx")
+    agent.runtime(other)
+    agent.runtime(session)
+    seen: list[tuple[str | None, Any]] = []
+
+    async def collect(event: Any) -> None:
+        seen.append((event.session_id, event.event))
+
+    agent.background_event.connect(collect)
+    await agent._handle_thread_event(warning)
+    assert seen == []  # Whose it is isn't known yet
+    agent._thread_routes["root"] = session.session_id
+    item = ThreadItemSubAgentActivity(
+        id="c", agent_path="/root/x", agent_thread_id="child", kind="started"
+    )
+    agent._on_subagent(item, "root")
+    while not agent._thread_events.empty():
+        event = agent._thread_events.get_nowait()
+        assert not isinstance(event, asyncio.Event)
+        await agent._handle_thread_event(event)
+    assert seen == [(session.session_id, NoticeEvent(title="careful", severity="warning"))]

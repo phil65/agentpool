@@ -58,6 +58,7 @@ from agentpool.agents.events import (
     ToolCallProgressEvent,
 )
 from agentpool.agents.prompt_injection import SteerHandle
+from agentpool.utils.streams.helpers import closing
 from agentpool.utils.streams.streamed_response import StreamedResponse
 from agentpool.utils.time_utils import get_now
 from agentpool.utils.todos import PlanEntry
@@ -150,9 +151,10 @@ class CodexStreamedResponse(StreamedResponse):
 
     async def _get_event_iterator(self) -> AsyncIterator[RichAgentStreamEvent[Any]]:
         try:
-            async for event in self.stream:
-                async for converted in self.convert(event):
-                    yield converted
+            async with closing(self.stream) as stream:
+                async for event in stream:
+                    async for converted in self.convert(event):
+                        yield converted
         except TurnFailedError:
             # Raised after the error event that ended the turn: ``turn_error`` has it
             if self.turn_error is None:

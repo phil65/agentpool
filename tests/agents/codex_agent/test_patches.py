@@ -49,6 +49,24 @@ def test_a_file_the_patch_does_not_lead_to() -> None:
     assert reverse_patch("", diff) is None
 
 
+@pytest.mark.parametrize(
+    "diff",
+    ["", "Binary files differ\n", "@@ -1,1 +1,2 @@\n-a\n-b\n+new\n", "@@ -1,2 +1 @@\n-a\n+new\n"],
+)
+def test_a_patch_that_tells_nothing_or_is_broken(diff: str) -> None:
+    """Not the same text before and after: that would be recorded as no change."""
+    assert reverse_patch("new\n", diff) is None
+
+
+async def test_a_file_only_moved(tmp_path: Path) -> None:
+    (tmp_path / "b.py").write_bytes(b"same\n")
+    change = _change({"type": "update", "move_path": "b.py"}, "a.py", "\n\nMoved to: b.py")
+    assert await applied_changes([change], str(tmp_path)) == [
+        DiffContentItem(path="a.py", old_text="same\n", new_text=""),
+        DiffContentItem(path="b.py", new_text="same\n"),
+    ]
+
+
 def _change(kind: dict[str, str | None], path: str, diff: str) -> FileUpdateChange:
     return FileUpdateChange.model_validate({"kind": kind, "path": path, "diff": diff})
 

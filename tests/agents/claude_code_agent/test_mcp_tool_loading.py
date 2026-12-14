@@ -9,7 +9,10 @@ from pydantic import HttpUrl
 import pytest
 
 from agentpool.agents.claude_code_agent import ClaudeCodeAgent
-from agentpool.agents.claude_code_agent.converters import convert_mcp_servers_to_sdk_format
+from agentpool.agents.claude_code_agent.converters import (
+    convert_mcp_servers_to_sdk_format,
+    mcp_tool_filters,
+)
 from agentpool.models.claude_code_agents import ClaudeCodeAgentConfig
 from agentpool.sessions import Session
 from agentpool_config.mcp_server import (
@@ -108,6 +111,21 @@ async def test_tool_filters_of_mcp_servers() -> None:
 
     assert await decision("mcp__db__read") is None
     assert await decision("mcp__db__write") == "deny"
+
+
+def test_filters_hold_for_their_own_server_only() -> None:
+    filters = mcp_tool_filters([
+        StdioMCPServerConfig(name="db", command="x", enabled_tools=["read"]),
+        StdioMCPServerConfig(name="db__admin", command="y"),
+        StdioMCPServerConfig(name="free", command="z"),
+        StdioMCPServerConfig(name="free", command="old", enabled=False, enabled_tools=["a"]),
+        StdioMCPServerConfig(name="files", command="old", enabled=False, disabled_tools=["b"]),
+    ])
+    assert filters.denies("mcp__db__write")
+    assert not filters.denies("mcp__db__read")
+    assert not filters.denies("mcp__db__admin__status")
+    assert not filters.denies("mcp__free__b")
+    assert filters.disallowed == []
 
 
 def test_subagent_text_is_forwarded_unless_turned_off() -> None:
