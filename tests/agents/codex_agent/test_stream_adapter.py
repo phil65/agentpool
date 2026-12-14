@@ -172,7 +172,7 @@ def _file_change(method: str, path: str, status: str) -> Any:
 
 async def test_a_file_change_shows_the_patch_then_the_files(tmp_path: Path) -> None:
     path = tmp_path / "a.txt"
-    path.write_text("new\n")
+    path.write_bytes(b"new\n")  # Not write_text: on Windows its line ends differ from the diff's
     start, progress, complete = await _stream(
         _file_change("item/started", str(path), "inProgress"),
         _file_change("item/completed", str(path), "completed"),
