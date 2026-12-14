@@ -10,7 +10,7 @@ Open work, roughly in order. Design documents are linked where one exists.
 
 ## Claude Code and Codex agents
 
-What both SDKs (clawd-code-sdk 1.10, codexed 1.13) offer and agentpool doesn't use yet, as of
+What both SDKs (clawd-code-sdk 1.12, codexed 1.13) offer and agentpool doesn't use yet, as of
 agentpool 2.36.0 (2026-12-14). Older Claude Code points: `CLAUDE_CODE_BACKLOG.md`.
 
 - **"Don't ask again for ..." rules** (first). "Allow always" covers the whole tool for the
