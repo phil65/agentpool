@@ -1,5 +1,9 @@
 """Tests for the declarative config options behind get_modes()/set_mode()."""
 
+from typing import Any
+
+from clawd_code_sdk.models.server_info import ClaudeCodeModelInfo
+from codexed.models import Model
 import pytest
 
 from agentpool.agents.claude_code_agent import ClaudeCodeAgent
@@ -71,3 +75,51 @@ async def test_codex_options_without_client():
     assert modes["personality"] == "friendly"
     with pytest.raises(UnknownModeError):
         await agent.set_mode("external-sandbox", category_id="sandbox")
+
+
+async def test_codex_options_follow_the_selected_model():
+    def model(name: str, efforts: list[str], *, personality: bool) -> dict[str, Any]:
+        return {
+            "id": name,
+            "model": name,
+            "displayName": name,
+            "description": "",
+            "hidden": False,
+            "isDefault": False,
+            "defaultReasoningEffort": "low",
+            "supportsPersonality": personality,
+            "supportedReasoningEfforts": [
+                {"reasoningEffort": e, "description": f"{e}!"} for e in efforts
+            ],
+        }
+
+    agent = CodexAgent(name="x", model="big", reasoning_effort="max")
+    raw = [
+        model("big", ["low", "max", "ultra"], personality=False),
+        model("small", ["low", "high"], personality=True),
+    ]
+    agent._models = [Model.model_validate(m) for m in raw]
+    modes = {m.id: m for m in await agent.get_modes()}
+    assert [m.value for m in modes["thought_level"].available_modes] == ["low", "max", "ultra"]
+    assert [m.name for m in modes["thought_level"].available_modes][1:] == [
+        "Max Effort",
+        "Ultra Effort",
+    ]
+    assert "personality" not in modes
+    await agent.set_model("small")  # Has no "max": turns would fail with it
+    modes = {m.id: m for m in await agent.get_modes()}
+    assert modes["thought_level"].current_mode_id == "low"
+    assert "personality" in modes
+
+
+async def test_claude_code_offers_auto_mode_for_models_that_have_it(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    agent = ClaudeCodeAgent(name="c")
+    for supported in (True, False):
+        info = ClaudeCodeModelInfo(
+            value="opus", display_name="Opus", description="", supports_auto_mode=supported
+        )
+        monkeypatch.setattr(agent, "_current_model_info", lambda info=info: info)
+        modes = {m.id: m for m in await agent.get_modes()}
+        assert ("auto" in {m.value for m in modes["mode"].available_modes}) is supported

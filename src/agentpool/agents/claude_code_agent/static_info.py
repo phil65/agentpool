@@ -65,6 +65,14 @@ MODES = [
     # ),
 ]
 
+AUTO_MODE = ModeInfo(
+    value="auto",
+    name="Auto",
+    description="Approve tool calls a background safety check finds harmless, ask for the rest",
+    category_id="mode",
+)
+"""Offered for the models that support it."""
+
 EFFORT_MODES = [
     ModeInfo(
         value="low",

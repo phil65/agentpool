@@ -23,9 +23,10 @@ class PermissionModeOption(ConfigOption["AnyClaudeCodeAgent"]):
     category = "mode"
 
     async def choices(self, agent: AnyClaudeCodeAgent) -> list[ModeInfo]:
-        from agentpool.agents.claude_code_agent.static_info import MODES
+        from agentpool.agents.claude_code_agent.static_info import AUTO_MODE, MODES
 
-        return MODES
+        model = agent._current_model_info()
+        return [*MODES, AUTO_MODE] if model is not None and model.supports_auto_mode else MODES
 
     def current(self, agent: AnyClaudeCodeAgent) -> str:
         return agent._permission_mode or "default"

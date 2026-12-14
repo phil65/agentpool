@@ -1,7 +1,7 @@
 """Tests for MCP tool loading options of Claude Code agents.
 
 Covers ``always_load`` on MCP server configs, the tool bridge always loading
-its tools, and the ``enable_tool_search`` passthrough.
+its tools, the ``enable_tool_search`` passthrough, and the servers' tool filters.
 """
 
 from clawd_code_sdk.models import McpHttpServerConfig, McpSSEServerConfig, McpStdioServerConfig
@@ -73,3 +73,45 @@ async def test_tool_bridge_tools_are_always_loaded() -> None:
         assert session_cfg.url == agent._tool_bridge.url_for(session.session_id)
     finally:
         await agent._tool_bridge.stop()
+
+
+async def test_tool_filters_of_mcp_servers() -> None:
+    config = ClaudeCodeAgentConfig(
+        name="cc",
+        disallowed_tools=["Bash"],
+        mcp_servers=[
+            StdioMCPServerConfig(name="my files", command="x", disabled_tools=["delete"]),
+            StdioMCPServerConfig(name="db", command="y", enabled_tools=["read"], timeout=5),
+            StdioMCPServerConfig(name="off", command="z", enabled=False),
+        ],
+    )
+    agent = ClaudeCodeAgent.from_config(config)
+    await agent._setup_toolsets()
+    options = agent._get_client().options
+    assert options.disallowed_tools == ["Bash", "mcp__my_files__delete"]
+    assert isinstance(options.mcp_servers, dict)
+    assert list(options.mcp_servers) == ["my files", "db"]
+    db = options.mcp_servers["db"]
+    assert isinstance(db, McpStdioServerConfig)
+    assert db.timeout == 5000
+
+    # The CLI has no list of allowed tools per server: the others are denied when called
+    assert options.hooks is not None
+    [matcher] = options.hooks["PreToolUse"]
+    assert matcher.matcher == "mcp__db__.*"
+    [hook] = matcher.hooks
+
+    async def decision(tool: str) -> str | None:
+        output = await hook({"tool_name": tool}, None, {})  # type: ignore[typeddict-item, arg-type]  # ty:ignore[invalid-argument-type]
+        specific = output.get("hookSpecificOutput") or {}
+        return specific.get("permissionDecision")
+
+    assert await decision("mcp__db__read") is None
+    assert await decision("mcp__db__write") == "deny"
+
+
+def test_subagent_text_is_forwarded_unless_turned_off() -> None:
+    agent = ClaudeCodeAgent(name="cc")
+    assert agent._get_client().options.forward_subagent_text
+    quiet = ClaudeCodeAgent(name="cc", sdk_options={"forward_subagent_text": False})
+    assert not quiet._get_client().options.forward_subagent_text

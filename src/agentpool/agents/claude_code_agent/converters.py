@@ -288,13 +288,13 @@ def to_turn_error(result: ResultMessage) -> TurnError | None:
 def convert_mcp_servers_to_sdk_format(
     mcp_servers: list[NativeMCPServerConfig],
 ) -> dict[str, McpServerConfig]:
-    """Convert internal MCPServerConfig to Claude SDK format.
+    """Convert internal MCPServerConfig to Claude SDK format (without disabled servers).
+
+    Their tool filters are no part of it: see :func:`mcp_tool_filters`.
 
     Returns:
         Dict mapping server names to SDK-compatible config dicts
     """
-    from urllib.parse import urlparse
-
     from agentpool_config.mcp_server import (
         SSEMCPServerConfig,
         StdioMCPServerConfig,
@@ -304,19 +304,8 @@ def convert_mcp_servers_to_sdk_format(
     result: dict[str, McpServerConfig] = {}
 
     for idx, server in enumerate(mcp_servers):
-        # Determine server name
-        match server:
-            case _ if server.name:
-                name = server.name
-            case StdioMCPServerConfig() if server.args:
-                name = server.args[-1].split("/")[-1].split("@")[0]
-            case StdioMCPServerConfig():
-                name = server.command
-            case SSEMCPServerConfig() | StreamableHTTPMCPServerConfig():
-                name = urlparse(str(server.url)).hostname or f"server_{idx}"
-            case _ as unreachable:
-                assert_never(unreachable)
-
+        if not server.enabled:
+            continue
         # Build SDK-compatible config (None fields are omitted from --mcp-config)
         config: McpServerConfig
         always_load = True if server.always_load else None
@@ -336,9 +325,63 @@ def convert_mcp_servers_to_sdk_format(
             case _ as unreachable:
                 assert_never(unreachable)
 
-        result[name] = config
+        if "timeout" in server.model_fields_set:  # Else the CLI's own default
+            config.timeout = server.timeout * 1000
+        result[_mcp_server_name(server, idx)] = config
 
     return result
+
+
+def _mcp_server_name(server: NativeMCPServerConfig, index: int) -> str:
+    """The name Claude Code gets to know ``server`` by."""
+    from urllib.parse import urlparse
+
+    from agentpool_config.mcp_server import (
+        SSEMCPServerConfig,
+        StdioMCPServerConfig,
+        StreamableHTTPMCPServerConfig,
+    )
+
+    match server:
+        case _ if server.name:
+            return server.name
+        case StdioMCPServerConfig() if server.args:
+            return server.args[-1].split("/")[-1].split("@")[0]
+        case StdioMCPServerConfig():
+            return server.command
+        case SSEMCPServerConfig() | StreamableHTTPMCPServerConfig():
+            return urlparse(str(server.url)).hostname or f"server_{index}"
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
+@dataclass(frozen=True)
+class McpToolFilters:
+    """Which tools of the configured MCP servers Claude Code may use (CLI tool names)."""
+
+    disallowed: list[str]
+    """Tools taken out (``disabled_tools``)."""
+    allowed_only: dict[str, frozenset[str]]
+    """Tools allowed of the servers that have a list (``enabled_tools``), by the prefix of
+    the server's tools. The CLI has no setting for this: the rest is denied when called."""
+
+
+def mcp_tool_filters(mcp_servers: Sequence[NativeMCPServerConfig]) -> McpToolFilters:
+    """The ``enabled_tools`` / ``disabled_tools`` of the servers, for Claude Code."""
+    disallowed: list[str] = []
+    allowed_only: dict[str, frozenset[str]] = {}
+    for idx, server in enumerate(mcp_servers):
+        # The CLI names tools mcp__<server>__<tool>, other characters become "_"
+        prefix = f"mcp__{_cli_name(_mcp_server_name(server, idx))}__"
+        disallowed += [f"{prefix}{_cli_name(tool)}" for tool in server.disabled_tools or []]
+        if server.enabled_tools is not None:
+            allowed = (f"{prefix}{_cli_name(tool)}" for tool in server.enabled_tools)
+            allowed_only[prefix] = frozenset(allowed)
+    return McpToolFilters(disallowed=disallowed, allowed_only=allowed_only)
+
+
+def _cli_name(name: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9_-]", "_", name)
 
 
 def tool_result_events(  # noqa: PLR0911

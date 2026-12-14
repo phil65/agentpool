@@ -25,6 +25,7 @@ from agentpool.agents.claude_code_agent.converters import (
     claude_sdk_options,
     convert_mcp_servers_to_sdk_format,
     decision_to_native,
+    mcp_tool_filters,
     to_auth_status,
     to_finish_reason,
     to_mcp_server_status,
@@ -355,12 +356,14 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         self._tool_bridge = ToolManagerBridge(node=self)
         self._mcp_servers: dict[str, McpServerConfig] = {}  # Claude SDK MCP server configs
         # Claude storage provider is available via self.storage
+        self._mcp_tool_filters = mcp_tool_filters(self._external_mcp_servers)
         self._hook_manager = ClaudeCodeHookManager(
             agent_name=self.name,
             agent_hooks=self.hooks,
             injections=lambda: self._turn_runtime().injections,
             set_mode=self._set_mode,
             env=self.env,
+            allowed_mcp_tools=self._mcp_tool_filters.allowed_only,
         )
 
     # --- Settings: per session when set within one (``use_session``), else the agent's ---
@@ -768,7 +771,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         managed: dict[str, Any] = dict(
             cwd=self.env.cwd,
             allowed_tools=self._allowed_tools or [],
-            disallowed_tools=self._disallowed_tools,
+            disallowed_tools=[*(self._disallowed_tools or []), *self._mcp_tool_filters.disallowed],
             system_prompt=system_prompt,
             include_builtin_system_prompt=self._include_builtin_system_prompt,
             model=self._model,
@@ -797,7 +800,9 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
             cli_path=self._executable,
         )
         assert managed.keys() <= MANAGED_SDK_OPTIONS, managed.keys() - MANAGED_SDK_OPTIONS
-        opts = ClaudeAgentOptions(**managed, **self._sdk_options)
+        # Show what subagents write and think, not only their tool calls
+        defaults = {"forward_subagent_text": True}
+        opts = ClaudeAgentOptions(**managed, **(defaults | self._sdk_options))
         return ClaudeSDKClient(opts)
 
     async def _on_permission(

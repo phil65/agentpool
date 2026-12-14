@@ -185,6 +185,7 @@ Claude Code agents support different permission handling modes:
 | `default` | Ask for permission on each tool use |
 | `acceptEdits` | Auto-accept file edits, ask for other operations |
 | `plan` | Plan-only mode, no execution (safe for exploration) |
+| `auto` | Run what a background safety check finds harmless, ask for the rest (models that support it) |
 | `bypassPermissions` | Skip all permission checks (use with caution) |
 
 Example:
