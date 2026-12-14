@@ -43,7 +43,8 @@ async def main():
 
 Without `session=`, an agent runs in its **default session**; `agent.start_new_session()`
 detaches from it so the next run starts a fresh conversation. Agents also offer
-`fork_session()`, `compact()` (summarize / shrink the history), `list_sessions()` and
+`fork_session()` (whole, or up to a message), `rewind_session()` (drop what came after a
+message; files stay as they are), `compact()` (summarize / shrink the history), `list_sessions()` and
 `load_session()` / `resume_session()` for stored sessions, including the native sessions of
 external agents (Claude Code, Codex, ACP agents).
 

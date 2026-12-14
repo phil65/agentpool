@@ -137,18 +137,18 @@ the agent through its store (native `/compact`), and passes the backend's comman
 prompts (`BaseAgent.is_backend_command`); a local command's reply (`/context`, which comes as
 a complete, never streamed assistant message) now shows up in runs.
 
-## 15. Revert (files and conversation) across agents
+## Done: 15. Revert and fork at a message, across agents
 
-agentpool already reverts at the server level (OpenCode V2 `revert/stage` + `commit`, V1
-`revert`): files from `pool.file_ops`, and the stored conversation. Gaps for external agents:
-their built-in tools' edits are not in `pool.file_ops`, and their own state is not reverted
-(the next turn still remembers the dropped turns). Backends: Claude Code rewinds files
-(`rewind_files(user_message_id)`, needs `enable_file_checkpointing`) and resumes a session at a
-message (`ResumeSession(at_message=...)`, a reconnect); Codex reverts its thread
-(`thread/revert(before_turn_id)`), conversation only, no files. A shared
-`BaseAgent.revert(before_message)` hook the servers call after their own revert could cover the
-conversation for both; files stay agentpool's job (record the agents' edit results in
-`pool.file_ops`). To design together with 5/6.
+Done 2026-12-14. Claude Code and Codex note with each answer where its turn ended in their own
+session (`agents/backend_position.py`). `fork_session(at_message_id=...)` and
+`rewind_session(...)` fork the backend's session there and go on in the fork (the CLI's
+transcript through the SDK's `fork_session(up_to_message_id)`, Codex's thread through
+`thread/fork` with `lastTurnId`), so nothing is lost and one mechanism serves both. The OpenCode
+V2 server's fork and revert use it. Files stay agentpool's job: the agents' edits are recorded in
+`pool.file_ops` (Codex's since 2.35), so `rewind_files` isn't needed. Along the way: Claude Code
+agents stored their answers in Claude's history instead of the pool's storage.
+
+Open: edits by shell commands aren't recorded; ACP clients have no revert (only `session/fork`).
 
 ## Done: 16. `/clear` and `/cost` pass through
 
@@ -204,5 +204,5 @@ the CLI doesn't report `mcp_servers_applied` (Claude Code < 2.1.261).
 Done 2026-11-24. `compact()` runs the CLI's `/compact` as an unstored turn of the session and
 returns once it compacted (a failure is raised); `fork_session()` copies the CLI's session
 (`clawd_code_sdk.fork_session`, fresh message UUIDs) and the fork's turns resume the copy.
-Whole sessions only: our message IDs are not the CLI's. Both refuse before the session's first
+Forks at a message: see 15. Both refuse before the session's first
 turn. `native_compaction` and `native_fork` are on.

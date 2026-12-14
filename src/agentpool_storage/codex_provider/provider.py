@@ -146,4 +146,4 @@ class CodexStorageProvider(StorageProvider):
             logger.exception("Failed to load Codex thread", session_id=session_id)
             return []
 
-        return turns_to_chat_messages(turns)
+        return turns_to_chat_messages(turns, session_id)

@@ -13,6 +13,8 @@ from fastapi.responses import Response
 
 from agentpool.agents.base_agent import BaseAgent
 from agentpool.agents.events import StreamCompleteEvent
+from agentpool.agents.exceptions import UnsupportedOperationError
+from agentpool.log import get_logger
 from agentpool_server.opencode_v2_server.deps import (
     DirectoryDep,
     SessionDep,
@@ -89,9 +91,13 @@ from opencode_v2_sdk.models import (
 
 
 if TYPE_CHECKING:
+    from agentpool.messaging import ChatMessage
+    from agentpool.sessions import Session
     from agentpool_server.opencode_v2_server.session import V2Session
     from agentpool_server.opencode_v2_server.state import ServerState
 
+
+logger = get_logger(__name__)
 
 router = APIRouter(tags=["session"], default_response_class=V2Response)
 
@@ -146,12 +152,63 @@ async def session_fork(session: SessionDep, body: SessionForkBody, state: StateD
         last = session.projection.messages[-1].id
         child.emit(SessionForked, forked_event_data(child.id, session.id, "through", last))
     history = await state.storage.get_session_messages(session.id)
-    kept = len(prompt_ids(child.projection.messages))
     prompts = prompt_ids(session.projection.messages)
-    for message in copy_history(history_before(history, prompts, kept), child.id):
+    kept = history_before(history, prompts, len(prompt_ids(child.projection.messages)))
+    for message in copy_history(kept, child.id):
         await state.storage.log_message(message)
     await state.save_session_data(child)
+    if kept:
+        # A running turn isn't part of the fork: cut before it, like before a message
+        part = body.before is not None or state.is_running(session.id)
+        await _fork_conversation(state, session, child, kept[-1] if part else None)
     return ok(SessionForkResponse(data=child.info))
+
+
+async def _agent_session(
+    state: ServerState, session: V2Session
+) -> tuple[BaseAgent[Any, Any], Session] | None:
+    """The session's agent and pool session, if the agent can fork what it goes on from."""
+    node = state.catalog.get_node(session.info.agent or state.catalog.default_agent_name())
+    if not isinstance(node, BaseAgent):
+        return None
+    if not (node.capabilities.native_fork and node.capabilities.concurrent_sessions):
+        return None
+    pool_session = await state.pool.sessions.open(
+        session.id,
+        node.name,
+        parent_id=session.info.parent_id,
+        cwd=session.directory,
+        agent_type=node.AGENT_TYPE,
+    )
+    return node, pool_session
+
+
+async def _fork_conversation(
+    state: ServerState, source: V2Session, child: V2Session, at: ChatMessage[Any] | None
+) -> None:
+    """Have the agent's backend go on from the forked conversation in ``child``."""
+    forked_from = await _agent_session(state, source)
+    forked = await _agent_session(state, child)
+    if forked_from is None or forked is None:
+        return
+    agent, pool_session = forked_from
+    try:
+        await agent.fork_backend(pool_session, forked[1], at=at)
+    except UnsupportedOperationError as e:
+        logger.warning("The fork's agent starts without the conversation", reason=str(e))
+
+
+async def _rewind_conversation(
+    state: ServerState, session: V2Session, at: ChatMessage[Any] | None
+) -> None:
+    """Have the session's agent forget what came after message ``at`` (None: everything)."""
+    if (bound := await _agent_session(state, session)) is None:
+        return
+    agent, pool_session = bound
+    try:
+        await agent.rewind_session(at.message_id if at else None, session=pool_session)
+    except (UnsupportedOperationError, ValueError) as e:
+        logger.warning("The agent still remembers the reverted turns", reason=str(e))
 
 
 @router.post("/api/session/{session_id}/move", status_code=204)
@@ -263,9 +320,9 @@ async def session_revert_commit(session: SessionDep, state: StateDep) -> Respons
     kept = len(prompt_ids(session.projection.messages[:index]))
     prompts = prompt_ids(session.projection.messages)
     history = await state.storage.get_session_messages(session.id)
-    await state.storage.replace_conversation_messages(
-        session.id, history_before(history, prompts, kept)
-    )
+    remaining = history_before(history, prompts, kept)
+    await _rewind_conversation(state, session, remaining[-1] if remaining else None)
+    await state.storage.replace_conversation_messages(session.id, remaining)
     state.pool.sessions.remove(session.id)
     for agent in state.pool.all_agents.values():
         if agent.session_id == session.id:

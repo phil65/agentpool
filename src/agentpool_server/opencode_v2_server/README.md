@@ -135,7 +135,10 @@ These come from the interim session/agent model. They are tracked, with the code
 - Native and Claude Code agents report steps (`StepStartedEvent` / `StepCompletedEvent`) with
   per-request usage. For Codex, ACP and AG-UI agents, step boundaries are inferred and the run's
   usage goes to the last step.
-- Fork and revert rewrite AgentPool storage only, not Claude Code's or Codex's native transcripts.
+- Fork and revert cut AgentPool's storage and what the agent goes on from (`fork_backend`,
+  `rewind_session`): Claude Code and Codex continue a copy of their own session, cut at the same
+  turn. OpenCode V2 agents fork whole sessions only, and ACP and T3 agents keep remembering;
+  turns stored before 2.36 don't say where they ended there (a warning is logged).
 - Tool display mapping (`tool_display.py`) covers AgentPool's built-in tools and Claude Code's
   and Codex's common ones. Other tools use OpenCode's generic renderer.
 

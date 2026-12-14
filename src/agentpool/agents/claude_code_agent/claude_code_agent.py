@@ -17,6 +17,7 @@ import anyio
 from pydantic import TypeAdapter, ValidationError
 from pydantic_ai import RunUsage, TextContent
 
+from agentpool.agents.backend_position import BackendPosition
 from agentpool.agents.base_agent import BaseAgent
 from agentpool.agents.capabilities import AgentCapabilities
 from agentpool.agents.claude_code_agent.cli_process import CliProcess
@@ -105,7 +106,6 @@ if TYPE_CHECKING:
     from agentpool.models.claude_code_agents import ClaudeCodeAgentConfig, SettingSource, ToolName
     from agentpool.resource_providers import ResourceProvider
     from agentpool.sessions import Session
-    from agentpool.storage import StorageManager
     from agentpool.ui.base import InputProvider
     from agentpool_config.events import EventConfig
     from agentpool_config.mcp_server import MCPServerConfig
@@ -186,7 +186,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         multimodal_input=True,
         live_model_discovery=True,
         native_compaction=True,  # /compact (it also compacts on its own)
-        native_fork=True,  # Whole sessions: the SDK copies the CLI's transcript
+        native_fork=True,  # The SDK copies the CLI's transcript, up to the message
         background_events=True,
         concurrent_sessions=True,  # A CLI process per session (see cli_process)
         session_instructions=True,  # The process's system prompt, changes with the next turn
@@ -288,8 +288,6 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         from agentpool.storage import StorageManager
         from agentpool_storage.claude_provider import ClaudeStorageProvider
 
-        claude_provider = ClaudeStorageProvider()
-        claude_storage = StorageManager(providers=[claude_provider])
         super().__init__(
             name=name or "claude_code",
             description=description,
@@ -304,8 +302,10 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
             event_handlers=event_handlers,
             commands=commands,
             hooks=hooks,
-            storage=claude_storage,
         )
+        # What the CLI stored itself, by its session IDs: only read. Our sessions are in
+        # the pool's storage (``self.storage``), like every agent's.
+        self._claude_history = StorageManager(providers=[ClaudeStorageProvider()])
         self._subagents = builtin_subagents
         self._allowed_tools = allowed_tools
         self._disallowed_tools = disallowed_tools
@@ -355,7 +355,6 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         # ToolBridge state for exposing toolsets via MCP
         self._tool_bridge = ToolManagerBridge(node=self)
         self._mcp_servers: dict[str, McpServerConfig] = {}  # Claude SDK MCP server configs
-        # Claude storage provider is available via self.storage
         self._mcp_tool_filters = mcp_tool_filters(self._external_mcp_servers)
         self._hook_manager = ClaudeCodeHookManager(
             agent_name=self.name,
@@ -1115,26 +1114,15 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
             self._idle_compaction.reset()
         await self._record_sdk_session_id()
 
-    @property
-    def _session_store(self) -> StorageManager | None:
-        """Where this agent's sessions are recorded under their pool IDs.
-
-        That is the pool's storage (ACP and the other servers keep their sessions there),
-        not `self.storage`: that one is Claude's own history, keyed by the CLI's session
-        IDs, and cannot record a pool session.
-        """
-        # `is not None`: a pool is a registry, falsy while it holds no nodes
-        return self.agent_pool.storage if self.agent_pool is not None else self.storage
-
     async def _record_sdk_session_id(self) -> None:
         """Link the current pool session to the CLI session it runs on.
 
         Loading the pool session later (ACP `session/load`) resumes the CLI session
         through this link: `claude --resume` takes only the CLI's own ID.
         """
-        store = self._session_store
-        if store is not None and (session_id := self._acting_session_id) and self._sdk_session_id:
-            await store.update_sdk_session_id(session_id, self._sdk_session_id)
+        session_id, storage = self._acting_session_id, self.storage
+        if storage is not None and session_id and self._sdk_session_id:
+            await storage.update_sdk_session_id(session_id, self._sdk_session_id)
 
     def _register_cli_commands(self, cli_commands: Sequence[ClaudeCodeCommandInfo]) -> None:
         """Offer the CLI's commands, replacing the ones it offered before.
@@ -1301,6 +1289,8 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
             msg_metadata: SimpleJsonType = {}
             if turn_sdk_session_id:
                 msg_metadata["sdk_session_id"] = turn_sdk_session_id
+            if turn_sdk_session_id and adapter is not None and (last := adapter.last_message):
+                msg_metadata |= BackendPosition(turn_sdk_session_id, last).metadata()
             reconstructor.flush()
             resolved = (adapter.model_name if adapter is not None else None) or self.model_name
             response_msg = ChatMessage[TResult](
@@ -1374,6 +1364,9 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         final_metadata: SimpleJsonType = {}
         if turn_sdk_session_id:
             final_metadata["sdk_session_id"] = turn_sdk_session_id
+            if adapter.last_message is not None:
+                position = BackendPosition(turn_sdk_session_id, adapter.last_message)
+                final_metadata |= position.metadata()
         # The CLI stops fast mode by itself (e.g. at a model switch): follow it.
         if result_message and (fast_state := result_message.fast_mode_state) is not None:
             await self._follow_fast_mode(enabled=fast_state != "off")
@@ -1628,42 +1621,50 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
             _IN_PLACE.reset(token)
         return count, count
 
-    async def fork_session(
-        self,
-        *,
-        at_message_id: str | None = None,
-        session: Session | None = None,
-    ) -> Session:
-        """Fork ``session`` (or the default one) together with its CLI session.
+    async def _fork_backend(
+        self, source: Session | None, target: Session | None, at: ChatMessage[Any] | None
+    ) -> None:
+        """Copy the CLI session of ``source`` for ``target``, up to the turn of answer ``at``.
 
-        The CLI's transcript is copied into a new CLI session (fresh message UUIDs), which
-        the fork's turns resume.
-
-        Raises:
-            UnsupportedOperationError: At a message (our message IDs are not the CLI's), or
-                before the session's first turn (no CLI session to fork yet)
+        The CLI's transcript is copied into a new CLI session, which the turns of ``target``
+        resume. The CLI process ``target`` had (a rewind) is closed: it would go on from
+        the old session.
         """
         from clawd_code_sdk import fork_session as fork_cli_session
 
-        with self.use_session(session):
+        with self.use_session(source):
             cli_session = self._sdk_session_id
-        if at_message_id is not None or cli_session is None:
-            reason = "only the whole conversation of a session, once its first turn ran"
+        last_message: str | None = None
+        if at is not None:
+            if (position := BackendPosition.of(at)) is None:
+                reason = "the message isn't the answer of a turn whose place there is known"
+                raise UnsupportedOperationError(self.name, "go on from this message", reason)
+            cli_session, last_message = position.session_id, position.position
+        if cli_session is None:
+            reason = "only a session whose first turn ran"
             raise UnsupportedOperationError(self.name, "fork this", reason)
         directory = str(self.env.cwd or Path.cwd())
-        result = await asyncio.to_thread(fork_cli_session, cli_session, directory=directory)
-        forked = await self._fork_history(None, session)
-        with self.use_session(forked):
-            self._sdk_session_id = result.session_id  # The fork's turns resume the copy
-        if (store := self._session_store) is not None:  # The pool's: load_session reads it
-            await store.log_session(  # Idempotent; the fork's record links its CLI session
-                session_id=forked.session_id,
-                node_name=self.name,
-                model=forked.overrides.model or self.model_name,
-                agent_type=self.AGENT_TYPE,
+        try:
+            result = await asyncio.to_thread(
+                fork_cli_session, cli_session, directory=directory, up_to_message_id=last_message
             )
-            await store.update_sdk_session_id(forked.session_id, result.session_id)
-        return forked
+        except (FileNotFoundError, ValueError) as e:  # Deleted, or the CLI dropped the message
+            raise UnsupportedOperationError(self.name, "fork this", str(e)) from e
+        await self._move_to_cli_session(target, result.session_id)
+
+    async def _restart_backend(self, session: Session | None) -> None:
+        """Leave the CLI session of ``session``: its next turn starts a new one."""
+        await self._move_to_cli_session(session, None)
+
+    async def _move_to_cli_session(
+        self, session: Session | None, cli_session_id: str | None
+    ) -> None:
+        """Have the next turn of ``session`` start a CLI process on ``cli_session_id``."""
+        with self.use_session(session):
+            if (process := self._process) is not None:
+                # In a task of its own (see _schedule_closing)
+                await asyncio.create_task(self._close_process(process))
+            self._sdk_session_id = cli_session_id
 
     async def _compact_idle(self) -> None:
         """Send ``/compact``; the idle watcher reports it as a turn of the CLI's own."""
@@ -1685,9 +1686,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         limit: int | None = None,
     ) -> list[SessionData]:
         """List sessions from Claude storage (~/.claude/projects/)."""
-        storage = self.storage
-        if not storage:
-            return []
+        storage = self._claude_history
         result: list[SessionData] = []
         default_cwd = str(self.env.cwd or Path.cwd())
         for session_id in await storage.list_session_ids(agent_name=self.name):
@@ -1718,10 +1717,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         Claude's history, which is the CLI's own. History is read from Claude's storage
         under the CLI ID.
         """
-        storage = self.storage
-        if not storage:
-            return None
-        store = self._session_store
+        storage, store = self._claude_history, self.storage
         pool_session = await store.load_session(session_id) if store is not None else None
         # `claude --resume` takes only a CLI session ID (or title), never the pool's
         cli_session_id = (

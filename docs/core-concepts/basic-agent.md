@@ -117,7 +117,7 @@ responses:
 | `set_model(model)` / `get_available_models()` | Switch the model, list the models the agent can use |
 | `get_modes()` / `set_mode(mode, category_id=...)` | Modes and config options (permission mode, reasoning effort, ...) |
 | `steer(text)` / `queue_prompt(prompt)` / `interrupt()` | Talk to or stop a running turn |
-| `compact()` / `fork_session()` / `start_new_session()` | Manage the conversation |
+| `compact()` / `fork_session()` / `rewind_session()` / `start_new_session()` | Manage the conversation |
 | `get_stats()` / `get_message_history()` | Usage statistics and stored history |
 | `to_tool()` | Use the agent as a tool of another agent |
 | `run_in_background(prompt, interval=..., max_count=...)` | Run repeatedly in the background |

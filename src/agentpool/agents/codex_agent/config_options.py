@@ -6,7 +6,7 @@ from agentpool.agents.modes import ConfigOption, ModeInfo, ModelOption
 
 
 if TYPE_CHECKING:
-    from codexed import Personality, SandboxMode
+    from codexed import ModeKind, Personality, SandboxMode
     from codexed.models.v2_protocol import ReasoningEffortOption as CodexEffortOption
 
     from agentpool.agents.codex_agent.codex_agent import CodexAgent
@@ -32,6 +32,25 @@ class ApprovalPolicyOption(ConfigOption["AnyCodexAgent"]):
 
     async def _apply(self, agent: AnyCodexAgent, value: str) -> None:
         agent._approval_policy = cast("ApprovalPolicy", value)
+
+
+class CollaborationModeOption(ConfigOption["AnyCodexAgent"]):
+    """Whether Codex does the work or plans it first (apart from what it may run)."""
+
+    id = "collaboration_mode"
+    name = "Collaboration Mode"
+    category = "other"
+
+    async def choices(self, agent: AnyCodexAgent) -> list[ModeInfo]:
+        from agentpool.agents.codex_agent.static_info import COLLABORATION_MODES
+
+        return COLLABORATION_MODES
+
+    def current(self, agent: AnyCodexAgent) -> str:
+        return agent._collaboration_mode
+
+    async def _apply(self, agent: AnyCodexAgent, value: str) -> None:
+        agent._collaboration_mode = cast("ModeKind", value)
 
 
 def to_effort_mode(option: CodexEffortOption) -> ModeInfo:
@@ -130,6 +149,7 @@ class CodexModelOption(ModelOption["AnyCodexAgent"]):
 
 CONFIG_OPTIONS: tuple[ConfigOption[AnyCodexAgent], ...] = (
     ApprovalPolicyOption(),
+    CollaborationModeOption(),
     ReasoningEffortOption(),
     SandboxOption(),
     PersonalityOption(),

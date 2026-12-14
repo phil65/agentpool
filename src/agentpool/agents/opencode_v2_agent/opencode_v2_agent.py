@@ -1329,40 +1329,36 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         reason = "only a session that exists on the server, once it ran a turn"
         raise UnsupportedOperationError(self.name, "compact", reason)
 
-    async def fork_session(
-        self,
-        *,
-        at_message_id: str | None = None,
-        session: Session | None = None,
-    ) -> Session:
-        """Fork ``session`` (or the default one) together with its OpenCode V2 session.
+    async def _fork_backend(
+        self, source: Session | None, target: Session | None, at: ChatMessage[Any] | None
+    ) -> None:
+        """Fork the OpenCode V2 session of ``source`` for ``target``.
 
-        Raises:
-            UnsupportedOperationError: Without a session on the server, or at a message:
-                the server's ``before`` takes its own message IDs, not ours
-                (``ARCHITECTURE_SESSIONS_AGENTS.md`` §10.4).
+        The whole one only: the server cuts ``before`` a message of its own, and we don't
+        know its IDs (``ARCHITECTURE_SESSIONS_AGENTS.md`` §10.4).
         """
         from agentpool.agents.exceptions import UnsupportedOperationError
 
-        with self.use_session(session):
+        with self.use_session(source):
             v2_session_id = self._sdk_session_id
-        if at_message_id is not None or self._client is None or v2_session_id is None:
+        if at is not None or self._client is None or v2_session_id is None:
             reason = "only the whole of a session that exists on the server"
             raise UnsupportedOperationError(self.name, "fork this", reason)
-        forked = await self._fork_history(None, session)
         forked_info = await self._client.fork_session(v2_session_id)
-        source = self._states.get(v2_session_id)
-        with self.use_session(forked):
-            state = self._bind_state(forked_info.id)
-            state.directory = forked_info.location.directory
-            if source is not None:  # The server's copy runs what the original does
-                state.active_model = source.active_model
-                state.applied_model = source.applied_model
+        state = self._states.get(v2_session_id)
+        with self.use_session(target):
+            forked = self._bind_state(forked_info.id)
+            forked.directory = forked_info.location.directory
+            if state is not None:  # The server's copy runs what the original does
+                forked.active_model = state.active_model
+                forked.applied_model = state.applied_model
             if forked_info.model is not None:
-                state.active_model = format_model_ref(forked_info.model)
-        if self.enable_db_logging and self.storage:  # Its turns go on there after a restart
-            await self.storage.update_sdk_session_id(forked.session_id, forked_info.id)
-        return forked
+                forked.active_model = format_model_ref(forked_info.model)
+
+    async def _restart_backend(self, session: Session | None) -> None:
+        """Leave the server's session of ``session``: its next turn starts a new one."""
+        with self.use_session(session):
+            self._sdk_session_id = None
 
     # --- Models, modes, auth, MCP & usage limits -------------------------------------
 

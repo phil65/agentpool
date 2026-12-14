@@ -47,7 +47,10 @@ class _ReplayThread:
 
     thread_id = "root"
     response = SimpleNamespace(
-        model="gpt-6-luna", cwd="/work", thread=SimpleNamespace(ephemeral=False)
+        model="gpt-6-luna",
+        cwd="/work",
+        thread=SimpleNamespace(ephemeral=False),
+        collaboration_mode=None,
     )
 
     def __init__(self, agent: CodexAgent[Any, Any], *, child_first: bool) -> None:

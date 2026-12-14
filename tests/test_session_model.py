@@ -232,12 +232,14 @@ async def test_codex_and_opencode_v2_native_compact_and_fork() -> None:
         async def compact_start(self) -> None:
             self.compacted = True
 
-        async def fork(self, *, mcp_servers: Any = None) -> _FakeCodexSession:
+    class _FakeCodexClient:
+        async def thread_fork(self, thread_id: str, **kwargs: Any) -> _FakeCodexSession:
+            assert thread_id == "thread_1"
             return _FakeCodexSession("thread_forked")
 
     codex = CodexAgent(name="codex-ops", enable_logging=False)
     sdk_sess = _FakeCodexSession("thread_1")
-    codex._client = object()  # type: ignore[assignment]
+    codex._client = _FakeCodexClient()  # type: ignore[assignment]
     codex._sdk_session_id = "thread_1"
     codex._sessions["thread_1"] = sdk_sess  # type: ignore[assignment]
 
@@ -326,7 +328,31 @@ async def test_agents_compact_and_fork_only_a_backend_session_that_exists() -> N
         with pytest.raises(UnsupportedOperationError):
             await agent.compact()  # Not connected: no backend session yet
         with pytest.raises(UnsupportedOperationError):
-            await agent.fork_session(at_message_id="msg-1")
+            await agent.fork_session()
+
+
+async def test_rewind_drops_later_turns_for_the_model_and_in_storage() -> None:
+    from agentpool import AgentsManifest
+    from agentpool.agents.exceptions import UnsupportedOperationError
+    from agentpool_config.storage import SQLStorageConfig, StorageConfig
+
+    storage = StorageConfig(providers=[SQLStorageConfig(url="sqlite+aiosqlite:///:memory:")])
+    async with AgentPool(AgentsManifest(storage=storage)) as pool:
+        agent = Agent(name="a", model=TestModel(custom_output_text="ok"))
+        await pool.add_agent(agent)
+        session = await pool.sessions.open("ses_x", "a")
+        answers = [await agent.run(prompt, session=session) for prompt in ("one", "two")]
+        await agent.rewind_session(answers[0].message_id, session=session)
+        history = session.history.get_history()
+        assert [m.content for m in history] == [["one"], "ok"]
+        stored = await pool.storage.get_session_messages("ses_x")
+        assert [m.message_id for m in stored] == [answers[0].message_id]
+        async with agent.runtime(session)._turn_lock:
+            with pytest.raises(UnsupportedOperationError, match="running"):
+                await agent.rewind_session(None, session=session)
+        await agent.rewind_session(None, session=session)
+        assert session.history.get_history() == []
+        assert await pool.storage.get_session_messages("ses_x") == []
 
 
 async def test_backend_session_id_is_kept_per_session() -> None:

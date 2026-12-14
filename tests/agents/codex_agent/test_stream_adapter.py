@@ -250,13 +250,35 @@ async def test_a_web_search_is_titled_once_its_query_is_known() -> None:
 
 
 async def test_the_answer_is_the_last_message() -> None:
-    """Structured output is parsed from it: commentary comes first, as messages of its own."""
+    """Structured output is parsed from it: commentary comes first, as messages of its own.
+
+    Messages that come whole are shown too: a review's answer isn't streamed.
+    """
 
     async def source() -> AsyncIterator[Any]:
         for text in ("Let me look.", '{"a": 1}'):
             item = {"type": "agentMessage", "id": text, "text": text}
+            yield _event("item/started", item=item, startedAtMs=1)
             yield _event("item/completed", item=item, completedAtMs=1)
 
     response = CodexStreamedResponse(provider_name="codex", stream=source())
-    assert [event async for event in response._get_event_iterator()] == []
+    events = [event async for event in response._get_event_iterator()]
+    assert _content(events) == 'Let me look.\n\n{"a": 1}'  # A paragraph each
     assert response.final_response == '{"a": 1}'
+
+
+async def test_a_review_can_be_interrupted_before_it_is_named() -> None:
+    """Its stream has no ``turn/started``: the first item names the turn."""
+    interrupted: list[str] = []
+
+    async def interrupt(turn_id: str) -> None:
+        interrupted.append(turn_id)
+
+    async def source() -> AsyncIterator[Any]:
+        await response.request_interrupt()
+        item = {"type": "enteredReviewMode", "id": "r", "review": "current changes"}
+        yield _event("item/started", item=item, startedAtMs=1)
+
+    response = CodexStreamedResponse(provider_name="codex", stream=source(), interrupt=interrupt)
+    assert [event async for event in response._get_event_iterator()] == []
+    assert interrupted == ["u"]

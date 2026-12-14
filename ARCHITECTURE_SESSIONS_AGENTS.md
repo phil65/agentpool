@@ -742,6 +742,11 @@ and the migration step (§6) that should make the stopgap unnecessary.
   can't fork what the agent continues from. Native agents fork their history at any message;
   Codex and OpenCode V2 fork their whole backend session (OpenCode's `before` takes its own message
   IDs, §10.4). Claude Code's SDK fork isn't wired. `rewind()` doesn't exist yet.
+- **Status (2026-12-14):** done for Claude Code and Codex. Each answer notes where its turn ended
+  in the backend's session (`agents/backend_position.py`, in the message's metadata), so
+  `fork_session(at_message_id=…)` and the new `rewind_session(…)` cut the backend's session there.
+  Both continue in a fork; the original stays. The V2 server's fork and revert use them
+  (`fork_backend`, `rewind_session`). Open: OpenCode V2 at a message, ACP and T3 agents.
 
 ### 10.9 Missing first-class agent operations
 

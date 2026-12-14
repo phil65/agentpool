@@ -15,6 +15,10 @@ Hooks allow you to intercept and customize agent behavior at key lifecycle point
 | `pre_tool_use` | Before a tool is called | Yes | Yes (tool input) |
 | `post_tool_use` | After a tool completes | No | No |
 
+The tool hooks run for AgentPool's tools with every agent type, and for the own tools of Claude
+Code and Antigravity. The own tools of other external agents (Codex, OpenCode, ACP agents) run
+without them.
+
 ## Configuration Reference
 
 /// mknodes

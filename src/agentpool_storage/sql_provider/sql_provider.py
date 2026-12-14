@@ -761,7 +761,7 @@ class SQLModelProvider(StorageProvider):
     async def update_sdk_session_id(
         self,
         session_id: str,
-        sdk_session_id: str,
+        sdk_session_id: str | None,
     ) -> None:
         """Update the external SDK session ID for a session."""
         from sqlalchemy import update

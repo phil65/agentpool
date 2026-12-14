@@ -411,3 +411,20 @@ async def test_streamed_text_is_not_repeated() -> None:
     start = _frame({"type": "stream_event", "parent_tool_use_id": None, "event": message_start})
     events = await _stream(start, _assistant({"type": "text", "text": "already streamed"}))
     assert not [e for e in events if isinstance(e, PartStartEvent)]
+
+
+async def test_the_turns_last_message_is_noted() -> None:
+    """Where the turn ends in the CLI's transcript: subagents' messages aren't in it."""
+
+    async def source() -> AsyncIterator[Any]:
+        yield _assistant(_tool_use("t1", "Read"), uuid="a1")
+        yield _user(_tool_result("t1", "text"), uuid="u1")
+        yield _assistant({"type": "text", "text": "done"}, uuid="a2")
+        yield _assistant({"type": "text", "text": "sub"}, parent="t1", uuid="sub")
+
+    response = ClaudeCodeStreamedResponse(
+        provider_name="claude_code", stream=source(), agent_name="cc", session_id="s"
+    )
+    async for _ in response._get_event_iterator():
+        pass
+    assert response.last_message == "a2"

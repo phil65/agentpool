@@ -73,7 +73,7 @@ if TYPE_CHECKING:
     from agentpool.llm.model_info import ModelInfo
     from agentpool.messaging import MessageHistory
     from agentpool.models.agui_agents import AGUIAgentConfig
-    from agentpool.sessions import Session, SessionData
+    from agentpool.sessions import SessionData
     from agentpool.tools import Tool
     from agentpool.ui.base import InputProvider
     from agentpool_config.events import EventConfig
@@ -561,18 +561,6 @@ class AGUIAgent[TDeps = None](BaseAgent[TDeps, str]):
                 yield self._event_queue.get_nowait()
             except asyncio.QueueEmpty:
                 break
-
-    async def fork_session(
-        self,
-        *,
-        at_message_id: str | None = None,
-        session: Session | None = None,
-    ) -> Session:
-        """Fork ``session`` (or the default session), up to ``at_message_id`` if given.
-
-        The protocol is stateless: the fork is a new thread that starts with our history.
-        """
-        return await self._fork_history(at_message_id, session)
 
     @property
     def model_name(self) -> str | None:

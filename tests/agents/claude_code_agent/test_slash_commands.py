@@ -153,6 +153,27 @@ async def test_cli_session_id_is_recorded_on_the_pool_session() -> None:
     assert session.sdk_session_id == "6f0c1b2e-cli"
 
 
+async def test_answers_are_stored_in_the_pool_not_in_claudes_history(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The CLI writes its transcript itself; ours would show up as a session of its own."""
+    from agentpool.messaging import ChatMessage
+    from agentpool_storage.claude_provider import ClaudeStorageProvider
+
+    async def log_message(self: Any, *, message: Any) -> None:
+        pytest.fail("written to Claude's history")
+
+    monkeypatch.setattr(ClaudeStorageProvider, "log_message", log_message)
+    pool = _pool_with_memory_storage()
+    agent = ClaudeCodeAgent(name="cc", agent_pool=pool)
+    await agent.log_message(
+        ChatMessage(content="hi", role="assistant", name="cc", session_id="ses_pool")
+    )
+    assert len(await pool.storage.get_session_messages("ses_pool")) == 1
+    alone = ClaudeCodeAgent(name="cc")
+    await alone.log_message(ChatMessage(content="hi", role="assistant", session_id="ses"))
+
+
 async def test_load_session_resumes_the_cli_session_of_a_pool_session(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -173,7 +194,7 @@ async def test_load_session_resumes_the_cli_session_of_a_pool_session(
         ChatMessage(content="hi", role="user", name="cc", session_id="6f0c1b2e-cli")
     )
     agent = ClaudeCodeAgent(name="cc", agent_pool=pool)
-    agent._storage = claude_history
+    agent._claude_history = claude_history
     resumed = await _resumed_ids(agent, monkeypatch)
 
     session = await agent.load_session("ses_pool")
@@ -197,7 +218,7 @@ async def test_load_session_of_a_cli_session_resumes_it_directly(
         ChatMessage(content="hi", role="user", name="cc", session_id="6f0c1b2e-cli")
     )
     agent = ClaudeCodeAgent(name="cc", agent_pool=_pool_with_memory_storage())
-    agent._storage = claude_history
+    agent._claude_history = claude_history
     resumed = await _resumed_ids(agent, monkeypatch)
 
     assert await agent.load_session("6f0c1b2e-cli") is not None

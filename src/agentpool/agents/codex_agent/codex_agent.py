@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import nullcontext, suppress
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 import time
 from typing import TYPE_CHECKING, Any, ClassVar, Self, assert_never, cast
@@ -10,6 +11,7 @@ from uuid import uuid4
 
 import anyenv
 from codexed.models import (
+    CollaborationMode,
     CommandExecutionRequestApprovalParams,
     FileChangeRequestApprovalParams,
     McpServerElicitationResponse,
@@ -17,11 +19,14 @@ from codexed.models import (
     Personality,
     ReasoningEffort,
     SandboxMode,
+    Settings,
     SkillRequestApprovalParams,
 )
+from codexed.models.v2_protocol import SkillsChangedMessage
 from pydantic import TypeAdapter
 from pydantic_ai import RunUsage
 
+from agentpool.agents.backend_position import BackendPosition
 from agentpool.agents.base_agent import BaseAgent
 from agentpool.agents.capabilities import AgentCapabilities
 from agentpool.agents.codex_agent.codex_converters import (
@@ -39,6 +44,12 @@ from agentpool.agents.codex_agent.codex_converters import (
     user_content_to_codex,
 )
 from agentpool.agents.codex_agent.notices import event_notice, notice_thread
+from agentpool.agents.codex_agent.slash_commands import (
+    REVIEW_COMMANDS,
+    SkillCommand,
+    create_command,
+    find_command,
+)
 from agentpool.agents.codex_agent.stream_adapter import CodexStreamedResponse
 from agentpool.agents.codex_agent.subagents import CodexSubagents, thread_of
 from agentpool.agents.events import (
@@ -64,7 +75,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterable, AsyncIterator, Callable, Mapping, Sequence
     from types import TracebackType
 
-    from codexed import CodexClient, Session
+    from codexed import CodexClient, ModeKind, Session
     from codexed.models import (
         CodexEvent,
         HttpMcpServer,
@@ -83,6 +94,7 @@ if TYPE_CHECKING:
 
     from agentpool.agents.agent_tasks import RunningTask
     from agentpool.agents.auth import AuthStatus
+    from agentpool.agents.codex_agent.slash_commands import CodexCommand
     from agentpool.agents.codex_agent.subagents import SubagentItem
     from agentpool.agents.context import AgentContext
     from agentpool.agents.events import RichAgentStreamEvent
@@ -115,6 +127,11 @@ QUOTA_TTL = 300.0
 """Seconds a rate limits read is reused (notifications update it meanwhile)."""
 
 
+async def _interrupt_any(session: Session, turn_id: str) -> None:
+    """Interrupt the turn running on the thread, whatever its ID (Codex takes "" for that)."""
+    await session.turn_interrupt("")
+
+
 class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
     """Agent running a Codex app-server (through codexed's CodexClient).
 
@@ -137,7 +154,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         quota=True,  # account/rateLimits/read, kept current by account/rateLimits/updated
     )
 
-    def __init__(
+    def __init__(  # noqa: PLR0915
         self,
         *,
         deps_type: type[TDeps] | None = None,
@@ -162,6 +179,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         approval_policy: ApprovalPolicy | None = None,
         sandbox: SandboxMode | None = None,
         personality: Personality | None = None,
+        collaboration_mode: ModeKind = "default",
         reasoning_summary: ReasoningSummary | None = "auto",
         thread_options: Mapping[str, Any] | None = None,
         event_configs: Sequence[EventConfig] | None = None,
@@ -192,6 +210,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             approval_policy: Approval policy ("never", "on-request", "untrusted")
             sandbox: Sandbox mode ("read-only", "workspace-write", "danger-full-access")
             personality: Personality preset (none, friendly, pragmatic)
+            collaboration_mode: Whether Codex works ("default") or only plans ("plan")
             reasoning_summary: How much of its thinking the model summarizes ("auto",
                 "concise", "detailed", "none"; None: as in Codex's own config)
             thread_options: ``thread/start`` parameters passed through (those agentpool
@@ -249,6 +268,10 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         """How far each thread's MCP servers are, as Codex reports it."""
         self._mcp_unasked: dict[str, bool] = {}
         """Whether each open thread runs the configured servers' tools without asking."""
+        self._thread_modes: dict[str, ModeKind] = {}
+        """The collaboration mode each thread was told (it keeps it)."""
+        self._commands: dict[str, CodexCommand] = {}
+        """Codex's commands by name: its reviewer, and the skills it found."""
         self._mcp_progress = asyncio.Event()
         """Set when that changes (or a turn waiting for it should stop waiting)."""
         self._thread_instructions: dict[str, str] = {}
@@ -265,6 +288,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         self._own_effort: ReasoningEffort | None = reasoning_effort
         self._own_sandbox: SandboxMode | None = sandbox
         self._own_personality: Personality | None = personality
+        self._own_collaboration_mode: ModeKind = collaboration_mode
         self._reasoning_summary: ReasoningSummary | None = reasoning_summary
         self._thread_options = codex_thread_options(thread_options or {})
         self._tool_bridge = ToolManagerBridge(node=self)
@@ -310,6 +334,16 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
     def _current_personality(self, value: Personality) -> None:
         if not self._set_session_mode("personality", value):
             self._own_personality = value
+
+    @property
+    def _collaboration_mode(self) -> ModeKind:
+        value = self._session_mode("collaboration_mode")
+        return cast("ModeKind", value) if value is not None else self._own_collaboration_mode
+
+    @_collaboration_mode.setter
+    def _collaboration_mode(self, value: ModeKind) -> None:
+        if not self._set_session_mode("collaboration_mode", value):
+            self._own_collaboration_mode = value
 
     @property
     def _current_model(self) -> str | None:
@@ -478,6 +512,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             approval_policy=config.approval_policy,
             sandbox=config.sandbox,
             personality=config.personality,
+            collaboration_mode=config.collaboration_mode,
             reasoning_summary=config.reasoning_summary,
             thread_options=config.thread_options,
             executable=config.executable,
@@ -550,12 +585,65 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             thread = session.response.thread
             self.log.info("Codex thread resumed", sdk_session_id=thread.id, cwd=cwd)
             # Restore conversation history from resumed thread
-            chat_messages = turns_to_chat_messages(thread.turns)
+            chat_messages = turns_to_chat_messages(thread.turns, thread.id)
             self.conversation.chat_messages.clear()
             self.conversation.chat_messages.extend(chat_messages)
             self.log.info("Restored conversation history", turn_count=len(thread.turns))
         else:
             await self._start_thread()
+        await self._load_commands()
+
+    # --- Commands ----------------------------------------------------------------------
+
+    def is_backend_command(self, name: str) -> bool:
+        """Codex's reviewer and skills run as turns (see ``slash_commands``)."""
+        return name in self._commands
+
+    async def _load_commands(self) -> None:
+        """Offer Codex's reviewer and the skills it finds, instead of those offered before."""
+        from codexed.exceptions import CodexRequestError
+
+        if self._client is None:
+            return
+        try:
+            cwds = [str(self.env.cwd or Path.cwd())]
+            skills = await self._client.skills.list_skills(cwds=cwds)
+        except CodexRequestError as e:
+            self.log.warning("Codex skills unavailable", error=str(e))
+            skills = []
+        found: list[CodexCommand] = [
+            *REVIEW_COMMANDS,
+            *(SkillCommand.of(skill) for skill in skills if skill.enabled),
+        ]
+        commands: dict[str, CodexCommand] = {}
+        for command in found:  # agentpool's own commands and the reviewer keep their names
+            taken = self._command_store.get_command(command.name) is not None
+            if command.name not in commands and (command.name in self._commands or not taken):
+                commands[command.name] = command
+        for name in self._commands.keys() - commands.keys():
+            self._command_store.unregister_command(name)
+        for name, command in commands.items():
+            if self._commands.get(name) != command:
+                self._command_store.register_command(create_command(command), replace=True)
+        self._commands = commands
+
+    # --- Turns -------------------------------------------------------------------------
+
+    def _turn_mode(self, session: Session) -> CollaborationMode | None:
+        """The collaboration mode to start a turn with (None: the thread has it already)."""
+        mode = self._collaboration_mode
+        if mode == "default" and self._thread_mode(session) == "default":
+            return None  # Never planned: Codex's own config decides model and effort
+        effort = self._current_effort or session.response.reasoning_effort
+        settings = Settings(model=self.model_name, reasoning_effort=effort)
+        return CollaborationMode(mode=mode, settings=settings)
+
+    def _thread_mode(self, session: Session) -> ModeKind:
+        """The collaboration mode the thread is in."""
+        if (mode := self._thread_modes.get(session.thread_id)) is not None:
+            return mode
+        resumed = session.response.collaboration_mode
+        return resumed.mode if resumed is not None else "default"
 
     async def _start_thread(self) -> None:
         """Start a new Codex thread for the session acting."""
@@ -800,6 +888,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         self._mcp_unasked.clear()
         self._held_notices.clear()
         self._thread_instructions.clear()
+        self._thread_modes.clear()
 
     async def _stream_events(  # noqa: PLR0915
         self,
@@ -830,13 +919,20 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             await self._apply_mcp_approvals(self._sdk_session_id)
         thread_id = self._sdk_session_id
         assert thread_id is not None
+        call = find_command(prompts, self._commands)
+        review = call.review_target() if call is not None else None
+        sent = call.skill_prompts(prompts) if call is not None else prompts
         current = current_instructions()
         started = self._thread_instructions.get(thread_id, "")
-        if (update := instructions_update(started, current)) is not None:
-            prompts = [update, *prompts]  # Changed since the thread started
+        # Changed since the thread started (a review takes no prompt: the next turn gets it)
+        if review is None and (update := instructions_update(started, current)) is not None:
+            prompts = [update, *prompts]
+            sent = [update, *sent]
             self._thread_instructions[thread_id] = current
 
-        input_items = list(user_content_to_codex(prompts))
+        input_items = list(user_content_to_codex(sent))
+        if call is not None and (skill := call.skill_input()) is not None:
+            input_items.append(skill)
         # Generate IDs if not provided
         run_id = str(uuid4())
         final_message_id = message_id or str(uuid4())
@@ -861,9 +957,12 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         effective_input_provider = input_provider or self._input_provider
         run_context = self.get_context(data=deps, input_provider=effective_input_provider)
         session = self._sessions[thread_id]
+        turn_mode = self._turn_mode(session) if review is None else None
         raw_stream: AsyncIterator[CodexEvent]
         if (runtime := active_runtime(self)) is not None and runtime.cancelled:
             raw_stream = empty_stream()  # Interrupted while the thread or its servers started
+        elif review is not None:
+            raw_stream = session.review_stream(review)
         else:
             raw_stream = session.turn_stream(
                 input_items,
@@ -874,11 +973,15 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
                 output_schema=None if self._output_type in (str, None) else self._output_type,
                 personality=self._current_personality,
                 summary=self._reasoning_summary,
+                collaboration_mode=turn_mode,
             )
         adapter = CodexStreamedResponse(
             provider_name="codex",
             stream=raw_stream,
-            interrupt=session.turn_interrupt,
+            # A review's items name another turn than the one running: interrupt what runs
+            interrupt=session.turn_interrupt
+            if review is None
+            else partial(_interrupt_any, session),
             cwd=session.response.cwd,
             on_subagent=self._on_subagent,
         )
@@ -909,6 +1012,8 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             raise
         finally:
             adapter.finish_steers()
+            if turn_mode is not None and adapter._current_turn_id is not None:
+                self._thread_modes[thread_id] = turn_mode.mode  # The turn started with it
             self._adapters.pop(thread_id, None)  # The thread's turn is over
             if not self._adapters and not self._subagents.running:
                 self._subagents.drop_early()
@@ -939,6 +1044,8 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         else:
             final_content = final_text  # type: ignore[assignment]  # ty:ignore[invalid-assignment]
 
+        turn_id = adapter._current_turn_id
+        position = BackendPosition(thread_id, turn_id) if turn_id is not None else None
         complete_msg: ChatMessage[OutputDataT] = ChatMessage(
             content=final_content,
             role="assistant",
@@ -950,6 +1057,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             model_name=self.model_name,
             messages=reconstructor.model_messages,
             finish_reason=to_finish_reason(s) if (s := adapter._turn_status) else None,
+            metadata=position.metadata() if position is not None else {},
         )
 
         if adapter._turn_status == "failed" and (error := adapter.turn_error) is not None:
@@ -1093,41 +1201,66 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         reason = "only a session whose thread is open, once one is running"
         raise UnsupportedOperationError(self.name, "compact", reason)
 
-    async def fork_session(
-        self,
-        *,
-        at_message_id: str | None = None,
-        session: PoolSession | None = None,
-    ) -> PoolSession:
-        """Fork ``session`` (or the default one) together with its Codex thread.
+    async def _fork_backend(
+        self, source: PoolSession | None, target: PoolSession | None, at: ChatMessage[Any] | None
+    ) -> None:
+        """Fork the Codex thread of ``source`` for ``target``, up to the turn of answer ``at``.
 
-        The forked thread reaches the bridge on the fork's route.
-
-        Raises:
-            UnsupportedOperationError: At a message (Codex forks whole threads), or
-                without a thread open in this client.
+        The forked thread reaches the bridge on the route of ``target``. The thread
+        ``target`` had before (a rewind) stays as it was, closed.
         """
-        from agentpool.agents.exceptions import UnsupportedOperationError
+        from codexed.exceptions import CodexRequestError
 
-        with self.use_session(session):
+        with self.use_session(source):
             thread_id = self._sdk_session_id
-        if (
-            at_message_id is not None
-            or self._client is None
-            or thread_id is None
-            or (sdk_session := self._sessions.get(thread_id)) is None
-        ):
-            reason = "only the whole thread of a session, once one is open"
+        turn_id: str | None = None
+        if at is not None:
+            if (position := BackendPosition.of(at)) is None:
+                reason = "the message isn't the answer of a turn whose Codex turn is known"
+                raise UnsupportedOperationError(self.name, "go on from this message", reason)
+            thread_id, turn_id = position.session_id, position.position
+        if self._client is None or thread_id is None:
+            reason = "only a session that has a thread, once Codex is connected"
             raise UnsupportedOperationError(self.name, "fork this", reason)
-        forked = await self._fork_history(None, session)
-        with self.use_session(forked):
+        with self.use_session(target):
+            replaced = self._sdk_session_id
             servers = self._thread_mcp_servers()
-            forked_sdk = await sdk_session.fork(
-                mcp_servers=servers,
-                **options_taken_by(sdk_session.fork, self._thread_options),
+            try:
+                forked = await self._client.thread_fork(
+                    thread_id,
+                    last_turn_id=turn_id,
+                    exclude_turns=True,
+                    mcp_servers=servers,
+                    **options_taken_by(self._client.thread_fork, self._thread_options),
+                )
+            except CodexRequestError as e:  # E.g. the thread was deleted, or is ephemeral
+                raise UnsupportedOperationError(self.name, "fork this", str(e)) from e
+            self._thread_instructions[forked.thread_id] = self._thread_instructions.get(
+                thread_id, ""
             )
-            self._open_thread(forked_sdk, servers)  # Stored on the fork (its sdk_session_id)
-        return forked
+            if (mode := self._thread_modes.get(thread_id)) is not None:
+                self._thread_modes[forked.thread_id] = mode
+            self._open_thread(forked, servers)
+        if replaced is not None:
+            await self._close_thread(replaced)
+
+    async def _restart_backend(self, session: PoolSession | None) -> None:
+        """Leave the thread of ``session``: its next turn starts a new one."""
+        with self.use_session(session):
+            replaced = self._sdk_session_id
+            self._sdk_session_id = None
+        if replaced is not None:
+            await self._close_thread(replaced)
+
+    async def _close_thread(self, thread_id: str) -> None:
+        """Let go of a thread no session runs on any more (Codex keeps it)."""
+        self._thread_routes.pop(thread_id, None)
+        self._thread_instructions.pop(thread_id, None)
+        self._mcp_status.pop(thread_id, None)
+        self._mcp_unasked.pop(thread_id, None)
+        self._thread_modes.pop(thread_id, None)
+        if (session := self._sessions.pop(thread_id, None)) is not None:
+            await session.unsubscribe()
 
     async def _interrupt(self) -> None:
         """Interrupt the session's Codex turn (``turn/interrupt``), also one not started yet."""
@@ -1278,6 +1411,9 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             async for converted in self._subagents.convert(event):
                 await self._deliver(converted, self._subagents.root(event))
             return
+        if isinstance(event, SkillsChangedMessage):
+            await self._load_commands()
+            return
         thread_id = thread_of(event)
         if thread_id is None:
             if (notice := event_notice(event)) is None:
@@ -1363,7 +1499,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
 
     @property
     def config_options(self) -> Sequence[ConfigOption[Self]]:
-        """Approval policy, reasoning effort, sandbox, personality and model."""
+        """Approval policy, collaboration mode, reasoning effort, sandbox, personality, model."""
         from agentpool.agents.codex_agent.config_options import CONFIG_OPTIONS
 
         return CONFIG_OPTIONS
@@ -1440,7 +1576,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         self.log.info("Thread resumed from Codex server", sdk_session_id=thread.id)
         # Convert turns to ChatMessages and populate the session's history
         if thread.turns:
-            chat_messages = turns_to_chat_messages(thread.turns)
+            chat_messages = turns_to_chat_messages(thread.turns, thread.id)
             self._history.chat_messages.clear()
             self._history.chat_messages.extend(chat_messages)
             self.log.info(

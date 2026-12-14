@@ -150,6 +150,23 @@ def split_exchange(
             return [user_msg, response]
 
 
+def messages_until(
+    messages: Sequence[ChatMessage[Any]], message_id: str | None, session_id: str
+) -> list[ChatMessage[Any]]:
+    """``messages`` of session ``session_id`` up to ``message_id`` (none without one).
+
+    Raises:
+        ValueError: None of them is ``message_id``
+    """
+    if message_id is None:
+        return []
+    for index, message in enumerate(messages):
+        if message.message_id == message_id:
+            return list(messages[: index + 1])
+    msg = f"Message {message_id!r} not found in session {session_id!r}"
+    raise ValueError(msg)
+
+
 class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
     """Base class for all AgentPool agent implementations.
 
@@ -864,9 +881,9 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
     ) -> Session:
         """Fork ``session`` (or the default session) into a new child :class:`Session`.
 
-        Implemented where the fork continues from the forked conversation: native agents
-        (our history), Codex and OpenCode V2 (their backend's session, forked too).
-        Other agents would continue their original native session
+        Implemented where the fork continues from the forked conversation: agents that send
+        our history (native, AG-UI), and Claude Code, Codex and OpenCode V2, whose backend's
+        session is forked too. Other agents would continue their original native session
         (``capabilities.native_fork`` says which).
 
         Args:
@@ -874,17 +891,14 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
             session: The session to fork; the agent's default session when omitted.
 
         Raises:
+            ValueError: The session has no message ``at_message_id``
             UnsupportedOperationError: The agent cannot fork, or not at that message.
         """
-        from agentpool.agents.exceptions import UnsupportedOperationError
-
-        reason = "its backend's session would not be forked"
-        raise UnsupportedOperationError(self.name, "fork a session", reason)
-
-    async def _fork_history(self, at_message_id: str | None, session: Session | None) -> Session:
-        """Fork our history of ``session``, register and persist it (for :meth:`fork_session`)."""
+        self._require_fork()
         source = session if session is not None else self.session
         forked = source.fork(at_message_id=at_message_id, agent_name=self.name)
+        last = forked.history.get_history()[-1] if at_message_id is not None else None
+        await self._fork_backend(session, forked, last)
         if self.agent_pool is not None:
             self.agent_pool.sessions.register(forked)
         if self.enable_db_logging and self.storage:
@@ -896,7 +910,90 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
             )
             if messages := forked.history.get_history():
                 await self.storage.replace_conversation_messages(forked.session_id, messages)
+            await self._store_sdk_session_id(forked)
         return forked
+
+    async def fork_backend(
+        self, source: Session | None, target: Session, *, at: ChatMessage[Any] | None
+    ) -> None:
+        """Make ``target`` go on from ``source``'s conversation in the agent's backend.
+
+        For callers that copied the history to ``target`` themselves; :meth:`fork_session`
+        does both. Nothing to do for agents that send our history to the model.
+
+        Args:
+            source: The session whose conversation it is (None: the agent's default one)
+            target: The session that continues it
+            at: The last message it goes on from; None for the whole conversation
+
+        Raises:
+            UnsupportedOperationError: The agent cannot fork, or not at that message.
+        """
+        self._require_fork()
+        await self._fork_backend(source, target, at)
+        if self.enable_db_logging:
+            await self._store_sdk_session_id(target)
+
+    def _require_fork(self) -> None:
+        from agentpool.agents.exceptions import UnsupportedOperationError
+
+        if not self.capabilities.native_fork:
+            reason = "its backend would go on from the original conversation"
+            raise UnsupportedOperationError(self.name, "fork or rewind a session", reason)
+
+    async def rewind_session(
+        self, at_message_id: str | None, *, session: Session | None = None
+    ) -> None:
+        """Drop what came after message ``at_message_id`` from ``session`` (or the default one).
+
+        Our history and what the agent continues from both end at that message afterwards
+        (None: both are empty). A backend keeps its old session: the conversation goes on in
+        a fork of it. Files stay as they are.
+
+        Raises:
+            ValueError: The session has no message ``at_message_id``
+            UnsupportedOperationError: A turn is running, or the agent cannot go back to
+                that message (then nothing changed)
+        """
+        from agentpool.agents.exceptions import UnsupportedOperationError
+
+        self._require_fork()
+        source = session if session is not None else self.session
+        if any(runtime.running for runtime in self._runtimes_of(source.session_id)):
+            raise UnsupportedOperationError(self.name, "rewind a session", "its turn is running")
+        history = source.history.get_history()
+        kept = messages_until(history, at_message_id, source.session_id)
+        if not kept:
+            await self._restart_backend(session)
+        elif len(kept) < len(history):
+            await self._fork_backend(session, session, kept[-1])
+        source.history.set_history(kept)
+        if self.enable_db_logging and self.storage:
+            # As stored: a turn's answer may hold its prompt there (see split_exchange)
+            stored = await self.storage.get_session_messages(source.session_id)
+            known = at_message_id is None or any(m.message_id == at_message_id for m in stored)
+            remaining = messages_until(stored, at_message_id, source.session_id) if known else kept
+            await self.storage.replace_conversation_messages(source.session_id, remaining)
+            await self._store_sdk_session_id(session)
+
+    async def _fork_backend(
+        self, source: Session | None, target: Session | None, at: ChatMessage[Any] | None
+    ) -> None:
+        """Have ``target`` continue a copy of ``source``'s backend session, up to ``at``.
+
+        None is the agent's default session; ``target`` is ``source`` for a rewind. Agents
+        without a backend session have nothing to fork.
+        """
+
+    async def _restart_backend(self, session: Session | None) -> None:
+        """Have ``session`` (None: the default one) start over in an empty backend session."""
+
+    async def _store_sdk_session_id(self, session: Session | None) -> None:
+        """Store which backend session ``session`` (None: the default one) runs on."""
+        with self.use_session(session):
+            session_id, sdk_session_id = self._acting_session_id, self._sdk_session_id
+        if self.storage and session_id is not None:
+            await self.storage.update_sdk_session_id(session_id, sdk_session_id)
 
     def get_context(
         self,

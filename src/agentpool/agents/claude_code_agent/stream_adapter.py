@@ -297,6 +297,8 @@ class ClaudeCodeStreamedResponse(StreamedResponse):
     """Called when a main-conversation request starts, with its ID and usage."""
     requests: int = 0
     """Main-conversation model requests completed in the stream (one step each)."""
+    last_message: str | None = None
+    """UUID of the conversation's last message so far, as in the CLI's transcript."""
 
     async def _get_event_iterator(self) -> AsyncIterator[RichAgentStreamEvent[Any]]:  # noqa: PLR0915
         from anthropic.types.beta import (
@@ -344,6 +346,7 @@ class ClaudeCodeStreamedResponse(StreamedResponse):
                     pass
 
                 case AssistantMessage(model=model):
+                    self.last_message = message.uuid or self.last_message
                     if model:
                         self._model_name = model
                     if message.error == "rate_limit":
@@ -352,6 +355,7 @@ class ClaudeCodeStreamedResponse(StreamedResponse):
                         yield e
 
                 case UserMessage():
+                    self.last_message = message.uuid or self.last_message
                     for e in self._tool_results(state, message):
                         yield e
 

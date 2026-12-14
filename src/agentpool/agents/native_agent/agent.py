@@ -915,15 +915,6 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
         """Compact the history of ``session`` (or the default): it is what the model sees."""
         return await self._compact_history(pipeline, session)
 
-    async def fork_session(
-        self,
-        *,
-        at_message_id: str | None = None,
-        session: Session | None = None,
-    ) -> Session:
-        """Fork ``session`` (or the default session), up to ``at_message_id`` if given."""
-        return await self._fork_history(at_message_id, session)
-
     async def _interrupt(self) -> None:
         """Cancel the current stream task."""
         if (task := self._current_stream_task) and not task.done():

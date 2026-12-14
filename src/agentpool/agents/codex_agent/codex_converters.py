@@ -42,6 +42,7 @@ from pydantic_ai import (
     UserPromptPart,
 )
 
+from agentpool.agents.backend_position import BackendPosition
 from agentpool.messaging import ChatMessage
 from agentpool.sessions import SessionData
 from agentpool.utils.pydantic_ai_helpers import get_builtin_tool_parts
@@ -639,7 +640,9 @@ def _user_input_to_content(inp: UserInput) -> UserContent:  # noqa: PLR0911
             assert_never(unreachable)
 
 
-def _turn_to_chat_messages(turn: Turn) -> list[ChatMessage[list[UserContent]]]:  # noqa: PLR0915
+def _turn_to_chat_messages(  # noqa: PLR0915
+    turn: Turn, thread_id: str
+) -> list[ChatMessage[list[UserContent]]]:
     """Convert one Turn to ChatMessages (user and optionally assistant).
 
     Each ThreadItem in the turn becomes one "conversational beat" in the assistant
@@ -647,6 +650,7 @@ def _turn_to_chat_messages(turn: Turn) -> list[ChatMessage[list[UserContent]]]: 
 
     Args:
         turn: Single Turn from Codex thread
+        thread_id: The thread it is from
 
     Returns:
         List of ChatMessages - always includes user message, assistant message
@@ -673,13 +677,15 @@ def _turn_to_chat_messages(turn: Turn) -> list[ChatMessage[list[UserContent]]]: 
 
     user_content: list[UserContent] = []
     assistant_responses: list[ModelRequest | ModelResponse] = []  # One per ThreadItem
+    last_text = ""  # The answer of a turn in plan mode is its plan
 
     for item in turn.items:
         match item:
             case ThreadItemUserMessage(content=msg_content):
                 user_content.extend(_user_input_to_content(i) for i in msg_content)
-            case ThreadItemAgentMessage(text=text):
+            case ThreadItemAgentMessage(text=text) | ThreadItemPlan(text=text):
                 assistant_responses.append(ModelResponse(parts=[TextPart(content=text)]))
+                last_text = text
             case ThreadItemReasoning(summary=summary):
                 # summary is list[str] - create one ThinkingPart per summary item
                 # But we want one ModelResponse per ThreadItem, so combine them
@@ -788,8 +794,7 @@ def _turn_to_chat_messages(turn: Turn) -> list[ChatMessage[list[UserContent]]]: 
                 assistant_responses.append(ModelResponse(parts=parts))
 
             case (
-                ThreadItemPlan()
-                | ThreadItemContextCompaction()
+                ThreadItemContextCompaction()
                 | ThreadItemFunctionCallOutput()
                 | ThreadItemHookPrompt()
                 | ThreadItemSleep()
@@ -813,17 +818,20 @@ def _turn_to_chat_messages(turn: Turn) -> list[ChatMessage[list[UserContent]]]: 
     # Create assistant message only if there are assistant responses
     if assistant_responses:
         assistant_msg = ChatMessage[str](
-            content=turn.final_response or "",
+            content=turn.final_response or last_text,
             role="assistant",
             message_id=f"{turn.id}-assistant",
             messages=assistant_responses,
+            metadata=BackendPosition(thread_id, turn.id).metadata(),
         )
         result.append(assistant_msg)
 
     return result
 
 
-def turns_to_chat_messages(turns: list[Turn]) -> list[ChatMessage[list[UserContent]]]:
+def turns_to_chat_messages(
+    turns: list[Turn], thread_id: str
+) -> list[ChatMessage[list[UserContent]]]:
     """Convert Codex turns to ChatMessage list for session loading.
 
     Each turn produces one or two ChatMessages:
@@ -836,11 +844,12 @@ def turns_to_chat_messages(turns: list[Turn]) -> list[ChatMessage[list[UserConte
 
     Args:
         turns: List of Turn objects from Codex thread
+        thread_id: The thread they are from
 
     Returns:
         List of ChatMessages with proper content types and model messages
     """
-    return [msg for turn in turns for msg in _turn_to_chat_messages(turn)]
+    return [msg for turn in turns for msg in _turn_to_chat_messages(turn, thread_id)]
 
 
 MANAGED_THREAD_OPTIONS = frozenset({

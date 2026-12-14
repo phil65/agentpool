@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING, Any, Literal, assert_never
 
-from codexed import Personality, ReasoningEffort, SandboxMode  # noqa: TC002
+from codexed import ModeKind, Personality, ReasoningEffort, SandboxMode  # noqa: TC002
 from codexed.models.v2_types import ReasoningSummary  # noqa: TC002
 from pydantic import ConfigDict, Field
 
@@ -109,6 +109,17 @@ class CodexAgentConfig(BaseAgentConfig):
     - "none": No personality preset
     - "friendly": Warm and approachable tone
     - "pragmatic": Direct and efficient communication
+    """
+
+    collaboration_mode: ModeKind = Field(
+        default="default",
+        title="Collaboration Mode",
+        examples=["default", "plan"],
+    )
+    """Whether Codex does the work or plans it first.
+
+    - "default": Codex does the work
+    - "plan": It explores and asks, and ends with a plan instead of changes
     """
 
     reasoning_summary: ReasoningSummary | None = Field(

@@ -107,6 +107,10 @@ class CodexStreamedResponse(StreamedResponse):
     _active_part: Literal["text", "thinking"] | None = None
     """Kind of the part being streamed."""
     _part_index: int = 0
+    _after_text: bool = False
+    """Whether the last part was a text: one right after it is a new paragraph."""
+    _streamed: set[str] = field(default_factory=set)
+    """Messages and plans whose text came in pieces (a review's answer comes whole)."""
     _tool_outputs: dict[str, list[str]] = field(default_factory=dict)
     """Output so far of the commands running."""
     _thinking_sources: dict[str, str] = field(default_factory=dict)
@@ -174,6 +178,7 @@ class CodexStreamedResponse(StreamedResponse):
             case _ as unreachable:
                 assert_never(unreachable)
         self._part_index += 1
+        self._after_text = self._active_part == "text"
         self._active_part = None
 
     def _delta(
@@ -186,6 +191,8 @@ class CodexStreamedResponse(StreamedResponse):
             self._active_part = kind
         if kind == "text":
             if new:
+                if self._after_text:
+                    content = f"\n\n{content}"
                 yield PartStartEvent.text(index=self._part_index, content="")
             yield PartDeltaEvent.text(index=self._part_index, content=content)
         else:
@@ -209,10 +216,7 @@ class CodexStreamedResponse(StreamedResponse):
         """The agentpool events for one Codex event of the turn."""
         match event:
             case TurnStartedEvent(params=data):
-                self._current_turn_id = data.turn.id
-                if self._interrupt_pending and self.interrupt is not None:
-                    self._interrupt_pending = False
-                    await self.interrupt(data.turn.id)
+                await self._turn_named(data.turn.id)
             case TurnCompletedEvent(params=data):
                 self._turn_status = data.turn.status
                 self.turn_error = data.turn.error
@@ -243,10 +247,11 @@ class CodexStreamedResponse(StreamedResponse):
                     tool_call_id=data.item_id, items=items, replace_content=True
                 )
 
-            case ItemAgentMessageDeltaNotification(params=data):
-                for e in self._delta("text", data.delta):
-                    yield e
-            case ItemPlanDeltaNotification(params=data):  # Plan mode's answer
+            case (
+                ItemAgentMessageDeltaNotification(params=data)
+                | ItemPlanDeltaNotification(params=data)  # Plan mode's answer
+            ):
+                self._streamed.add(data.item_id)
                 for e in self._delta("text", data.delta):
                     yield e
             case ItemReasoningTextDeltaNotification(params=data):
@@ -278,8 +283,11 @@ class CodexStreamedResponse(StreamedResponse):
             case ItemStartedEvent(params=data):
                 for e in self.close_part():  # The item is something else
                     yield e
+                if self._current_turn_id is None:  # A review's stream has no turn/started
+                    await self._turn_named(data.turn_id)
                 self._note_subagents(data.item, data.thread_id)
                 if (start := tool_start(data.item)) is not None:
+                    self._after_text = False  # A call is between the texts
                     yield start
 
             case ItemCompletedEvent(params=data):
@@ -289,6 +297,9 @@ class CodexStreamedResponse(StreamedResponse):
                 match item:
                     case ThreadItemAgentMessage(text=text) | ThreadItemPlan(text=text):
                         self.final_response = text
+                        if text and item.id not in self._streamed:
+                            for e in self._delta("text", text):
+                                yield e
                     case ThreadItemFileChange(status="completed", changes=changes):
                         # The files before and after: recorded for diffs and reverts
                         yield ToolCallProgressEvent(
@@ -328,6 +339,13 @@ class CodexStreamedResponse(StreamedResponse):
             case _:
                 if (notice := event_notice(event)) is not None:
                     yield notice
+
+    async def _turn_named(self, turn_id: str) -> None:
+        """Codex named the turn: interrupt it if that was asked for before."""
+        self._current_turn_id = turn_id
+        if self._interrupt_pending and self.interrupt is not None:
+            self._interrupt_pending = False
+            await self.interrupt(turn_id)
 
     def _note_subagents(self, item: ThreadItem, thread_id: str) -> None:
         """Tell the agent about subagents an item names: their activity comes separately."""

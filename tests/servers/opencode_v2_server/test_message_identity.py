@@ -10,7 +10,10 @@ from .conftest import create_session, messages, prompt_and_wait
 
 if TYPE_CHECKING:
     from httpx2 import AsyncClient
+    import pytest
 
+    from agentpool.messaging import ChatMessage
+    from agentpool.sessions import Session
     from agentpool_server.opencode_v2_server.state import ServerState
 
 
@@ -50,6 +53,43 @@ async def test_fork_copies_the_stored_history_of_the_kept_turns(
     response = await client.post(f"/api/session/{sid}/fork", json={"before": second})
     fork_id = response.json()["data"]["id"]
     assert len(await state.storage.get_session_messages(fork_id)) == 1
+
+
+async def test_the_agents_backend_goes_where_fork_and_revert_go(
+    client: AsyncClient, state: ServerState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Agents that keep the conversation in their backend would else remember too much."""
+    agent = state.pool.get_agent("helper")
+    calls: list[tuple[Session | None, Session | None, ChatMessage[Any] | None]] = []
+
+    async def fork_backend(*args: Any) -> None:
+        calls.append(args)  # type: ignore[arg-type]
+
+    async def restart_backend(session: Session | None) -> None:
+        calls.append((session, None, None))
+
+    monkeypatch.setattr(agent, "_fork_backend", fork_backend)
+    monkeypatch.setattr(agent, "_restart_backend", restart_backend)
+    sid = await create_session(client, agent="helper")
+    await prompt_and_wait(client, sid, "first")
+    await prompt_and_wait(client, sid, "second")
+    first, second = await _user_ids(client, sid)
+    for body in ({"before": second}, {}):
+        response = await client.post(f"/api/session/{sid}/fork", json=body)
+        source, target, at = calls.pop()
+        assert source is not None
+        assert target is not None
+        assert (source.session_id, target.session_id) == (sid, response.json()["data"]["id"])
+        assert (at.parent_id if at else None) == (first if body else None)
+    for message_id, kept in ((second, first), (first, None)):
+        await client.post(f"/api/session/{sid}/revert/stage", json={"messageID": message_id})
+        assert (await client.post(f"/api/session/{sid}/revert/commit")).status_code == 204
+        source, target, at = calls.pop()
+        assert source is not None
+        assert source.session_id == sid
+        assert (at.parent_id if at else None) == kept
+        assert target is (source if kept else None)
+    assert not calls
 
 
 def test_a_history_stored_without_prompt_ids_is_cut_by_turns() -> None:

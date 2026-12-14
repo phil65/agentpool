@@ -93,6 +93,35 @@ agents:
 With `never`, the tools of the agent's `mcp_servers` run without asking, too (by itself, Codex
 would reject most of them, having nobody to ask).
 
+`pre_tool_use` and `post_tool_use` [hooks](../hooks.md) run for AgentPool's tools, not for
+Codex's own shell and edit tools: Codex only runs external commands as hooks (configured in
+Codex itself). To control its own tools, use the approval policy and the sandbox.
+
+### Plan Mode
+
+With `collaboration_mode: plan`, Codex explores, asks, and ends its turn with a plan instead of
+changes. This is apart from the approval policy, which says what it may run. Clients can switch
+it like the other settings: plan first, then go back to `default` to have it done.
+
+```yaml
+agents:
+  planner:
+    type: codex
+    collaboration_mode: plan
+```
+
+### Commands
+
+Codex's reviewer and the skills it finds in the agent's working directory are slash commands,
+which run as turns:
+
+| Command | Does |
+|---|---|
+| `/review [instructions]` | Reviews the uncommitted changes, or what the instructions say |
+| `/review-branch <branch>` | Reviews the changes against a branch |
+| `/review-commit <sha>` | Reviews the changes of a commit |
+| `/<skill> [prompt]` | Runs the prompt with a skill |
+
 ### MCP Servers
 
 The first turn of a thread waits until the agent's MCP servers are up, at most their
@@ -206,7 +235,7 @@ on resume and fork), for options AgentPool does not model itself.
 
 ## Runtime Switching
 
-Model, reasoning effort and approval policy are config options of the agent: protocol clients
+Model, reasoning effort, approval policy and collaboration mode are config options of the agent: protocol clients
 (ACP, OpenCode) show them as switchable settings, and code can change them:
 
 ```python
@@ -217,7 +246,7 @@ async with AgentPool("config.yml") as pool:
     for model in await agent.get_available_models() or []:
         print(model.id)
     await agent.set_model("gpt-5.1-codex-mini")
-    await agent.set_mode("high", category_id="reasoning_effort")
+    await agent.set_mode("high", category_id="thought_level")
 ```
 
 ## Comparison with Claude Code Agents
@@ -227,6 +256,8 @@ async with AgentPool("config.yml") as pool:
 | Protocol | Codex JSON-RPC | Claude Agent SDK |
 | Reasoning control | Reasoning effort levels | Reasoning effort (adaptive thinking) |
 | Tool approval | Approval policies (never / on-request / untrusted) | Permission modes |
+| Planning | `collaboration_mode: plan`, apart from approvals | A permission mode (`plan`) |
+| Tool hooks | AgentPool's tools only | All tools |
 | Models | OpenAI (Codex) models | Claude models |
 
 Choose Codex agents for:

@@ -38,7 +38,11 @@ def _message(text: str) -> list[Any]:
 class _Thread:
     thread_id = "t"
     response = SimpleNamespace(
-        model="gpt-6-luna", cwd="/work", thread=SimpleNamespace(ephemeral=False)
+        model="gpt-6-luna",
+        cwd="/work",
+        thread=SimpleNamespace(ephemeral=False),
+        reasoning_effort="low",
+        collaboration_mode=None,
     )
 
     def __init__(self, *events: Any, agent: CodexAgent[Any, Any] | None = None) -> None:
@@ -201,7 +205,10 @@ class _PolicyClient:
     def _open(self, mcp_servers: dict[str, Any]) -> _Thread:
         thread = _Thread(*_message("a"))
         thread.response = SimpleNamespace(
-            model="m", cwd="/work", thread=SimpleNamespace(ephemeral=self.ephemeral)
+            model="m",
+            cwd="/work",
+            thread=SimpleNamespace(ephemeral=self.ephemeral),
+            collaboration_mode=None,
         )
         thread.unsubscribe = self._unsubscribe  # type: ignore[attr-defined]  # ty:ignore[unresolved-attribute]
         self.modes.append(mcp_servers["codes"].default_tools_approval_mode)

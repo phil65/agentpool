@@ -23,6 +23,22 @@ POLICY_MODES = [
 ]
 
 
+COLLABORATION_MODES = [
+    ModeInfo(
+        value="default",
+        name="Default",
+        description="Codex does the work",
+        category_id="collaboration_mode",
+    ),
+    ModeInfo(
+        value="plan",
+        name="Plan",
+        description="Codex explores and asks, and ends with a plan instead of changes",
+        category_id="collaboration_mode",
+    ),
+]
+
+
 SANDBOX_MODES = [
     ModeInfo(
         value="read-only",
