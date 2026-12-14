@@ -36,7 +36,7 @@ Converted: /tmp/agentpool-docs-x7k2/report-3f2a91bc/
   whitespace), at most 50, with a time limit. Not for every page: rendering takes some 10 ms for
   most pages, but seconds for some
   ([unpdf#46](https://github.com/iyulab/unpdf/issues/46)). For other pages (forms, diagrams) the
-  agent runs `docler render`.
+  agent runs `docler-rs render`.
 - **When**: if the text was cut, or there are images. A short text document stays as it is today.
 - **Where**: a folder per agent, below it one per document.
     - Local environments: `tempfile.TemporaryDirectory` (readable by the user only, removed with
@@ -70,6 +70,6 @@ folder removed on close, a sandbox's filesystem, `export: false`.
 ## Later
 
 Related, undecided: a virtual environment (bashkit for commands, Monty for Python, one shared
-filesystem) with `docler` as a command. The agent would then convert and render by itself, and the
+filesystem) with `docler-rs` as a command. The agent would then convert and render by itself, and the
 folder in `read` would only be a shortcut. Tested with bashkit 0.24: the command works, host folders
 can be mounted, but fsspec filesystems can't be mounted from Python.
