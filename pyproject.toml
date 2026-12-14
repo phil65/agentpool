@@ -63,7 +63,7 @@ dependencies = [
   "pyt3client[native]>=0.6.1",  # type: t3 agents (native: live updates, approvals)
   "python-dotenv>=1.0.1",
   "rich",
-  "ripgrep-rs>=0.4.3",  # First release with Python 3.15 wheels
+  "ripgrep-rs>=0.5.2",  # lists files given as paths, keeps the sort order
   "schemez[codegen]>=2.8.2",
   # "schemez @ file:///home/phil65/dev/oss/schemez",
   "searchly[all]>=2.0.1",
@@ -71,7 +71,7 @@ dependencies = [
   "sqlalchemy[aiosqlite]",
   "sqlmodel>=0.0.22",
   "structlog>=25.5.0",
-  "sublime-search>=0.5.2",  # First release with Python 3.15 wheels
+  "sublime-search>=0.5.7",  # diffs with several hunks, changed lines starting with "--"
   "typer",
   "upathtools[httpx2]>=1.26.2",  # 1.26.2: no brotli (keeps the GIL off on free-threaded Python)
   "uvicorn[standard]",
