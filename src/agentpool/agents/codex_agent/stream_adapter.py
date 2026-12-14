@@ -7,12 +7,31 @@ Provides converters for:
 
 from collections import deque
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, assert_never
 from uuid import uuid4
 
+from codexed.exceptions import TurnFailedError
 from codexed.models import (
+    ErrorMessage,
+    ItemAgentMessageDeltaNotification,
+    ItemCommandExecutionOutputDeltaNotification,
+    ItemCompletedEvent,
+    ItemMcpToolCallProgressNotification,
+    ItemPlanDeltaNotification,
+    ItemReasoningSummaryTextDeltaNotification,
+    ItemReasoningTextDeltaNotification,
+    ItemStartedEvent,
+    ThreadItemAgentMessage,
+    ThreadItemCollabAgentToolCall,
+    ThreadItemContextCompaction,
+    ThreadItemFileChange,
+    ThreadItemPlan,
+    ThreadItemSubAgentActivity,
+    ThreadItemUserMessage,
+    ThreadItemWebSearch,
     ThreadTokenUsageUpdatedEvent,
     TurnCompletedEvent,
+    TurnPlanUpdatedMessage,
     TurnStartedEvent,
 )
 from pydantic_ai import PartEndEvent, RunUsage, TextPart, ThinkingPart
@@ -23,7 +42,10 @@ from agentpool.agents.codex_agent.codex_converters import (
     item_error,
     to_request_usage,
     to_run_usage,
+    tool_start,
 )
+from agentpool.agents.codex_agent.notices import event_notice
+from agentpool.agents.codex_agent.patches import applied_changes
 from agentpool.agents.events import (
     CompactionEvent,
     PartDeltaEvent,
@@ -34,7 +56,6 @@ from agentpool.agents.events import (
     TextContentItem,
     ToolCallCompleteEvent,
     ToolCallProgressEvent,
-    ToolCallStartEvent,
 )
 from agentpool.agents.prompt_injection import SteerHandle
 from agentpool.utils.streams.streamed_response import StreamedResponse
@@ -43,12 +64,16 @@ from agentpool.utils.todos import PlanEntry
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Awaitable, Callable
+    from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
     from datetime import datetime
 
-    from codexed.models import CodexEvent, TurnError, TurnStatus
+    from codexed.models import CodexEvent, ThreadItem, TurnError, TurnStatus
 
+    from agentpool.agents.codex_agent.subagents import SubagentItem
     from agentpool.agents.events import RichAgentStreamEvent
+
+type ThinkingSource = tuple[Literal["raw", "summary"], int]
+"""Where a piece of thinking is from, and which section of the item it belongs to."""
 
 
 @dataclass(kw_only=True)
@@ -72,6 +97,23 @@ class CodexStreamedResponse(StreamedResponse):
     """Whether the turn's initial prompt ``ThreadItemUserMessage`` has been observed."""
     interrupt: Callable[[str], Awaitable[Any]] | None = None
     """Sends ``turn/interrupt`` for a turn ID (the thread's ``turn_interrupt``)."""
+    cwd: str | None = None
+    """The thread's working directory (changed files may be named relative to it)."""
+    on_subagent: Callable[[SubagentItem, str], None] | None = None
+    """Called with items that name subagents, and the thread of the item."""
+    final_response: str | None = None
+    """The last message of the turn: its answer (earlier ones are commentary)."""
+    _active_part: Literal["text", "thinking"] | None = None
+    """Kind of the part being streamed."""
+    _part_index: int = 0
+    _tool_outputs: dict[str, list[str]] = field(default_factory=dict)
+    """Output so far of the commands running."""
+    _thinking_sources: dict[str, str] = field(default_factory=dict)
+    """Whether the thinking shown of a reasoning item is the raw one or the summary."""
+    _thinking_section: dict[str, int] = field(default_factory=dict)
+    """Section of a reasoning item streamed last."""
+    _reported_total: int | None = None
+    """The thread's total tokens at the last step."""
     _interrupt_pending: bool = False
     """Interrupted before ``turn/started`` named the turn: interrupt it once it does."""
 
@@ -106,197 +148,191 @@ class CodexStreamedResponse(StreamedResponse):
             _, handle = self._pending_steers.popleft()
             handle.mark_not_inserted()
 
-    async def _get_event_iterator(self) -> AsyncIterator[RichAgentStreamEvent[Any]]:  # noqa: PLR0915
-        from codexed.models import (
-            ItemAgentMessageDeltaNotification,
-            ItemCommandExecutionOutputDeltaNotification,
-            ItemCompletedEvent,
-            ItemFileChangeOutputDeltaNotification,
-            ItemMcpToolCallProgressNotification,
-            ItemReasoningTextDeltaNotification,
-            ItemStartedEvent,
-            ThreadItemCommandExecution,
-            ThreadItemContextCompaction,
-            ThreadItemFileChange,
-            ThreadItemMcpToolCall,
-            ThreadItemUserMessage,
-            TurnPlanUpdatedMessage,
-        )
+    async def _get_event_iterator(self) -> AsyncIterator[RichAgentStreamEvent[Any]]:
+        try:
+            async for event in self.stream:
+                async for converted in self.convert(event):
+                    yield converted
+        except TurnFailedError:
+            # Raised after the error event that ended the turn: ``turn_error`` has it
+            if self.turn_error is None:
+                raise
+        for event in self.close_part():
+            yield event
 
-        # Accumulation state for streaming tool outputs
-        tool_outputs: dict[str, list[str]] = {}
-        active_part: Literal["text", "thinking", "tool"] | None = None
-        part_index = 0
-        reported_total: int | None = None  # The thread's total tokens at the last step
+    def close_part(self) -> Iterator[PartEndEvent]:
+        """End the text or thinking part being streamed, if one is."""
+        match self._active_part:
+            case "text":
+                yield PartEndEvent(index=self._part_index, part=TextPart(content=""))
+            case "thinking":
+                yield PartEndEvent(index=self._part_index, part=ThinkingPart(content=""))
+            case None:
+                return
+            case _ as unreachable:
+                assert_never(unreachable)
+        self._part_index += 1
+        self._active_part = None
 
-        async for event in self.stream:
-            match event:
-                case TurnStartedEvent(params=data):
-                    self._current_turn_id = data.turn.id
-                    if self._interrupt_pending and self.interrupt is not None:
-                        self._interrupt_pending = False
-                        await self.interrupt(data.turn.id)
-                case TurnCompletedEvent(params=data):
-                    self._turn_status = data.turn.status
-                    self.turn_error = data.turn.error
-                case ThreadTokenUsageUpdatedEvent(params=data):
-                    # One update per model request (``last``); a repeated one (same
-                    # thread total) reports no new request
-                    total = data.token_usage.total.total_tokens
-                    if total != reported_total:
-                        reported_total = total
-                        self.turn_usage = self.turn_usage or RunUsage()
-                        request_usage = to_run_usage(data.token_usage.last)
-                        self.request_usages.append(request_usage)
-                        self.turn_usage.incr(request_usage)
-                        yield StepCompletedEvent(
-                            step_id=str(uuid4()),
-                            usage=to_request_usage(data.token_usage.last),
-                            model_name=self._model_name,
+    def _delta(
+        self, kind: Literal["text", "thinking"], content: str
+    ) -> Iterator[PartStartEvent | PartDeltaEvent | PartEndEvent]:
+        """A piece of text or thinking, in a part of its kind (started if none is open)."""
+        new = self._active_part != kind
+        if new:
+            yield from self.close_part()
+            self._active_part = kind
+        if kind == "text":
+            if new:
+                yield PartStartEvent.text(index=self._part_index, content="")
+            yield PartDeltaEvent.text(index=self._part_index, content=content)
+        else:
+            if new:
+                yield PartStartEvent.thinking(index=self._part_index, content="")
+            yield PartDeltaEvent.thinking(index=self._part_index, content=content)
+
+    def _thinking(self, item_id: str, source: ThinkingSource, content: str) -> Iterator[Any]:
+        """A piece of thinking, from the source that came first for the item.
+
+        Models with open reasoning send it raw and summarized: one of them is enough.
+        """
+        if self._thinking_sources.setdefault(item_id, source[0]) != source[0]:
+            return
+        if self._thinking_section.get(item_id, source[1]) != source[1]:
+            content = f"\n\n{content}"  # Another paragraph of the same item
+        self._thinking_section[item_id] = source[1]
+        yield from self._delta("thinking", content)
+
+    async def convert(self, event: CodexEvent) -> AsyncIterator[RichAgentStreamEvent[Any]]:  # noqa: PLR0915
+        """The agentpool events for one Codex event of the turn."""
+        match event:
+            case TurnStartedEvent(params=data):
+                self._current_turn_id = data.turn.id
+                if self._interrupt_pending and self.interrupt is not None:
+                    self._interrupt_pending = False
+                    await self.interrupt(data.turn.id)
+            case TurnCompletedEvent(params=data):
+                self._turn_status = data.turn.status
+                self.turn_error = data.turn.error
+            case ErrorMessage(params=data) if not data.will_retry:
+                self._turn_status = "failed"
+                self.turn_error = data.error
+            case ThreadTokenUsageUpdatedEvent(params=data):
+                # One update per model request (``last``); a repeated one (same
+                # thread total) reports no new request
+                total = data.token_usage.total.total_tokens
+                if total != self._reported_total:
+                    self._reported_total = total
+                    self.turn_usage = self.turn_usage or RunUsage()
+                    request_usage = to_run_usage(data.token_usage.last)
+                    self.request_usages.append(request_usage)
+                    self.turn_usage.incr(request_usage)
+                    yield StepCompletedEvent(
+                        step_id=str(uuid4()),
+                        usage=to_request_usage(data.token_usage.last),
+                        model_name=self._model_name,
+                    )
+            case ItemCommandExecutionOutputDeltaNotification(params=data):
+                chunks = self._tool_outputs.setdefault(data.item_id, [])
+                chunks.append(data.delta)
+                # All output so far, replacing what was shown, wrapped in a code block
+                items = [TextContentItem(text=f"```\n{''.join(chunks)}\n```")]
+                yield ToolCallProgressEvent(
+                    tool_call_id=data.item_id, items=items, replace_content=True
+                )
+
+            case ItemAgentMessageDeltaNotification(params=data):
+                for e in self._delta("text", data.delta):
+                    yield e
+            case ItemPlanDeltaNotification(params=data):  # Plan mode's answer
+                for e in self._delta("text", data.delta):
+                    yield e
+            case ItemReasoningTextDeltaNotification(params=data):
+                for e in self._thinking(data.item_id, ("raw", data.content_index), data.delta):
+                    yield e
+            case ItemReasoningSummaryTextDeltaNotification(params=data):
+                source = ("summary", data.summary_index)
+                for e in self._thinking(data.item_id, source, data.delta):
+                    yield e
+
+            # User messages: skip the initial prompt; subsequent ones are steers
+            case ItemStartedEvent(params=data) if isinstance(data.item, ThreadItemUserMessage):
+                if not self._initial_user_seen:
+                    self._initial_user_seen = True
+                elif self._pending_steers:
+                    text, handle = self._pending_steers.popleft()
+                    handle.mark_inserted()
+                    yield SteerInsertedEvent(steer_id=handle.steer_id, text=text)
+
+            case ItemStartedEvent(params=data) if isinstance(
+                data.item, ThreadItemContextCompaction
+            ):
+                yield CompactionEvent(session_id=data.thread_id, phase="starting")
+            case ItemCompletedEvent(params=data) if isinstance(
+                data.item, ThreadItemContextCompaction
+            ):
+                yield CompactionEvent(session_id=data.thread_id, phase="completed")
+
+            case ItemStartedEvent(params=data):
+                for e in self.close_part():  # The item is something else
+                    yield e
+                self._note_subagents(data.item, data.thread_id)
+                if (start := tool_start(data.item)) is not None:
+                    yield start
+
+            case ItemCompletedEvent(params=data):
+                item = data.item
+                self._tool_outputs.pop(item.id, None)
+                self._note_subagents(item, data.thread_id)
+                match item:
+                    case ThreadItemAgentMessage(text=text) | ThreadItemPlan(text=text):
+                        self.final_response = text
+                    case ThreadItemFileChange(status="completed", changes=changes):
+                        # The files before and after: recorded for diffs and reverts
+                        yield ToolCallProgressEvent(
+                            tool_call_id=item.id,
+                            items=await applied_changes(changes, self.cwd),
+                            replace_content=True,
                         )
-                # === Stateful: Accumulate command execution output ===
-                case ItemCommandExecutionOutputDeltaNotification(params=data):
-                    item_id = data.item_id
-                    tool_outputs.setdefault(item_id, []).append(data.delta)
-                    # Emit accumulated progress with replace semantics, wrapped in code block
-                    output = "".join(tool_outputs[item_id])
-                    items = [TextContentItem(text=f"```\n{output}\n```")]
-                    yield ToolCallProgressEvent(
-                        tool_call_id=item_id, items=items, replace_content=True
+                    case ThreadItemWebSearch(query=query) if query:  # Known only now
+                        yield ToolCallProgressEvent(tool_call_id=item.id, title=f"Search: {query}")
+                    case _:
+                        pass
+                if part := _thread_item_to_tool_call_part(item):
+                    yield ToolCallCompleteEvent(
+                        tool_name=part.tool_name,
+                        tool_call_id=part.tool_call_id,
+                        tool_input=part.args_as_dict(),
+                        tool_result=await _format_tool_result(item),
+                        agent_name="codex",  # Will be overridden by agent
+                        message_id=data.turn_id,
+                        error=item_error(item),
                     )
 
-                # File change output delta - ignore the summary, we show diff from item/started
-                case ItemFileChangeOutputDeltaNotification():
-                    # The outputDelta is just "Success. Updated..." summary - not useful
-                    # We already emitted the actual diff content in item/started
-                    pass
+            case ItemMcpToolCallProgressNotification(params=data):
+                yield ToolCallProgressEvent(tool_call_id=data.item_id, message=data.message)
 
-                case ItemAgentMessageDeltaNotification(params=data):
-                    if active_part != "text":
-                        if active_part == "thinking":
-                            yield PartEndEvent(index=part_index, part=ThinkingPart(content=""))
-                            part_index += 1
-                        yield PartStartEvent.text(index=part_index, content="")
-                        active_part = "text"
-                    yield PartDeltaEvent.text(index=part_index, content=data.delta)
+            case TurnPlanUpdatedMessage(params=data):
+                entries = [
+                    PlanEntry(
+                        content=step.step,
+                        priority="medium",  # Codex doesn't provide priority
+                        status="in_progress" if step.status == "inProgress" else step.status,
+                    )
+                    for step in data.plan
+                ]
+                yield PlanUpdateEvent(entries=entries)
 
-                case ItemReasoningTextDeltaNotification(params=data):
-                    if active_part != "thinking":
-                        if active_part == "text":
-                            yield PartEndEvent(index=part_index, part=TextPart(content=""))
-                            part_index += 1
-                        yield PartStartEvent.thinking(index=part_index, content="")
-                        active_part = "thinking"
-                    yield PartDeltaEvent.thinking(index=part_index, content=data.delta)
+            case _:
+                if (notice := event_notice(event)) is not None:
+                    yield notice
 
-                # === User messages: skip initial prompt; subsequent ones are steers ===
-                case ItemStartedEvent(params=data) if isinstance(data.item, ThreadItemUserMessage):
-                    if not self._initial_user_seen:
-                        self._initial_user_seen = True
-                    elif self._pending_steers:
-                        text, handle = self._pending_steers.popleft()
-                        handle.mark_inserted()
-                        yield SteerInsertedEvent(steer_id=handle.steer_id, text=text)
-
-                # === Stateless: Context compaction item lifecycle ===
-                case ItemStartedEvent(params=data) if isinstance(
-                    data.item, ThreadItemContextCompaction
-                ):
-                    yield CompactionEvent(session_id=data.thread_id, phase="starting")
-
-                case ItemCompletedEvent(params=data) if isinstance(
-                    data.item, ThreadItemContextCompaction
-                ):
-                    yield CompactionEvent(session_id=data.thread_id, phase="completed")
-
-                case ItemStartedEvent(params=data):
-                    # Close any open text/thinking part before a tool call
-                    if active_part == "text":
-                        yield PartEndEvent(index=part_index, part=TextPart(content=""))
-                        part_index += 1
-                    elif active_part == "thinking":
-                        yield PartEndEvent(index=part_index, part=ThinkingPart(content=""))
-                        part_index += 1
-                    active_part = "tool"
-                    if part := _thread_item_to_tool_call_part(data.item):
-                        # Extract title based on tool type
-                        match data.item:
-                            case ThreadItemCommandExecution(command=command):
-                                title = f"Execute: {command}"
-                            case ThreadItemFileChange(changes=changes):
-                                # Build title from file paths
-                                paths = [c.path for c in changes[:3]]  # First 3 paths
-                                if len(changes) > 3:  # noqa: PLR2004
-                                    title = f"Edit: {', '.join(paths)} (+{len(changes) - 3} more)"
-                                else:
-                                    title = f"Edit: {', '.join(paths)}"
-                            case ThreadItemMcpToolCall(tool=tool):
-                                title = f"Call {tool}"
-                            case _:
-                                title = f"Call {part.tool_name}"
-
-                        yield ToolCallStartEvent(
-                            tool_call_id=part.tool_call_id,
-                            tool_name=part.tool_name,
-                            title=title,
-                            raw_input=part.args_as_dict(),
-                        )
-
-                        # For file changes, immediately emit the diff as progress
-                        if isinstance(data.item, ThreadItemFileChange):
-                            diff_parts = []
-                            for change in data.item.changes:
-                                diff_parts.append(f"{change.kind.type.upper()}: {change.path}")
-                                if change.diff:
-                                    diff_parts.append(change.diff)
-                            if diff_parts:
-                                items = [TextContentItem(text="\n".join(diff_parts))]
-                                yield ToolCallProgressEvent(
-                                    tool_call_id=part.tool_call_id, items=items
-                                )
-
-                # === Stateful: Tool/command completed - clean up accumulator ===
-                case ItemCompletedEvent(params=data):
-                    item = data.item
-                    # Clean up accumulated output for this item
-                    tool_outputs.pop(item.id, None)
-                    if part := _thread_item_to_tool_call_part(item):
-                        yield ToolCallCompleteEvent(
-                            tool_name=part.tool_name,
-                            tool_call_id=part.tool_call_id,
-                            tool_input=part.args_as_dict(),
-                            tool_result=await _format_tool_result(item),
-                            agent_name="codex",  # Will be overridden by agent
-                            message_id=data.turn_id,
-                            error=item_error(item),
-                        )
-
-                # === Stateless: MCP tool call progress ===
-                case ItemMcpToolCallProgressNotification(params=data):
-                    yield ToolCallProgressEvent(tool_call_id=data.item_id, message=data.message)
-
-                # === Stateless: Turn plan updated ===
-                case TurnPlanUpdatedMessage(params=data):
-                    entries = [
-                        PlanEntry(
-                            content=step.step,
-                            priority="medium",  # Codex doesn't provide priority
-                            status="in_progress" if step.status == "inProgress" else step.status,
-                        )
-                        for step in data.plan
-                    ]
-                    yield PlanUpdateEvent(entries=entries)
-
-                # Ignore other events (token usage, turn started/completed, etc.)
-                case _:
-                    pass
-
-        # Emit end event for any open part
-        match active_part:
-            case "text":
-                yield PartEndEvent(index=part_index, part=TextPart(content=""))
-            case "thinking":
-                yield PartEndEvent(index=part_index, part=ThinkingPart(content=""))
+    def _note_subagents(self, item: ThreadItem, thread_id: str) -> None:
+        """Tell the agent about subagents an item names: their activity comes separately."""
+        if self.on_subagent is not None and isinstance(
+            item, ThreadItemSubAgentActivity | ThreadItemCollabAgentToolCall
+        ):
+            self.on_subagent(item, thread_id)
 
     @property
     def model_name(self) -> str:

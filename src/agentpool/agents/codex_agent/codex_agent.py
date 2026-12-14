@@ -1,19 +1,23 @@
 """Codex agent - wraps Codex app-server via JSON-RPC protocol."""
 
-from contextlib import nullcontext
+import asyncio
+from contextlib import nullcontext, suppress
 from dataclasses import replace
 from pathlib import Path
 import time
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, assert_never, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Self, assert_never, cast
 from uuid import uuid4
 
 import anyenv
 from codexed.models import (
-    CommandExecutionRequestApprovalResponse,
+    CommandExecutionRequestApprovalParams,
+    FileChangeRequestApprovalParams,
     McpServerElicitationResponse,
+    PermissionsRequestApprovalParams,
     Personality,
     ReasoningEffort,
     SandboxMode,
+    SkillRequestApprovalParams,
 )
 from pydantic import TypeAdapter
 from pydantic_ai import RunUsage
@@ -21,8 +25,11 @@ from pydantic_ai import RunUsage
 from agentpool.agents.base_agent import BaseAgent
 from agentpool.agents.capabilities import AgentCapabilities
 from agentpool.agents.codex_agent.codex_converters import (
+    approval_response,
     codex_thread_options,
+    elicitation_action,
     mcp_config_to_codex,
+    mcp_tool_approval,
     options_taken_by,
     to_auth_status,
     to_finish_reason,
@@ -31,8 +38,11 @@ from agentpool.agents.codex_agent.codex_converters import (
     turns_to_chat_messages,
     user_content_to_codex,
 )
+from agentpool.agents.codex_agent.notices import event_notice, notice_thread
 from agentpool.agents.codex_agent.stream_adapter import CodexStreamedResponse
+from agentpool.agents.codex_agent.subagents import CodexSubagents, thread_of
 from agentpool.agents.events import (
+    NoticeEvent,
     RunErrorEvent,
     RunStartedEvent,
     SteerInsertedEvent,
@@ -46,11 +56,12 @@ from agentpool.log import get_logger
 from agentpool.mcp_server.tool_bridge import DEFAULT_ROUTE
 from agentpool.messaging import ChatMessage
 from agentpool.sessions.environment import current_instructions, instructions_update
-from agentpool.tools.decisions import Approve, Deny
+from agentpool.tools.decisions import Deny
+from agentpool.utils.streams.helpers import empty_stream, merge_queue_into_iterator
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Mapping, Sequence
+    from collections.abc import AsyncIterator, Callable, Mapping, Sequence
     from types import TracebackType
 
     from codexed import CodexClient, Session
@@ -59,15 +70,20 @@ if TYPE_CHECKING:
         HttpMcpServer,
         McpServerConfig,
         McpServerElicitationRequestParams,
+        Model,
         ToolRequestUserInputParams,
         ToolRequestUserInputResponse,
         TurnError,
     )
+    from codexed.models.v2_protocol import McpServerStatusUpdatedNotification
+    from codexed.models.v2_types import McpServerStartupState, ReasoningSummary
     from codexed.request_handlers import ApprovalParams, ApprovalResponse
     from exxec import ExecutionEnvironment
     from pydantic_ai import UserContent
 
+    from agentpool.agents.agent_tasks import RunningTask
     from agentpool.agents.auth import AuthStatus
+    from agentpool.agents.codex_agent.subagents import SubagentItem
     from agentpool.agents.context import AgentContext
     from agentpool.agents.events import RichAgentStreamEvent
     from agentpool.agents.modes import ConfigOption
@@ -88,6 +104,12 @@ if TYPE_CHECKING:
 
 
 logger = get_logger(__name__)
+
+MCP_START_TIMEOUT = 30.0
+"""Seconds a turn waits for our own MCP bridge (configured servers: ``init_timeout``)."""
+
+MCP_REPORT_TIMEOUT = 2.0
+"""Seconds a thread's first turn waits for Codex to tell that it starts its MCP servers."""
 
 QUOTA_TTL = 300.0
 """Seconds a rate limits read is reused (notifications update it meanwhile)."""
@@ -140,6 +162,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         approval_policy: ApprovalPolicy | None = None,
         sandbox: SandboxMode | None = None,
         personality: Personality | None = None,
+        reasoning_summary: ReasoningSummary | None = "auto",
         thread_options: Mapping[str, Any] | None = None,
         event_configs: Sequence[EventConfig] | None = None,
         executable: str | None = None,
@@ -169,6 +192,8 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             approval_policy: Approval policy ("never", "on-request", "untrusted")
             sandbox: Sandbox mode ("read-only", "workspace-write", "danger-full-access")
             personality: Personality preset (none, friendly, pragmatic)
+            reasoning_summary: How much of its thinking the model summarizes ("auto",
+                "concise", "detailed", "none"; None: as in Codex's own config)
             thread_options: ``thread/start`` parameters passed through (those agentpool
                 doesn't set itself; also on resume and fork, where Codex takes them)
             event_configs: Event trigger configurations
@@ -201,6 +226,8 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         self._executable = executable or "codex"
         # Client state
         self._client: CodexClient | None = None
+        self._models: list[Model] | None = None
+        """The app-server's models, once asked for."""
         self._rate_limits_read_at = float("-inf")
         """Monotonic time of the last account/rateLimits/read."""
         self._sdk_session_id = session_id
@@ -210,6 +237,15 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         """Bridge route of each open thread (its session's; see ``ToolManagerBridge``)."""
         self._adapters: dict[str, CodexStreamedResponse] = {}
         """Stream of the turn running on each thread."""
+        self._subagents = CodexSubagents(new_adapter=self._subagent_adapter)
+        """Codex's own subagents: threads started by the sessions' threads."""
+        self._thread_events: asyncio.Queue[CodexEvent | str] = asyncio.Queue()
+        """Events outside the sessions' turns (a thread ID: that subagent became known)."""
+        self._thread_events_task: asyncio.Task[None] | None = None
+        self._mcp_status: dict[str, dict[str, McpServerStartupState]] = {}
+        """How far each thread's MCP servers are, as Codex reports it."""
+        self._mcp_progress = asyncio.Event()
+        """Set when that changes (or a turn waiting for it should stop waiting)."""
         self._thread_instructions: dict[str, str] = {}
         """The session's instructions as each thread has them (its developer instructions,
         then updates; a thread resumed here counts as having none)."""
@@ -224,6 +260,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         self._own_effort: ReasoningEffort | None = reasoning_effort
         self._own_sandbox: SandboxMode | None = sandbox
         self._own_personality: Personality | None = personality
+        self._reasoning_summary: ReasoningSummary | None = reasoning_summary
         self._thread_options = codex_thread_options(thread_options or {})
         self._tool_bridge = ToolManagerBridge(node=self)
 
@@ -291,9 +328,12 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
 
         All of them: a thread's ``mcp_servers`` replaces the ones given to the client.
         """
-        servers = dict(self._extra_mcp_servers) | dict(
-            mcp_config_to_codex(c) for c in self._external_mcp_servers
-        )
+        configured = dict(mcp_config_to_codex(c) for c in self._external_mcp_servers)
+        if self._approval_policy == "never":
+            # Else Codex rejects what it can't ask for: every tool not annotated read-only
+            for server in configured.values():
+                server.default_tools_approval_mode = "approve"
+        servers = dict(self._extra_mcp_servers) | configured
         if self._tool_bridge._actual_port is not None:
             servers[self._tool_bridge.resolved_server_name] = self._bridge_server(self._route)
         return servers
@@ -332,8 +372,17 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         self._open_thread(session)
         return session
 
+    async def _thread_context(self, thread_id: str | None) -> AgentContext[Any] | None:
+        """Context of the turn ``thread_id`` works for: a subagent asks in its parent's."""
+        while thread_id is not None and (root := self._subagents.root(thread_id)):
+            if root in self._thread_routes or self._client is None:
+                return self._run_context(root)
+            # A subagent whose start the turn's stream hasn't got to yet: ask Codex
+            thread_id = (await self._client.thread_read(root)).thread.parent_thread_id
+        return self._run_context(None)
+
     def _run_context(self, thread_id: str | None) -> AgentContext[Any] | None:
-        """Context of the turn running on ``thread_id``.
+        """Context of the turn running on ``thread_id`` (of a session).
 
         Without a thread (skill approvals don't name one), the only turn running, if
         just one is.
@@ -386,6 +435,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             approval_policy=config.approval_policy,
             sandbox=config.sandbox,
             personality=config.personality,
+            reasoning_summary=config.reasoning_summary,
             thread_options=config.thread_options,
             executable=config.executable,
             env_vars=config.env_vars,
@@ -445,6 +495,9 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             on_approval=self._on_approval,
         )
         self._client.add_event_listener(self._on_codex_event)
+        self._thread_events_task = asyncio.create_task(
+            self._handle_thread_events(), name=f"codex-thread-events-{self.name}"
+        )
         await self._client.__aenter__()
         cwd = str(self.env.cwd or Path.cwd())
         # Resume existing session or start new thread
@@ -504,18 +557,10 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         await super().__aexit__(exc_type, exc_val, exc_tb)
 
     async def _on_approval(self, data: ApprovalParams) -> ApprovalResponse:
-        """Ask the user to approve a command or file change of Codex."""
-        from codexed.models import (
-            CommandExecutionRequestApprovalParams,
-            FileChangeRequestApprovalParams,
-            SkillRequestApprovalParams,
-        )
-        from codexed.models.misc import SkillRequestApprovalResponse
-        from codexed.models.responses import FileChangeRequestApprovalResponse
-
+        """Ask the user to approve a command, file change or permissions for Codex."""
         self.log.debug("Permission request")
         thread_id = None if isinstance(data, SkillRequestApprovalParams) else data.thread_id
-        ctx = self._run_context(thread_id)
+        ctx = await self._thread_context(thread_id)
         if ctx is None:
             raise RuntimeError("Permission callback invoked outside of an active run")
         # What the user decides on, named so a decision for the session covers its kind
@@ -525,9 +570,15 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             case CommandExecutionRequestApprovalParams(command=command, cwd=cwd, reason=reason):
                 tool_name = "command_execution"
                 tool_input = {"command": command, "cwd": cwd, "reason": reason}
+                if (network := data.network_approval_context) is not None:
+                    tool_input["network"] = f"{network.protocol}://{network.host}"
             case FileChangeRequestApprovalParams(grant_root=root, reason=reason):
                 tool_name = "file_change"
                 tool_input = {"grant_root": root, "reason": reason}
+            case PermissionsRequestApprovalParams(permissions=permissions, reason=reason):
+                tool_name = "request_permissions"
+                requested = permissions.model_dump(exclude_none=True)
+                tool_input = {"permissions": requested, "cwd": data.cwd, "reason": reason}
             case SkillRequestApprovalParams(skill_name=skill):
                 tool_name = f"skill:{skill}"
                 tool_input = {"skill": skill}
@@ -536,23 +587,10 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         call_ctx = replace(
             ctx, tool_name=tool_name, tool_call_id=data.item_id, tool_input=tool_input
         )
-        approval_decision: Literal["allow", "deny"]
-        match await call_ctx.decide_tool():
-            case Approve():
-                approval_decision = "allow"
-            case Deny(stop=stop):
-                approval_decision = "deny"
-                if stop:
-                    call_ctx.stop_turn()
-        match data:
-            case CommandExecutionRequestApprovalParams():
-                return CommandExecutionRequestApprovalResponse(decision=approval_decision)
-            case SkillRequestApprovalParams():
-                return SkillRequestApprovalResponse(decision=approval_decision)
-            case FileChangeRequestApprovalParams():
-                return FileChangeRequestApprovalResponse(decision=approval_decision)
-            case _ as unreachable:
-                assert_never(unreachable)
+        decision = await call_ctx.decide_tool()
+        if isinstance(decision, Deny) and decision.stop:
+            call_ctx.stop_turn()
+        return approval_response(data, decision)
 
     async def _on_mcp_elicitation(
         self, data: McpServerElicitationRequestParams
@@ -560,9 +598,15 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         """Ask the user for what an MCP server of Codex requests."""
         from mcp.types import ErrorData
 
-        ctx = self._run_context(data.thread_id)
+        ctx = await self._thread_context(data.thread_id)
         if ctx is None:
             raise RuntimeError("MCP elicitation callback invoked outside of an active run")
+        if (call := mcp_tool_approval(data)) is not None:  # No form: a tool to approve
+            call_ctx = replace(ctx, tool_name=call.tool_name, tool_input=call.tool_input)
+            decision = await call_ctx.decide_tool(call.description)
+            if isinstance(decision, Deny) and decision.stop:
+                call_ctx.stop_turn()
+            return McpServerElicitationResponse(action=elicitation_action(decision))
         provider = ctx.get_input_provider()
         mcp_request = data.to_mcp()
         with self.awaiting_user():
@@ -592,7 +636,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         )
         from mcp.types import ElicitRequestFormParams, ElicitResult, ErrorData
 
-        if (run_context := self._run_context(params.thread_id)) is None:
+        if (run_context := await self._thread_context(params.thread_id)) is None:
             raise RuntimeError("User input callback invoked outside of an active run")
 
         input_provider = run_context.get_input_provider()
@@ -689,6 +733,11 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         if self._tool_bridge._mcp is not None:
             await self._tool_bridge.stop()
         self._extra_mcp_servers.clear()
+        if (task := self._thread_events_task) is not None:
+            self._thread_events_task = None
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
         if self._client:
             try:
                 await self._client.__aexit__(None, None, None)
@@ -696,10 +745,14 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
                 self.log.exception("Error closing Codex client")
             self._client = None
         self._sdk_session_id = None
+        self._models = None
         self._rate_limits_read_at = float("-inf")
         self._sessions.clear()
         self._thread_routes.clear()
         self._adapters.clear()
+        self._subagents.clear()
+        self._thread_events = asyncio.Queue()
+        self._mcp_status.clear()
         self._thread_instructions.clear()
 
     async def _stream_events(  # noqa: PLR0915
@@ -735,6 +788,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             prompts = [update, *prompts]  # Changed since the thread started
             self._thread_instructions[thread_id] = current
 
+        cwd = str(self.env.cwd or Path.cwd())
         input_items = list(user_content_to_codex(prompts))
         # Generate IDs if not provided
         run_id = str(uuid4())
@@ -744,6 +798,12 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         if final_session_id is None:
             raise ValueError("session_id must be set")
         yield RunStartedEvent(session_id=final_session_id, run_id=run_id)
+        if late := await self._wait_for_mcp_servers(thread_id):
+            yield NoticeEvent(
+                title=f"MCP servers still starting: {', '.join(late)}",
+                severity="warning",
+                description="This turn may have to do without their tools.",
+            )
         # Persist SDK session ID to storage for cross-referencing
         if self.storage:
             await self.storage.update_sdk_session_id(final_session_id, thread_id)
@@ -762,9 +822,14 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             sandbox_policy=self._current_sandbox,
             output_schema=None if self._output_type in (str, None) else self._output_type,
             personality=self._current_personality,
+            summary=self._reasoning_summary,
         )
         adapter = CodexStreamedResponse(
-            provider_name="codex", stream=raw_stream, interrupt=session.turn_interrupt
+            provider_name="codex",
+            stream=raw_stream,
+            interrupt=session.turn_interrupt,
+            cwd=cwd,
+            on_subagent=self._on_subagent,
         )
         if (runtime := active_runtime(self)) is not None and runtime.cancelled:
             await adapter.request_interrupt()  # Interrupted while the thread started
@@ -773,9 +838,12 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             run_context, prompt=prompts, route=self._route
         )
         try:
-            async with bridge_context:
-                # Wrap to capture metadata (turn_id, token usage), then convert
-                async for native_event in adapter:
+            async with (
+                bridge_context,
+                # Events of our tools (on the bridge), of subagents, and notices
+                merge_queue_into_iterator(adapter, self._event_queue) as merged_events,
+            ):
+                async for native_event in merged_events:
                     if isinstance(native_event, SteerInsertedEvent):
                         reconstructor.add_user_prompt(native_event.text)
                     else:
@@ -786,10 +854,13 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
 
         except Exception as e:
             self.log.exception("Error during Codex turn", error=str(e))
+            yield RunErrorEvent(message=str(e), run_id=run_id, agent_name=self.name)
             raise
         finally:
             adapter.finish_steers()
             self._adapters.pop(thread_id, None)  # The thread's turn is over
+            if not self._adapters:
+                self._subagents.drop_early()
 
         # Emit completion event
         reconstructor.flush()
@@ -806,9 +877,9 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             )
         # Parse structured output if output_type is not str
         final_content: OutputDataT
-        if self._output_type not in (str, None):
-            try:
-                parsed = anyenv.load_json(final_text)
+        if self._output_type not in (str, None) and adapter.turn_error is None:
+            try:  # The last message: commentary before it is plain text
+                parsed = anyenv.load_json(adapter.final_response or final_text)
                 final_content = TypeAdapter(self._output_type).validate_python(parsed)
             except (anyenv.JsonLoadError, ValueError) as e:
                 msg = "Failed to parse structured output, returning raw text"
@@ -854,8 +925,12 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
 
     @property
     def model_name(self) -> str:
-        """Get current model name."""
-        return self._current_model or "unknown"
+        """The selected model, else the one Codex chose for the session's thread."""
+        if (model := self._current_model) is not None:
+            return model
+        thread_id = self._sdk_session_id
+        session = self._sessions.get(thread_id) if thread_id is not None else None
+        return session.response.model if session is not None else "unknown"
 
     def to_structured[NewOutputDataT](
         self,
@@ -1004,6 +1079,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
 
     async def _interrupt(self) -> None:
         """Interrupt the session's Codex turn (``turn/interrupt``), also one not started yet."""
+        self._mcp_progress.set()  # A turn still waiting for MCP servers checks for it
         thread_id = self._sdk_session_id  # Of the session being interrupted
         if self._client and thread_id and (adapter := self._adapters.get(thread_id)):
             try:
@@ -1025,12 +1101,22 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
 
         try:
             response = await self._client.model_list()
-            models = [to_model_info(i) for i in response.data]
         except Exception:
             self.log.exception("Failed to fetch models from Codex")
             return None
-        else:
-            return models
+        self._models = response.data
+        return [to_model_info(i) for i in response.data]
+
+    async def _load_models(self) -> None:
+        """Make sure the app-server's models are known (once; needs the connection)."""
+        if self._models is None and self._client is not None:
+            await self.get_available_models()
+
+    def _model_info(self) -> Model | None:
+        """What the app-server told about the selected model (None: nothing yet)."""
+        name = self.model_name
+        models = self._models or []
+        return next((model for model in models if name in (model.model, model.id)), None)
 
     async def get_quota_status(self) -> QuotaStatus:
         """Get the ChatGPT plan's quota (no pools when signed in with an API key).
@@ -1066,13 +1152,115 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
 
         codexed has merged the sparse update into its buckets before listeners get it.
         """
-        from codexed.models import AccountRateLimitsUpdatedMessage
+        from codexed.models import (
+            AccountRateLimitsUpdatedMessage,
+            McpServerStartupStatusUpdatedNotification,
+        )
 
         from agentpool.agents.codex_agent.quota import to_quota_status
 
-        if not isinstance(event, AccountRateLimitsUpdatedMessage) or self._client is None:
+        if isinstance(event, McpServerStartupStatusUpdatedNotification):
+            self._note_mcp_startup(event.params)
+        if not isinstance(event, AccountRateLimitsUpdatedMessage):
+            # Not here: this is the client's read loop, which nothing may hold up
+            self._thread_events.put_nowait(event)
+        elif self._client is not None:
+            await self._set_quota(to_quota_status(self._client.account.rate_limits_by_limit_id))
+
+    def _note_mcp_startup(self, data: McpServerStatusUpdatedNotification) -> None:
+        if data.thread_id is not None:
+            self._mcp_status.setdefault(data.thread_id, {})[data.name] = data.status
+            self._mcp_progress.set()
+
+    async def _wait_for_mcp_servers(self, thread_id: str) -> list[str]:
+        """Wait until the MCP servers we gave the thread are up (or failed).
+
+        Codex starts them in the background and a turn begins without the tools of those
+        not ready yet: a thread's first turn would miss them.
+
+        Returns:
+            The servers still starting after their ``init_timeout``
+        """
+        ours = {name for name, config in self._thread_mcp_servers().items() if config.enabled}
+        status = self._mcp_status.setdefault(thread_id, {})
+        if not ours <= status.keys():
+            # Codex tells that it starts them around the time it answers the thread's start
+            await self._mcp_progress_until(lambda: ours <= status.keys(), MCP_REPORT_TIMEOUT)
+            for name in ours - status.keys():  # It doesn't: never wait for them again
+                status[name] = "cancelled"
+
+        def starting() -> list[str]:
+            return sorted(name for name in ours if status[name] == "starting")
+
+        timeouts = [c.init_timeout for c in self._external_mcp_servers if c.enabled]
+        timeout = max(timeouts, default=MCP_START_TIMEOUT)
+        await self._mcp_progress_until(lambda: not starting(), timeout)
+        return starting()
+
+    async def _mcp_progress_until(self, done: Callable[[], bool], timeout: float) -> None:
+        """Wait for ``done``, at most ``timeout`` seconds or until the turn is interrupted."""
+        runtime = active_runtime(self)
+        with suppress(TimeoutError):
+            async with asyncio.timeout(timeout):
+                while not done() and not (runtime is not None and runtime.cancelled):
+                    self._mcp_progress.clear()
+                    await self._mcp_progress.wait()
+
+    async def _handle_thread_events(self) -> None:
+        """Show what Codex reports outside the sessions' turns: subagents, warnings."""
+        while True:
+            event = await self._thread_events.get()
+            try:
+                await self._handle_thread_event(event)
+            except Exception:
+                self.log.exception("Handling a Codex event failed")
+
+    async def _handle_thread_event(self, event: CodexEvent | str) -> None:
+        if isinstance(event, str):  # A subagent became known: what it did before that
+            async for converted in self._subagents.convert(event):
+                await self._deliver(converted, self._subagents.root(event))
             return
-        await self._set_quota(to_quota_status(self._client.account.rate_limits_by_limit_id))
+        thread_id = thread_of(event)
+        if thread_id is None:
+            if (notice := event_notice(event)) is not None:
+                await self._deliver(notice, notice_thread(event))
+        elif self._subagents.get(thread_id) is not None:
+            async for converted in self._subagents.convert(thread_id, event):
+                await self._deliver(converted, self._subagents.root(thread_id))
+        elif thread_id not in self._thread_routes and self._adapters:
+            self._subagents.hold(thread_id, event)
+
+    async def _deliver(self, event: RichAgentStreamEvent[Any], thread_id: str | None) -> None:
+        """Emit ``event`` for the session of ``thread_id`` (None: the one whose turn runs)."""
+        route = self._thread_routes.get(thread_id) if thread_id is not None else None
+        runtimes = [self._default_runtime] if route == DEFAULT_ROUTE else self._runtimes_of(route)
+        if not runtimes:  # Its session is done with, and waits for nothing
+            self.log.debug("Codex event without a session", thread_id=thread_id)
+            return
+        with activate(self, runtimes[0]):
+            await self.emit_event(event)
+
+    def _on_subagent(self, item: SubagentItem, thread_id: str) -> None:
+        """An item of ``thread_id`` names subagents: show what their threads do."""
+        for subagent in self._subagents.add(item, thread_id):
+            self._thread_events.put_nowait(subagent)
+
+    def _subagent_adapter(self, thread_id: str) -> CodexStreamedResponse:
+        """The adapter for a turn of a subagent's thread (fed event by event)."""
+        return CodexStreamedResponse(
+            provider_name="codex",
+            stream=empty_stream(),
+            cwd=str(self.env.cwd or Path.cwd()),
+            on_subagent=self._on_subagent,
+        )
+
+    async def _stop_task(self, task: RunningTask) -> None:
+        """Interrupt the turn of a subagent's thread."""
+        subagent = self._subagents.get(task.task_id)
+        if self._client is None or subagent is None or subagent.turn_id is None:
+            reason = "no subagent of Codex runs it"
+            raise UnsupportedOperationError(self.name, f"stop task {task.task_id!r}", reason)
+        await self._client.turn_interrupt(subagent.thread_id, subagent.turn_id)
 
     async def get_auth_status(self) -> AuthStatus:
         """Get the account the Codex app-server is using."""

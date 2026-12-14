@@ -3,6 +3,7 @@
 from typing import TYPE_CHECKING, Any, Literal, assert_never
 
 from codexed import Personality, ReasoningEffort, SandboxMode  # noqa: TC002
+from codexed.models.v2_types import ReasoningSummary  # noqa: TC002
 from pydantic import ConfigDict, Field
 
 from agentpool.models.agents import AnyToolConfig  # noqa: TC001
@@ -108,6 +109,17 @@ class CodexAgentConfig(BaseAgentConfig):
     - "none": No personality preset
     - "friendly": Warm and approachable tone
     - "pragmatic": Direct and efficient communication
+    """
+
+    reasoning_summary: ReasoningSummary | None = Field(
+        default="auto",
+        title="Reasoning Summary",
+        examples=["auto", "concise", "detailed", "none"],
+    )
+    """How much of its thinking the model summarizes, for clients that show thinking.
+
+    OpenAI's models only share their reasoning as a summary. Set to null to leave this to
+    Codex's own config (``model_reasoning_summary``).
     """
 
     base_instructions: str | None = Field(default=None, title="Base Instructions")

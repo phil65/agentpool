@@ -2,15 +2,15 @@
 
 One vocabulary for every agent type and protocol; each backend maps it to its own values:
 
-- ``Approve()``: ACP ``allow_once``, Claude Code ``Allow``, Codex ``allow``, OpenCode
+- ``Approve()``: ACP ``allow_once``, Claude Code ``Allow``, Codex ``accept``, OpenCode
   ``once``, T3 ``accept``, MCP elicitation ``accept``, pydantic-ai ``ToolApproved``.
 - ``Approve(args=...)``: Claude Code ``Allow(updated_input)``, pydantic-ai
   ``ToolApproved(override_args)``.
 - ``Deny(message=...)``: ACP ``reject_once``, Claude Code ``Deny(message)``, Codex
-  ``deny``, OpenCode ``reject`` (with its message), T3 ``decline``, MCP ``decline``,
+  ``decline``, OpenCode ``reject`` (with its message), T3 ``decline``, MCP ``decline``,
   pydantic-ai ``ToolDenied(message)``.
-- ``Deny(stop=True)``: ACP ``cancelled``, Claude Code ``Deny(interrupt=True)``, T3 and
-  MCP ``cancel``; elsewhere a denial and an interrupt of the turn.
+- ``Deny(stop=True)``: ACP ``cancelled``, Claude Code ``Deny(interrupt=True)``, Codex,
+  T3 and MCP ``cancel``; elsewhere a denial and an interrupt of the turn.
 
 A denied call is reported back to the model (``Deny.reason``) and the turn goes on, unless
 the denial stops it. A decision with ``scope="session"`` (ACP's ``allow_always`` and

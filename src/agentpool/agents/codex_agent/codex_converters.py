@@ -6,6 +6,7 @@ Provides converters for:
 """
 
 import base64
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, assert_never, overload
 
@@ -50,10 +51,14 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
 
     from codexed.models import (
+        ApprovalDecision,
+        CollabAgentTool,
+        ElicitationAction,
         GetAccountResponse,
         HttpMcpServer,
         InputModality,
         McpServerConfig,
+        McpServerElicitationRequestParams,
         Model,
         StdioMcpServer,
         Thread,
@@ -63,10 +68,14 @@ if TYPE_CHECKING:
         TurnStatus,
         UserInput,
     )
+    from codexed.request_handlers import ApprovalParams, ApprovalResponse
     from pydantic_ai import FinishReason
 
     from agentpool.agents.auth import AuthStatus
+    from agentpool.agents.events import ToolCallContentItem, ToolCallStartEvent
     from agentpool.llm.model_info import Modality, ModelInfo as AgentModelInfo
+    from agentpool.tools.base import ToolKind
+    from agentpool.tools.decisions import ToolDecision
     from agentpool_config.mcp_server import (
         MCPServerConfig,
         SSEMCPServerConfig,
@@ -74,6 +83,22 @@ if TYPE_CHECKING:
         StreamableHTTPMCPServerConfig,
     )
 
+
+COLLAB_TITLES: dict[CollabAgentTool, str] = {
+    "spawnAgent": "Start a subagent",
+    "sendInput": "Message a subagent",
+    "resumeAgent": "Resume a subagent",
+    "wait": "Wait for subagents",
+    "closeAgent": "Close a subagent",
+    "sendMessage": "Message a subagent",
+    "followupTask": "Give a subagent another task",
+    "interruptAgent": "Interrupt a subagent",
+    "listAgents": "List subagents",
+}
+"""Titles of the calls Codex manages its subagents with."""
+
+MAX_TITLE_PATHS = 3
+"""Most files named in the title of a file change."""
 
 _MODALITY_MAP: dict[InputModality, Modality] = {"text": "text", "image": "image"}
 
@@ -106,6 +131,82 @@ def to_auth_status(response: GetAccountResponse) -> AuthStatus:
         case _ as unreachable:
             assert_never(unreachable)
     return AuthStatus(state="authenticated", accounts=[account])
+
+
+def approval_response(data: ApprovalParams, decision: ToolDecision) -> ApprovalResponse:
+    """Codex's answer for the user's ``decision`` on an approval request.
+
+    Always for this once: a decision for the session is kept by the session itself.
+    """
+    from codexed.models import (
+        CommandExecutionRequestApprovalParams,
+        CommandExecutionRequestApprovalResponse,
+        FileChangeRequestApprovalParams,
+        FileChangeRequestApprovalResponse,
+        GrantedPermissionProfile,
+        PermissionsRequestApprovalParams,
+        PermissionsRequestApprovalResponse,
+        SkillRequestApprovalParams,
+        SkillRequestApprovalResponse,
+    )
+
+    answer: ApprovalDecision = elicitation_action(decision)
+    match data:
+        case CommandExecutionRequestApprovalParams():
+            return CommandExecutionRequestApprovalResponse(decision=answer)
+        case FileChangeRequestApprovalParams():
+            return FileChangeRequestApprovalResponse(decision=answer)
+        case PermissionsRequestApprovalParams(permissions=requested):
+            granted = GrantedPermissionProfile()  # Nothing
+            if answer == "accept":
+                granted = GrantedPermissionProfile.from_request(requested)
+            return PermissionsRequestApprovalResponse(permissions=granted)
+        case SkillRequestApprovalParams():
+            return SkillRequestApprovalResponse(decision="allow" if answer == "accept" else "deny")
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
+def elicitation_action(decision: ToolDecision) -> ElicitationAction:
+    """The user's ``decision`` in the words approvals and elicitations share."""
+    from agentpool.tools.decisions import Approve, Deny
+
+    match decision:
+        case Approve():
+            return "accept"
+        case Deny(stop=True):
+            return "cancel"
+        case Deny():
+            return "decline"
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
+@dataclass(frozen=True)
+class McpToolApproval:
+    """An MCP server's tool Codex wants to call."""
+
+    tool_name: str
+    """With its server's, as a decision for the session is for this tool only."""
+    tool_input: dict[str, Any]
+    description: str
+
+
+def mcp_tool_approval(data: McpServerElicitationRequestParams) -> McpToolApproval | None:
+    """The tool an elicitation asks to approve (None: it asks for something else).
+
+    Codex asks for approval of MCP tools with an elicitation of its own, without fields.
+    """
+    match data.meta:
+        case {"codex_approval_kind": "mcp_tool_call", "tool_name": str(tool), **rest}:
+            match rest.get("tool_params"):
+                case dict() as tool_input:
+                    pass
+                case _:
+                    tool_input = {}
+            return McpToolApproval(f"{data.server_name}/{tool}", tool_input, data.message)
+        case _:
+            return None
 
 
 def to_finish_reason(status: TurnStatus) -> FinishReason:
@@ -174,22 +275,26 @@ def mcp_config_to_codex(config: MCPServerConfig) -> tuple[str, McpServerConfig]:
 
     # Name should not be None by the time we use it
     server_name = config.name or f"server_{id(config)}"
+    server: McpServerConfig
     match config:
-        case StdioMCPServerConfig(command=command, args=args, env=env, enabled=enabled):
-            stdio_server = StdioMcpServer(command=command, args=args, env=env, enabled=enabled)
-            return (server_name, stdio_server)
-
-        case SSEMCPServerConfig(url=url, enabled=enabled):
-            # Codex uses HTTP transport for SSE
-            # SSE config just has URL, no separate auth fields
-            return (server_name, HttpMcpServer(url=str(url), enabled=enabled))
-
-        case StreamableHTTPMCPServerConfig(headers=headers, url=url, enabled=enabled):
-            # StreamableHTTP has headers field
-            return (server_name, HttpMcpServer(url=str(url), http_headers=headers, enabled=enabled))
-
+        case StdioMCPServerConfig(command=command, args=args, env=env):
+            server = StdioMcpServer(command=command, args=args, env=env)
+        # Codex uses its HTTP transport for SSE too
+        case SSEMCPServerConfig(url=url, headers=headers):
+            server = HttpMcpServer(url=str(url), http_headers=headers)
+        case StreamableHTTPMCPServerConfig(url=url, headers=headers):
+            server = HttpMcpServer(url=str(url), http_headers=headers)
         case _ as unreachable:
-            raise assert_never(unreachable)
+            assert_never(unreachable)
+    server.enabled = config.enabled
+    server.enabled_tools = config.enabled_tools
+    server.disabled_tools = config.disabled_tools
+    # Only what the user set: else Codex's own defaults (longer for tool calls)
+    if "init_timeout" in config.model_fields_set:
+        server.startup_timeout_sec = config.init_timeout
+    if "timeout" in config.model_fields_set:
+        server.tool_timeout_sec = config.timeout
+    return server_name, server
 
 
 def to_model_info(model_data: Model, provider: str = "openai") -> AgentModelInfo:
@@ -229,9 +334,13 @@ def to_session_data(thread_data: Thread, agent_name: str, cwd: str | None) -> Se
 
 
 def user_content_to_codex(content: Sequence[UserContent]) -> Iterator[UserInput]:
-    """Convert pydantic-ai UserContent list to Codex UserInput list."""
+    """Convert pydantic-ai UserContent list to Codex UserInput list.
+
+    Codex takes text, images and audio. Other text files become text; what it can't take
+    (PDFs, videos) is named, so neither the model nor the user takes it as read.
+    """
     from codexed.models import TextUserInput
-    from codexed.models.v2_protocol import UrlUserInput
+    from codexed.models.v2_protocol import UrlUserInput, UrlUserInput1 as AudioUserInput
 
     for item in content:
         match item:
@@ -239,11 +348,21 @@ def user_content_to_codex(content: Sequence[UserContent]) -> Iterator[UserInput]
                 yield TextUserInput(text=text)
             case ImageUrl(url=url):
                 yield UrlUserInput(url=url)
-            case BinaryContent(data=data, media_type=media_type, is_image=is_image) if is_image:
-                b64 = base64.b64encode(data).decode()
-                data_uri = f"data:{media_type};base64,{b64}"
-                yield UrlUserInput(url=data_uri)
-            case FileUrl() | BinaryContent() | CachePoint() | UploadedFile():
+            case AudioUrl(url=url):
+                yield AudioUserInput(url=url)
+            case BinaryContent(is_image=True):
+                yield UrlUserInput(url=item.data_uri)
+            case BinaryContent(is_audio=True):
+                yield AudioUserInput(url=item.data_uri)
+            case BinaryContent(media_type=media_type, data=data) if media_type.startswith("text/"):
+                text = data.decode(errors="replace")
+                yield TextUserInput(text=f'<context ref="{item.identifier}">\n{text}\n</context>')
+            case FileUrl(url=url):
+                yield TextUserInput(text=f"[Attached, but not readable here: {url}]")
+            case BinaryContent(media_type=media_type) | UploadedFile(media_type=media_type):
+                name = f"{item.identifier} ({media_type})"
+                yield TextUserInput(text=f"[Attached, but not readable here: {name}]")
+            case CachePoint():
                 pass
             case _ as unreachable:
                 assert_never(unreachable)
@@ -254,6 +373,7 @@ def item_error(item: ThreadItem) -> str | None:  # noqa: PLR0911
     from codexed.models import (
         ThreadItemCommandExecution,
         ThreadItemFileChange,
+        ThreadItemImageGeneration,
         ThreadItemMcpToolCall,
     )
 
@@ -272,6 +392,8 @@ def item_error(item: ThreadItem) -> str | None:  # noqa: PLR0911
             return "MCP tool call failed"
         case ThreadItemDynamicToolCall(success=False):
             return "Tool call failed"
+        case ThreadItemImageGeneration(failure=failure) if failure is not None:
+            return f"Image generation failed ({failure.type})"
         case ThreadItemCollabAgentToolCall(status="failed"):
             return "Subagent call failed"
         case _:
@@ -290,6 +412,7 @@ async def _format_tool_result(item: ThreadItem) -> str | list[str | BinaryConten
     from codexed.models import (
         ThreadItemCommandExecution,
         ThreadItemFileChange,
+        ThreadItemImageGeneration,
         ThreadItemMcpToolCall,
     )
 
@@ -310,10 +433,74 @@ async def _format_tool_result(item: ThreadItem) -> str | list[str | BinaryConten
             return await from_mcp_content(result.content)
         case ThreadItemMcpToolCall(error=error) if error:
             return f"Error: {error.message}"
-        case ThreadItemWebSearch():
-            return ""
+        case ThreadItemImageGeneration(result=data, saved_path=path) if data:
+            image = BinaryContent(base64.b64decode(data), media_type=_image_type(data))
+            return [f"Image saved to {path}", image] if path else [image]
         case _:
             return ""
+
+
+def _image_type(base64_data: str) -> str:
+    """Media type of a generated image, from its first bytes (PNG unless known better)."""
+    if base64_data.startswith("/9j/"):
+        return "image/jpeg"
+    return "image/webp" if base64_data.startswith("UklGR") else "image/png"
+
+
+def tool_start(item: ThreadItem) -> ToolCallStartEvent | None:
+    """The start of a tool-like item, with what clients show of it (None for other items)."""
+    from codexed.models import (
+        ThreadItemCommandExecution,
+        ThreadItemFileChange,
+        ThreadItemImageView,
+        ThreadItemMcpToolCall,
+        ThreadItemSubAgentActivity,
+    )
+
+    from agentpool.agents.codex_agent.patches import proposed_changes
+    from agentpool.agents.events import LocationContentItem, ToolCallStartEvent
+
+    if (part := _thread_item_to_tool_call_part(item)) is None:
+        return None
+    kind: ToolKind = "other"
+    content: list[ToolCallContentItem] = []
+    locations: list[LocationContentItem] = []
+    match item:
+        case ThreadItemCommandExecution(command=command):
+            title = f"Execute: {command}"
+            kind = "execute"
+        case ThreadItemFileChange(changes=changes):
+            paths = [c.path for c in changes]
+            title = f"Edit: {', '.join(paths[:MAX_TITLE_PATHS])}"
+            if (more := len(paths) - MAX_TITLE_PATHS) > 0:
+                title += f" (+{more} more)"
+            kind = "edit"
+            content = [*proposed_changes(changes)]
+            locations = [LocationContentItem(path=path) for path in paths]
+        case ThreadItemMcpToolCall(tool=tool):
+            title = f"Call {tool}"
+        case ThreadItemWebSearch(query=query):
+            title = f"Search: {query}" if query else "Search the web"
+            kind = "fetch"
+        case ThreadItemImageView(path=path):
+            title = f"View {path}"
+            kind = "read"
+            locations = [LocationContentItem(path=path)]
+        case ThreadItemCollabAgentToolCall(tool=tool):
+            title = COLLAB_TITLES[tool]
+        case ThreadItemSubAgentActivity(agent_path=path, kind=activity):
+            title = f"Subagent {path.rsplit('/', 1)[-1]} {activity}"
+        case _:
+            title = f"Call {part.tool_name}"
+    return ToolCallStartEvent(
+        tool_call_id=part.tool_call_id,
+        tool_name=part.tool_name,
+        title=title,
+        kind=kind,
+        content=content,
+        locations=locations,
+        raw_input=part.args_as_dict(),
+    )
 
 
 def _thread_item_to_tool_call_part(item: ThreadItem) -> ToolCallPart | NativeToolCallPart | None:  # noqa: PLR0911
@@ -349,6 +536,8 @@ def _thread_item_to_tool_call_part(item: ThreadItem) -> ToolCallPart | NativeToo
                 args={"prompt": prompt} if prompt else {},
                 tool_call_id=tc_id,
             )
+        case ThreadItemSubAgentActivity(kind="completed" | "interrupted"):
+            return None  # No call of the model's: the end of the subagent's task
         case ThreadItemSubAgentActivity(id=tc_id, agent_path=agent_path, kind=kind):
             return NativeToolCallPart(
                 tool_name="subagent",
@@ -587,6 +776,8 @@ def _turn_to_chat_messages(turn: Turn) -> list[ChatMessage[list[UserContent]]]: 
                 )
                 assistant_responses.append(ModelResponse(parts=parts))
 
+            case ThreadItemSubAgentActivity(kind="completed" | "interrupted"):
+                pass  # The end of the subagent's task, no call
             case ThreadItemSubAgentActivity(id=tc_id, agent_path=agent_path, kind=kind):
                 parts = get_builtin_tool_parts(
                     tool_name="subagent",

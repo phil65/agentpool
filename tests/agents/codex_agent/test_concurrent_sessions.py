@@ -3,8 +3,12 @@
 from dataclasses import dataclass, field
 from typing import Any
 
+import pytest
+
 from agentpool.agents.codex_agent import CodexAgent
+from agentpool.models.codex_agents import ApprovalPolicy  # noqa: TC001
 from agentpool.sessions import Session
+from agentpool_config.mcp_server import StdioMCPServerConfig
 
 
 @dataclass
@@ -80,3 +84,13 @@ async def test_the_bridges_tools_run_without_codex_asking() -> None:
         [servers] = client.servers.values()
         bridge = servers[agent._tool_bridge.resolved_server_name]
     assert bridge.default_tools_approval_mode == "approve"
+
+
+@pytest.mark.parametrize(("policy", "mode"), [("never", "approve"), ("on-request", None)])
+def test_configured_servers_run_without_asking_under_never(
+    policy: ApprovalPolicy, mode: str | None
+) -> None:
+    """Codex would reject their tools instead, as it has nobody to ask."""
+    servers = [StdioMCPServerConfig(name="codes", command="x")]
+    agent = CodexAgent(name="cx", approval_policy=policy, mcp_servers=servers)
+    assert agent._thread_mcp_servers()["codes"].default_tools_approval_mode == mode

@@ -66,6 +66,10 @@ agents:
     reasoning_effort: high  # Complex problem solving
 ```
 
+OpenAI's models share their reasoning only as a summary. `reasoning_summary` says how much of
+it clients get to see: `auto` (default), `concise`, `detailed` or `none`. Set it to `null` to
+leave this to Codex's own config.
+
 ### Approval Policy and Sandbox
 
 `approval_policy` decides when Codex asks before running a tool: `never` (default for
@@ -85,6 +89,31 @@ agents:
     approval_policy: untrusted
     sandbox: read-only
 ```
+
+With `never`, the tools of the agent's `mcp_servers` run without asking, too (by itself, Codex
+would reject most of them, having nobody to ask).
+
+### MCP Servers
+
+The first turn of a thread waits until the agent's MCP servers are up, at most their
+`init_timeout`. `enabled_tools` and `disabled_tools` limit what Codex sees of a server:
+
+```yaml
+agents:
+  careful:
+    type: codex
+    mcp_servers:
+      - type: stdio
+        name: files
+        command: my-file-server
+        disabled_tools: [delete_file]
+```
+
+### Subagents
+
+Subagents Codex starts by itself show up in the turn that started them: their messages and tool
+calls, and as running tasks (`/tasks`, `/tasks stop <id>`). Their approval requests reach the
+user like the agent's own.
 
 ### Toolset Integration
 

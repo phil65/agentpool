@@ -51,7 +51,7 @@ SANDBOX_MODES = [
 ]
 
 
-EFFORT_MODES = [
+EFFORT_MODES = [  # Until the app-server told which levels the model has
     ModeInfo(
         value="low",
         name="Low Effort",
@@ -73,7 +73,13 @@ EFFORT_MODES = [
     ModeInfo(
         value="xhigh",
         name="Extra High Effort",
-        description="Maximum reasoning depth for complex problems",
+        description="Very deep reasoning for complex problems",
+        category_id="thought_level",
+    ),
+    ModeInfo(
+        value="max",
+        name="Max Effort",
+        description="Maximum reasoning depth",
         category_id="thought_level",
     ),
 ]

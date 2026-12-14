@@ -2,7 +2,7 @@
 
 import asyncio
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 
 if TYPE_CHECKING:
@@ -120,6 +120,12 @@ async def merge_queue_into_iterator[T, V](  # noqa: PLR0915
         primary_task_obj.cancel()
         secondary_task_obj.cancel()
         await asyncio.gather(primary_task_obj, secondary_task_obj, return_exceptions=True)
+
+
+async def empty_stream() -> AsyncIterator[Any]:
+    """A stream without events."""
+    return
+    yield
 
 
 @asynccontextmanager
