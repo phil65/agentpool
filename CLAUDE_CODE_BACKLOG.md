@@ -49,12 +49,14 @@ type), with edited arguments (`updated_input`) and a message to the model. Open:
 offers them as "Yes, and don't ask again for ..." and returns them as `updatedPermissions`
 (`permissions/options/*.ts`, `permissions/effects.ts`). That needs a rule-shaped scope beyond
 "the tool, for the session", and servers that offer the suggested rules as options.
+Plan for Claude Code and Codex together: `BACKLOG.md`.
 
 ## 6. Plan approval choices
 
 Approving a plan now returns to the mode from before planning. Zed offers "auto mode",
 "accept edits", "bypass", and "clear context and ..." (restarts with only the plan,
 `clear-context-coordinator.ts`). Needs 5's richer confirmation result.
+See `BACKLOG.md` too.
 
 ## Done: 7. Context window
 

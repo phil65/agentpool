@@ -8,6 +8,57 @@ Open work, roughly in order. Design documents are linked where one exists.
   the run's exchange and usage on `Turn`, `AgentResponse` / `TeamResponse` replaced by
   `Turn`, storage keeping turns. Plan in four steps: `docs/proposals/turn-as-unit.md`.
 
+## Claude Code and Codex agents
+
+What both SDKs (clawd-code-sdk 1.10, codexed 1.13) offer and agentpool doesn't use yet, as of
+agentpool 2.36.0 (2026-12-14). Older Claude Code points: `CLAUDE_CODE_BACKLOG.md`.
+
+- **"Don't ask again for ..." rules** (first). "Allow always" covers the whole tool for the
+  session (`SessionOverrides.tool_decisions`, by tool name): allowing one shell command
+  allows every one. Both backends propose narrower rules with the request:
+  - Claude Code: `ToolPermissionContext.suggestions` (rules such as `Bash(git status:*)`,
+    directories, a mode), returned as `PermissionResultAllow(updated_permissions=[...])`. A
+    suggestion's `destination` says where it is kept (session, or a settings file).
+  - Codex: `proposed_execpolicy_amendment` (a command prefix) and
+    `proposed_network_policy_amendments` (hosts), answered with
+    `AcceptWithExecpolicyAmendment.of()` / `ApplyNetworkPolicyAmendment.of()`, when
+    `available_decisions` has them. MCP tools: `meta.persist` of the elicitation.
+  - Needed: proposed rules on `AgentContext`, a rule in `Approve` (`tools/decisions.py`), an
+    option per rule in the input providers (ACP `DEFAULT_PERMISSION_OPTIONS`; OpenCode V2's
+    `save`, now always `*`), and the mapping back in `ClaudeCodeAgent._on_permission` and
+    `approval_response()` (Codex).
+  - To decide: whether a rule may outlive the session (Codex writes it into its own rules,
+    Claude Code into settings files), and "allow always" for shell tools without a proposal.
+- **Plan approval choices.** Approving Claude Code's plan (`ExitPlanMode`) always returns to the
+  mode from before planning; the CLI and Zed also offer accept-edits, auto and bypass mode, and
+  starting over with only the plan. Codex has no request at all: its plan is the turn's answer,
+  and the client switches `collaboration_mode` back. Offer the choices through the same option
+  list as the rules (a `setMode` update), and for Codex a follow-up question after a plan
+  (`ThreadItemPlan`). Zed's: `clear-context-coordinator.ts` in claude-agent-acp.
+- **Login for MCP servers that need it.** Claude Code reports `needs-auth`
+  (`get_mcp_server_info`); `mcp_authenticate(name)` returns the URL to open and
+  `mcp_oauth_callback_url(name, url)` finishes the flow. Codex:
+  `client.mcp_server_oauth_login(name)`, finished by `McpServerOauthLoginCompletedMessage`.
+  Needed: `BaseAgent.login_mcp_server()`, `/mcp login <name>`, the URL shown as an URL
+  elicitation (`ElicitRequestURLParams`), and the OpenCode V2 server's MCP login routes.
+- **Undo files changed by shell commands.** Reverts use `pool.file_ops`, which only knows the
+  edit tools' changes. Codex often writes files with its shell, so they stay after an undo
+  (seen live with `printf hi > note.txt`). Codex's own turn diff (`turn/diff/updated`) doesn't
+  help: it tracks `apply_patch` only. Idea: a snapshot of the working tree per turn (git tree
+  objects outside the user's index, as OpenCode does), also for Claude Code's Bash and other
+  agents. Until then a revert should name what it can't restore.
+- **Tool hooks for Codex's own tools.** `pre_tool_use` / `post_tool_use` don't run for its shell and
+  edit tools (documented in `docs/configuration/hooks.md`). Codex only runs commands as hooks: a
+  small command that asks agentpool over a local socket would bridge them.
+- **Smaller:**
+  - Fork at a message for OpenCode V2 agents (the server's `before` takes its own message IDs) and
+    for ACP clients (`session/fork` with `cursorId`, unstable in ACP v2, refused now).
+  - Codex drops the user's words in a denial: its approval answers have no message field. Steer
+    them into the turn instead.
+  - Turns Codex starts by itself between runs (goals) aren't shown.
+  - Not checked live: generated images, audio input, more-permissions requests and an exhausted
+    quota (Codex); auto mode and subagents' text (Claude Code).
+
 ## Servers
 
 - **Open WebUI against `serve-api`.** The OpenAI Python SDK works end to end (responses,
