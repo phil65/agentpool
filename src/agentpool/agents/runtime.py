@@ -20,7 +20,7 @@ definition still lives on the agent instance; this splits off the session-bound 
 """
 
 import asyncio
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 import time
@@ -57,7 +57,7 @@ from agentpool.utils.time_utils import get_now
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Generator, Mapping, Sequence
+    from collections.abc import AsyncGenerator, AsyncIterator, Generator, Mapping, Sequence
 
     from agentpool.agents.base_agent import BaseAgent
     from agentpool.agents.events import RichAgentStreamEvent
@@ -185,7 +185,8 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
         ``record`` gets the turn this call ran (not another caller's), once it ended.
         """
         record = record if record is not None else RunRecord()
-        if active_runtime(self.agent) is self:  # A nested self-call: don't wait for itself
+        # A nested self-call: don't wait for itself (``use_session`` alone is no turn)
+        if active_runtime(self.agent) is self and self.running:
             stream = self._run_stream_now(*prompts, nested=True, record=record, **kwargs)
             async with closing(stream):
                 async for event in stream:
@@ -213,6 +214,12 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
                 done.set_result(self.last_turn)
             self._run_done = None
             self._turn_lock.release()
+
+    @asynccontextmanager
+    async def no_turn(self) -> AsyncGenerator[None]:
+        """Hold back this session's runs for the block: one started meanwhile waits."""
+        async with self._turn_lock:
+            yield
 
     async def run_ended(self) -> None:
         """Wait until the run in progress ended, storage and hooks included (if one is)."""

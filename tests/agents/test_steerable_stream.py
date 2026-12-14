@@ -247,6 +247,7 @@ async def test_codex_agent_native_steer() -> None:
 
     agent = CodexAgent(name="codex-steer", enable_logging=False)
     fake_session = _FakeSession()
+    adapter.interrupt = fake_session.turn_interrupt
     agent._client = object()  # type: ignore[assignment]
     agent._sdk_session_id = "thread_1"
     agent._sessions["thread_1"] = fake_session  # type: ignore[assignment]

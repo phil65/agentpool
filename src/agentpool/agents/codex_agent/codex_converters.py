@@ -421,7 +421,7 @@ async def _format_tool_result(item: ThreadItem) -> str | list[str | BinaryConten
 
     match item:
         case ThreadItemCommandExecution(aggregated_output=output):
-            return f"```\n{output}\n```"
+            return f"```\n{output}\n```" if output else ""
         case ThreadItemFileChange(changes=changes):
             # Format file changes with their diffs
             parts = []

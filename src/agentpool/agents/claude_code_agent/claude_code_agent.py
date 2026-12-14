@@ -544,7 +544,8 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
                 await client.disconnect()
             except Exception:  # noqa: BLE001
                 self.log.warning("Error disconnecting Claude Code client", key=process.key)
-        self._processes.pop(process.key, None)
+        if self._processes.get(process.key) is process:  # Not one opened meanwhile
+            del self._processes[process.key]
 
     async def _close_idle_processes(self, *, keep: CliProcess) -> None:
         """Close idle processes of explicit sessions beyond ``max_processes``, oldest first.
@@ -1643,10 +1644,9 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         if cli_session is None:
             reason = "only a session whose first turn ran"
             raise UnsupportedOperationError(self.name, "fork this", reason)
-        directory = str(self.env.cwd or Path.cwd())
-        try:
+        try:  # In whichever folder it ran: between turns, ``env`` isn't the session's
             result = await asyncio.to_thread(
-                fork_cli_session, cli_session, directory=directory, up_to_message_id=last_message
+                fork_cli_session, cli_session, up_to_message_id=last_message
             )
         except (FileNotFoundError, ValueError) as e:  # Deleted, or the CLI dropped the message
             raise UnsupportedOperationError(self.name, "fork this", str(e)) from e

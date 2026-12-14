@@ -57,9 +57,7 @@ def forks(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str | None]]:
 
     calls: list[tuple[str, str | None]] = []
 
-    def fork_session(
-        session_id: str, directory: str | None = None, up_to_message_id: str | None = None
-    ) -> _Forked:
+    def fork_session(session_id: str, *, up_to_message_id: str | None = None) -> _Forked:
         if session_id == "deleted":
             raise FileNotFoundError("Session deleted not found")
         calls.append((session_id, up_to_message_id))

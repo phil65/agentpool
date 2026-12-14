@@ -331,6 +331,31 @@ async def test_agents_compact_and_fork_only_a_backend_session_that_exists() -> N
             await agent.fork_session()
 
 
+async def test_opencodes_refusal_to_fork_is_an_unsupported_operation() -> None:
+    from agentpool.agents import OpenCodeV2Agent
+    from agentpool.agents.exceptions import UnsupportedOperationError
+    from opencode_v2_sdk.client import OpenCodeV2Error
+
+    class _Client:
+        async def fork_session(self, session_id: str) -> Any:
+            raise OpenCodeV2Error("Session not found", status_code=404)
+
+    agent = OpenCodeV2Agent(name="oc", client=_Client(), enable_logging=False)  # type: ignore[arg-type]
+    agent._sdk_session_id = "ses_gone"
+    with pytest.raises(UnsupportedOperationError, match="Session not found"):
+        await agent.fork_session()
+
+
+async def test_a_run_within_use_session_is_a_turn_of_its_own() -> None:
+    """Nested runs are those within a running turn: acting for a session alone is none."""
+    agent = Agent(name="a", model=TestModel(custom_output_text="ok"))
+    async with agent:
+        session = Session.create("a")
+        with agent.use_session(session):
+            async for _ in agent.run_stream("hi", session=session):
+                assert agent.turn_running(session.session_id)  # Others queue behind it
+
+
 async def test_rewind_drops_later_turns_for_the_model_and_in_storage() -> None:
     from agentpool import AgentsManifest
     from agentpool.agents.exceptions import UnsupportedOperationError

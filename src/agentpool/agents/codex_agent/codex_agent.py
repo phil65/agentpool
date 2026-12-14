@@ -269,7 +269,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         self._mcp_unasked: dict[str, bool] = {}
         """Whether each open thread runs the configured servers' tools without asking."""
         self._thread_modes: dict[str, ModeKind] = {}
-        """The collaboration mode each thread was told (it keeps it)."""
+        """The collaboration mode each thread was told (it keeps it), or may be in."""
         self._commands: dict[str, CodexCommand] = {}
         """Codex's commands by name: its reviewer, and the skills it found."""
         self._mcp_progress = asyncio.Event()
@@ -1156,7 +1156,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             session = self._sessions[thread_id]
             if interrupt:
                 self.queue_prompt(message, session_id=session_id)
-                await session.turn_interrupt(turn_id)
+                await adapter.request_interrupt()
                 return SteerHandle.resolved("not_inserted")
             handle = adapter.register_steer(message)
             try:
@@ -1238,8 +1238,9 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             self._thread_instructions[forked.thread_id] = self._thread_instructions.get(
                 thread_id, ""
             )
-            if (mode := self._thread_modes.get(thread_id)) is not None:
-                self._thread_modes[forked.thread_id] = mode
+            # Codex doesn't tell the mode the thread was in at that turn: have the next turn
+            # tell its own, also when that is the default one
+            self._thread_modes[forked.thread_id] = "plan"
             self._open_thread(forked, servers)
         if replaced is not None:
             await self._close_thread(replaced)
@@ -1254,13 +1255,18 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
 
     async def _close_thread(self, thread_id: str) -> None:
         """Let go of a thread no session runs on any more (Codex keeps it)."""
+        from codexed.exceptions import CodexRequestError
+
         self._thread_routes.pop(thread_id, None)
         self._thread_instructions.pop(thread_id, None)
         self._mcp_status.pop(thread_id, None)
         self._mcp_unasked.pop(thread_id, None)
         self._thread_modes.pop(thread_id, None)
         if (session := self._sessions.pop(thread_id, None)) is not None:
-            await session.unsubscribe()
+            try:
+                await session.unsubscribe()
+            except CodexRequestError as e:  # Codex closed it already
+                self.log.debug("Closing a Codex thread failed", thread=thread_id, error=str(e))
 
     async def _interrupt(self) -> None:
         """Interrupt the session's Codex turn (``turn/interrupt``), also one not started yet."""
@@ -1432,7 +1438,10 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
 
     async def _deliver(self, event: RichAgentStreamEvent[Any], thread_id: str | None) -> None:
         """Emit ``event`` for the session of ``thread_id`` (None: the one whose turn runs)."""
-        route = self._thread_routes.get(thread_id) if thread_id is not None else None
+        if thread_id is not None and thread_id not in self._thread_routes:
+            self.log.debug("Codex event of a closed thread", thread_id=thread_id)
+            return
+        route = self._thread_routes[thread_id] if thread_id is not None else None
         runtimes = [self._default_runtime] if route == DEFAULT_ROUTE else self._runtimes_of(route)
         if not runtimes:  # Its session is done with, and waits for nothing
             self.log.debug("Codex event without a session", thread_id=thread_id)

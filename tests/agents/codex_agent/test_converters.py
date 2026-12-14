@@ -2,7 +2,11 @@
 
 import base64
 
-from codexed.models import ThreadItemCollabAgentToolCall, ThreadItemImageGeneration
+from codexed.models import (
+    ThreadItemCollabAgentToolCall,
+    ThreadItemCommandExecution,
+    ThreadItemImageGeneration,
+)
 from pydantic import HttpUrl
 from pydantic_ai import AudioUrl, BinaryContent, DocumentUrl, ImageUrl
 import pytest
@@ -105,3 +109,12 @@ def test_the_titles_cover_codexs_tools() -> None:
     from codexed.models.v2_types import CollabAgentTool
 
     assert set(COLLAB_TITLES) == set(get_args(CollabAgentTool.__value__))
+
+
+@pytest.mark.parametrize(("output", "shown"), [("a.txt\n", "```\na.txt\n\n```"), (None, "")])
+async def test_a_commands_output_is_its_result(output: str | None, shown: str) -> None:
+    item = ThreadItemCommandExecution(
+        id="c", command="ls", command_actions=[], cwd="/", status="completed"
+    )
+    item.aggregated_output = output
+    assert await _format_tool_result(item) == shown

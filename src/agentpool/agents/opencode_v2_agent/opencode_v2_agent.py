@@ -1344,7 +1344,10 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         if at is not None or self._client is None or v2_session_id is None:
             reason = "only the whole of a session that exists on the server"
             raise UnsupportedOperationError(self.name, "fork this", reason)
-        forked_info = await self._client.fork_session(v2_session_id)
+        try:
+            forked_info = await self._client.fork_session(v2_session_id)
+        except (OpenCodeV2Error, httpx2.HTTPError) as e:  # E.g. the session was deleted there
+            raise UnsupportedOperationError(self.name, "fork this", str(e)) from e
         state = self._states.get(v2_session_id)
         with self.use_session(target):
             forked = self._bind_state(forked_info.id)

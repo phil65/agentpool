@@ -898,7 +898,10 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         source = session if session is not None else self.session
         forked = source.fork(at_message_id=at_message_id, agent_name=self.name)
         last = forked.history.get_history()[-1] if at_message_id is not None else None
-        await self._fork_backend(session, forked, last)
+        try:
+            await self._fork_backend(session, forked, last)
+        finally:
+            self._release_runtimes(session, forked)
         if self.agent_pool is not None:
             self.agent_pool.sessions.register(forked)
         if self.enable_db_logging and self.storage:
@@ -930,9 +933,11 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
             UnsupportedOperationError: The agent cannot fork, or not at that message.
         """
         self._require_fork()
-        await self._fork_backend(source, target, at)
-        if self.enable_db_logging:
+        try:
+            await self._fork_backend(source, target, at)
             await self._store_sdk_session_id(target)
+        finally:
+            self._release_runtimes(source, target)
 
     def _require_fork(self) -> None:
         from agentpool.agents.exceptions import UnsupportedOperationError
@@ -959,8 +964,19 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
 
         self._require_fork()
         source = session if session is not None else self.session
-        if any(runtime.running for runtime in self._runtimes_of(source.session_id)):
+        runtime = self.runtime(session)
+        if runtime.running:
             raise UnsupportedOperationError(self.name, "rewind a session", "its turn is running")
+        try:
+            async with runtime.no_turn():
+                await self._rewind(at_message_id, session, source)
+        finally:
+            self._release_runtimes(session)
+
+    async def _rewind(
+        self, at_message_id: str | None, session: Session | None, source: Session
+    ) -> None:
+        """Rewind ``source`` (as passed to the caller: ``session``), with no turn running."""
         history = source.history.get_history()
         kept = messages_until(history, at_message_id, source.session_id)
         if not kept:
@@ -968,13 +984,21 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         elif len(kept) < len(history):
             await self._fork_backend(session, session, kept[-1])
         source.history.set_history(kept)
+        await self._store_sdk_session_id(session)
         if self.enable_db_logging and self.storage:
             # As stored: a turn's answer may hold its prompt there (see split_exchange)
             stored = await self.storage.get_session_messages(source.session_id)
             known = at_message_id is None or any(m.message_id == at_message_id for m in stored)
             remaining = messages_until(stored, at_message_id, source.session_id) if known else kept
             await self.storage.replace_conversation_messages(source.session_id, remaining)
-            await self._store_sdk_session_id(session)
+
+    def _release_runtimes(self, *sessions: Session | None) -> None:
+        """Drop the runtimes of ``sessions`` made for acting on them outside a turn."""
+        for session in sessions:
+            if session is None or (runtime := self._runtimes.get(session.session_id)) is None:
+                continue
+            if runtime.idle and not runtime.running:
+                del self._runtimes[session.session_id]
 
     async def _fork_backend(
         self, source: Session | None, target: Session | None, at: ChatMessage[Any] | None
