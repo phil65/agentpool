@@ -95,7 +95,31 @@ class BaseACPAgentConfig(BaseAgentConfig):
     """Working directory for the session."""
 
     env_vars: EnvVarsField = Field(default_factory=dict)
-    """Environment variables to set."""
+    """Environment variables to set (on top of the user's environment).
+
+    The agent process gets the user's environment, a registry agent's own variables and
+    these. Empty credential variables (``ANTHROPIC_API_KEY=``) are never passed: an agent
+    would try the empty key instead of its login.
+    """
+
+    use_login: bool = Field(default=False, title="Use the agent's login")
+    """Let the agent use its own login (subscription, OAuth) with its vendor.
+
+    No API key (``*_API_KEY``, ``*_AUTH_TOKEN``, ...), provider endpoint override
+    (``ANTHROPIC_BASE_URL``, ...) or provider switch (``CLAUDE_CODE_USE_BEDROCK``, ...) is
+    passed to the agent process, also not from ``env_vars``. Login tokens such as
+    ``CLAUDE_CODE_OAUTH_TOKEN`` are kept. Not used by remote agents.
+    """
+
+    drop_env_vars: list[str] = Field(
+        default_factory=list,
+        title="Dropped environment variables",
+        examples=[["OPENAI_API_KEY", "HTTPS_PROXY"]],
+    )
+    """Environment variables never passed to the agent process (also not from ``env_vars``).
+
+    Not used by remote agents.
+    """
 
     tools: Sequence[AnyToolConfig | str] = Field(
         default_factory=list,

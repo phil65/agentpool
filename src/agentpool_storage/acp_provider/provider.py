@@ -19,6 +19,9 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+METHOD_NOT_FOUND = -32601
+"""JSON-RPC error code of a method the agent doesn't offer."""
+
 
 class ACPStorageProvider(StorageProvider):
     """Read-only storage provider that queries an ACP server for sessions.
@@ -78,6 +81,7 @@ class ACPStorageProvider(StorageProvider):
         Args:
             filters: Query filters to apply
         """
+        from aclientp import RequestError
         from aclientp.schema import ListSessionsRequest
 
         if not self._connection:
@@ -86,8 +90,12 @@ class ACPStorageProvider(StorageProvider):
         request = ListSessionsRequest(cwd=filters.cwd)
         try:
             response = await self._connection.list_sessions(request)
-        except Exception:
-            logger.exception("Failed to list sessions from ACP server")
+        except Exception as e:
+            # v1 agents without sessionCapabilities.list answer "method not found"
+            if isinstance(e, RequestError) and e.code == METHOD_NOT_FOUND:
+                logger.debug("ACP server does not support session/list")
+            else:
+                logger.exception("Failed to list sessions from ACP server")
             return []
 
         result: list[ConversationData] = []

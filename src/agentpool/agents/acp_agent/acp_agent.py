@@ -32,7 +32,6 @@ import contextlib
 from dataclasses import replace
 from datetime import datetime
 from importlib.metadata import metadata as pkg_metadata
-import os
 from pathlib import Path
 import time
 from typing import TYPE_CHECKING, Any, ClassVar, Self
@@ -159,6 +158,9 @@ CANCEL_GRACE_PERIOD = 5.0
 REQUEST_CANCELLED = -32800
 """JSON-RPC error code returned when ``$/cancel_request`` withdraws a pending prompt."""
 
+METHOD_NOT_FOUND = -32601
+"""JSON-RPC error code of a method the agent doesn't offer (``session/list`` of v1 agents)."""
+
 
 def default_init_request() -> InitializeRequest:
     """Create the default ACP v2 ``InitializeRequest`` for agentpool."""
@@ -238,6 +240,8 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         # Environment
         cwd: str | None = None,
         env_vars: dict[str, str] | None = None,
+        use_login: bool = False,
+        drop_env_vars: Sequence[str] | None = None,
         execution_env: ExecutionEnvironment | None = None,
         # ACP initialization
         init_request: InitializeRequest | None = None,
@@ -273,7 +277,12 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             display_name: Human-readable display name
             provider_type: Provider name recorded on the agent's model responses
             cwd: Working directory of the subprocess and its sessions
-            env_vars: Environment variables for the subprocess
+            env_vars: Environment variables for the subprocess (on top of the user's
+                environment and a registry agent's own variables)
+            use_login: Let the agent use its own login (subscription, OAuth) with its
+                vendor: pass no API key, provider endpoint or provider switch variable
+                to the subprocess (login tokens like ``CLAUDE_CODE_OAUTH_TOKEN`` stay)
+            drop_env_vars: Environment variables never passed to the subprocess
             execution_env: Execution environment of the agent
             init_request: ACP v2 initialize request (defaults to agentpool's capabilities)
             tool_providers: Resource providers whose tools are exposed to the agent
@@ -332,6 +341,10 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         # Environment
         self._cwd = cwd
         self._env_vars = env_vars or {}
+        # A registry distribution's own variables (set when the command is resolved)
+        self._registry_env: dict[str, str] = {}
+        self._use_login = use_login
+        self._drop_env_vars = list(drop_env_vars or [])
         # ACP initialization
         self._init_request = init_request or default_init_request()
         # Tools
@@ -347,6 +360,8 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         self._client_handler: ACPClientHandler | None = None
         self._agent_info: Implementation | None = None
         self._caps: AgentCapabilities | None = None
+        # Whether the agent answers session/list (False: a v1 agent without it)
+        self._lists_sessions = True
         self._sdk_session_id = session_id
         self._states: dict[str, ACPSessionState] = {}
         """State of each session of the ACP server we use, by its ID."""
@@ -492,6 +507,8 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             # Environment
             cwd=config.cwd,
             env_vars=config.env_vars,
+            use_login=config.use_login,
+            drop_env_vars=config.drop_env_vars,
             execution_env=config.get_execution_environment(),
             # ACP initialization
             init_request=default_init_request(),
@@ -580,8 +597,25 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         agent = await fetch_agent(self._registry_id)
         if agent is None:
             raise RuntimeError(f"Agent {self._registry_id!r} not found in ACP registry")
-        self._env_vars = {**agent.dist.env, **self._env_vars}
-        return await agent.prepare(self._args)
+        launch = await agent.prepare_launch(self._args)
+        self._registry_env = launch.env
+        return launch.command
+
+    def _process_env(self) -> dict[str, str]:
+        """The complete environment of the agent subprocess.
+
+        The user's environment, the registry distribution's variables and ``env_vars``
+        (later ones win), without empty credentials (an empty ``ANTHROPIC_API_KEY`` would
+        beat the agent's login), the ``drop_env_vars`` and, with ``use_login``, without
+        API keys, provider endpoints and provider switches.
+        """
+        from aclientp.environment import agent_environment
+
+        return agent_environment(
+            {**self._registry_env, **self._env_vars},
+            use_login=self._use_login,
+            drop=self._drop_env_vars,
+        )
 
     async def _start_process(self) -> Process:
         """Start the ACP server subprocess."""
@@ -590,7 +624,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         program, *args = await self._resolve_command()
         cmd = [resolve_windows_command(program), *args]  # npm's .cmd shims on Windows
         self.log.info("Starting ACP subprocess", command=cmd)
-        env = {**os.environ, **self._env_vars}
+        env = self._process_env()
         cwd = str(self._cwd) if self._cwd else None
         self._process = await anyio.open_process(cmd, env=env, cwd=cwd)
         if not self._process.stdin or not self._process.stdout:
@@ -661,7 +695,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
 
     async def _initialize(self, reader: ByteReceiveStream, writer: ByteSendStream) -> None:
         """Initialize the ACP v2 connection (with v1 compat stream wrapper)."""
-        from aclientp.v1_compat import wrap_v1_compat
+        from aclientp.v1_compat import v1_compat_info, wrap_v1_compat
         from aclientp.v2.client import ClientSideConnection
 
         from agentpool.agents.acp_agent.client_handler import ACPClientHandler
@@ -679,6 +713,8 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         self._reopens_sessions = tap.finish()
         self._agent_info = init_response.info
         self._caps = init_response.capabilities if is_set(init_response.capabilities) else None
+        v1_info = v1_compat_info(init_response)
+        self._lists_sessions = v1_info is None or v1_info.supports_list
         self._conn_watcher = asyncio.create_task(self._watch_connection_close(self._connection))
         self.log.info("ACP connection initialized", agent_info=self._agent_info)
 
@@ -1571,12 +1607,18 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
 
         if not self._connection:
             raise RuntimeError("Not connected to ACP server")
+        if not self._lists_sessions:  # a v1 agent without sessionCapabilities.list
+            return []
         try:
             response = await self._connection.list_sessions(
                 ListSessionsRequest(cwd=cwd if cwd is not None else MISSING)
             )
-        except Exception:
-            self.log.exception("Failed to list sessions from ACP server")
+        except Exception as e:
+            if isinstance(e, RequestError) and e.code == METHOD_NOT_FOUND:
+                self.log.debug("ACP server does not support session/list")
+                self._lists_sessions = False
+            else:
+                self.log.exception("Failed to list sessions from ACP server")
             return []
         else:
             result: list[SessionData] = []

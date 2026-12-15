@@ -99,6 +99,35 @@ The categories correspond to fields of the other agent types: `model` to their `
 `speed` to Claude Code's fast mode (a config option there, no field). `model_config` has no
 counterpart there.
 
+## Environment and Logins
+
+An ACP agent process gets your environment, a registry agent's own variables
+(`provider: registry`) and `env_vars`, later ones winning. Credential variables get special
+care, because an agent uses the first credential it finds:
+
+- **Empty credentials are never passed**: with `ANTHROPIC_API_KEY=` set (empty), Claude's
+  agent would try the empty key instead of your subscription login.
+- `use_login: true` lets the agent use its own login (subscription, OAuth) with its vendor:
+  no API key (`*_API_KEY`, `*_AUTH_TOKEN`, ...), no provider endpoint override
+  (`ANTHROPIC_BASE_URL`, ...) and no provider switch (`CLAUDE_CODE_USE_BEDROCK`, ...) is
+  passed, also not from `env_vars`. Login tokens such as `CLAUDE_CODE_OAUTH_TOKEN` stay.
+- `drop_env_vars` lists variables that are never passed (also not from `env_vars`).
+
+```yaml
+agents:
+  claude:
+    type: acp
+    provider: registry
+    registry_id: claude-acp
+    use_login: true          # the subscription, even with ANTHROPIC_API_KEY set
+    drop_env_vars: [HTTPS_PROXY]
+    env_vars:
+      MY_FLAG: "1"
+```
+
+The rules come from `aclientp.environment.agent_environment`. Remote agents
+(`provider: remote`) start no process and ignore these options.
+
 ## Google Antigravity (agy)
 
 Google Antigravity's `agy` CLI provides a built-in ACP stdio server (`agy acp`) that authenticates with your existing Google login (run `agy acp --login` once if you are not yet signed in) and draws from that account's quota.
