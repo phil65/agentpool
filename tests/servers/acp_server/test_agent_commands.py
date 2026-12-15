@@ -52,6 +52,13 @@ def _session(
     return session, agents, sent_commands, sent_texts
 
 
+async def _updated(session: ACPSession) -> None:
+    """Wait until the commands update the agent's changes started has been sent."""
+    await asyncio.sleep(0)  # The change's update task starts
+    if (update := session._commands_update) is not None:
+        await asyncio.wait_for(update, 5)
+
+
 async def test_agent_commands_are_listed_and_followed() -> None:
     session, agents, sent, _ = _session("main")
     agent = agents["main"]
@@ -59,7 +66,7 @@ async def test_agent_commands_are_listed_and_followed() -> None:
     # A burst of changes (e.g. all CLI commands at connect) sends one update
     agent.command_store.register_command(_command("deploy", "deployed"))
     agent.command_store.register_command(_command("rollback", "rolled back"))
-    await asyncio.sleep(0.01)
+    await _updated(session)
     assert len(sent) == 1
     assert {"deploy", "rollback"} <= set(sent[0])
     # The session's own commands are listed once, also when the agent has them too
@@ -95,14 +102,35 @@ async def test_backend_commands_go_to_the_agent_as_prompt() -> None:
 async def test_switching_agents_follows_the_new_agent() -> None:
     session, agents, sent, _ = _session("first", "second")
     await session.switch_active_agent("second")
-    await asyncio.sleep(0.01)
+    await _updated(session)
     sent.clear()
 
     agents["first"].command_store.register_command(_command("old", "x"))
-    await asyncio.sleep(0.01)
+    await _updated(session)
     assert sent == []
     agents["second"].command_store.register_command(_command("new", "x"))
-    await asyncio.sleep(0.01)
+    await _updated(session)
     assert len(sent) == 1
     assert "new" in sent[0]
     assert "old" not in sent[0]
+
+
+async def test_a_change_while_an_update_is_sent_is_sent_too() -> None:
+    session, agents, sent, _ = _session("main")
+    store = agents["main"].command_store
+    sending = asyncio.Event()
+    release = asyncio.Event()
+    send = session.acp_agent.send_update.side_effect
+
+    async def slow_send(session_id: str, update: v2.SessionUpdate) -> None:
+        sending.set()
+        await release.wait()
+        await send(session_id, update)
+
+    session.acp_agent.send_update.side_effect = slow_send
+    store.register_command(_command("first", "x"))
+    await sending.wait()  # The first update is on its way
+    store.register_command(_command("second", "x"))
+    release.set()
+    await _updated(session)
+    assert "second" in sent[-1]

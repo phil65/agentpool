@@ -356,6 +356,9 @@ class ACPSession:
     )
     """Connections to the client's MCP-over-ACP servers (``"type": "acp"``), by name."""
 
+    _commands_changed: bool = field(default=False, init=False, repr=False)
+    """The agent's commands changed since the last update was sent."""
+
     def __post_init__(self) -> None:
         """Initialize session state and set up providers."""
         self.mcp_servers = self.mcp_servers or []
@@ -833,8 +836,9 @@ class ACPSession:
                     signal.disconnect(self._on_agent_commands_changed)
 
     def _on_agent_commands_changed(self, *_: object) -> None:
+        self._commands_changed = True
         if self._commands_update is not None and not self._commands_update.done():
-            return
+            return  # The update being sent goes on with this change
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:  # Changed outside of the event loop: the next update has it
@@ -842,8 +846,11 @@ class ACPSession:
         self._commands_update = loop.create_task(self._send_commands_after_changes())
 
     async def _send_commands_after_changes(self) -> None:
-        await asyncio.sleep(0)  # A batch of changes (e.g. all CLI commands) sends one update
-        await self.send_available_commands_update()
+        """Send the commands until no change came in while an update was sent."""
+        while self._commands_changed:
+            await asyncio.sleep(0)  # A batch of changes (e.g. all CLI commands): one update
+            self._commands_changed = False
+            await self.send_available_commands_update()
 
     def _command_store_for(self, name: str) -> CommandStore | None:
         """The store that runs command ``name`` (None: it goes to the agent as the prompt).
