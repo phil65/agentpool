@@ -52,7 +52,13 @@ from agentpool.agents.events import (
 )
 from agentpool.log import get_logger
 from agentpool.messaging.message_utils import context_tokens
-from agentpool_server.acp_server.converters import git_patch, given, to_git_patch, to_usage
+from agentpool_server.acp_server.converters import (
+    TokenTotals,
+    git_patch,
+    given,
+    to_git_patch,
+    to_usage,
+)
 
 
 if TYPE_CHECKING:
@@ -117,6 +123,9 @@ class ACPEventConverter:
 
     session_cost: Decimal = Decimal(0)
     """Cumulative session cost, including this turn once it completed."""
+
+    token_totals: TokenTotals = field(default_factory=TokenTotals)
+    """The session's running token total (pass the session's own, it outlives the run)."""
 
     # Internal state
     _tool_states: dict[str, _ToolState] = field(default_factory=dict)
@@ -401,16 +410,25 @@ class ACPEventConverter:
             case StreamCompleteEvent(message=message):
                 if message.usage.total_tokens > 0:
                     self.last_usage = to_usage(message.usage)
+                    self.token_totals.add(message.usage, message.model_name)
+                    # The run's model calls in one update, before the state returns to idle
+                    yield v2.TokenUsage(usage=self.last_usage, model=given(message.model_name))
                 if message.cost_info:
                     self.session_cost += message.cost_info.total_cost
-                # Without the window size a fill level would be made up, so skip the update
+                cost = (
+                    v2.Cost(amount=float(self.session_cost), currency="USD")
+                    if self.session_cost
+                    else MISSING
+                )
+                total = given(self.token_totals.to_cumulative())
+                # Without the window size a fill level would be made up: the cost and the
+                # token total are patch fields and go alone then
                 if self.context_window and (used := context_tokens(message)) is not None:
-                    cost = (
-                        v2.Cost(amount=float(self.session_cost), currency="USD")
-                        if self.session_cost
-                        else MISSING
+                    yield v2.UsageUpdate(
+                        used=used, size=self.context_window, cost=cost, cumulative_usage=total
                     )
-                    yield v2.UsageUpdate(used=used, size=self.context_window, cost=cost)
+                elif cost is not MISSING or total is not MISSING:
+                    yield v2.UsageUpdate(cost=cost, cumulative_usage=total)
 
             case PlanUpdateEvent(entries=entries):
                 acp_entries = [

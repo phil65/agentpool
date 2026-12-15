@@ -54,6 +54,7 @@ from agentpool_server.acp_server.client_link import (
     TurnBuffer,
 )
 from agentpool_server.acp_server.converters import (
+    TokenTotals,
     convert_acp_mcp_server_to_config,
     from_acp_content,
     to_quota_exceeded_error,
@@ -232,7 +233,11 @@ def idle_state(
     *,
     background: Sequence[v2.BackgroundWork] | Any = MISSING,
 ) -> v2.IdleStateSessionUpdate:
-    """The ``idle`` state that ends a turn with this outcome."""
+    """The ``idle`` state that ends a turn with this outcome.
+
+    Its ``usage`` is the field ACP removed in favour of ``token_usage`` updates (which
+    the turn already sent): kept for clients that don't read those yet.
+    """
     usage = MISSING if session.last_usage is None else session.last_usage
     match outcome:
         case TurnCompleted() if (run_error := session.output.run_error) is not None:
@@ -358,6 +363,9 @@ class ACPSession:
 
     _commands_changed: bool = field(default=False, init=False, repr=False)
     """The agent's commands changed since the last update was sent."""
+
+    token_totals: TokenTotals = field(default_factory=TokenTotals, init=False, repr=False)
+    """Tokens of this session's turns so far (reported as ``cumulativeUsage``)."""
 
     def __post_init__(self) -> None:
         """Initialize session state and set up providers."""

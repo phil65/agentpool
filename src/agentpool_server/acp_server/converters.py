@@ -5,6 +5,7 @@ protocol content blocks, MCP server configs, config options, auth status, quota,
 """
 
 import base64
+from dataclasses import dataclass, field
 from datetime import UTC
 import difflib
 from pathlib import PureWindowsPath
@@ -17,12 +18,14 @@ from aclientp.schema.v2 import (
     AuthAccount,
     AuthStatusResponse,
     BlobResourceContents,
+    CumulativeUsage,
     EmbeddedResource,
     Error,
     ImageContent,
     McpServerAcp,
     McpServerHttp,
     McpServerStdio,
+    ModelUsage,
     QuotaExceededErrorData,
     QuotaMeter,
     QuotaPool,
@@ -41,6 +44,7 @@ from aclientp.schema.v2 import (
 from pydantic import MISSING, HttpUrl
 from pydantic_ai import BinaryContent, BinaryImage
 from pydantic_ai.messages import _document_format_lookup
+from pydantic_ai.usage import RunUsage
 
 from agentpool.log import get_logger
 from agentpool.utils.pydantic_ai_helpers import (
@@ -311,19 +315,25 @@ def _to_quota_meter(meter: NativeQuotaMeter) -> QuotaMeter:
     )
 
 
-def _to_quota_pool(pool: NativeQuotaPool) -> QuotaPool:
+def _to_quota_pool(pool: NativeQuotaPool, usage_url: str | None) -> QuotaPool:
     return QuotaPool(
         pool_id=pool.id,
         label=given(pool.label),
         description=given(pool.description),
         state=given(pool.state),
+        url=given(pool.url or usage_url),
         meters=[_to_quota_meter(m) for m in pool.meters],
     )
 
 
 def to_quota_pools(status: QuotaStatus | None) -> list[QuotaPool]:
-    """A quota snapshot as ACP pools (none when the agent has no quota data)."""
-    return [_to_quota_pool(p) for p in status.pools] if status is not None else []
+    """A quota snapshot as ACP pools (none when the agent has no quota data).
+
+    ACP has a usage page per pool: a pool without its own gets the snapshot's.
+    """
+    if status is None:
+        return []
+    return [_to_quota_pool(p, status.usage_url) for p in status.pools]
 
 
 def to_quota_exceeded_error(exceeded: QuotaExceeded) -> Error:
@@ -353,12 +363,42 @@ def to_session_info(session_data: SessionData) -> SessionInfo:
     )
 
 
+def _usage_counts(usage: UsageBase) -> dict[str, Any]:
+    return {
+        "total_tokens": usage.total_tokens,
+        "input_tokens": usage.input_tokens,
+        "output_tokens": usage.output_tokens,
+        "thought_tokens": given(usage.details.get("reasoning_tokens") or None),
+        "cached_read_tokens": given(usage.cache_read_tokens or None),
+        "cached_write_tokens": given(usage.cache_write_tokens or None),
+    }
+
+
 def to_usage(usage: UsageBase) -> Usage:
-    return Usage(
-        total_tokens=usage.total_tokens,
-        input_tokens=usage.input_tokens,
-        output_tokens=usage.output_tokens,
-        thought_tokens=given(usage.details.get("reasoning_tokens") or None),
-        cached_read_tokens=given(usage.cache_read_tokens or None),
-        cached_write_tokens=given(usage.cache_write_tokens or None),
-    )
+    return Usage(**_usage_counts(usage))
+
+
+@dataclass
+class TokenTotals:
+    """Running total of the tokens a session's runs reported, for ``cumulativeUsage``.
+
+    Covers what the session's own runs reported (like its cost), from the moment the
+    session was created or loaded here.
+    """
+
+    total: RunUsage = field(default_factory=RunUsage)
+    models: dict[str, RunUsage] = field(default_factory=dict)
+    """The total split by model; tokens of an unknown model are in no entry."""
+
+    def add(self, usage: RunUsage, model: str | None) -> None:
+        """Count ``usage`` of new model calls (never the same tokens twice)."""
+        self.total.incr(usage)
+        if model:
+            self.models.setdefault(model, RunUsage()).incr(usage)
+
+    def to_cumulative(self) -> CumulativeUsage | None:
+        """The total as ACP reports it; None while nothing was counted."""
+        if self.total.total_tokens <= 0:
+            return None
+        models = [ModelUsage(model=m, usage=to_usage(u)) for m, u in self.models.items()]
+        return CumulativeUsage(**_usage_counts(self.total), models=models or MISSING)

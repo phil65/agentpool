@@ -1176,7 +1176,10 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         reconstructor.flush(finish_reason=finish_reason)
         text_content = reconstructor.text_content
         final_idles = idles or [idle]
-        usage_updates = [
+        # The turn's model calls come as token_usage updates. Agents that don't send those
+        # yet report on the idle state (a field ACP removed); one in transition sends
+        # both, for the same tokens: the updates win.
+        usage_updates = [to_run_usage(t.usage) for t in state.turn_token_usage] or [
             to_run_usage(i.usage) for i in final_idles if is_set(i.usage) and i.usage is not None
         ]
         if usage_updates:

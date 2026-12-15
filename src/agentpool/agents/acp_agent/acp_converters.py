@@ -10,6 +10,7 @@ into ChatMessage objects.
 import base64
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, assert_never, overload
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from aclientp.schema.v2 import (
@@ -163,10 +164,20 @@ def to_finish_reason(stop_reason: StopReason | None) -> FinishReason:
 
 
 def to_run_usage(usage: Usage) -> RunUsage:
-    """Convert an ACP v2 Usage object to a pydantic-ai RunUsage."""
+    """Convert an ACP v2 Usage object to a pydantic-ai RunUsage.
+
+    ACP requires only the total. Tokens it doesn't attribute to input or output count as
+    the side that is missing (as input when both are), so the total stays right.
+    """
+    input_tokens = _optional(usage.input_tokens)
+    output_tokens = _optional(usage.output_tokens)
+    if input_tokens is None:
+        input_tokens = max(usage.total_tokens - (output_tokens or 0), 0)
+    if output_tokens is None:
+        output_tokens = max(usage.total_tokens - input_tokens, 0)
     return RunUsage(
-        input_tokens=usage.input_tokens,
-        output_tokens=usage.output_tokens,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
         cache_read_tokens=(
             usage.cached_read_tokens
             if is_set(usage.cached_read_tokens) and usage.cached_read_tokens is not None
@@ -481,14 +492,30 @@ def _acp_pool(pool: ACPQuotaPool) -> QuotaPool:
         description=_optional(pool.description),
         state=state,
         meters=[_acp_meter(m) for m in pool.meters],
+        url=_web_url(_optional(pool.url)),
     )
 
 
+def _web_url(value: str | None) -> str | None:
+    """A link the agent sent, if it is an ``http(s)`` one (it gets opened in a browser)."""
+    if not value:
+        return None
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return None
+    return value if parts.scheme in ("http", "https") and parts.netloc else None
+
+
 def acp_to_native_quota(pools: Sequence[ACPQuotaPool]) -> QuotaStatus:
-    """An ACP v2 quota snapshot (``quota/status`` result or update) as a ``QuotaStatus``."""
+    """An ACP v2 quota snapshot (``quota/status`` result or update) as a ``QuotaStatus``.
+
+    ACP has a usage page per pool; the snapshot's is the first one named.
+    """
     from agentpool.agents.quota import QuotaStatus
 
-    return QuotaStatus(pools=[_acp_pool(p) for p in pools])
+    native = [_acp_pool(p) for p in pools]
+    return QuotaStatus(pools=native, usage_url=next((p.url for p in native if p.url), None))
 
 
 def acp_to_native_quota_exceeded(error: Error) -> QuotaExceeded | None:

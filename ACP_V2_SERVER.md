@@ -56,6 +56,8 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
   `quota_changed` signal as `quota/status_update` (full snapshots, none equal to the last
   one sent on the connection), and ends a turn whose `RunErrorEvent` carries
   `quota_exceeded` with `stopReason: "error"` and error `-32003` (`QuotaExceededErrorData`).
+  Each pool carries the page where the user manages its usage as `url` (the pool's own,
+  else `QuotaStatus.usage_url`); `ACPAgent` keeps only `http(s)` links from a remote agent.
   Mappings: `agents/claude_code_agent/quota.py`, `agents/codex_agent/quota.py`.
 - `delivery.py`: `SessionDeliveryQueue` and `PendingPrompt` — per-session prompt delivery
   coordinator implementing ACP prompt delivery (`steer` / `queue`, RFD #1261): defers
@@ -88,7 +90,15 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
   `aclientp.schema.v2.SessionUpdate` objects (chunks with `messageId`, `tool_call_update`
   upserts with patch semantics, `Diff` with `git_patch`, 1-based locations, `PlanUpdate`,
   `UsageUpdate`, `Notice`, `CompactionUpdate`, `PromptSuggestionsUpdate`, and `cancelled`
-  tool calls on interruption).
+  tool calls on interruption). Token usage (unstable token usage RFD): a completed run
+  reports its model calls as one `token_usage` update (with the model) before the state
+  returns to idle, and the session's running total as `cumulativeUsage` on `usage_update`
+  (`TokenTotals` in `converters.py`: what the session's own runs reported, split by model,
+  counted from when the session was created or loaded here; sent with `cost` also when the
+  context window is unknown). The idle state's `usage`, which ACP removed, is still sent
+  for clients that don't read `token_usage` yet. On the client side `ACPAgent` adds a
+  turn's `token_usage` updates up and falls back to the idle `usage` only when there were
+  none (an agent in transition sends both, for the same tokens).
 - `v2_output.py`: `V2SessionOutput` and `V2TurnOutput` — drives `ACPEventConverter`,
   `TerminalTracker`, `CancellableToolCalls`, and `SubagentSessions`, plus config option /
   command / slash-command tool call updates.

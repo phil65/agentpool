@@ -22,6 +22,7 @@ from agentpool.sessions import SessionData
 from agentpool.tools.decisions import Approve, Deny, PermissionRule
 from agentpool_config.storage import SQLStorageConfig, StorageConfig
 from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
+from agentpool_server.acp_server.converters import TokenTotals
 from agentpool_server.acp_server.event_converter import ACPEventConverter
 from agentpool_server.acp_server.input_provider import ACPInputProvider
 
@@ -493,22 +494,77 @@ def _completed_run(cost: str | None) -> StreamCompleteEvent[Any]:
 async def test_usage_update_reports_context_fill_and_session_cost() -> None:
     converter = ACPEventConverter(context_window=1000, session_cost=Decimal("0.5"))
     match [u async for u in converter.convert(_completed_run("0.25"))]:
-        case [v2.UsageUpdate(used=used, size=size, cost=v2.Cost(amount=amount))]:
+        case [
+            v2.TokenUsage(usage=run_usage),
+            v2.UsageUpdate(used=used, size=size, cost=v2.Cost(amount=amount)) as update,
+        ]:
+            assert run_usage.total_tokens == 270  # The run's model calls, before it ends
             assert used == 170  # The last request only, not the summed run usage
             assert size == 1000
             assert amount == 0.75  # Cumulative over the session
+            assert update.cumulative_usage == v2.CumulativeUsage(
+                total_tokens=270, input_tokens=250, output_tokens=20
+            )
         case other:
-            pytest.fail(f"Expected one usage update, got {other}")
+            pytest.fail(f"Expected the run's token usage and one usage update, got {other}")
     assert converter.session_cost == Decimal("0.75")
     assert converter.last_usage is not None
     assert converter.last_usage.total_tokens == 270
 
 
-async def test_no_usage_update_without_known_context_window() -> None:
+async def test_cost_and_token_total_are_reported_without_known_context_window() -> None:
+    """A fill level would be made up, the other patch fields of ``usage_update`` not."""
     converter = ACPEventConverter()
-    updates = [u async for u in converter.convert(_completed_run("0.25"))]
-    assert updates == []
+    match [u async for u in converter.convert(_completed_run("0.25"))]:
+        case [v2.TokenUsage(), v2.UsageUpdate(cost=v2.Cost(amount=amount)) as update]:
+            assert amount == 0.25
+            assert not v2.is_set(update.used)
+            assert not v2.is_set(update.size)
+            assert v2.is_set(update.cumulative_usage)
+        case other:
+            pytest.fail(f"Expected the run's token usage and one usage update, got {other}")
     assert converter.session_cost == Decimal("0.25")
+
+
+async def test_run_without_usage_or_cost_reports_nothing() -> None:
+    message = ChatMessage(content="a", role="assistant", messages=[])
+    converter = ACPEventConverter()
+    assert [u async for u in converter.convert(StreamCompleteEvent(message=message))] == []
+
+
+async def test_token_total_adds_up_over_runs_and_splits_by_model() -> None:
+    """``cumulativeUsage`` is the session's total; ``token_usage`` only the new calls."""
+    totals = TokenTotals()  # The session's: every run's converter gets the same one
+    reported: list[v2.SessionUpdate] = []
+    for model, tokens in (("big", 100), ("small", 10), ("big", 5), (None, 1)):
+        usage = RunUsage(requests=1, input_tokens=tokens)
+        message = ChatMessage(
+            content="a", role="assistant", messages=[], usage=usage, model_name=model
+        )
+        converter = ACPEventConverter(token_totals=totals)
+        reported += [u async for u in converter.convert(StreamCompleteEvent(message=message))]
+    calls = [u for u in reported if isinstance(u, v2.TokenUsage)]
+    assert [(c.usage.total_tokens, c.model if v2.is_set(c.model) else None) for c in calls] == [
+        (100, "big"),
+        (10, "small"),
+        (5, "big"),
+        (1, None),
+    ]
+    last = reported[-1]
+    assert isinstance(last, v2.UsageUpdate)
+    assert last.cumulative_usage == v2.CumulativeUsage(
+        total_tokens=116,
+        input_tokens=116,
+        output_tokens=0,
+        models=[
+            v2.ModelUsage(
+                model="big", usage=v2.Usage(total_tokens=105, input_tokens=105, output_tokens=0)
+            ),
+            v2.ModelUsage(
+                model="small", usage=v2.Usage(total_tokens=10, input_tokens=10, output_tokens=0)
+            ),
+        ],
+    )
 
 
 async def test_background_events_are_sent_to_their_session(server: AgentPoolACPAgent) -> None:

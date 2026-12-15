@@ -65,6 +65,9 @@ class QuotaPool:
     """Whether the pool can be used now (None: not known)."""
     meters: list[QuotaMeter] = field(default_factory=list)
     """The pool's meters, in display order (can be empty)."""
+    url: str | None = None
+    """Page where the user can see or manage this pool's usage, when it has its own
+    (else :attr:`QuotaStatus.usage_url`). Open it only on a user action."""
 
     def meter(self, meter_id: str) -> QuotaMeter | None:
         """The meter with this ID, if the pool has one."""
@@ -85,7 +88,7 @@ class QuotaStatus:
     plan: str | None = None
     """Plan name, e.g. ``max`` or ``pro`` (not part of ACP's snapshot)."""
     usage_url: str | None = None
-    """Page where the user can see and manage their usage (not part of ACP's snapshot)."""
+    """Page where the user can see and manage their usage (in ACP: each pool's ``url``)."""
 
     def pool(self, pool_id: str) -> QuotaPool | None:
         """The pool with this ID, if the snapshot has one."""
