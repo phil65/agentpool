@@ -16,10 +16,18 @@ A denied call is reported back to the model (``Deny.reason``) and the turn goes 
 the denial stops it. A decision with ``scope="session"`` (ACP's ``allow_always`` and
 ``reject_always``) answers that tool's later calls in the same session without asking:
 the session remembers it (``SessionOverrides.tool_decisions``), for every agent type alike.
+
+Narrower than a whole tool are the rules a backend proposes with its request
+(``AgentContext.rules``, e.g. commands starting with ``git status``): ``Approve(rule=...)``
+allows the call and has the backend apply that rule, for the session or for good.
 """
 
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 
 type DecisionScope = Literal["once", "session"]
@@ -27,6 +35,45 @@ type DecisionScope = Literal["once", "session"]
 
 type RememberedDecision = Literal["approve", "deny"]
 """A decision a session keeps for a tool (``scope="session"``)."""
+
+
+type RuleLifetime = Literal["session", "always"]
+"""How long a rule holds: this session, or until the user removes it from the backend's settings."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PermissionRule:
+    """What a backend offers to allow from now on, besides the call it asks about."""
+
+    subject: str
+    """What it allows, to follow "Allow" (``commands starting with `git status` ``)."""
+
+    lifetime: RuleLifetime
+
+    where: str = ""
+    """Where a rule for good holds (``in this project``)."""
+
+    @property
+    def label(self) -> str:
+        """The rule as a choice for the user. It names the whole rule and how long it holds."""
+        match self.lifetime:
+            case "session":
+                return f"Allow {self.subject} for this session"
+            case "always":
+                return f"Always allow {self.subject} {self.where}".rstrip()
+
+
+def offers_whole_tool(rules: Sequence[PermissionRule]) -> bool:
+    """Whether to offer allowing the whole tool for the session, next to ``rules``.
+
+    Not if a rule for the session does the same for less.
+    """
+    return all(rule.lifetime != "session" for rule in rules)
+
+
+def whole_tool_label(tool_name: str | None) -> str:
+    """The choice to allow every call of a tool for the session."""
+    return f"Allow every `{tool_name or 'unknown'}` call for this session"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -38,6 +85,9 @@ class Approve:
 
     args: dict[str, Any] | None = None
     """Arguments to run the call with instead of the model's (the user edited them)."""
+
+    rule: PermissionRule | None = None
+    """One of the request's proposed rules (``AgentContext.rules``) to apply from now on."""
 
     def remembered(self) -> RememberedDecision:
         """How a session keeps this decision."""

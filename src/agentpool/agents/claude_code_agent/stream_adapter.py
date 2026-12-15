@@ -35,7 +35,6 @@ avoiding race conditions with permission dialogs:
 """
 
 from dataclasses import dataclass, field
-import re
 from typing import TYPE_CHECKING, Any, assert_never, cast
 
 from clawd_code_sdk.models import (
@@ -80,6 +79,7 @@ from pydantic_ai import PartEndEvent, TextPart
 
 from agentpool.agents.claude_code_agent.converters import (
     anthropic_request_usage,
+    strip_mcp_prefix,
     structured_results,
     to_bash_display,
     tool_result_events,
@@ -130,16 +130,6 @@ if TYPE_CHECKING:
     from agentpool.agents.events.events import TaskKind, ToolCallContentItem
 
 logger = get_logger(__name__)
-
-_MCP_TOOL_PATTERN = re.compile(r"^mcp__agentpool-(.+)-tools__(.+)$")
-"""Pattern to detect CC-provided tool names."""
-
-
-def _strip_mcp_prefix(tool_name: str) -> str:
-    """Strip MCP server prefix from tool names for cleaner UI display."""
-    if match := _MCP_TOOL_PATTERN.match(tool_name):
-        return match.group(2)
-    return tool_name
 
 
 @dataclass(kw_only=True)
@@ -244,7 +234,7 @@ def _tool_start(tc_id: str, raw_tool_name: str, input_: dict[str, Any]) -> ToolC
         meta = None
     return ToolCallStartEvent(
         tool_call_id=tc_id,
-        tool_name=_strip_mcp_prefix(raw_tool_name),
+        tool_name=strip_mcp_prefix(raw_tool_name),
         title=rich_info.title,
         kind=rich_info.kind,
         locations=[],
@@ -505,7 +495,7 @@ class ClaudeCodeStreamedResponse(StreamedResponse):
                         tool_use = state.pending_tool_calls.get(tc_id)
                         yield ToolCallProgressEvent(
                             tool_call_id=tc_id,
-                            tool_name=_strip_mcp_prefix(tool_use.name) if tool_use else None,
+                            tool_name=strip_mcp_prefix(tool_use.name) if tool_use else None,
                             message=summary,
                             field_meta={"task_usage": dict(task_usage)},
                         )
@@ -628,7 +618,7 @@ class ClaudeCodeStreamedResponse(StreamedResponse):
                     rich_info = derive_rich_tool_info(name, input_data)
                     yield ToolCallProgressEvent(
                         tool_call_id=tc_id,
-                        tool_name=_strip_mcp_prefix(name),
+                        tool_name=strip_mcp_prefix(name),
                         title=rich_info.title,
                         tool_input=cast(dict[str, Any], input_data),
                     )
@@ -667,7 +657,7 @@ class ClaudeCodeStreamedResponse(StreamedResponse):
                         logger.debug("Tool result without tool call", tool_call_id=tc_id)
                         continue
                     result_content = user_block.get_parsed_content()
-                    stripped = _strip_mcp_prefix(tool_use.name)
+                    stripped = strip_mcp_prefix(tool_use.name)
                     tool_input = cast(dict[str, Any], tool_use.input)
                     if tool_use.name == "Bash":
                         # Output and exit to the display-only terminal before completion
@@ -754,7 +744,7 @@ class ClaudeCodeStreamedResponse(StreamedResponse):
                     tool_use = state.subagent_calls.pop(tc_id, None)
                     result = block.get_parsed_content()
                     complete = ToolCallCompleteEvent(
-                        tool_name=_strip_mcp_prefix(tool_use.name) if tool_use else "unknown",
+                        tool_name=strip_mcp_prefix(tool_use.name) if tool_use else "unknown",
                         tool_call_id=tc_id,
                         tool_input=cast(dict[str, Any], tool_use.input) if tool_use else {},
                         tool_result=result,

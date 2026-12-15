@@ -13,6 +13,7 @@ import anyenv
 from codexed.models import (
     CollaborationMode,
     CommandExecutionRequestApprovalParams,
+    CommandExecutionRequestApprovalResponse,
     FileChangeRequestApprovalParams,
     McpServerElicitationResponse,
     PermissionsRequestApprovalParams,
@@ -44,6 +45,11 @@ from agentpool.agents.codex_agent.codex_converters import (
     user_content_to_codex,
 )
 from agentpool.agents.codex_agent.notices import event_notice, notice_thread
+from agentpool.agents.codex_agent.permission_rules import (
+    command_prefix,
+    is_allowed,
+    proposed_rules,
+)
 from agentpool.agents.codex_agent.slash_commands import (
     REVIEW_COMMANDS,
     SkillCommand,
@@ -67,7 +73,7 @@ from agentpool.log import get_logger
 from agentpool.mcp_server.tool_bridge import DEFAULT_ROUTE
 from agentpool.messaging import ChatMessage
 from agentpool.sessions.environment import current_instructions, instructions_update
-from agentpool.tools.decisions import Deny
+from agentpool.tools.decisions import Approve, Deny, PermissionRule
 from agentpool.utils.streams.helpers import closing, empty_stream, merge_queue_into_iterator
 
 
@@ -719,10 +725,34 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         call_ctx = replace(
             ctx, tool_name=tool_name, tool_call_id=data.item_id, tool_input=tool_input
         )
+        if isinstance(data, CommandExecutionRequestApprovalParams):
+            return await self._approve_command(call_ctx, data)
         decision = await call_ctx.decide_tool()
         if isinstance(decision, Deny) and decision.stop:
             call_ctx.stop_turn()
         return approval_response(data, decision)
+
+    async def _approve_command(
+        self, ctx: AgentContext[Any], data: CommandExecutionRequestApprovalParams
+    ) -> CommandExecutionRequestApprovalResponse:
+        """Ask the user to approve a command or a host, offering the rules Codex proposes."""
+        session = ctx.session
+        if session is not None and is_allowed(data, session.overrides.command_prefixes):
+            return CommandExecutionRequestApprovalResponse(decision="accept")
+        rules = proposed_rules(data)
+        decision = await replace(ctx, rules=tuple(rules)).decide_tool()
+        match decision:
+            case Approve(rule=PermissionRule() as rule):
+                prefix = command_prefix(data)
+                if rule.lifetime == "session" and prefix is not None and session is not None:
+                    session.overrides.command_prefixes.append(prefix)
+                    await self._save_session_overrides(session)  # Kept across a restart
+                return CommandExecutionRequestApprovalResponse(decision=rules[rule])
+            case Deny(stop=True):
+                ctx.stop_turn()
+            case _:
+                pass
+        return CommandExecutionRequestApprovalResponse(decision=elicitation_action(decision))
 
     async def _on_mcp_elicitation(
         self, data: McpServerElicitationRequestParams
@@ -734,11 +764,26 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         if ctx is None:
             raise RuntimeError("MCP elicitation callback invoked outside of an active run")
         if (call := mcp_tool_approval(data)) is not None:  # No form: a tool to approve
-            call_ctx = replace(ctx, tool_name=call.tool_name, tool_input=call.tool_input)
+            # Codex keeps it with the server's configuration: not for servers we give it
+            keeps = call.can_allow_always and data.server_name not in self._thread_mcp_servers()
+            for_good = PermissionRule(
+                subject=f"every `{call.tool_name}` call",
+                lifetime="always",
+                where="(in Codex's configuration)",
+            )
+            call_ctx = replace(
+                ctx,
+                tool_name=call.tool_name,
+                tool_input=call.tool_input,
+                rules=(for_good,) if keeps else (),
+            )
             decision = await call_ctx.decide_tool(call.description)
             if isinstance(decision, Deny) and decision.stop:
                 call_ctx.stop_turn()
-            return McpServerElicitationResponse(action=elicitation_action(decision))
+            persist = isinstance(decision, Approve) and decision.rule is not None
+            return McpServerElicitationResponse(
+                action=elicitation_action(decision), meta={"persist": "always"} if persist else None
+            )
         provider = ctx.get_input_provider()
         mcp_request = data.to_mcp()
         with self.awaiting_user():

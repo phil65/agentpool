@@ -90,6 +90,14 @@ agents:
     sandbox: read-only
 ```
 
+When Codex asks about a command, it proposes a command prefix as a rule ("commands starting
+with `cargo test`"). For good, Codex keeps it in its own rules file (`~/.codex/rules`, every
+project). For the session, AgentPool keeps it with the session and answers later requests for
+single plain commands with that prefix. A command with shell operators, expansions or
+redirections is always asked about. Hosts work the same way: for the session, or Codex's network
+rules for good. A tool of an MCP server from Codex's own configuration can be allowed for good
+there; one of the agent's `mcp_servers` can't.
+
 With `never`, the tools of the agent's `mcp_servers` run without asking, too (by itself, Codex
 would reject most of them, having nobody to ask).
 

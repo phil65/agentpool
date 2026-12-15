@@ -126,6 +126,8 @@ class PermissionAnswer:
     """The user's word to the model (with a ``reject``)."""
     cancelled: bool = False
     """Rejected because the session's turn was interrupted, not by the user."""
+    from_rule: bool = False
+    """Given by a saved rule, without asking."""
 
 
 @dataclass
@@ -135,6 +137,8 @@ class PendingPermission:
     request: PermissionRequest
     project_id: str
     future: asyncio.Future[PermissionAnswer]
+    agent_rule: bool = False
+    """``save`` describes a rule the agent's backend keeps itself: none is saved here."""
 
 
 @dataclass
@@ -192,11 +196,16 @@ class PermissionRegistry:
         source: PermissionSourceTool | None = None,
         message: str | None = None,
         request_id: str | None = None,
+        agent_rule: bool = False,
     ) -> PermissionAnswer:
-        """Create a permission request and wait for the decision."""
+        """Create a permission request and wait for the decision.
+
+        With ``agent_rule``, ``save`` describes what "always" allows, and the caller has the
+        agent's backend keep that rule.
+        """
         await self.load()
         if self.is_saved(project_id, action, resources):
-            return PermissionAnswer("always")
+            return PermissionAnswer("always", from_rule=True)
         request = self.create(
             session_id=session_id,
             project_id=project_id,
@@ -210,6 +219,7 @@ class PermissionRegistry:
             request_id=request_id,
         )
         pending = self.pending[request.id]
+        pending.agent_rule = agent_rule
         try:
             return await pending.future
         finally:
@@ -272,12 +282,13 @@ class PermissionRegistry:
             msg = f"Permission request {request_id} was already answered"
             raise InteractionError(msg)
         del self.pending[request_id]
-        if decision == "always":
+        saves = decision == "always" and not pending.agent_rule
+        if saves:
             self._add_rules(pending)
         pending.future.set_result(PermissionAnswer(decision, message))
         data = PermissionRepliedData(session_id=session_id, request_id=request_id, reply=decision)
         self.publish(_event(PermissionReplied, data, directory), "permission.replied")
-        if decision == "always":
+        if saves:
             await self._store()
 
     def _add_rules(self, pending: PendingPermission) -> None:
@@ -723,7 +734,12 @@ class SessionInputProvider(InputProvider):
         context: AgentContext[Any],
         tool_description: str = "",
     ) -> ToolDecision:
-        """Ask for tool confirmation via a V2 permission request."""
+        """Ask for tool confirmation via a V2 permission request.
+
+        OpenCode's "Allow always" is for good, for the project: it applies the first rule
+        for good the agent's backend proposes, else it allows the whole tool. Its clients
+        have no choice for the session.
+        """
         tool_name = context.tool_name or "unknown"
         args = context.tool_input
         preview = ", ".join(f"{k}={v!r}" for k, v in list(args.items())[:3])
@@ -735,6 +751,7 @@ class SessionInputProvider(InputProvider):
         metadata = _json_safe(args)
         if (files := await _change_preview(tool_name, args, self.directory)) is not None:
             metadata["files"] = files
+        rule = next((rule for rule in context.rules if rule.lifetime == "always"), None)
         try:
             answer = await self.permissions.ask(
                 session_id=self.session_id,
@@ -742,7 +759,8 @@ class SessionInputProvider(InputProvider):
                 directory=self.directory,
                 action=permission_action(tool_name),
                 resources=[resource],
-                save=["*"],
+                save=["*"] if rule is None else [f"{rule.subject} {rule.where}".rstrip()],
+                agent_rule=rule is not None,
                 metadata=metadata,
                 source=source,
                 message=message,
@@ -754,6 +772,8 @@ class SessionInputProvider(InputProvider):
                 return Deny(stop=True)
             case PermissionAnswer(decision="reject", message=reason):
                 return Deny(message=reason)
+            case PermissionAnswer(decision="always", from_rule=False) if rule is not None:
+                return Approve(rule=rule)
             case _:  # "always" is kept as a rule by the registry (wider than the session)
                 return Approve()
 

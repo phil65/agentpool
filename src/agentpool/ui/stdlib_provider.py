@@ -8,7 +8,7 @@ import anyenv
 from mcp import types
 
 from agentpool.log import get_logger
-from agentpool.tools.decisions import Approve, Deny
+from agentpool.tools.decisions import Approve, Deny, offers_whole_tool
 from agentpool.tools.exceptions import ToolError
 from agentpool.ui.base import InputProvider
 
@@ -57,6 +57,8 @@ class StdlibInputProvider(InputProvider):
         agent_name = context.node_name
         tool_name = context.tool_name or "unknown"
         args = context.tool_input
+        rules = {str(number): rule for number, rule in enumerate(context.rules, 1)}
+        whole_tool = offers_whole_tool(context.rules)
         prompt = dedent(f"""
             Tool Execution Confirmation
             -------------------------
@@ -69,20 +71,24 @@ class StdlibInputProvider(InputProvider):
 
             Options:
             - y: allow this call
-            - always: allow this tool for the rest of the session
             - n [reason]: don't run it (the agent is told, with your reason, and goes on)
             - never: don't run this tool for the rest of the session
             - stop: don't run it, and end the turn
             """).strip()
-
-        print(f"{prompt}\nChoice [y/always/n/never/stop]: ", end="", file=sys.stderr, flush=True)
+        if whole_tool:
+            prompt += "\n- session: allow this tool for the rest of the session"
+        prompt += "".join(f"\n- {number}: {rule.label}" for number, rule in rules.items())
+        keys = "/".join(["y", *(["session"] if whole_tool else []), *rules, "n", "never", "stop"])
+        print(f"{prompt}\nChoice [{keys}]: ", end="", file=sys.stderr, flush=True)
         response = input().strip()
         choice, _, reason = response.partition(" ")
         match choice.lower():
             case "y" | "yes":
                 return Approve()
-            case "always":
+            case "session" if whole_tool:
                 return Approve(scope="session")
+            case number if rule := rules.get(number):
+                return Approve(rule=rule)
             case "never":
                 return Deny(scope="session", message=reason.strip() or None)
             case "stop":

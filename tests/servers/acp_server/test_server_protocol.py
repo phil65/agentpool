@@ -19,7 +19,7 @@ from agentpool.agents.events import NoticeEvent, StreamCompleteEvent
 from agentpool.messaging import ChatMessage
 from agentpool.messaging.messages import TokenCost
 from agentpool.sessions import SessionData
-from agentpool.tools.decisions import Approve, Deny
+from agentpool.tools.decisions import Approve, Deny, PermissionRule
 from agentpool_config.storage import SQLStorageConfig, StorageConfig
 from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
 from agentpool_server.acp_server.event_converter import ACPEventConverter
@@ -397,7 +397,7 @@ async def test_cancelled_permission_request_stops_the_turn() -> None:
         return_value=v2.RequestPermissionResponse(outcome=v2.CancelledPermissionOutcome())
     )
     provider = ACPInputProvider(session)
-    context = Mock(tool_name="bash", tool_input={"command": "ls"}, tool_call_id="tc1")
+    context = Mock(tool_name="bash", tool_input={"command": "ls"}, tool_call_id="tc1", rules=())
     assert await provider.get_tool_confirmation(context) == Deny(stop=True)
 
 
@@ -421,8 +421,38 @@ async def test_selected_permission_options_are_decisions(
         )
     )
     provider = ACPInputProvider(session)
-    context = Mock(tool_name="bash", tool_input={"command": "ls"}, tool_call_id="tc1")
+    context = Mock(tool_name="bash", tool_input={"command": "ls"}, tool_call_id="tc1", rules=())
     assert await provider.get_tool_confirmation(context) == decision
+
+
+async def test_proposed_rules_are_options_that_say_what_they_cover() -> None:
+    in_session = PermissionRule(subject="commands starting with `ls`", lifetime="session")
+    for_good = PermissionRule(
+        subject="commands starting with `ls`", lifetime="always", where="in this project"
+    )
+    session = Mock(session_id="s")
+    session.request_permission = AsyncMock(
+        return_value=v2.RequestPermissionResponse(
+            outcome=v2.SelectedPermissionOutcome(option_id="rule_1")
+        )
+    )
+    provider = ACPInputProvider(session)
+    context = Mock(
+        tool_name="bash",
+        tool_input={"command": "ls"},
+        tool_call_id="tc1",
+        rules=(in_session, for_good),
+    )
+    assert await provider.get_tool_confirmation(context) == Approve(rule=for_good)
+    request: v2.RequestPermissionRequest = session.request_permission.await_args.args[0]
+    # A rule for the session stands in for allowing the whole tool for it
+    assert [(o.option_id, o.name, o.kind) for o in request.options] == [
+        ("allow_once", "Allow once", "allow_once"),
+        ("deny_once", "Deny once", "reject_once"),
+        ("rule_0", "Allow commands starting with `ls` for this session", "allow_always"),
+        ("rule_1", "Always allow commands starting with `ls` in this project", "allow_always"),
+        ("deny_always", "Deny every `bash` call for this session", "reject_always"),
+    ]
 
 
 # --- usage -------------------------------------------------------------------

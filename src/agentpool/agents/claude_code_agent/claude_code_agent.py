@@ -8,7 +8,6 @@ from dataclasses import replace
 from decimal import Decimal
 import os
 from pathlib import Path
-import re
 import time
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, assert_never, cast
 import uuid
@@ -27,6 +26,7 @@ from agentpool.agents.claude_code_agent.converters import (
     convert_mcp_servers_to_sdk_format,
     decision_to_native,
     mcp_tool_filters,
+    strip_mcp_prefix,
     to_auth_status,
     to_finish_reason,
     to_mcp_server_status,
@@ -37,6 +37,7 @@ from agentpool.agents.claude_code_agent.converters import (
 from agentpool.agents.claude_code_agent.idle_compaction import IdleCompaction
 from agentpool.agents.claude_code_agent.idle_watch import IdleWatcher
 from agentpool.agents.claude_code_agent.notices import RateLimitNotices
+from agentpool.agents.claude_code_agent.permission_rules import EDIT_TOOLS, proposed_rules
 from agentpool.agents.claude_code_agent.slash_commands import create_claude_code_command
 from agentpool.agents.claude_code_agent.steering import RunSteering, run_messages
 from agentpool.agents.events import RunErrorEvent, RunStartedEvent, StreamCompleteEvent
@@ -50,6 +51,7 @@ from agentpool.messaging import ChatMessage
 from agentpool.messaging.messages import TokenCost
 from agentpool.sessions.environment import current_instructions, instructions_update
 from agentpool.sessions.models import SessionData
+from agentpool.tools.decisions import Approve
 from agentpool.utils.streams import merge_queue_into_iterator
 from agentpool.utils.time_utils import get_now
 
@@ -75,6 +77,7 @@ if TYPE_CHECKING:
         ToolInput,
     )
     from clawd_code_sdk.models.messages import RateLimitInfo, ResultMessage
+    from clawd_code_sdk.models.permissions import PermissionUpdate
     from clawd_code_sdk.models.server_info import (
         ClaudeCodeCommandInfo,
         ClaudeCodeModelInfo,
@@ -106,6 +109,7 @@ if TYPE_CHECKING:
     from agentpool.models.claude_code_agents import ClaudeCodeAgentConfig, SettingSource, ToolName
     from agentpool.resource_providers import ResourceProvider
     from agentpool.sessions import Session
+    from agentpool.tools.decisions import PermissionRule
     from agentpool.ui.base import InputProvider
     from agentpool_config.events import EventConfig
     from agentpool_config.mcp_server import MCPServerConfig
@@ -114,9 +118,6 @@ logger = get_logger(__name__)
 
 _IN_PLACE: ContextVar[bool] = ContextVar("claude_code_in_place", default=False)
 """Set while an unstored turn must run on the session itself instead of a fork."""
-
-_MCP_TOOL_PATTERN = re.compile(r"^mcp__agentpool-(.+)-tools__(.+)$")
-"""Pattern to detect CC-provided tool names ( mcp__agentpool-{agent_name}-tools__{tool_name} )."""
 
 # Commands that do not work through the SDK, as Zed's adapter filters them
 # (https://github.com/agentclientprotocol/claude-agent-acp/blob/main/src/slash-commands.ts)
@@ -131,16 +132,8 @@ UNSUPPORTED_COMMANDS = frozenset({
 })
 
 
-_EDIT_TOOLS = frozenset({
-    "Edit",
-    "Write",
-    "NotebookEdit",
-    "edit",
-    "write",
-    "edit_file",
-    "write_file",
-})
-"""Tools that ``acceptEdits`` allows without asking (Claude Code's and agentpool's own)."""
+_PLAN_TOOLS = frozenset({"EnterPlanMode", "ExitPlanMode"})
+"""Tools that switch the CLI's mode once allowed."""
 
 TITLE_CONTEXT_CHARS = 1000
 """How much text a title is generated from (the CLI reads no more either)."""
@@ -150,16 +143,6 @@ MAX_PROMPT_TITLE = 60
 QUOTA_TTL = 300.0
 """Seconds a ``get_usage`` result serves ``get_quota_status`` (events update it)."""
 """Seconds a get_usage result is reused (rate limit events update it meanwhile)."""
-
-
-def _strip_mcp_prefix(tool_name: str) -> str:
-    """Strip MCP server prefix from tool names for cleaner UI display.
-
-    Handles dynamic prefixes like mcp__agentpool-{agent_name}-tools__{tool}
-    """
-    if match := _MCP_TOOL_PATTERN.match(tool_name):
-        return match.group(2)  # group(1) is agent name, group(2) is tool name
-    return tool_name
 
 
 class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
@@ -817,7 +800,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
 
         input_dict = cast(dict[str, Any], input_data)
         tc_id = context.tool_use_id
-        display_name = _strip_mcp_prefix(tool_name)
+        display_name = strip_mcp_prefix(tool_name)
         self.log.debug("Permission request", tool_name=display_name, tool_call_id=tc_id)
         if (run_context := self._tool_bridge.context(self._route)) is None:
             raise RuntimeError("Permission callback invoked outside of an active run")
@@ -832,14 +815,24 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         match self._permission_mode:
             case "bypassPermissions":
                 return PermissionResultAllow()
-            case "acceptEdits" if display_name in _EDIT_TOOLS:
+            case "acceptEdits" if display_name in EDIT_TOOLS:
                 return PermissionResultAllow()
             case "default" | "acceptEdits" | "plan" | "delegate" | "dontAsk" | "auto":
                 pass
             case _ as unreachable:
                 assert_never(unreachable)
+        rules: dict[PermissionRule, list[PermissionUpdate]] = {}
+        # An allow may cover this call only, and the plan mode tools have a mode to follow
+        if not context.auto_mode_unchecked and display_name not in _PLAN_TOOLS:
+            rules = proposed_rules(
+                context.suggestions,
+                tool_name=display_name,
+                cwd=self.env.cwd,
+                may_accept_edits=self._permission_mode == "default",
+                setting_sources=self._setting_sources,
+            )
         with self._awaiting_user():
-            decision = await ctx.decide_tool()
+            decision = await replace(ctx, rules=tuple(rules)).decide_tool()
         permission = decision_to_native(decision, display_name)
         if isinstance(permission, PermissionResultDeny):
             return permission
@@ -854,6 +847,14 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
                 await self._follow_permission_mode(mode)
             case "EnterPlanMode":
                 await self._follow_permission_mode("plan")
+            case _ if isinstance(decision, Approve) and decision.rule is not None:
+                updates = rules[decision.rule]
+                permission = PermissionResultAllow(
+                    updated_input=permission.updated_input, updated_permissions=updates
+                )
+                for mode_update in updates:
+                    if isinstance(mode_update, ModePermissionUpdate):
+                        await self._follow_permission_mode(mode_update.mode)
         return permission
 
     def _remember_permission_mode(self, mode: PermissionMode) -> None:

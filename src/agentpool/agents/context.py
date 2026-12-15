@@ -14,7 +14,8 @@ if TYPE_CHECKING:
     from agentpool import Agent
     from agentpool.agents.events import RichAgentStreamEvent, StreamEventEmitter
     from agentpool.agents.runtime import SessionRuntime
-    from agentpool.tools.decisions import ToolDecision
+    from agentpool.sessions import Session
+    from agentpool.tools.decisions import PermissionRule, ToolDecision
 
 
 logger = get_logger(__name__)
@@ -36,6 +37,10 @@ class AgentContext[TDeps = Any](NodeContext[TDeps]):
     tool_input: dict[str, Any] = field(default_factory=dict)
     """Input arguments for the current tool call."""
 
+    rules: tuple[PermissionRule, ...] = ()
+    """Rules the agent's backend proposes with the tool call it asks about: the user can
+    apply one with the approval (``Approve.rule``)."""
+
     model_name: str | None = None
     """Model name in provider:model format (e.g., 'anthropic:claude-haiku-4-5')."""
 
@@ -55,6 +60,11 @@ class AgentContext[TDeps = Any](NodeContext[TDeps]):
     def turn_session_id(self) -> str | None:
         """The session of the turn this context belongs to (None: find the running one)."""
         return self.runtime.session.session_id if self.runtime is not None else None
+
+    @property
+    def session(self) -> Session | None:
+        """The session this context's tool call belongs to."""
+        return self.runtime.session if self.runtime else self.agent.turn_session()
 
     async def handle_elicitation(self, params: ElicitRequestParams) -> ElicitResult | ErrorData:
         """Handle elicitation request for additional information."""
@@ -107,13 +117,14 @@ class AgentContext[TDeps = Any](NodeContext[TDeps]):
         A decision the user made for the whole session answers without asking. Otherwise
         the input provider asks, while the turn's session ``requires_action``, and a
         decision for the session (``scope="session"``) is kept for the tool's later calls.
+        A rule the user picked (``Approve.rule``) is for the caller to apply.
 
         Args:
             tool_description: Human-readable description of the tool
         """
         from agentpool.tools.decisions import from_remembered
 
-        session = self.runtime.session if self.runtime else self.agent.turn_session()
+        session = self.session
         name = self.tool_name or "unknown"
         if session is not None and (kept := session.overrides.tool_decisions.get(name)):
             logger.debug("Tool decided for the session", tool_name=name, decision=kept)

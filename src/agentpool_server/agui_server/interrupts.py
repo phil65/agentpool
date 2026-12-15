@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
     from agentpool.agents.context import AgentContext
     from agentpool.messaging.context import NodeContext
-    from agentpool.tools.decisions import ToolDecision
+    from agentpool.tools.decisions import PermissionRule, ToolDecision
 
 
 logger = get_logger(__name__)
@@ -49,6 +49,7 @@ class _Approval(BaseModel):
     edited_args: dict[str, Any] | None = None
     reason: str | None = None
     scope: DecisionScope = "once"
+    rule: str | None = None
 
 
 _APPROVAL_SCHEMA: dict[str, Any] = {
@@ -78,6 +79,18 @@ _TEXT_SCHEMA: dict[str, Any] = {
     "properties": {"value": {"type": "string", "title": "Answer"}},
     "required": ["value"],
 }
+
+
+def _approval_schema(rules: dict[str, PermissionRule]) -> dict[str, Any]:
+    """The shape of an approval's answer, with the proposed rules (by id) to pick from."""
+    if not rules:
+        return _APPROVAL_SCHEMA
+    rule = {
+        "type": "string",
+        "oneOf": [{"const": rule_id, "title": rule.label} for rule_id, rule in rules.items()],
+        "description": "A rule to apply from now on, with the approval.",
+    }
+    return {**_APPROVAL_SCHEMA, "properties": {**_APPROVAL_SCHEMA["properties"], "rule": rule}}
 
 
 @dataclass
@@ -160,6 +173,7 @@ class InterruptInputProvider(InputProvider):
         message: str,
         *,
         schema: dict[str, Any] | None,
+        is_approval: bool = False,
         tool_call_id: str | None = None,
         tool_name: str = "",
         tool_input: dict[str, Any] | None = None,
@@ -177,7 +191,6 @@ class InterruptInputProvider(InputProvider):
             metadata=metadata,
         )
         answer: asyncio.Future[ResumeEntry] = asyncio.get_running_loop().create_future()
-        is_approval = schema is _APPROVAL_SCHEMA or schema is _CONSENT_SCHEMA
         question = _Question(
             interrupt, tool_call_id, tool_name, tool_input or {}, is_approval, answer
         )
@@ -202,11 +215,13 @@ class InterruptInputProvider(InputProvider):
     ) -> ToolDecision:
         name = context.tool_name or "unknown"
         detail = f"\n{tool_description}" if tool_description else ""
+        rules = {f"rule_{index}": rule for index, rule in enumerate(context.rules)}
         entry = await self._ask(
             # An approval with its call is what clients know how to show
             "tool_call" if context.tool_call_id else "confirmation",
             f"Allow the agent to run {name!r}?{detail}",
-            schema=_APPROVAL_SCHEMA,
+            schema=_approval_schema(rules),
+            is_approval=True,
             tool_call_id=context.tool_call_id or None,
             tool_name=name,
             tool_input=context.tool_input,
@@ -216,7 +231,10 @@ class InterruptInputProvider(InputProvider):
             return Deny()
         approval = _approval(entry)
         if approval.approved:
-            return Approve(args=approval.edited_args, scope=approval.scope)
+            rule = rules.get(approval.rule) if approval.rule is not None else None
+            if rule is None and approval.rule is not None:  # Approved, but only this call
+                logger.warning("An approval names an unknown rule", rule=approval.rule)
+            return Approve(args=approval.edited_args, scope=approval.scope, rule=rule)
         return Deny(message=approval.reason, scope=approval.scope)
 
     @override
@@ -229,6 +247,7 @@ class InterruptInputProvider(InputProvider):
                     "agentpool:open_url",
                     f"{message}\n{url}",
                     schema=_CONSENT_SCHEMA,
+                    is_approval=True,
                     tool_call_id=tool_call_id,
                     metadata={"url": url},
                 )

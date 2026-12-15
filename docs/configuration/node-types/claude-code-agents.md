@@ -188,6 +188,13 @@ Claude Code agents support different permission handling modes:
 | `auto` | Run what a background safety check finds harmless, ask for the rest (models that support it) |
 | `bypassPermissions` | Skip all permission checks (use with caution) |
 
+When it asks, the CLI proposes rules that would keep it from asking again: commands starting
+with a prefix (`Bash(npm install *)`), reading a directory, fetching from a domain, or (for
+edits, in the `default` mode) accepting all edits. The user gets them as choices for this
+session, and for good where the CLI proposes to write them into a settings file it loads
+(`setting_sources`). A rule for good goes into that file, usually `.claude/settings.local.json`
+in the project. The switch to accepting all edits is never bundled with a rule for a command.
+
 Example:
 
 ```yaml

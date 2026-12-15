@@ -38,12 +38,16 @@ class SessionOverrides(Schema):
     """Decisions the user made for the whole session, by tool name (every agent type
     answers that tool's later calls with them instead of asking)."""
 
+    command_prefixes: list[list[str]] = Field(default_factory=list)
+    """Commands the user allowed for the session, by their first words (for backends that
+    propose such rules but can't keep them for a session: Codex)."""
+
     # Session-scoped instructions and env vars belong here too, once the runtime can apply
     # them (ARCHITECTURE_SESSIONS_AGENTS.md section 10.9)
 
     def is_empty(self) -> bool:
         """Whether no overrides are set."""
-        return self.model is None and not self.modes and not self.tool_decisions
+        return self == SessionOverrides()
 
 
 class Session:

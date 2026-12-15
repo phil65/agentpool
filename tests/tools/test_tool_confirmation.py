@@ -11,6 +11,8 @@ from agentpool.ui.mock_provider import MockInputProvider
 
 
 if TYPE_CHECKING:
+    import pytest
+
     from agentpool.messaging import ChatMessage
     from agentpool.tools.decisions import ToolDecision
 
@@ -178,3 +180,20 @@ async def test_claude_code_passes_a_hooks_ask_to_the_cli() -> None:
     [callback] = matcher.hooks
     output = await callback({"tool_name": "Bash", "tool_input": {}}, "tu1", {})  # type: ignore[arg-type]
     assert output["hookSpecificOutput"]["permissionDecision"] == "ask"  # type: ignore[index, typeddict-item]
+
+
+async def test_the_terminal_offers_the_proposed_rules(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from unittest.mock import Mock
+
+    from agentpool.tools.decisions import PermissionRule
+    from agentpool.ui.stdlib_provider import StdlibInputProvider
+
+    rule = PermissionRule(subject="commands starting with `ls`", lifetime="session")
+    context = Mock(node_name="a", tool_name="bash", tool_input={"command": "ls"}, rules=(rule,))
+    monkeypatch.setattr("builtins.input", lambda: "1")
+    assert await StdlibInputProvider().get_tool_confirmation(context) == Approve(rule=rule)
+    shown = capsys.readouterr().err
+    assert "- 1: Allow commands starting with `ls` for this session" in shown
+    assert "Choice [y/1/n/never/stop]" in shown  # A rule for the session replaces the tool's

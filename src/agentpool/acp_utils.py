@@ -11,7 +11,6 @@ from aclientp.schema.v2 import (
     BlobResourceContents,
     EmbeddedResource,
     ImageContent,
-    PermissionOption,
     ResourceLink,
     TextContent as ACPTextContent,
 )
@@ -35,14 +34,6 @@ if TYPE_CHECKING:
     from pydantic_ai.messages import ToolReturnContent
 
     from agentpool.tools.base import ToolKind
-
-
-DEFAULT_PERMISSION_OPTIONS = [
-    PermissionOption(option_id="allow_once", name="Allow Once", kind="allow_once"),
-    PermissionOption(option_id="deny_once", name="Deny Once", kind="reject_once"),
-    PermissionOption(option_id="allow_always", name="Always Allow", kind="allow_always"),
-    PermissionOption(option_id="deny_always", name="Always Deny", kind="reject_always"),
-]
 
 
 def to_acp_content_blocks(  # noqa: PLR0911

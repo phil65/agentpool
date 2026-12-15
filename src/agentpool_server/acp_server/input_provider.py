@@ -1,5 +1,6 @@
 """ACP v2 input provider for agent interactions (permissions and elicitation)."""
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, assert_never
 import uuid
 
@@ -7,9 +8,8 @@ from aclientp.schema import v2
 from mcp import types
 from pydantic import MISSING, ValidationError
 
-from agentpool.acp_utils import DEFAULT_PERMISSION_OPTIONS
 from agentpool.log import get_logger
-from agentpool.tools.decisions import Approve, Deny
+from agentpool.tools.decisions import Approve, Deny, offers_whole_tool, whole_tool_label
 from agentpool.ui.base import InputProvider
 from agentpool.ui.elicitation import enum_options
 from agentpool_server.acp_server.converters import given
@@ -87,24 +87,45 @@ def _create_boolean_elicitation_options() -> list[v2.PermissionOption]:
     ]
 
 
-_KIND_DECISIONS: dict[str, ToolDecision] = {
-    "allow_once": Approve(),
-    "allow_always": Approve(scope="session"),
-    "reject_once": Deny(),
-    "reject_always": Deny(scope="session"),
-}
 _NOT_ANSWERED = v2.RequestPermissionResponse(outcome=v2.CancelledPermissionOutcome())
 """An elicitation asked as a permission request that nobody answered: not an answer."""
-_OPTION_DECISIONS = {o.option_id: _KIND_DECISIONS[o.kind] for o in DEFAULT_PERMISSION_OPTIONS}
-"""The decision each of the offered permission options stands for."""
 
 
-def _decision_of(option_id: str) -> ToolDecision:
-    """The decision of the option the client selected (an unknown one counts as a denial)."""
-    if (decision := _OPTION_DECISIONS.get(option_id)) is None:
-        logger.warning("Unknown permission option", option_id=option_id)
-        return Deny()
-    return decision
+@dataclass(frozen=True)
+class _Choice:
+    """An option of a permission request, and the decision it stands for."""
+
+    option: v2.PermissionOption
+    decision: ToolDecision
+
+
+def _choices(context: AgentContext[Any]) -> list[_Choice]:
+    """What the user can answer to a tool call: the proposed rules between once and never.
+
+    The labels say what an option covers and for how long: ACP's ``allow_always`` only says
+    that it is more than this call.
+    """
+
+    def choice(
+        option_id: str, name: str, kind: v2.PermissionOptionKind, decision: ToolDecision
+    ) -> _Choice:
+        return _Choice(v2.PermissionOption(option_id=option_id, name=name, kind=kind), decision)
+
+    tool = context.tool_name or "unknown"
+    choices = [
+        choice("allow_once", "Allow once", "allow_once", Approve()),
+        choice("deny_once", "Deny once", "reject_once", Deny()),
+    ]
+    if offers_whole_tool(context.rules):
+        label = whole_tool_label(tool)
+        choices.append(choice("allow_always", label, "allow_always", Approve(scope="session")))
+    choices.extend(
+        choice(f"rule_{index}", rule.label, "allow_always", Approve(rule=rule))
+        for index, rule in enumerate(context.rules)
+    )
+    label = f"Deny every `{tool}` call for this session"
+    choices.append(choice("deny_always", label, "reject_always", Deny(scope="session")))
+    return choices
 
 
 def _parse_elicitation_schema(schema: dict[str, Any]) -> v2.ElicitationSchema | None:
@@ -179,8 +200,8 @@ class ACPInputProvider(InputProvider):
     ) -> ToolDecision:
         """Ask the ACP client whether to run a tool call (``session/request_permission``).
 
-        The options' kinds give the decision: ``allow_always`` and ``reject_always`` decide
-        for the session, which then answers the tool's later calls without asking. A
+        Besides this call, the user can decide for the session, which then answers the
+        tool's later calls without asking, or pick a rule the agent's backend proposes. A
         cancelled request (the client cancelled the prompt turn) stops the turn.
 
         Args:
@@ -197,13 +218,14 @@ class ACPInputProvider(InputProvider):
             logger.error("No tool_call_id for a permission request", tool_name=tool_name)
             return Deny(stop=True)
         logger.debug("Requesting permission", tool_name=tool_name, tool_call_id=tc_id)
+        choices = _choices(context)
         try:
             response = await self._request_permission(
                 tool_call_id=tc_id,
                 tool_name=tool_name,
                 title=generate_tool_title(tool_name, args),
                 raw_input=args,
-                options=DEFAULT_PERMISSION_OPTIONS,
+                options=[choice.option for choice in choices],
             )
         except Exception:
             logger.exception("Failed to get tool confirmation")
@@ -211,7 +233,11 @@ class ACPInputProvider(InputProvider):
         logger.info("Permission response", tool_name=tool_name, outcome=response.outcome.outcome)
         match response.outcome:
             case v2.SelectedPermissionOutcome(option_id=option_id):
-                return _decision_of(option_id)
+                for choice in choices:
+                    if choice.option.option_id == option_id:
+                        return choice.decision
+                logger.warning("Unknown permission option", option_id=option_id)
+                return Deny()
             case v2.CancelledPermissionOutcome() | v2.UnknownPermissionOutcome():
                 return Deny(stop=True)
             case _ as unreachable:

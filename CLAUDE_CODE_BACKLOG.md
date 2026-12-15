@@ -40,22 +40,19 @@ Open: ACP has no steering method yet (Zed: `_session/steering` extension, advert
 `initialize` `_meta`). Codex, OpenCode V2 and Antigravity now steer natively too (2026-11-22);
 the ACP v2 server steers a prompt that arrives during a turn (`ACP_V2_SERVER.md`, Open).
 
-## 5. "Always allow" permission choices
+## Done: 5. "Always allow" permission choices
 
-The decision model is in (2026-11-23, `agentpool/tools/decisions.py`): `Approve` / `Deny`, once
-or for the session (the session keeps it, `SessionOverrides.tool_decisions`, for every agent
-type), with edited arguments (`updated_input`) and a message to the model. Open: the CLI sends
-`permission_suggestions` (rules like `Bash(git status:*)`, directories) with each request; Zed
-offers them as "Yes, and don't ask again for ..." and returns them as `updatedPermissions`
-(`permissions/options/*.ts`, `permissions/effects.ts`). That needs a rule-shaped scope beyond
-"the tool, for the session", and servers that offer the suggested rules as options.
-Plan for Claude Code and Codex together: `BACKLOG.md`.
+The CLI's `permission_suggestions` are offered as rules (`AgentContext.rules`,
+`claude_code_agent/permission_rules.py`): for the session, and for good where the CLI proposes a
+settings file it loads; the chosen one goes back as `updated_permissions`. Labels say what a rule
+covers and for how long. The `acceptEdits` switch the CLI suggests next to a command rule is not
+bundled with it (checked live with CLI 2.1.347, 2026-12-15).
 
 ## 6. Plan approval choices
 
 Approving a plan now returns to the mode from before planning. Zed offers "auto mode",
 "accept edits", "bypass", and "clear context and ..." (restarts with only the plan,
-`clear-context-coordinator.ts`). Needs 5's richer confirmation result.
+`clear-context-coordinator.ts`). Could use the rules' option list (5) for its choices.
 See `BACKLOG.md` too.
 
 ## Done: 7. Context window

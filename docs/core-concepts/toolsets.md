@@ -53,6 +53,15 @@ decides whether that is asked (`per_tool`, the default, uses each tool's
 agent's input provider, which the protocol servers (ACP, OpenCode, AG-UI, ...) forward to
 their client.
 
+The user allows or denies a call, once or for the rest of the session ("Allow every `bash` call
+for this session"). Claude Code and Codex agents also propose narrower rules with a request, such
+as "Allow commands starting with `npm test`": each is offered for the session and, where the
+backend can keep it, for good ("Always allow ... in this project"). Each choice names what it
+covers and for how long. A rule for good is written into the backend's own settings: Claude
+Code's `.claude/settings.local.json` (or the settings file it proposes), Codex's rules or
+configuration. Remove it there to take it back. When a backend proposes a rule for the session,
+it replaces the choice to allow the whole tool for the session.
+
 ```yaml
 agents:
   careful:

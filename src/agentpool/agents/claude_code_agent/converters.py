@@ -221,6 +221,18 @@ def anthropic_request_usage(
     )
 
 
+_MCP_TOOL_PATTERN = re.compile(r"^mcp__agentpool-.+-tools__(.+)$")
+
+
+def strip_mcp_prefix(tool_name: str) -> str:
+    """The name of an agentpool tool without the MCP server the CLI gets it from.
+
+    The CLI calls them ``mcp__agentpool-{agent_name}-tools__{tool}``.
+    """
+    match = _MCP_TOOL_PATTERN.match(tool_name)
+    return match.group(1) if match else tool_name
+
+
 def decision_to_native(decision: ToolDecision, tool_name: str | None) -> PermissionResult:
     """The CLI's permission result for the user's decision on a tool call."""
     from clawd_code_sdk import PermissionResultAllow, PermissionResultDeny

@@ -13,22 +13,6 @@ Open work, roughly in order. Design documents are linked where one exists.
 What both SDKs (clawd-code-sdk 1.12, codexed 1.13) offer and agentpool doesn't use yet, as of
 agentpool 2.36.0 (2026-12-14). Older Claude Code points: `CLAUDE_CODE_BACKLOG.md`.
 
-- **"Don't ask again for ..." rules** (first). "Allow always" covers the whole tool for the
-  session (`SessionOverrides.tool_decisions`, by tool name): allowing one shell command
-  allows every one. Both backends propose narrower rules with the request:
-  - Claude Code: `ToolPermissionContext.suggestions` (rules such as `Bash(git status:*)`,
-    directories, a mode), returned as `PermissionResultAllow(updated_permissions=[...])`. A
-    suggestion's `destination` says where it is kept (session, or a settings file).
-  - Codex: `proposed_execpolicy_amendment` (a command prefix) and
-    `proposed_network_policy_amendments` (hosts), answered with
-    `AcceptWithExecpolicyAmendment.of()` / `ApplyNetworkPolicyAmendment.of()`, when
-    `available_decisions` has them. MCP tools: `meta.persist` of the elicitation.
-  - Needed: proposed rules on `AgentContext`, a rule in `Approve` (`tools/decisions.py`), an
-    option per rule in the input providers (ACP `DEFAULT_PERMISSION_OPTIONS`; OpenCode V2's
-    `save`, now always `*`), and the mapping back in `ClaudeCodeAgent._on_permission` and
-    `approval_response()` (Codex).
-  - To decide: whether a rule may outlive the session (Codex writes it into its own rules,
-    Claude Code into settings files), and "allow always" for shell tools without a proposal.
 - **Plan approval choices.** Approving Claude Code's plan (`ExitPlanMode`) always returns to the
   mode from before planning; the CLI and Zed also offer accept-edits, auto and bypass mode, and
   starting over with only the plan. Codex has no request at all: its plan is the turn's answer,
@@ -56,7 +40,15 @@ agentpool 2.36.0 (2026-12-14). Older Claude Code points: `CLAUDE_CODE_BACKLOG.md
   - Codex drops the user's words in a denial: its approval answers have no message field. Steer
     them into the turn instead.
   - Turns Codex starts by itself between runs (goals) aren't shown.
-  - Not checked live: generated images, audio input, more-permissions requests and an exhausted
+  - Rules of ACP and OpenCode V2 agents: their own "allow always" options (`allow_always` with
+    names such as "Yes, and don't ask again for npm test commands", OpenCode's `save` patterns)
+    are now answered as "every call of the tool for the session", which allows more than the
+    option says. Offer them as rules (`AgentContext.rules`) with their own labels; their
+    lifetime is unknown.
+  - Claude Code keeps rules for the session in its process: after the CLI restarts for the
+    session (model switch, fork, rewind), it asks again. Re-apply them at the next start.
+  - Not checked live: Codex's command rule for good (writes the user's `~/.codex/rules`);
+    generated images, audio input, more-permissions requests and an exhausted
     quota (Codex); auto mode and subagents' text (Claude Code).
 
 ## Servers

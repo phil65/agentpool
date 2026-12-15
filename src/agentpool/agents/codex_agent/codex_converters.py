@@ -191,6 +191,8 @@ class McpToolApproval:
     """With its server's, as a decision for the session is for this tool only."""
     tool_input: dict[str, Any]
     description: str
+    can_allow_always: bool
+    """Whether Codex offers to remember the approval in its configuration."""
 
 
 def mcp_tool_approval(data: McpServerElicitationRequestParams) -> McpToolApproval | None:
@@ -205,7 +207,13 @@ def mcp_tool_approval(data: McpServerElicitationRequestParams) -> McpToolApprova
                     pass
                 case _:
                     tool_input = {}
-            return McpToolApproval(f"{data.server_name}/{tool}", tool_input, data.message)
+            match rest.get("persist"):
+                case list() as offered:
+                    can_allow_always = "always" in offered
+                case offered:
+                    can_allow_always = offered == "always"
+            name = f"{data.server_name}/{tool}"
+            return McpToolApproval(name, tool_input, data.message, can_allow_always)
         case _:
             return None
 

@@ -32,7 +32,7 @@ from agentpool.agents.events import (
 )
 from agentpool.log import get_logger
 from agentpool.sessions import Session
-from agentpool.tools.decisions import Approve, Deny
+from agentpool.tools.decisions import Approve, Deny, offers_whole_tool, whole_tool_label
 from agentpool.ui.base import InputProvider
 
 
@@ -58,41 +58,45 @@ PENDING_TTL = 600.0
 QUESTION_KEY = "question"
 """Key of the one input request a waiting run returns."""
 
-_DECISIONS: dict[str, ToolDecision] = {
-    "allow": Approve(),
-    "allow_session": Approve(scope="session"),
-    "deny": Deny(),
-    "deny_session": Deny(scope="session"),
-    "stop": Deny(stop=True),
-}
-_DECISION_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "decision": {
-            "type": "string",
-            "title": "Decision",
-            "enum": list(_DECISIONS),
-            "enumNames": [
-                "Allow",
-                "Allow for this session",
-                "Don't run it",
-                "Don't run it for this session",
-                "Don't run it, and stop",
-            ],
-        },
-        "message": {
-            "type": "string",
-            "title": "Message to the agent",
-            "description": "Why not, or what to do instead (with a denial)",
-        },
-    },
-    "required": ["decision"],
-}
 _TEXT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {"value": {"type": "string", "title": "Answer"}},
     "required": ["value"],
 }
+
+
+def _choices(context: AgentContext[Any]) -> dict[str, tuple[str, ToolDecision]]:
+    """What the user can answer to a tool call: label and decision by key."""
+    choices: dict[str, tuple[str, ToolDecision]] = {"allow": ("Allow", Approve())}
+    if offers_whole_tool(context.rules):
+        choices["allow_session"] = whole_tool_label(context.tool_name), Approve(scope="session")
+    for index, rule in enumerate(context.rules):
+        choices[f"rule_{index}"] = rule.label, Approve(rule=rule)
+    choices["deny"] = "Don't run it", Deny()
+    choices["deny_session"] = "Don't run it for this session", Deny(scope="session")
+    choices["stop"] = "Don't run it, and stop", Deny(stop=True)
+    return choices
+
+
+def _decision_schema(choices: dict[str, tuple[str, ToolDecision]]) -> dict[str, Any]:
+    """The form asking for one of ``choices``."""
+    return {
+        "type": "object",
+        "properties": {
+            "decision": {
+                "type": "string",
+                "title": "Decision",
+                "enum": list(choices),
+                "enumNames": [label for label, _ in choices.values()],
+            },
+            "message": {
+                "type": "string",
+                "title": "Message to the agent",
+                "description": "Why not, or what to do instead (with a denial)",
+            },
+        },
+        "required": ["decision"],
+    }
 
 
 @dataclass
@@ -189,10 +193,13 @@ class ServedRunInputProvider(InputProvider):
         args = json.dumps(context.tool_input, indent=2, ensure_ascii=False, default=str)
         detail = f"\n{tool_description}" if tool_description else ""
         message = f"Allow the agent to run {context.tool_name!r}?{detail}\n\nArguments:\n{args}"
-        params = types.ElicitRequestFormParams(message=message, requested_schema=_DECISION_SCHEMA)
+        choices = _choices(context)
+        schema = _decision_schema(choices)
+        params = types.ElicitRequestFormParams(message=message, requested_schema=schema)
         match await self._ask(params):
             case types.ElicitResult(action="accept", content={"decision": str(choice)} as content):
-                match _DECISIONS.get(choice, Deny()):
+                _, picked = choices.get(choice, ("", Deny()))
+                match picked:
                     case Deny(stop=False) as denial if isinstance(
                         text := content.get("message"), str
                     ):

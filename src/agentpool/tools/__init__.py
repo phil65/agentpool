@@ -9,7 +9,7 @@ __lazy_modules__ = [
 ]
 
 from agentpool.tools.base import FunctionTool, Tool
-from agentpool.tools.decisions import Approve, Deny, ToolDecision
+from agentpool.tools.decisions import Approve, Deny, PermissionRule, ToolDecision
 from agentpool.tools.manager import ToolManager, ToolError
 from agentpool.tools.tool_call_info import ToolCallInfo
 from agentpool.skills.registry import SkillsRegistry
@@ -18,6 +18,7 @@ __all__ = [
     "Approve",
     "Deny",
     "FunctionTool",
+    "PermissionRule",
     "SkillsRegistry",
     "Tool",
     "ToolCallInfo",

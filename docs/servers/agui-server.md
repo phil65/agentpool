@@ -143,7 +143,9 @@ the run ends with an [interrupt](https://docs.ag-ui.com/concepts/interrupts). An
 
 An approval may have `editedArgs` (run the call with these arguments instead), a `reason` (with a
 denial: what the model is told) and a `scope` (`"session"` decides for later calls of the tool in
-this thread too). A request that leaves a question open is refused with `RUN_ERROR`, and the
+this thread too). When the agent's backend proposes rules (Claude Code, Codex), the approval's
+`responseSchema` has a `rule` property listing them (`oneOf` with `const` ids and `title` labels):
+name one with the approval to apply it from now on. A request that leaves a question open is refused with `RUN_ERROR`, and the
 question stays open.
 
 A turn waits 10 minutes for the application (`AGUIServer(wait_timeout=...)`, the interrupts'
