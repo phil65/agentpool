@@ -115,13 +115,13 @@ def _subject(updates: Sequence[PermissionUpdate]) -> str | None:
 
 def _describe(rule: PermissionRuleValue) -> str:
     """What one rule of Claude Code allows."""
-    if (content := rule.rule_content) is None:
+    if not (content := rule.rule_content) or content.strip() in {"*", ":*"}:
         return f"every `{strip_mcp_prefix(rule.tool_name)}` call"
     match rule.tool_name:
         case "Bash" | "PowerShell":
             for suffix in (":*", " *"):
                 prefix = content.removesuffix(suffix)
-                if prefix != content and "*" not in prefix:
+                if prefix != content and prefix.strip() and "*" not in prefix:
                     return f"commands starting with `{prefix}`"
             return f"commands like `{content}`" if "*" in content else f"the command `{content}`"
         case "Read" if content.startswith("//"):  # An absolute path

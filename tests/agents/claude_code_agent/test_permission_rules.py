@@ -206,3 +206,22 @@ def test_directories_beyond_the_working_directory_are_named() -> None:
     )
     rules = proposed_rules([directories], tool_name="Read", cwd=CWD)
     assert _labels(rules) == ["Allow access to `/data` for this session"]
+
+
+@pytest.mark.parametrize("content", [":*", " *", "*", ""])
+def test_a_rule_for_every_command_says_so(content: str) -> None:
+    [label, _] = _labels(proposed_rules(_suggested(_bash(content)), tool_name="Bash"))
+    assert label == "Allow every `Bash` call for this session"
+
+
+async def test_an_unchecked_call_in_auto_mode_is_allowed_once_only() -> None:
+    agent = ClaudeCodeAgent(name="cc")
+    provider = MockInputProvider(tool_confirmation=Approve(scope="session"))
+    perm = ToolPermissionContext(
+        tool_use_id="t1", suggestions=_suggested(_bash("npm test")), auto_mode_unchecked=True
+    )
+    async with agent._tool_bridge.set_run_context(agent.get_context(input_provider=provider)):
+        assert await agent._on_permission("Bash", {}, perm) == PermissionResultAllow()
+    [call] = provider.calls
+    assert call.args[0].once_only
+    assert call.args[0].rules == ()

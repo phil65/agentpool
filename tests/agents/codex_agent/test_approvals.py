@@ -196,12 +196,18 @@ async def test_a_command_rule_for_the_session_is_kept_by_the_session() -> None:
         "/bin/bash -lc 'git status > /etc/passwd'",
         "/bin/bash -lc 'git status\nrm -rf build'",
         "/bin/bash -lc 'git stash'",
+        "/bin/bash -lc 'git\rstatus'",  # One word for bash
+        "git status '&&' rm -rf build",  # Without a shell: nothing shell-like either
     ):
         await _answer(agent, asking, _command(command, ["git"]))
-    assert len(asking.offered) == 6
+    assert len(asking.offered) == 8
     # Nor when a rule of the user's wants it asked about (Codex then proposes no rule)
     await _answer(agent, asking, _command(later, None))
-    assert len(asking.offered) == 7
+    assert len(asking.offered) == 9
+    # Denying every command for the session wins over the prefix
+    agent.session.overrides.tool_decisions["command_execution"] = "deny"
+    assert await _answer(agent, asking, _command(later, ["git", "status"])) == "decline"
+    assert len(asking.offered) == 9
 
 
 async def test_hosts() -> None:

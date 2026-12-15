@@ -63,12 +63,13 @@ class PermissionRule:
                 return f"Always allow {self.subject} {self.where}".rstrip()
 
 
-def offers_whole_tool(rules: Sequence[PermissionRule]) -> bool:
+def offers_whole_tool(rules: Sequence[PermissionRule], *, once_only: bool = False) -> bool:
     """Whether to offer allowing the whole tool for the session, next to ``rules``.
 
-    Not if a rule for the session does the same for less.
+    Not if a rule for the session does the same for less, nor if the backend allows this
+    call only (``AgentContext.once_only``).
     """
-    return all(rule.lifetime != "session" for rule in rules)
+    return not once_only and all(rule.lifetime != "session" for rule in rules)
 
 
 def whole_tool_label(tool_name: str | None) -> str:
@@ -87,7 +88,10 @@ class Approve:
     """Arguments to run the call with instead of the model's (the user edited them)."""
 
     rule: PermissionRule | None = None
-    """One of the request's proposed rules (``AgentContext.rules``) to apply from now on."""
+    """One of the request's proposed rules (``AgentContext.rules``) to apply from now on.
+
+    It replaces ``scope``: the session doesn't keep the whole tool for it.
+    """
 
     def remembered(self) -> RememberedDecision:
         """How a session keeps this decision."""

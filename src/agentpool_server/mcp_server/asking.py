@@ -68,7 +68,7 @@ _TEXT_SCHEMA: dict[str, Any] = {
 def _choices(context: AgentContext[Any]) -> dict[str, tuple[str, ToolDecision]]:
     """What the user can answer to a tool call: label and decision by key."""
     choices: dict[str, tuple[str, ToolDecision]] = {"allow": ("Allow", Approve())}
-    if offers_whole_tool(context.rules):
+    if offers_whole_tool(context.rules, once_only=context.once_only):
         choices["allow_session"] = whole_tool_label(context.tool_name), Approve(scope="session")
     for index, rule in enumerate(context.rules):
         choices[f"rule_{index}"] = rule.label, Approve(rule=rule)

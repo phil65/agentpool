@@ -822,7 +822,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
             case _ as unreachable:
                 assert_never(unreachable)
         rules: dict[PermissionRule, list[PermissionUpdate]] = {}
-        # An allow may cover this call only, and the plan mode tools have a mode to follow
+        # The plan mode tools have a mode to follow instead
         if not context.auto_mode_unchecked and display_name not in _PLAN_TOOLS:
             rules = proposed_rules(
                 context.suggestions,
@@ -832,7 +832,9 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
                 setting_sources=self._setting_sources,
             )
         with self._awaiting_user():
-            decision = await replace(ctx, rules=tuple(rules)).decide_tool()
+            # Auto mode's check didn't run: the CLI takes an allow for this call only
+            once_only = context.auto_mode_unchecked
+            decision = await replace(ctx, rules=tuple(rules), once_only=once_only).decide_tool()
         permission = decision_to_native(decision, display_name)
         if isinstance(permission, PermissionResultDeny):
             return permission

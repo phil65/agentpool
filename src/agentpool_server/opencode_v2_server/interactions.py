@@ -759,7 +759,13 @@ class SessionInputProvider(InputProvider):
                 directory=self.directory,
                 action=permission_action(tool_name),
                 resources=[resource],
-                save=["*"] if rule is None else [f"{rule.subject} {rule.where}".rstrip()],
+                save=(
+                    None
+                    if context.once_only
+                    else ["*"]
+                    if rule is None
+                    else [f"{rule.subject} {rule.where}".rstrip()]
+                ),
                 agent_rule=rule is not None,
                 metadata=metadata,
                 source=source,

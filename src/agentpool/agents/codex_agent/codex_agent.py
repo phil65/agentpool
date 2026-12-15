@@ -737,7 +737,11 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
     ) -> CommandExecutionRequestApprovalResponse:
         """Ask the user to approve a command or a host, offering the rules Codex proposes."""
         session = ctx.session
-        if session is not None and is_allowed(data, session.overrides.command_prefixes):
+        if (
+            session is not None
+            and session.overrides.tool_decisions.get(ctx.tool_name or "") != "deny"
+            and is_allowed(data, session.overrides.command_prefixes)
+        ):
             return CommandExecutionRequestApprovalResponse(decision="accept")
         rules = proposed_rules(data)
         decision = await replace(ctx, rules=tuple(rules)).decide_tool()

@@ -1,6 +1,6 @@
 """Runtime context models for Agents."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from agentpool.log import get_logger
@@ -40,6 +40,10 @@ class AgentContext[TDeps = Any](NodeContext[TDeps]):
     rules: tuple[PermissionRule, ...] = ()
     """Rules the agent's backend proposes with the tool call it asks about: the user can
     apply one with the approval (``Approve.rule``)."""
+
+    once_only: bool = False
+    """The backend allows this call only: no allowing for the session (neither a kept
+    decision nor a new one), no rules."""
 
     model_name: str | None = None
     """Model name in provider:model format (e.g., 'anthropic:claude-haiku-4-5')."""
@@ -122,16 +126,24 @@ class AgentContext[TDeps = Any](NodeContext[TDeps]):
         Args:
             tool_description: Human-readable description of the tool
         """
-        from agentpool.tools.decisions import from_remembered
+        from agentpool.tools.decisions import Approve, PermissionRule, from_remembered
 
         session = self.session
         name = self.tool_name or "unknown"
-        if session is not None and (kept := session.overrides.tool_decisions.get(name)):
+        kept = session.overrides.tool_decisions.get(name) if session is not None else None
+        if kept == "deny" or (kept == "approve" and not self.once_only):
             logger.debug("Tool decided for the session", tool_name=name, decision=kept)
             return from_remembered(kept)
         provider = self.get_input_provider()
         with self.agent.awaiting_user(self.turn_session_id):
             decision = await provider.get_tool_confirmation(self, tool_description)
+        match decision:
+            case Approve(rule=PermissionRule()):  # The rule, not the whole tool
+                return replace(decision, scope="once")
+            case Approve() if self.once_only:
+                return replace(decision, scope="once", rule=None)
+            case _:
+                pass
         if decision.scope == "session" and session is not None:
             session.overrides.tool_decisions[name] = decision.remembered()
             await self.agent._save_session_overrides(session)  # Kept across a restart

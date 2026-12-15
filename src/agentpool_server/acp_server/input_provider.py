@@ -116,7 +116,7 @@ def _choices(context: AgentContext[Any]) -> list[_Choice]:
         choice("allow_once", "Allow once", "allow_once", Approve()),
         choice("deny_once", "Deny once", "reject_once", Deny()),
     ]
-    if offers_whole_tool(context.rules):
+    if offers_whole_tool(context.rules, once_only=context.once_only):
         label = whole_tool_label(tool)
         choices.append(choice("allow_always", label, "allow_always", Approve(scope="session")))
     choices.extend(

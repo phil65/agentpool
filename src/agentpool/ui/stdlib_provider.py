@@ -58,7 +58,7 @@ class StdlibInputProvider(InputProvider):
         tool_name = context.tool_name or "unknown"
         args = context.tool_input
         rules = {str(number): rule for number, rule in enumerate(context.rules, 1)}
-        whole_tool = offers_whole_tool(context.rules)
+        whole_tool = offers_whole_tool(context.rules, once_only=context.once_only)
         prompt = dedent(f"""
             Tool Execution Confirmation
             -------------------------

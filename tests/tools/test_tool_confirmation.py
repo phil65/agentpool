@@ -191,9 +191,41 @@ async def test_the_terminal_offers_the_proposed_rules(
     from agentpool.ui.stdlib_provider import StdlibInputProvider
 
     rule = PermissionRule(subject="commands starting with `ls`", lifetime="session")
-    context = Mock(node_name="a", tool_name="bash", tool_input={"command": "ls"}, rules=(rule,))
+    context = Mock(
+        node_name="a",
+        tool_name="bash",
+        tool_input={"command": "ls"},
+        rules=(rule,),
+        once_only=False,
+    )
     monkeypatch.setattr("builtins.input", lambda: "1")
     assert await StdlibInputProvider().get_tool_confirmation(context) == Approve(rule=rule)
     shown = capsys.readouterr().err
     assert "- 1: Allow commands starting with `ls` for this session" in shown
     assert "Choice [y/1/n/never/stop]" in shown  # A rule for the session replaces the tool's
+
+
+async def test_a_rule_never_keeps_the_whole_tool_for_the_session() -> None:
+    """An approval naming a rule (an AG-UI client may send a scope with it) is the rule."""
+    from agentpool.tools.decisions import PermissionRule
+
+    rule = PermissionRule(subject="commands starting with `ls`", lifetime="session")
+    calls: list[str] = []
+    agent, _ = _agent(_tool(calls), Approve(scope="session", rule=rule))
+    context = agent.get_context(tool_name="delete_files")
+    assert await context.decide_tool() == Approve(rule=rule)
+    assert agent.session.overrides.tool_decisions == {}
+
+
+async def test_a_call_allowed_once_only_is_asked_about_each_time() -> None:
+    from dataclasses import replace
+
+    calls: list[str] = []
+    agent, provider = _agent(_tool(calls), Approve(scope="session"))
+    agent.session.overrides.tool_decisions["delete_files"] = "approve"
+    context = replace(agent.get_context(tool_name="delete_files"), once_only=True)
+    assert await context.decide_tool() == Approve()  # Asked, and kept for this call only
+    assert len(provider.calls) == 1
+    agent.session.overrides.tool_decisions.clear()
+    await context.decide_tool()
+    assert agent.session.overrides.tool_decisions == {}

@@ -24,7 +24,13 @@ FOR_GOOD = PermissionRule(
 
 
 def _context(*rules: PermissionRule) -> Any:
-    return Mock(tool_name="bash", tool_input={"command": "ls -l"}, tool_call_id="c1", rules=rules)
+    return Mock(
+        tool_name="bash",
+        tool_input={"command": "ls -l"},
+        tool_call_id="c1",
+        rules=rules,
+        once_only=False,
+    )
 
 
 async def test_mcp_clients_pick_from_a_form() -> None:

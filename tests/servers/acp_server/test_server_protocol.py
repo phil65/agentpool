@@ -397,7 +397,13 @@ async def test_cancelled_permission_request_stops_the_turn() -> None:
         return_value=v2.RequestPermissionResponse(outcome=v2.CancelledPermissionOutcome())
     )
     provider = ACPInputProvider(session)
-    context = Mock(tool_name="bash", tool_input={"command": "ls"}, tool_call_id="tc1", rules=())
+    context = Mock(
+        tool_name="bash",
+        tool_input={"command": "ls"},
+        tool_call_id="tc1",
+        rules=(),
+        once_only=False,
+    )
     assert await provider.get_tool_confirmation(context) == Deny(stop=True)
 
 
@@ -421,7 +427,13 @@ async def test_selected_permission_options_are_decisions(
         )
     )
     provider = ACPInputProvider(session)
-    context = Mock(tool_name="bash", tool_input={"command": "ls"}, tool_call_id="tc1", rules=())
+    context = Mock(
+        tool_name="bash",
+        tool_input={"command": "ls"},
+        tool_call_id="tc1",
+        rules=(),
+        once_only=False,
+    )
     assert await provider.get_tool_confirmation(context) == decision
 
 
@@ -442,6 +454,7 @@ async def test_proposed_rules_are_options_that_say_what_they_cover() -> None:
         tool_input={"command": "ls"},
         tool_call_id="tc1",
         rules=(in_session, for_good),
+        once_only=False,
     )
     assert await provider.get_tool_confirmation(context) == Approve(rule=for_good)
     request: v2.RequestPermissionRequest = session.request_permission.await_args.args[0]

@@ -234,7 +234,8 @@ class InterruptInputProvider(InputProvider):
             rule = rules.get(approval.rule) if approval.rule is not None else None
             if rule is None and approval.rule is not None:  # Approved, but only this call
                 logger.warning("An approval names an unknown rule", rule=approval.rule)
-            return Approve(args=approval.edited_args, scope=approval.scope, rule=rule)
+            scope = "once" if rule is not None else approval.scope  # The rule instead
+            return Approve(args=approval.edited_args, scope=scope, rule=rule)
         return Deny(message=approval.reason, scope=approval.scope)
 
     @override

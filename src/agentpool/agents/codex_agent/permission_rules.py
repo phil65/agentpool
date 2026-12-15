@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 
 _SHELLS = frozenset({"bash", "sh", "zsh"})
-_PLAIN = re.compile(r"[\w\s./:,@%+='\"-]*")
+_PLAIN = re.compile(r"[\w \t./:,@%+='\"-]*")
 """A command line without anything a shell acts on: operators, expansions, globs, comments."""
 _MAX_PREFIX = 120
 """Longest command prefix shown in a rule."""
@@ -95,18 +95,22 @@ def is_allowed(
 
 
 def _plain_words(command: str | None) -> list[str] | None:
-    """The words of a single plain command, out of the shell Codex runs it with."""
+    """The words of a single plain command, out of the shell Codex runs it with.
+
+    Without a shell, the command line itself has to be plain: Codex then runs the words
+    as they are, but nothing a shell would act on is taken for a word.
+    """
     if command is None:
         return None
     try:
-        words = shlex.split(command)
-        match words:
+        match shlex.split(command):
             case [shell, "-c" | "-lc", script] if shell.rpartition("/")[2] in _SHELLS:
-                if "\n" in script or not _PLAIN.fullmatch(script):
-                    return None
-                words = shlex.split(script)
+                line = script
             case _:
-                pass
+                line = command
+        if not _PLAIN.fullmatch(line):
+            return None
+        words = shlex.split(line)
     except ValueError:  # Unbalanced quotes
         return None
     # FOO=1 cmd runs cmd: its first word isn't the command
