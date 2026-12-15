@@ -23,6 +23,7 @@ from agentpool.agents.events import RunErrorEvent, RunStartedEvent, StreamComple
 from agentpool.agents.quota import QuotaExceeded, QuotaMeter, QuotaPool, QuotaStatus
 from agentpool.messaging import ChatMessage
 from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
+from agentpool_server.acp_server.converters import to_quota_pools
 
 from .test_v2_agent import RecordingClient, _Reader, _Writer
 
@@ -157,6 +158,21 @@ async def test_quota_status_answers_with_the_agents_snapshot() -> None:
         await _settle()
         # The poll's snapshot was announced by the agent, but the client has it: no update
         assert client.quota_updates == []
+
+
+def test_pools_carry_the_usage_page() -> None:
+    """ACP has a usage page per pool: the snapshot's, unless a pool has its own."""
+    plan, extra = SNAPSHOT.pools
+    status = replace(
+        SNAPSHOT,
+        usage_url="https://example.com/usage",
+        pools=[plan, replace(extra, url="https://example.com/extra")],
+    )
+    assert [v2.to_wire(p).get("url") for p in to_quota_pools(status)] == [
+        "https://example.com/usage",
+        "https://example.com/extra",
+    ]
+    assert all("url" not in v2.to_wire(p) for p in to_quota_pools(SNAPSHOT))
 
 
 async def test_changes_are_sent_once_as_full_snapshots() -> None:

@@ -187,7 +187,8 @@ class V2SessionOutput:
             self._background = None
         if (converter := self._background) is None:
             converter = self._background = self._converter(
-                context_window=await session._get_context_window()
+                context_window=await session._get_context_window(),
+                token_totals=session.token_totals,
             )
         if await self.subagents(event, converter):  # A child session's (not the parent's)
             return
@@ -315,6 +316,7 @@ class V2TurnOutput:
         self._converter = self._output._converter(
             context_window=await session._get_context_window(),
             session_cost=session.total_cost,
+            token_totals=session.token_totals,
         )
 
     async def event(self, event: RichAgentStreamEvent[Any]) -> None:

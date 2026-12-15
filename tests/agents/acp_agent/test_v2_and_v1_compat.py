@@ -46,6 +46,7 @@ from aclientp.schema.v2 import (
     Command,
     CommandPermissionSubject,
     Content,
+    CumulativeUsage,
     Error,
     ForkSessionRequest,
     ForkSessionResponse,
@@ -77,10 +78,12 @@ from aclientp.schema.v2 import (
     SetSessionConfigOptionRequest,
     SetSessionConfigOptionResponse,
     TextContent,
+    TokenUsage,
     ToolCallContentChunk,
     ToolCallSessionUpdate,
     UpdateSessionNotification,
     Usage,
+    UsageUpdate,
     UserMessageChunk,
     is_set,
 )
@@ -102,6 +105,7 @@ from agentpool.ui.mock_provider import MockInputProvider
 
 
 if TYPE_CHECKING:
+    from aclientp.schema.v2 import SessionUpdate
     import pytest
 
 
@@ -257,6 +261,8 @@ class _FakeV2Agent(V2Agent):
         text = "".join(b.text for b in params.prompt if isinstance(b, TextContent))
         if text == "fail":
             self._spawn(self._run_error_turn(params.session_id))
+        elif text == "metered":
+            self._spawn(self._run_metered_turn(params.session_id))
         elif text == "wait-cancel":
             self._cancel_event = asyncio.Event()
             self._spawn(self._run_cancellable_turn(params.session_id, self._cancel_event))
@@ -341,6 +347,24 @@ class _FakeV2Agent(V2Agent):
             )
         )
 
+    async def _run_metered_turn(self, session_id: str) -> None:
+        """Reports its model calls as ``token_usage`` and, in transition, on idle too."""
+        updates: list[SessionUpdate] = [
+            RunningStateSessionUpdate(),
+            TokenUsage(usage=Usage(total_tokens=10, input_tokens=7, output_tokens=3), model="m"),
+            AgentMessageChunk(message_id="a-m", content=TextContent(text="metered reply")),
+            TokenUsage(usage=Usage(total_tokens=5)),  # Only the total is required
+            UsageUpdate(cumulative_usage=CumulativeUsage(total_tokens=500)),
+            IdleStateSessionUpdate(
+                stop_reason="end_turn",
+                usage=Usage(total_tokens=15, input_tokens=12, output_tokens=3),  # The same tokens
+            ),
+        ]
+        for update in updates:
+            await self.conn.session_update(
+                UpdateSessionNotification(session_id=session_id, update=update)
+            )
+
     async def _run_error_turn(self, session_id: str) -> None:
         await self.conn.session_update(
             UpdateSessionNotification(session_id=session_id, update=RunningStateSessionUpdate())
@@ -423,6 +447,33 @@ async def test_acp_agent_drives_native_v2_agent_turns() -> None:
         assert len(run_errors) == 1
         assert run_errors[0].message == "backend exploded"
         assert err_complete[0].message.finish_reason == "error"
+    finally:
+        await agent._cleanup()
+        await server_conn.close()
+
+
+async def test_acp_agent_counts_a_turns_tokens_once() -> None:
+    """``token_usage`` updates are the turn's usage, also when the idle state repeats them."""
+    (c_reader, c_writer), (s_reader, s_writer) = _pipe_pair()
+    server_conn = V2AgentSideConnection(_FakeV2Agent, s_writer, s_reader)
+    provider = MockInputProvider(tool_confirmation=Approve())
+    agent = ACPAgent(command="true", name="v2_client", cwd="/tmp", input_provider=provider)
+    try:
+        await agent._initialize(c_reader, c_writer)
+        await agent._create_session()
+        metered = [e async for e in agent.run_stream("metered")]
+        [done] = [e for e in metered if isinstance(e, StreamCompleteEvent)]
+        assert done.message.content == "metered reply"
+        assert done.message.usage.input_tokens == 12  # 7, and the 5 no side was named for
+        assert done.message.usage.output_tokens == 3
+        state = agent._states["v2-sess-1"]
+        assert state.cumulative_usage == CumulativeUsage(total_tokens=500)
+
+        # The next turn starts from zero (there the agent reports on the idle state only)
+        again = [e async for e in agent.run_stream("again")]
+        [again_done] = [e for e in again if isinstance(e, StreamCompleteEvent)]
+        assert again_done.message.usage.total_tokens == 30
+        assert state.cumulative_usage == CumulativeUsage(total_tokens=500)  # Not patched
     finally:
         await agent._cleanup()
         await server_conn.close()

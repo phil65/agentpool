@@ -21,6 +21,7 @@ from aclientp.schema.v2 import (
     PlanMarkdown,
     PlanRemoved,
     PlanUpdate,
+    QuotaPool as ACPQuotaPool,
     ReplayComplete,
     SelectSessionConfigOption,
     SessionConfigSelectGroup,
@@ -50,6 +51,7 @@ from agentpool.agents.acp_agent.acp_converters import (
     ACPMessageAccumulator,
     ACPStreamConverter,
     acp_notifications_to_messages,
+    acp_to_native_quota,
     convert_acp_content,
     mcp_config_to_acp,
     to_native_modes,
@@ -506,6 +508,48 @@ def test_to_run_usage() -> None:
     assert usage.output_reasoning_tokens == 20
     assert usage.cache_read_tokens == 30
     assert usage.cache_write_tokens == 10
+
+
+@pytest.mark.parametrize(
+    ("counts", "expected"),
+    [
+        ({}, (150, 0)),  # Only the total is required: unattributed tokens count as input
+        ({"input_tokens": 100}, (100, 50)),
+        ({"output_tokens": 50}, (100, 50)),
+        ({"input_tokens": None, "output_tokens": None}, (150, 0)),
+    ],
+)
+def test_to_run_usage_keeps_the_total_when_counts_are_missing(
+    counts: dict[str, int | None], expected: tuple[int, int]
+) -> None:
+    usage = to_run_usage(Usage(total_tokens=150, **counts))
+    assert (usage.input_tokens, usage.output_tokens) == expected
+    assert usage.total_tokens == 150
+
+
+def test_quota_keeps_only_web_links_as_usage_pages() -> None:
+    """A link from the agent gets opened in a browser: nothing but ``http(s)``."""
+    pools = [
+        ACPQuotaPool(pool_id="none", meters=[]),
+        ACPQuotaPool(pool_id="null", url=None, meters=[]),
+        ACPQuotaPool(pool_id="script", url="javascript:alert(1)", meters=[]),
+        ACPQuotaPool(pool_id="file", url="file:///etc/passwd", meters=[]),
+        ACPQuotaPool(pool_id="bare", url="example.com/usage", meters=[]),
+        ACPQuotaPool(pool_id="web", url="https://example.com/usage", meters=[]),
+        ACPQuotaPool(pool_id="other", url="http://example.com/other", meters=[]),
+    ]
+    status = acp_to_native_quota(pools)
+    assert [p.url for p in status.pools] == [
+        None,
+        None,
+        None,
+        None,
+        None,
+        "https://example.com/usage",
+        "http://example.com/other",
+    ]
+    assert status.usage_url == "https://example.com/usage"  # The first one named
+    assert acp_to_native_quota(pools[:5]).usage_url is None
 
 
 if __name__ == "__main__":

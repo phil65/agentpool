@@ -7,7 +7,7 @@ from dataclasses import dataclass, field as dataclass_field
 import time
 from typing import TYPE_CHECKING
 
-from aclientp.schema.v2 import IdleStateSessionUpdate, UserMessage
+from aclientp.schema.v2 import IdleStateSessionUpdate, UserMessage, is_set
 
 from agentpool.agents.events import SteerInsertedEvent
 from agentpool.agents.events.ordering import ToolEventOrder
@@ -20,9 +20,12 @@ if TYPE_CHECKING:
     from aclientp.schema.v2 import (
         AvailableCommandsUpdate,
         Cost,
+        CumulativeUsage,
         PromptResponse,
         SessionConfigOption,
         SessionUpdate,
+        TokenUsage,
+        UsageUpdate,
     )
 
     from agentpool.agents.prompt_injection import SteerHandle
@@ -168,6 +171,13 @@ class ACPSessionState:
     session_cost: Cost | None = None
     """Latest cumulative session cost reported via ``usage_update``."""
 
+    cumulative_usage: CumulativeUsage | None = None
+    """The agent's running token total for the session and its subagents, reported via
+    ``usage_update`` (each value replaces the last; never added to ``token_usage``)."""
+
+    turn_token_usage: list[TokenUsage] = dataclass_field(default_factory=list)
+    """``token_usage`` updates since the turn started: the model calls it made so far."""
+
     is_loading: bool = False
     """Flag indicating session is being resumed with replay (collecting updates)."""
 
@@ -199,8 +209,20 @@ class ACPSessionState:
         """Clear stream-related state for a new prompt turn."""
         self.updates.clear()
         self.idle_epoch = 0
+        self.turn_token_usage.clear()
         self.clear_turn_steers()
         # Note: Don't clear config_options, available_commands, title, etc. - those persist
+
+    def apply_usage_update(self, update: UsageUpdate) -> None:
+        """Apply a ``usage_update``: a patch, an omitted field keeps its value, None clears it."""
+        if is_set(update.used):
+            self.context_used = update.used
+        if is_set(update.size):
+            self.context_size = update.size
+        if is_set(update.cost):
+            self.session_cost = update.cost
+        if is_set(update.cumulative_usage):
+            self.cumulative_usage = update.cumulative_usage
 
     def clear_turn_steers(self) -> None:
         """Clear per-turn steer tracking state."""

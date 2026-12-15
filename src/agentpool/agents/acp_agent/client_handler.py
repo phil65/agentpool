@@ -22,6 +22,7 @@ from aclientp.schema.v2 import (
     SelectSessionConfigOption,
     SessionInfoUpdate,
     TextCommandInput,
+    TokenUsage,
     ToolCallPermissionSubject,
     UnknownStateSessionUpdate,
     UsageUpdate,
@@ -73,7 +74,7 @@ class ACPClientHandler(Client):
 
         Lifecycle and metadata updates (``state_update``, ``config_option_update``,
         ``available_commands_update``, ``session_info_update``, ``usage_update``,
-        ``replay_complete``) update session state directly. Stream updates (text
+        ``token_usage``, ``replay_complete``) update session state directly. Stream updates (text
         chunks, thoughts, tool calls, plans, notices, compaction, prompt
         suggestions) are queued for consumption by the active stream adapter or
         replay accumulator.
@@ -119,14 +120,12 @@ class ACPClientHandler(Client):
                 state.update_event.set()
 
             case UsageUpdate() as usage_update:
-                # A patch: an omitted field keeps the last value, None clears it.
-                if is_set(usage_update.used):
-                    state.context_used = usage_update.used
-                if is_set(usage_update.size):
-                    state.context_size = usage_update.size
-                if is_set(usage_update.cost):
-                    state.session_cost = usage_update.cost
+                state.apply_usage_update(usage_update)
                 state.update_event.set()
+
+            case TokenUsage() as token_usage:
+                # New model calls (never the same tokens twice): the turn adds them up
+                state.turn_token_usage.append(token_usage)
 
             case ReplayComplete():
                 if state.is_loading:

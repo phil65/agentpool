@@ -30,7 +30,7 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
-  "aclientp[bridge,fastmcp,http2,tracing,websocket]>=0.18.0",  # 0.18.0: agent_environment, prepare_launch, session/list -32601 for v1 agents
+  "aclientp[bridge,fastmcp,http2,tracing,websocket]>=0.19.0",  # 0.19.0: token_usage, cumulativeUsage, QuotaPool.url; 0.18.0: agent_environment, prepare_launch, session/list -32601 for v1 agents
   "alembic>=1.16.5",
   "anyenv[httpx2]>=3.0.0",
   "bashkit>=0.1.11",
