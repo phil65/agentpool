@@ -3,7 +3,7 @@
   "name": "io.github.phil65/agentpool",
   "title": "AgentPool",
   "description": "Serve the agents and teams of an AgentPool YAML config as MCP tools.",
-  "version": "2.37.0",
+  "version": "2.37.1",
   "websiteUrl": "https://phil65.github.io/agentpool/",
   "repository": {
     "url": "https://github.com/phil65/agentpool",
@@ -14,7 +14,7 @@
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "agentpool",
-      "version": "2.37.0",
+      "version": "2.37.1",
       "runtimeHint": "uvx",
       "packageArguments": [
         {
