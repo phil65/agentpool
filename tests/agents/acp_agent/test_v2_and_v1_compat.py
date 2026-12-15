@@ -1,8 +1,9 @@
 """End-to-end tests for ACPAgent speaking ACP v2 natively and ACP v1 via wrap_v1_compat."""
 
 import asyncio
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from aclientp import RequestError
 from aclientp.agent.connection import AgentSideConnection as V1AgentSideConnection
 from aclientp.agent.protocol import Agent as V1Agent
 from aclientp.schema import (
@@ -98,6 +99,10 @@ from agentpool.agents.events import (
 )
 from agentpool.tools.decisions import Approve
 from agentpool.ui.mock_provider import MockInputProvider
+
+
+if TYPE_CHECKING:
+    import pytest
 
 
 class _MemByteWriter(ByteSendStream):
@@ -609,6 +614,10 @@ async def test_acp_agent_drives_v1_agent_through_compat_layer() -> None:
         assert agent._agent_info.name == "fake-v1"
         assert agent.model_name == "v1-default"
 
+        # The v1 agent has no session/list: not asked (it would answer -32601)
+        assert not agent._lists_sessions
+        assert await agent.list_sessions() == []
+
         # Legacy v1 modes and models are exposed as v2 config options and settable
         modes = await agent.get_modes()
         assert {m.category for m in modes} >= {"mode", "model"}
@@ -641,3 +650,22 @@ async def test_acp_agent_drives_v1_agent_through_compat_layer() -> None:
     finally:
         await agent._cleanup()
         await server_conn.close()
+
+
+async def test_list_sessions_method_not_found_is_quiet(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An agent answering ``session/list`` with -32601 isn't asked again, nothing is logged."""
+    calls: list[str] = []
+
+    class _Connection:
+        async def list_sessions(self, _request: Any) -> Any:
+            calls.append("list")
+            raise RequestError.method_not_found("session/list")
+
+    agent = ACPAgent(command="true", name="no_list")
+    monkeypatch.setattr(agent, "_connection", _Connection())
+    logged: list[str] = []
+    monkeypatch.setattr(agent.log, "exception", lambda *a, **k: logged.append("exception"))
+    assert await agent.list_sessions() == []
+    assert await agent.list_sessions() == []
+    assert calls == ["list"]
+    assert logged == []

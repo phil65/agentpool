@@ -21,7 +21,7 @@ wheels = [
 
 [[package]]
 name = "aclientp"
-version = "0.15.0"
+version = "0.18.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyenv", extra = ["httpx2"] },
@@ -33,9 +33,9 @@ dependencies = [
     { name = "structlog" },
     { name = "upathtools" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/fe/bd/736ac0a400b4d033b95620c772b437d056047d21e6869425fba0d9dc65eb/aclientp-0.15.0.tar.gz", hash = "sha256:b3452b3282e71ab6109736b03cd8e2bdab9fa2222a4647dd694d270f88080e11", size = 265158, upload-time = "2026-12-10T13:40:07.051Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/29/40/f0adf1297472ab61c9ef0b2ff7b2909160a6f3b63bdb03f739ecfdb09f8c/aclientp-0.18.0.tar.gz", hash = "sha256:f8e82b4a6d508360a234fff09bf81f149f7d8be3478d51272fb7076e4afd8131", size = 276302, upload-time = "2026-12-15T11:12:19.823Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7b/5f/99a501cbee095aa92bd66abe2bdcbc692f3fd978dd9198d78c0c5d8c1ba4/aclientp-0.15.0-py3-none-any.whl", hash = "sha256:ae935daf2f25995e8c723d8dab5d23d787fff9b86230bd7e471331d7ad7d4e86", size = 312190, upload-time = "2026-12-10T13:40:05.694Z" },
+    { url = "https://files.pythonhosted.org/packages/4b/49/ab92cd55481bc573daf22e2c630d621ca2c0ce87fbabdee2c39eeedd81f2/aclientp-0.18.0-py3-none-any.whl", hash = "sha256:92bca7ffcf06b8d00e2eef38f63b3ae1d1a9bb6a9c68012e9ab9740b1d4749d2", size = 322724, upload-time = "2026-12-15T11:12:18.364Z" },
 ]
 
 [package.optional-dependencies]
@@ -227,7 +227,7 @@ lint = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aclientp", extras = ["bridge", "fastmcp", "http2", "tracing", "websocket"], specifier = ">=0.15.0" },
+    { name = "aclientp", extras = ["bridge", "fastmcp", "http2", "tracing", "websocket"], specifier = ">=0.18.0" },
     { name = "ag-ui-protocol", marker = "extra == 'ag-ui'", specifier = ">=1.0.0" },
     { name = "alembic", specifier = ">=1.16.5" },
     { name = "anyenv", extras = ["httpx2"], specifier = ">=3.0.0" },
