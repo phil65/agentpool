@@ -98,6 +98,9 @@ class ACPSessionState:
     of_task: bool = False
     """Whether that is a child session (a task's, a worker's, a team member's)."""
 
+    has_bridge: bool = False
+    """Whether this ACP session was opened with the tool bridge in its MCP servers."""
+
     last_used: float = dataclass_field(default_factory=time.monotonic)
     """When a turn last started in it."""
 

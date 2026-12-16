@@ -89,6 +89,7 @@ from agentpool.agents.events import (
     RunStartedEvent,
     SteerInsertedEvent,
     StreamCompleteEvent,
+    ToolCallStartEvent,
 )
 from agentpool.agents.events.reconstructor import MessageReconstructor
 from agentpool.agents.exceptions import (
@@ -101,6 +102,7 @@ from agentpool.agents.runtime import activate, active_runtime
 from agentpool.log import get_logger
 from agentpool.mcp_server.tool_bridge import DEFAULT_ROUTE
 from agentpool.messaging import ChatMessage
+from agentpool.sessions.environment import current_session_environment
 from agentpool.utils.streams import merge_queue_into_iterator
 from agentpool.utils.subprocess_utils import SubprocessError, run_with_process_monitor
 from agentpool.utils.token_breakdown import calculate_usage_from_parts
@@ -386,11 +388,12 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
 
     @property
     def capabilities(self) -> RuntimeCapabilities:
-        """Runtime capabilities: ``native_steer`` and ``quota`` when the remote has them."""
+        """Runtime capabilities: ``native_steer``, ``quota``, ``session_tools`` when supported."""
         return replace(
             type(self).CAPABILITIES,
             native_steer=supports(self._caps, "session.prompt.delivery.steer"),
             quota=supports(self._caps, "quota"),
+            session_tools=supports(self._caps, "session.mcp.http"),
         )
 
     # --- Sessions of the ACP server ----------------------------------------------------
@@ -729,6 +732,26 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         if self._client_handler is not None:
             self._client_handler._populate_command_store(update.available_commands)
 
+    async def _prepare_session_bridge(self) -> bool:
+        """Expose the acting session's tools on its bridge route (starting the bridge if needed).
+
+        Returns whether the acting session contributes any enabled session tools and the
+        remote ACP agent can reach our HTTP bridge.
+        """
+        env = current_session_environment()
+        has_tools = await self._tool_bridge.has_session_tools(env)
+        if has_tools and supports(self._caps, "session.mcp.http"):
+            await self._tool_bridge.ensure_started()
+        if self._tool_bridge.is_running:
+            session = self._explicit_session
+            route = session.session_id if session is not None else DEFAULT_ROUTE
+            await self._tool_bridge.set_route_environment(route, env)
+        return has_tools and supports(self._caps, "session.mcp.http")
+
+    def _has_bridge_server(self, mcp_servers: Sequence[McpServer]) -> bool:
+        bridge_name = self._tool_bridge.resolved_server_name
+        return any(isinstance(s, McpServerHttp) and s.name == bridge_name for s in mcp_servers)
+
     async def _create_session(self) -> None:
         """Create a new ACP v2 session for the session acting."""
         if not self._connection:
@@ -742,6 +765,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         )
         response = await self._connection.new_session(request)
         state = self._open_state(response.session_id)
+        state.has_bridge = self._has_bridge_server(mcp_servers)
         if is_set(response.config_options):
             state.config_options = list(response.config_options)
         self._apply_initial_commands(state, response.available_commands)
@@ -981,10 +1005,15 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         run_context = self.get_context(data=deps, input_provider=effective_input_provider)
         if not self._connection:
             raise AgentNotInitializedError
+        has_session_tools = await self._prepare_session_bridge()
         # The session's ACP session: new, or resumed in this connection (after a restart)
         if self._sdk_session_id is None:
             await self._create_session()
-        elif self._sdk_session_id not in self._states:
+        elif self._sdk_session_id not in self._states or (
+            has_session_tools
+            and not self._states[self._sdk_session_id].has_bridge
+            and self._reopens_sessions
+        ):
             await self._load_acp_session(self._sdk_session_id, replay=False)
         state = self._state
         assert state is not None
@@ -1027,7 +1056,9 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         state.active_turn_session_id = acp_session_id
 
         route = state.pool_session_id if state.pool_session_id is not None else DEFAULT_ROUTE
-        bridge_context = self._tool_bridge.set_run_context(run_context, prompt=prompts, route=route)
+        bridge_context = self._tool_bridge.set_run_context(
+            run_context, prompt=prompts, route=route, track_tool_starts=True
+        )
         idles: list[IdleStateSessionUpdate] = []
 
         async def _on_idle(
@@ -1093,34 +1124,38 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
                 # agent and did nothing there, so don't start its turn at all
                 raise asyncio.CancelledError  # noqa: TRY301 (the cancel path below)
             self.log.debug("Starting streaming prompt", num_blocks=len(final_blocks))
-            initial_resp = await self._connection.prompt(
-                PromptRequest(
-                    session_id=acp_session_id,
-                    prompt=final_blocks,
-                    idempotency_key=run_id,
+            async with bridge_context as bridge_route:
+                initial_resp = await self._connection.prompt(
+                    PromptRequest(
+                        session_id=acp_session_id,
+                        prompt=final_blocks,
+                        idempotency_key=run_id,
+                    )
                 )
-            )
-            state.initial_message_id = initial_resp.message_id
-            async with (
-                bridge_context,
-                merge_queue_into_iterator(streamed_response, self._event_queue) as merged_events,
-            ):
-                # On interrupt, keep draining: the remote agent flushes its last updates
-                # and ends the turn with idle state_update (stopReason "cancelled").
-                async for merged in merged_events:
-                    # Bridge tools report progress on their own channel: after the start
-                    for event in state.tool_event_order.feed(merged):
+                state.initial_message_id = initial_resp.message_id
+                async with merge_queue_into_iterator(
+                    streamed_response, self._event_queue
+                ) as merged_events:
+                    # On interrupt, keep draining: the remote agent flushes its last updates
+                    # and ends the turn with idle state_update (stopReason "cancelled").
+                    async for merged in merged_events:
+                        # Bridge tools report progress on their own channel: after the start
+                        for event in state.tool_event_order.feed(merged):
+                            if isinstance(event, ToolCallStartEvent):
+                                bridge_route.note_tool_start(
+                                    event.tool_call_id, event.tool_name, event.raw_input
+                                )
+                            if isinstance(event, SteerInsertedEvent):
+                                reconstructor.add_user_prompt(event.text)
+                            else:
+                                reconstructor.observe(event)
+                            yield event
+                    for event in state.tool_event_order.flush():
                         if isinstance(event, SteerInsertedEvent):
                             reconstructor.add_user_prompt(event.text)
                         else:
                             reconstructor.observe(event)
                         yield event
-                for event in state.tool_event_order.flush():
-                    if isinstance(event, SteerInsertedEvent):
-                        reconstructor.add_user_prompt(event.text)
-                    else:
-                        reconstructor.observe(event)
-                    yield event
         except asyncio.CancelledError:
             self.log.info("Stream cancelled via task cancellation")
             self._cancelled = True
@@ -1680,6 +1715,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         initial = self._initial_config_options()
         previous_id, previous_state = self._sdk_session_id, self._states.get(acp_session_id)
         state = self._open_state(acp_session_id)
+        state.has_bridge = self._has_bridge_server(mcp_servers)
         with state.held():  # Not closed as idle meanwhile
             if replay:
                 state.start_load()

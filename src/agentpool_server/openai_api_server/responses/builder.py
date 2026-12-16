@@ -254,9 +254,10 @@ class ResponseBuilder:
         """Whether the turn waits for the client only.
 
         Every call of the model step (``step_calls``) either waits for the client
-        (``pending``, and its start was streamed) or is done (a server tool's, streamed).
+        (``pending``, and its start was streamed) or is done (a server tool's, streamed),
+        and no other started tool call is still running.
         """
-        if not pending or not pending <= self._running:
+        if not pending or self._running != pending:
             return False
         return step_calls <= pending | self._completed
 

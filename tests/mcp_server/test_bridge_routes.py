@@ -97,3 +97,204 @@ async def test_the_session_of_the_turn_acts_in_its_tool_calls() -> None:
         async with bridge.set_run_context(context, route=session.session_id):
             url = bridge.url_for(session.session_id)
             assert await _text(url, "acting", bridge.token) == session.session_id
+
+
+async def test_route_exposes_session_environment_providers_only_on_its_route() -> None:
+    """Session-scoped providers appear on their own route's tools/list and tools/call only."""
+    from exxec import LocalExecutionEnvironment
+    from fastmcp.exceptions import ToolError
+    import pytest
+
+    from agentpool.resource_providers import StaticResourceProvider
+    from agentpool.sessions.environment import SessionEnvironment, use_session_environment
+    from agentpool.tools.base import FunctionTool
+
+    async def global_tool() -> str:
+        """Agent-level tool."""
+        return "global"
+
+    async def tool_a() -> str:
+        """Session A tool."""
+        return "from-a"
+
+    async def hidden_a() -> str:
+        """Disabled session A tool."""
+        return "hidden"
+
+    async def tool_b() -> str:
+        """Session B tool."""
+        return "from-b"
+
+    disabled_tool = FunctionTool.from_callable(hidden_a, enabled=False)
+    provider_a = StaticResourceProvider(
+        name="session-a", tools=[FunctionTool.from_callable(tool_a), disabled_tool]
+    )
+    provider_b = StaticResourceProvider(
+        name="session-b", tools=[FunctionTool.from_callable(tool_b)]
+    )
+    env_a = SessionEnvironment(env=LocalExecutionEnvironment(), providers=(provider_a,))
+    env_b = SessionEnvironment(env=LocalExecutionEnvironment(), providers=(provider_b,))
+
+    agent = Agent(name="bridged", model=TestModel(), tools=[global_tool])
+    async with agent, ToolManagerBridge(node=agent) as bridge:
+        first, second = Session.create("bridged"), Session.create("bridged")
+        with use_session_environment(env_a):
+            ctx_a = bridge.set_run_context(agent.get_context(), route=first.session_id)
+            await ctx_a.__aenter__()
+        with use_session_environment(env_b):
+            ctx_b = bridge.set_run_context(agent.get_context(), route=second.session_id)
+            await ctx_b.__aenter__()
+        try:
+            async with Client(bridge.url_for(first.session_id), auth=bridge.token) as client_a:
+                names_a = {t.name for t in await client_a.list_tools()}
+                assert names_a == {"global_tool", "tool_a"}
+                result_a = await client_a.call_tool("tool_a", {})
+                assert result_a.content[0].text == "from-a"  # type: ignore[union-attr]
+                with pytest.raises(ToolError):
+                    await client_a.call_tool("tool_b", {})
+
+            async with Client(bridge.url_for(second.session_id), auth=bridge.token) as client_b:
+                names_b = {t.name for t in await client_b.list_tools()}
+                assert names_b == {"global_tool", "tool_b"}
+                result_b = await client_b.call_tool("tool_b", {})
+                assert result_b.content[0].text == "from-b"  # type: ignore[union-attr]
+
+            async with Client(bridge.url, auth=bridge.token) as default_client:
+                default_names = {t.name for t in await default_client.list_tools()}
+                assert default_names == {"global_tool"}
+        finally:
+            await ctx_b.__aexit__(None, None, None)
+            await ctx_a.__aexit__(None, None, None)
+
+
+async def test_route_environment_updates_tools_between_turns() -> None:
+    """Updating a route's SessionEnvironment exposes the new tools and flags the change."""
+    from exxec import LocalExecutionEnvironment
+
+    from agentpool.resource_providers import StaticResourceProvider
+    from agentpool.sessions.environment import SessionEnvironment
+    from agentpool.tools.base import FunctionTool
+
+    async def first_tool() -> str:
+        """First tool."""
+        return "1"
+
+    async def second_tool() -> str:
+        """Second tool."""
+        return "2"
+
+    env_1 = SessionEnvironment(
+        env=LocalExecutionEnvironment(),
+        providers=(
+            StaticResourceProvider(name="p1", tools=[FunctionTool.from_callable(first_tool)]),
+        ),
+    )
+    env_2 = SessionEnvironment(
+        env=LocalExecutionEnvironment(),
+        providers=(
+            StaticResourceProvider(name="p2", tools=[FunctionTool.from_callable(second_tool)]),
+        ),
+    )
+
+    agent = Agent(name="bridged", model=TestModel())
+    async with agent, ToolManagerBridge(node=agent) as bridge:
+        sid = Session.create("bridged").session_id
+        changed_initial = await bridge.set_route_environment(sid, env_1)
+        assert not changed_initial
+        async with Client(bridge.url_for(sid), auth=bridge.token) as client:
+            assert {t.name for t in await client.list_tools()} == {"first_tool"}
+            changed_same = await bridge.set_route_environment(sid, env_1)
+            assert not changed_same
+            changed_new = await bridge.set_route_environment(sid, env_2)
+            assert changed_new
+            assert {t.name for t in await client.list_tools()} == {"second_tool"}
+            changed_clear = await bridge.set_route_environment(sid, None)
+            assert changed_clear
+            assert await client.list_tools() == []
+
+
+async def test_route_correlates_tool_call_id_from_note_tool_start() -> None:
+    """Backends without MCP _meta toolUseId correlate call IDs via note_tool_start."""
+    import asyncio
+
+    seen_ids: list[str | None] = []
+
+    async def capture(ctx: AgentContext, value: int) -> str:
+        """Capture tool_call_id."""
+        seen_ids.append(ctx.tool_call_id)
+        return str(value)
+
+    agent = Agent(name="bridged", model=TestModel(), tools=[capture])
+    async with agent, ToolManagerBridge(node=agent) as bridge:
+        sid = Session.create("bridged").session_id
+        async with bridge.set_run_context(
+            agent.get_context(), route=sid, track_tool_starts=True
+        ) as route:
+            # Even when the HTTP call arrives slightly before note_tool_start:
+            async def announce_soon() -> None:
+                await asyncio.sleep(0.02)
+                route.note_tool_start("backend_tc_42", "capture", {"value": 7})
+
+            announcer = asyncio.create_task(announce_soon())
+            async with Client(bridge.url_for(sid), auth=bridge.token) as client:
+                result = await client.call_tool("capture", {"value": 7})
+            await announcer
+        assert result.content[0].text == "7"  # type: ignore[union-attr]
+        assert seen_ids == ["backend_tc_42"]
+
+
+async def test_positional_only_run_context_preserves_ctx_parameter_on_bridge() -> None:
+    """ClientTools with positional-only RunContext still expose and receive a 'ctx' param."""
+    import asyncio
+    from dataclasses import dataclass
+    import json
+
+    from exxec import LocalExecutionEnvironment
+
+    from agentpool.sessions.environment import SessionEnvironment
+    from agentpool_server.served_turns.client_tools import ClientTools
+
+    @dataclass
+    class _Spec:
+        name: str
+        description: str | None
+        parameters: dict[str, object]
+
+    spec = _Spec(
+        name="odd",
+        description="Accepts ctx and non-identifier params",
+        parameters={
+            "type": "object",
+            "properties": {"ctx": {"type": "string"}, "from": {"type": "string"}},
+            "required": ["ctx", "from"],
+        },
+    )
+    client_tools = ClientTools([spec])
+    env = SessionEnvironment(env=LocalExecutionEnvironment(), providers=(client_tools.provider,))
+
+    agent = Agent(name="bridged", model=TestModel())
+    async with agent, ToolManagerBridge(node=agent) as bridge:
+        sid = Session.create("bridged").session_id
+        await bridge.set_route_environment(sid, env)
+        async with (
+            bridge.set_run_context(agent.get_context(), route=sid, track_tool_starts=True) as route,
+            Client(bridge.url_for(sid), auth=bridge.token) as client,
+        ):
+            listed = await client.list_tools()
+            assert [t.name for t in listed] == ["odd"]
+            assert set(listed[0].input_schema["properties"]) == {"ctx", "from"}
+
+            route.note_tool_start("call_odd", "odd", {"ctx": "c", "from": "a"})
+            call_task = asyncio.create_task(client.call_tool("odd", {"ctx": "c", "from": "a"}))
+            for _ in range(50):
+                if "call_odd" in client_tools.pending:
+                    break
+                await asyncio.sleep(0.01)
+            assert "call_odd" in client_tools.pending
+            assert json.loads(client_tools.pending["call_odd"].arguments) == {
+                "ctx": "c",
+                "from": "a",
+            }
+            client_tools.resolve({"call_odd": "ok"})
+            result = await call_task
+            assert result.content[0].text == "ok"  # type: ignore[union-attr]
