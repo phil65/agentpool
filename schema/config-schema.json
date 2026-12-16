@@ -6124,6 +6124,17 @@
       "title": "Callback Event Handler",
       "type": "object"
     },
+    "CapabilitySpecEntry": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      ]
+    },
     "ClaudeCodeAgentConfig": {
       "additionalProperties": false,
       "description": "Configuration for Claude Code agents.\n\nClaude Code agents use the Claude Agent SDK to interact with Claude Code CLI,\nenabling file operations, terminal access, and code editing capabilities.\n\nExample:\n    ```yaml\n    agent:\n      coder:\n        type: claude_code\n        model: claude-sonnet-4-5\n        allowed_tools:\n          - Read\n          - Write\n          - Bash\n        system_prompt: \"You are a helpful coding assistant.\"\n        max_turns: 10\n\n      planner:\n        permission_mode: plan\n        reasoning_effort: max\n        include_builtin_system_prompt: false\n        system_prompt:\n          - \"You are a planning-only assistant.\"\n          - \"Focus on architecture decisions.\"\n    ```",
@@ -25872,6 +25883,47 @@
             "codemode"
           ],
           "title": "Tool execution mode"
+        },
+        "capabilities": {
+          "description": "pydantic-ai capabilities of the agent, in pydantic-ai's agent spec format.\n\nEach entry is `Name`, `{Name: argument}` or `{Name: {keyword: value, ...}}`, like the\n`capabilities` of a pydantic-ai agent spec. Names are those of pydantic-ai's capabilities,\nof pydantic-ai-harness (when installed), of packages registering in the\n`pydantic_ai.capabilities` entry point group and of `capability_types`.\nAn unknown name fails when the config is loaded.\n\nDocs: https://phil65.github.io/agentpool/configuration/node-types/agent/",
+          "documentation_url": "https://phil65.github.io/agentpool/configuration/node-types/agent/",
+          "examples": [
+            [
+              "WebFetch",
+              {
+                "Thinking": {
+                  "effort": "high"
+                }
+              }
+            ],
+            [
+              {
+                "LocalWorkspace": "."
+              },
+              "FileSystem",
+              {
+                "Permissions": "auto"
+              }
+            ]
+          ],
+          "items": {
+            "$ref": "#/$defs/CapabilitySpecEntry"
+          },
+          "title": "pydantic-ai capabilities",
+          "type": "array"
+        },
+        "capability_types": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Own capability classes for `capabilities`: name mapped to the `module:Class` import path.\n\nThe name must be the class's serialization name (its class name unless it overrides\n`get_serialization_name`). A name here takes precedence over pydantic-ai's own.",
+          "examples": [
+            {
+              "AuditLog": "my_package.capabilities:AuditLog"
+            }
+          ],
+          "title": "Own capability classes",
+          "type": "object"
         }
       },
       "required": [

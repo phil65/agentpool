@@ -51,6 +51,46 @@ agents:
 To share settings between agents, use [`INHERIT`](../inheritance.md) or
 [model variants](../model.md).
 
+## pydantic-ai capabilities
+
+`capabilities` adds [pydantic-ai capabilities](https://pydantic.dev/docs/ai/capabilities/) to
+the agent's runs, written in the format of pydantic-ai's
+[agent spec](https://pydantic.dev/docs/ai/agent-spec/): `Name`, `{Name: argument}` or
+`{Name: {keyword: value}}`. A `capabilities` list from the pydantic-ai or
+[pydantic-ai-harness](https://pydantic.dev/docs/ai/harness/) docs can be copied as it is.
+
+```yaml
+agents:
+  coder:
+    type: native
+    model: openai:gpt-5-mini
+    capabilities:
+      - Thinking: high                 # name with one argument
+      - WebFetch                       # name only
+      - LocalWorkspace:                # name with keyword arguments
+          working_dir: .
+          read_only: true
+      - AuditLog: {path: audit.jsonl}  # an own class, see capability_types
+    capability_types:
+      AuditLog: my_package.capabilities:AuditLog
+```
+
+A name resolves to, in this order: a class in `capability_types` (name: `module:Class`), a
+capability an installed package registers in the `pydantic_ai.capabilities` entry point group,
+one of pydantic-ai's own, or one of pydantic-ai-harness. The harness is not a dependency of
+agentpool: install the release matching your pydantic-ai yourself
+(`uv pip install pydantic-ai-harness`; it pins pydantic-ai exactly). Its capabilities then work
+by name, such as `- FileSystem`, `- Shell` and `- Permissions: auto` next to a
+`- LocalWorkspace: .`. An unknown name fails when the config is loaded; wrong arguments, or a
+class that fails to import, fail when the agent is created.
+
+Tool calls a capability holds for approval (such as those `Permissions` asks about) go to the
+agent's input provider like the calls of agentpool's own tools. Tools that capabilities add
+(`FileSystem`, `Shell`, ...) are not agentpool tools: they work in the capability's workspace
+(`LocalWorkspace`), not the agent's execution environment, and tool hooks don't run for them.
+
+These are not the agent's `AgentCapabilities`, which describe what an agent type supports.
+
 ## Field Reference
 
 /// mknodes

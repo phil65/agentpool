@@ -3,7 +3,7 @@
 from collections.abc import Callable, Sequence  # noqa: TC003
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, Literal, assert_never
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Self, assert_never
 from uuid import UUID
 
 from pydantic import ConfigDict, Field, model_validator
@@ -21,6 +21,11 @@ from agentpool_config.knowledge import Knowledge  # noqa: TC001
 from agentpool_config.model_configs import AnyModelConfig  # noqa: TC001
 from agentpool_config.model_names import ModelId, ModelProvider  # noqa: TC001
 from agentpool_config.nodes import BaseAgentConfig
+from agentpool_config.pydantic_ai_capabilities import (
+    CapabilitySpecEntry,
+    check_capability_specs,
+    load_capabilities,
+)
 from agentpool_config.session import MemoryConfig, SessionQuery
 from agentpool_config.tools import BaseToolConfig, ImportToolConfig
 from agentpool_config.toolsets import BaseToolsetConfig, ToolsetConfig
@@ -33,6 +38,7 @@ from agentpool_config.workers import (
 
 if TYPE_CHECKING:
     from jinjarope import Environment as JinjaEnvironment
+    from pydantic_ai.capabilities import AbstractCapability
 
     from agentpool.agents.native_agent import Agent
     from agentpool.common_types import AnyEventHandlerType
@@ -247,6 +253,39 @@ class NativeAgentConfig(BaseAgentConfig):
     - "codemode": Tools are wrapped in a Python execution environment
     """
 
+    capabilities: list[CapabilitySpecEntry] = Field(
+        default_factory=list,
+        examples=[
+            ["WebFetch", {"Thinking": {"effort": "high"}}],
+            [{"LocalWorkspace": "."}, "FileSystem", {"Permissions": "auto"}],
+        ],
+        title="pydantic-ai capabilities",
+        json_schema_extra={
+            "documentation_url": "https://phil65.github.io/agentpool/configuration/node-types/agent/"
+        },
+    )
+    """pydantic-ai capabilities of the agent, in pydantic-ai's agent spec format.
+
+    Each entry is `Name`, `{Name: argument}` or `{Name: {keyword: value, ...}}`, like the
+    `capabilities` of a pydantic-ai agent spec. Names are those of pydantic-ai's capabilities,
+    of pydantic-ai-harness (when installed), of packages registering in the
+    `pydantic_ai.capabilities` entry point group and of `capability_types`.
+    An unknown name fails when the config is loaded.
+
+    Docs: https://phil65.github.io/agentpool/configuration/node-types/agent/
+    """
+
+    capability_types: dict[str, str] = Field(
+        default_factory=dict,
+        examples=[{"AuditLog": "my_package.capabilities:AuditLog"}],
+        title="Own capability classes",
+    )
+    """Own capability classes for `capabilities`: name mapped to the `module:Class` import path.
+
+    The name must be the class's serialization name (its class name unless it overrides
+    `get_serialization_name`). A name here takes precedence over pydantic-ai's own.
+    """
+
     @model_validator(mode="before")
     @classmethod
     def validate_output_type(cls, data: Any) -> Any:
@@ -272,6 +311,12 @@ class NativeAgentConfig(BaseAgentConfig):
         if isinstance((model := data.get("model")), str):
             data["model"] = {"type": "string", "identifier": model}
         return data
+
+    @model_validator(mode="after")
+    def validate_capabilities(self) -> Self:
+        """Check that each capability entry has the spec's form and a known name."""
+        check_capability_specs(self.capabilities, self.capability_types)
+        return self
 
     def get_agent[TDeps](
         self,
@@ -355,6 +400,18 @@ class NativeAgentConfig(BaseAgentConfig):
             List of AbstractNativeTool instances (WebSearchTool, etc.)
         """
         return [i.get_builtin_tool() for i in self.tools if isinstance(i, BaseBuiltinToolConfig)]
+
+    def get_capabilities(self) -> list[AbstractCapability[Any]]:
+        """Instantiate the configured pydantic-ai capabilities.
+
+        Raises:
+            ValueError: If a capability class fails to import or rejects its arguments
+        """
+        try:
+            return load_capabilities(self.capabilities, self.capability_types)
+        except ValueError as e:
+            msg = f"Agent {self.name!r}: {e}"
+            raise ValueError(msg) from e
 
     def get_session_config(self) -> MemoryConfig:
         """Get resolved memory configuration."""

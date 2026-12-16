@@ -157,7 +157,7 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
         native_steer=True,  # steer(): drained at the ModelRequestNode boundary
     )
 
-    def __init__(
+    def __init__(  # noqa: PLR0915
         # we dont use AgentKwargs here so that we can work with explicit ones in the ctor
         self,
         name: str = "agentpool",
@@ -195,6 +195,7 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
         commands: Sequence[BaseCommand] | None = None,
         history_processors: Sequence[Callable[..., Any]] | None = None,
         storage: StorageManager | None = None,
+        capabilities: Sequence[AbstractCapability[Any]] | None = None,
     ) -> None:
         """Initialize agent.
 
@@ -241,6 +242,8 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
             commands: Slash commands
             history_processors: Pre-resolved history processor callables
             storage: Optional per-agent StorageManager. Falls back to pool.storage if not provided.
+            capabilities: pydantic-ai capabilities added to each run's pydantic-ai agent,
+                after agentpool's own (native tools, history processors, tool approval)
         """
         from agentpool.agents.interactions import Interactions
         from agentpool.agents.native_agent.hook_manager import NativeAgentHookManager
@@ -328,6 +331,7 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
         self._default_usage_limits = usage_limits
         self._providers = list(providers) if providers else None  # model discovery
         self._history_processors = list(history_processors) if history_processors else []
+        self._capabilities = list(capabilities) if capabilities else []
 
     @classmethod
     def from_config(
@@ -410,6 +414,7 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
             usage_limits=config.usage_limits,
             providers=config.model_providers,
             history_processors=config.get_history_processors() or None,
+            capabilities=config.get_capabilities() or None,
         )
 
     async def __aenter__(self) -> Self:
@@ -670,6 +675,7 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
             *(NativeTool(tool) for tool in builtin_tools),
             *(ProcessHistory(processor) for processor in self._history_processors),
             approval_handler(context_for_tools, tools_by_name),
+            *self._capabilities,
         ]
         output_retries = self._retries if self._output_retries is None else self._output_retries
         retries: AgentRetries = {"tools": self._retries, "output": output_retries}
