@@ -456,6 +456,26 @@
           "title": "Environment Variables",
           "type": "object"
         },
+        "use_login": {
+          "default": false,
+          "description": "Let the agent use its own login (subscription, OAuth) with its vendor.\n\nNo API key (``*_API_KEY``, ``*_AUTH_TOKEN``, ...), provider endpoint override\n(``ANTHROPIC_BASE_URL``, ...) or provider switch (``CLAUDE_CODE_USE_BEDROCK``, ...) is\npassed to the agent process, also not from ``env_vars``. Login tokens such as\n``CLAUDE_CODE_OAUTH_TOKEN`` are kept. Not used by remote agents.",
+          "title": "Use the agent's login",
+          "type": "boolean"
+        },
+        "drop_env_vars": {
+          "description": "Environment variables never passed to the agent process (also not from ``env_vars``).\n\nNot used by remote agents.",
+          "examples": [
+            [
+              "OPENAI_API_KEY",
+              "HTTPS_PROXY"
+            ]
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Dropped environment variables",
+          "type": "array"
+        },
         "tools": {
           "description": "Tools and toolsets to expose to this ACP agent via MCP bridge.\n\nSupports both single tools and toolsets. These will be started as an\nin-process MCP server and made available to the external ACP agent.",
           "examples": [
@@ -7635,7 +7655,7 @@
               "propertyNames": {
                 "enum": [
                   "format_code",
-                  "ast_grep"
+                  "run_diagnostics"
                 ]
               },
               "type": "object"
@@ -8246,6 +8266,35 @@
             "pragmatic"
           ],
           "title": "Personality"
+        },
+        "collaboration_mode": {
+          "$ref": "#/$defs/ModeKind",
+          "default": "default",
+          "description": "Whether Codex does the work or plans it first.\n\n- \"default\": Codex does the work\n- \"plan\": It explores and asks, and ends with a plan instead of changes",
+          "examples": [
+            "default",
+            "plan"
+          ],
+          "title": "Collaboration Mode"
+        },
+        "reasoning_summary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReasoningSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "auto",
+          "description": "How much of its thinking the model summarizes, for clients that show thinking.\n\nOpenAI's models only share their reasoning as a summary. Set to null to leave this to\nCodex's own config (``model_reasoning_summary``).",
+          "examples": [
+            "auto",
+            "concise",
+            "detailed",
+            "none"
+          ],
+          "title": "Reasoning Summary"
         },
         "base_instructions": {
           "default": null,
@@ -9266,6 +9315,7 @@
                     "calamine": "#/$defs/CalamineConfig",
                     "csv": "#/$defs/CsvConfig",
                     "datalab": "#/$defs/DataLabConfig",
+                    "docling": "#/$defs/DoclingConfig",
                     "docling_serve": "#/$defs/DoclingServeConfig",
                     "html": "#/$defs/HtmlConfig",
                     "hybrid": "#/$defs/HybridConfig",
@@ -9305,6 +9355,9 @@
                   },
                   {
                     "$ref": "#/$defs/CsvConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/DoclingConfig"
                   },
                   {
                     "$ref": "#/$defs/DataLabConfig"
@@ -10458,6 +10511,38 @@
       "title": "DockerExecutionEnvironmentConfig",
       "type": "object",
       "x-doc-title": "Docker Execution Environment"
+    },
+    "DoclingConfig": {
+      "additionalProperties": false,
+      "description": "Local converter with layout, table and OCR models, backed by docling.rs (PDF, images, odt,\nrtf, epub, e-mail).",
+      "properties": {
+        "type": {
+          "const": "docling",
+          "default": "docling",
+          "title": "Type",
+          "type": "string"
+        },
+        "do_ocr": {
+          "default": true,
+          "description": "Read text in scanned pages and images (default: `true`).",
+          "title": "Do Ocr",
+          "type": "boolean"
+        },
+        "do_table_structure": {
+          "default": true,
+          "description": "Recognize rows, columns and merged cells of tables (default: `true`).",
+          "title": "Do Table Structure",
+          "type": "boolean"
+        },
+        "force_ocr": {
+          "default": false,
+          "description": "Read every PDF page with OCR, even if it has a text layer (default: `false`).",
+          "title": "Force Ocr",
+          "type": "boolean"
+        }
+      },
+      "title": "DoclingConfig",
+      "type": "object"
     },
     "DoclingServeConfig": {
       "additionalProperties": false,
@@ -11811,7 +11896,7 @@
     },
     "ExaConfig": {
       "additionalProperties": false,
-      "description": "Exa provider configuration.\n\nUses the Exa API for neural/semantic web search.\nSupports domain filtering and date ranges but not country/language.",
+      "description": "Exa provider configuration.\n\nUses the Exa API for neural/semantic web search.\nSupports domain filtering, date ranges and country (no language filter).",
       "properties": {
         "type": {
           "const": "exa",
@@ -18862,6 +18947,7 @@
               "calamine": "#/$defs/CalamineConfig",
               "csv": "#/$defs/CsvConfig",
               "datalab": "#/$defs/DataLabConfig",
+              "docling": "#/$defs/DoclingConfig",
               "docling_serve": "#/$defs/DoclingServeConfig",
               "html": "#/$defs/HtmlConfig",
               "hybrid": "#/$defs/HybridConfig",
@@ -18901,6 +18987,9 @@
             },
             {
               "$ref": "#/$defs/CsvConfig"
+            },
+            {
+              "$ref": "#/$defs/DoclingConfig"
             },
             {
               "$ref": "#/$defs/DataLabConfig"
@@ -18945,6 +19034,7 @@
               "calamine": "#/$defs/CalamineConfig",
               "csv": "#/$defs/CsvConfig",
               "datalab": "#/$defs/DataLabConfig",
+              "docling": "#/$defs/DoclingConfig",
               "docling_serve": "#/$defs/DoclingServeConfig",
               "html": "#/$defs/HtmlConfig",
               "hybrid": "#/$defs/HybridConfig",
@@ -18984,6 +19074,9 @@
             },
             {
               "$ref": "#/$defs/CsvConfig"
+            },
+            {
+              "$ref": "#/$defs/DoclingConfig"
             },
             {
               "$ref": "#/$defs/DataLabConfig"
@@ -23328,6 +23421,13 @@
       ],
       "title": "Modal Configuration",
       "type": "object"
+    },
+    "ModeKind": {
+      "enum": [
+        "plan",
+        "default"
+      ],
+      "type": "string"
     },
     "MountsFilesystemConfig": {
       "additionalProperties": true,
@@ -31144,6 +31244,15 @@
       "minLength": 1,
       "type": "string"
     },
+    "ReasoningSummary": {
+      "enum": [
+        "auto",
+        "concise",
+        "detailed",
+        "none"
+      ],
+      "type": "string"
+    },
     "RegistryACPAgentConfig": {
       "additionalProperties": false,
       "description": "Configuration for an ACP agent resolved from the ACP registry.\n\nThe agent binary/package is automatically installed and launched based on\nthe registry entry. Supports uvx, npx, and binary distributions.\n\nExample:\n    ```yaml\n    agents:\n      coder:\n        type: acp\n        provider: registry\n        registry_id: goose\n        extra_args: [\"--model\", \"gpt-4o\"]\n        cwd: /path/to/project\n\n      gemini:\n        type: acp\n        provider: registry\n        registry_id: gemini\n        extra_args: [\"--experimental-acp\", \"--model\", \"gemini-2.5-pro\"]\n    ```",
@@ -31599,6 +31708,26 @@
           ],
           "title": "Environment Variables",
           "type": "object"
+        },
+        "use_login": {
+          "default": false,
+          "description": "Let the agent use its own login (subscription, OAuth) with its vendor.\n\nNo API key (``*_API_KEY``, ``*_AUTH_TOKEN``, ...), provider endpoint override\n(``ANTHROPIC_BASE_URL``, ...) or provider switch (``CLAUDE_CODE_USE_BEDROCK``, ...) is\npassed to the agent process, also not from ``env_vars``. Login tokens such as\n``CLAUDE_CODE_OAUTH_TOKEN`` are kept. Not used by remote agents.",
+          "title": "Use the agent's login",
+          "type": "boolean"
+        },
+        "drop_env_vars": {
+          "description": "Environment variables never passed to the agent process (also not from ``env_vars``).\n\nNot used by remote agents.",
+          "examples": [
+            [
+              "OPENAI_API_KEY",
+              "HTTPS_PROXY"
+            ]
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Dropped environment variables",
+          "type": "array"
         },
         "tools": {
           "description": "Tools and toolsets to expose to this ACP agent via MCP bridge.\n\nSupports both single tools and toolsets. These will be started as an\nin-process MCP server and made available to the external ACP agent.",
@@ -32381,6 +32510,26 @@
           "title": "Environment Variables",
           "type": "object"
         },
+        "use_login": {
+          "default": false,
+          "description": "Let the agent use its own login (subscription, OAuth) with its vendor.\n\nNo API key (``*_API_KEY``, ``*_AUTH_TOKEN``, ...), provider endpoint override\n(``ANTHROPIC_BASE_URL``, ...) or provider switch (``CLAUDE_CODE_USE_BEDROCK``, ...) is\npassed to the agent process, also not from ``env_vars``. Login tokens such as\n``CLAUDE_CODE_OAUTH_TOKEN`` are kept. Not used by remote agents.",
+          "title": "Use the agent's login",
+          "type": "boolean"
+        },
+        "drop_env_vars": {
+          "description": "Environment variables never passed to the agent process (also not from ``env_vars``).\n\nNot used by remote agents.",
+          "examples": [
+            [
+              "OPENAI_API_KEY",
+              "HTTPS_PROXY"
+            ]
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Dropped environment variables",
+          "type": "array"
+        },
         "tools": {
           "description": "Tools and toolsets to expose to this ACP agent via MCP bridge.\n\nSupports both single tools and toolsets. These will be started as an\nin-process MCP server and made available to the external ACP agent.",
           "examples": [
@@ -32920,6 +33069,7 @@
               "calamine": "#/$defs/CalamineConfig",
               "csv": "#/$defs/CsvConfig",
               "datalab": "#/$defs/DataLabConfig",
+              "docling": "#/$defs/DoclingConfig",
               "docling_serve": "#/$defs/DoclingServeConfig",
               "html": "#/$defs/HtmlConfig",
               "hybrid": "#/$defs/HybridConfig",
@@ -32959,6 +33109,9 @@
             },
             {
               "$ref": "#/$defs/CsvConfig"
+            },
+            {
+              "$ref": "#/$defs/DoclingConfig"
             },
             {
               "$ref": "#/$defs/DataLabConfig"
@@ -40487,7 +40640,7 @@
     },
     "TavilyConfig": {
       "additionalProperties": false,
-      "description": "Tavily provider configuration.\n\nUses the Tavily API for web and news search.\nSupports domain filtering and search depth options.",
+      "description": "Tavily provider configuration.\n\nUses the Tavily API for web and news search.\nSupports domain filtering, search depth options and country/language boosts.",
       "properties": {
         "type": {
           "const": "tavily",
@@ -41743,7 +41896,7 @@
     },
     "UsageLimits": {
       "additionalProperties": false,
-      "description": "Limits on model usage.\n\nThe request count is tracked by Pydantic AI, and the request limit is checked at the start of each step of the\nagent loop. Token counts are provided in responses from the model, and the token limits are checked after each response.\n\nEach of the limits can be set to `None` to disable that limit.",
+      "description": "Limits on model usage.\n\nThe request count is tracked by Pydantic AI, and the request limit is checked at the start of each step of the\nagent loop. Token counts are provided in responses from the model: response-token limits are checked after each\nresponse, and output usage carried into the next request is also checked against the output-token limit before\nthe request.\n\nThe limits are checked against the run's [`RunUsage`][pydantic_ai.usage.RunUsage], which starts from the usage\nthe run carries in. A run given `conversation=` or `usage=` counts on from that usage, so the limits cover the\nearlier runs as well as this one. A run given only `message_history=` starts from zero. To limit what each turn of\na conversation adds, see [Limiting each turn of a conversation](../agent.md#limiting-each-turn-of-a-conversation).\n\nEach of the limits can be set to `None` to disable that limit.",
       "properties": {
         "cost_limit": {
           "anyOf": [
