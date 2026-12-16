@@ -7,7 +7,7 @@ answer. Each agent turn builds a :class:`Turn` as it ends: the turn's final
 failed and cancelled turns), and ``BaseAgent.run_turn`` returns it. A turn's ID is its
 prompt's message ID, under which storage keeps its answer.
 
-See ``ARCHITECTURE_TURNS.md`` (stage 1).
+See ``docs/proposals/turn-as-unit.md`` for the remaining steps.
 """
 
 import asyncio

@@ -1,8 +1,8 @@
 """Detached sessions: sessions and running turns outlive the client connection.
 
-See ``DETACHED_SESSIONS.md``. Each test serves several connections from one
-``ACPSessionManager`` (as ``ACPServer`` does): a client disconnects mid-turn, another
-one attaches to the session later.
+See ``src/agentpool_server/acp_server/DETACHED_SESSIONS.md``. Each test serves several
+connections from one ``ACPSessionManager`` (as ``ACPServer`` does): a client disconnects
+mid-turn, another one attaches to the session later.
 """
 
 import asyncio

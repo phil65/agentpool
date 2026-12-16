@@ -7,11 +7,36 @@ Open work, roughly in order. Design documents are linked where one exists.
 - **`Turn` as the unit of results and storage**: `ChatMessage` a plain conversation entry,
   the run's exchange and usage on `Turn`, `AgentResponse` / `TeamResponse` replaced by
   `Turn`, storage keeping turns. Plan in four steps: `docs/proposals/turn-as-unit.md`.
+- **Agent delegation daemon & CLI/MCP API**: local daemon + `start`, `wait`, `reply`,
+  `decide`, `status`, `events`, `cancel` with named YAML roles (`reviewer`, `builder`) so
+  coding agents like Claude Code can delegate without blocking turns. Detached ACP sessions
+  (`src/agentpool_server/acp_server/DETACHED_SESSIONS.md`) already cover the session
+  lifecycle. Idea note: `docs/proposals/agent-delegation.md`.
+- **Prompt commands (templates send, actions act)**: manifest `commands:`
+  (`Manifest.get_command_configs()`) are parsed but never registered. Unify the three
+  current behaviours (stage vs send-as-turn vs act): expand templates (`static`, `file`,
+  MCP prompts, prompt hub) in one place before command splitting and send them as the turn;
+  actions (`callable`, built-ins) run and show output; keep staging only as an explicit
+  choice (or drop it). Open: whether manifest templates get OpenCode-style `agent`/`model`
+  routing.
+- **Session & runtime architecture follow-ups**:
+  - Finish `AgentDefinition` (`extras` for Python callables/models, session-scoped
+    definitions with promotion, `pinned` resume policy next to `follow_latest`) and split
+    `AgentRuntime` from `BaseAgent`.
+  - Stable IDs per model response (OpenCode V2 step IDs and ACP `messageId` still differ
+    from stored message IDs).
+  - Protocol-neutral transcript replacing `MessageReconstructor` + pydantic-ai
+    `ModelMessage` reconstruction for external agents.
+  - Cross-runtime agent switching within one session (fingerprint sync record + quoted
+    catch-up, optional transcript synthesis for Claude Code / Codex).
+  - `concurrent_sessions` for Antigravity (the last serialized agent), then retire
+    `AgentBinder` / `BaseAgent.start_new_session()` and remaining `pending_context`
+    stopgaps in `opencode_v2_server/runner.py`.
 
 ## Claude Code and Codex agents
 
 What both SDKs (clawd-code-sdk 1.12, codexed 1.13) offer and agentpool doesn't use yet, as of
-agentpool 2.36.0 (2026-12-14). Older Claude Code points: `CLAUDE_CODE_BACKLOG.md`.
+agentpool 2.36.0 (2026-12-14).
 
 - **Plan approval choices.** Approving Claude Code's plan (`ExitPlanMode`) always returns to the
   mode from before planning; the CLI and Zed also offer accept-edits, auto and bypass mode, and
@@ -50,6 +75,32 @@ agentpool 2.36.0 (2026-12-14). Older Claude Code points: `CLAUDE_CODE_BACKLOG.md
   - Not checked live: Codex's command rule for good (writes the user's `~/.codex/rules`);
     generated images, audio input, more-permissions requests and an exhausted
     quota (Codex); auto mode and subagents' text (Claude Code).
+  - Claude Code polish: surface `fast_mode_disabled_reason` in the fast-mode option
+    description; feed `get_context_usage()`'s category breakdown into a context view;
+    accept a new prompt while a background subagent is still running instead of waiting for
+    `IdleWatcher.stop`; poll a backgrounded Bash command's output file; decide whether
+    `per_task_stop_affordance` should default on.
+
+## ACP and T3 agents
+
+- **ACP subagent replay on `session/resume`**: replaying child sessions with `replayFrom`
+  waits on persisted parent–child links (`docs/proposals/turn-as-unit.md`).
+- **ACP idle-time remote turns (`ACPAgent`)**: observe unsolicited remote turns while idle
+  via `BaseAgent.background_event` plus a `remote_idle` gate before starting a new prompt
+  (mirroring `claude_code_agent/idle_watch.py`).
+- **ACP server gaps**:
+  - Cancelling a tool call that started no stoppable task.
+  - Advertised ACP auth methods (`login` / `logout` in `acp_agent.py` are stubs; only
+    `auth_status` is implemented) and deciding whether v1 failed turns should return a
+    JSON-RPC error instead of `end_turn` + notice.
+  - Detached sessions follow-ups (`src/agentpool_server/acp_server/DETACHED_SESSIONS.md`):
+    `_seq` replay cursor for delta-only resume, and multiple viewers on one session.
+- **T3 Code**:
+  - `t3_agent` attachments (prompts are text-only) and passing agentpool toolsets to T3
+    threads.
+  - Live checks against an isolated T3 server: `serve-acp` over ACP v2, Supervised-mode
+    approvals, checkpoint rollback, native agents/teams as default agent, and
+    `serve-opencode` as a T3 OpenCode provider.
 
 ## Servers
 
@@ -77,6 +128,9 @@ agentpool 2.36.0 (2026-12-14). Older Claude Code points: `CLAUDE_CODE_BACKLOG.md
   conversation); pydantic-ai's `system_prompt(on_change='append')` keeps the cached prefix.
   Changes where the instructions land for all three servers (a `<pyai:context>` element
   instead of the request's instructions; the OpenCode server's tests check the latter).
+- **MCP extensions (only if needed)**: webhook delivery for `mcp_event` triggers (for
+  upstream servers that offer webhooks without push or poll), and runs living outside the
+  tool call to support mid-task guard-pattern elicitation in `serve-mcp` background tasks.
 
 ## Packaging
 

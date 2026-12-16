@@ -2,8 +2,8 @@
 
 Status: idea, 2026-12-08 (owner: "agentpool should provide most, not the skill").
 Not verified against the current code: check what exists before building
-(`MCP_BACKGROUND_TASKS.md`, `ARCHITECTURE_SESSIONS_AGENTS.md`, `serve-mcp`'s
-`ask_<name>(prompt, session)` from `~/dev/oss/ACP_WORKERS_PLAN.md`).
+(`serve-mcp` background tasks, `src/agentpool_server/acp_server/DETACHED_SESSIONS.md` which
+already implements detached ACP sessions, and `serve-mcp`'s `ask_<name>(prompt, session)`).
 
 ## Why
 

@@ -2,7 +2,7 @@
 
 Serves ACP v2 clients directly and ACP v1 clients transparently through
 ``aclientp``'s agent-side v1 adapter (``RoutedAgentConnection`` / ``wrap_v1_client``).
-See ``ACP_V2_SERVER.md``.
+See ``README.md`` in this package.
 
 One ``AgentPoolACPAgent`` serves one connection. The sessions belong to the server's
 ``ACPSessionManager``: the connection attaches to them, and when it goes away they go on

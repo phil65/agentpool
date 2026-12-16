@@ -42,8 +42,7 @@ class SessionOverrides(Schema):
     """Commands the user allowed for the session, by their first words (for backends that
     propose such rules but can't keep them for a session: Codex)."""
 
-    # Session-scoped instructions and env vars belong here too, once the runtime can apply
-    # them (ARCHITECTURE_SESSIONS_AGENTS.md section 10.9)
+    # Session-scoped instructions and env vars belong here too, once runtimes apply them.
 
     def is_empty(self) -> bool:
         """Whether no overrides are set."""

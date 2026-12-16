@@ -56,8 +56,8 @@ the same way: "This should use https://www.openresponses.org/" on
 
 The spec requires that the server "MUST load both the input and output associated with that
 prior response"; a fork at that message does exactly that. Sessions of one agent already run
-concurrently (native agents on one instance; Claude Code, Codex, ACP and T3 agents with
-`concurrent_sessions`), as `ARCHITECTURE_SESSIONS_AGENTS.md` describes.
+concurrently (native agents on one instance; Claude Code, Codex, ACP, OpenCode V2, AG-UI, and
+T3 agents with `concurrent_sessions`).
 
 **Response ids** carry the session id and the id of the response's last message (an opaque,
 URL-safe encoding of both), so continuing needs no lookup table and works after a restart:

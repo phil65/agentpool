@@ -240,7 +240,7 @@ AgentPool acts as a protocol adapter:
 
 **T3 Code Agents** (`type: t3`)
 - Turns run as threads in a T3 Code environment (pyt3client); live updates and approvals
-  with a native sign-in (`T3_CODE_INTEGRATION.md`)
+  with a native sign-in (`docs/configuration/node-types/t3-agents.md`)
 
 **File Agents** (`type: file`)
 - Agent behavior defined by file content/prompts
@@ -401,18 +401,18 @@ The project uses entry points for extensibility:
 
 | Spec | URL | Targets | Code | Update check |
 |---|---|---|---|---|
-| Agent Client Protocol (ACP) v1 + v2 | https://agentclientprotocol.com/protocol/overview | via aclientp 0.20.0 (locked), which pins `schema-v1.39.0` and `schema-v2.0.0-beta.8`, the first schema releases with token usage (upstream #3129: `token_usage` per model call, `cumulativeUsage`; the idle `usage` is still sent for older clients) (aclientp `schema/v1/VERSION`, `schema/v2/VERSION`); both server (`AgentPoolACPAgent`) and client (`ACPAgent`) speak v2 natively, with v1 clients served via `aclientp.v1_adapter` (`RoutedAgentConnection`) and v1 agents driven via `aclientp.v1_compat.wrap_v1_compat`; MCP-over-ACP RFD (`"type": "acp"` MCP servers from the client, aclientp `mcp_over_acp`, MCP 2026-07-28); quota RFD (unstable: `quota/status`, `quota/status_update`, `-32003`, pool `url`; `agents/quota.py`); session rewind (`session/rewind`, v2 only since `schema-v1.39.0`) not implemented | `src/agentpool_server/acp_server/` (MCP-over-ACP: `mcp_over_acp.py`), `src/agentpool/agents/acp_agent/`; design: `ACP_V2_SERVER.md`, `acp_meta_field_reference.md`, `docs/mcp_architecture.md` (session-level MCP) | `python -m aclientp.schema_reference latest` (in aclientp), https://github.com/agentclientprotocol/agent-client-protocol/releases |
-| Model Context Protocol (MCP) | https://modelcontextprotocol.io/specification/2026-07-28 | follows the SDK: `mcp` 2.3.0 / `fastmcp` 4.2.6 locked (`mcp.types.LATEST_PROTOCOL_VERSION` = 2026-07-28) | `src/agentpool_server/mcp_server/`, `src/agentpool/mcp_server/`; design: `docs/mcp_architecture.md` | https://modelcontextprotocol.io/specification/latest, `uv lock --upgrade-package fastmcp` |
-| MCP Events extension (SEP-3415, `io.modelcontextprotocol/events`) | https://modelcontextprotocol.io/extensions/events/overview | fastmcp-events 4.2.6 (`fastmcp[events]`, module `fastmcp_events`; see `MCP_EVENTS.md`) | `src/agentpool/talk/mcp_events.py`, `serve_events` in `src/agentpool_server/mcp_server/`; design: `MCP_EVENTS.md` | https://github.com/modelcontextprotocol/modelcontextprotocol/pull/3415, fastmcp releases |
-| MCP Tasks extension (SEP-2663, `io.modelcontextprotocol/tasks`) | https://modelcontextprotocol.io/extensions/tasks/overview | fastmcp-tasks 4.2.6 (`mcp-tasks` extra) | `src/agentpool_server/mcp_server/`; design: `MCP_BACKGROUND_TASKS.md` | https://gofastmcp.com/docs/servers/tasks |
+| Agent Client Protocol (ACP) v1 + v2 | https://agentclientprotocol.com/protocol/overview | via aclientp 0.20.0 (locked), which pins `schema-v1.39.0` and `schema-v2.0.0-beta.8`, the first schema releases with token usage (upstream #3129: `token_usage` per model call, `cumulativeUsage`; the idle `usage` is still sent for older clients) (aclientp `schema/v1/VERSION`, `schema/v2/VERSION`); both server (`AgentPoolACPAgent`) and client (`ACPAgent`) speak v2 natively, with v1 clients served via `aclientp.v1_adapter` (`RoutedAgentConnection`) and v1 agents driven via `aclientp.v1_compat.wrap_v1_compat`; MCP-over-ACP RFD (`"type": "acp"` MCP servers from the client, aclientp `mcp_over_acp`, MCP 2026-07-28); quota RFD (unstable: `quota/status`, `quota/status_update`, `-32003`, pool `url`; `agents/quota.py`); session rewind (`session/rewind`, v2 only since `schema-v1.39.0`) not implemented | `src/agentpool_server/acp_server/` (MCP-over-ACP: `mcp_over_acp.py`), `src/agentpool/agents/acp_agent/`; design: `src/agentpool_server/acp_server/README.md`, `src/agentpool_server/acp_server/DETACHED_SESSIONS.md`, `src/agentpool/agents/acp_agent/META_REFERENCE.md`, `docs/mcp_architecture.md` (session-level MCP) | `python -m aclientp.schema_reference latest` (in aclientp), https://github.com/agentclientprotocol/agent-client-protocol/releases |
+| Model Context Protocol (MCP) | https://modelcontextprotocol.io/specification/2026-07-28 | follows the SDK: `mcp` 2.3.0 / `fastmcp` 4.2.10 locked (`mcp.types.LATEST_PROTOCOL_VERSION` = 2026-07-28) | `src/agentpool_server/mcp_server/`, `src/agentpool/mcp_server/`; design: `docs/mcp_architecture.md` | https://modelcontextprotocol.io/specification/latest, `uv lock --upgrade-package fastmcp` |
+| MCP Events extension (SEP-3415, `io.modelcontextprotocol/events`) | https://modelcontextprotocol.io/extensions/events/overview | fastmcp-events 4.2.10 (`fastmcp[events]`, module `fastmcp_events`) | `src/agentpool/talk/mcp_events.py`, `serve_events` in `src/agentpool_server/mcp_server/` (`activity_events.py`) | https://github.com/modelcontextprotocol/modelcontextprotocol/pull/3415, fastmcp releases |
+| MCP Tasks extension (SEP-2663, `io.modelcontextprotocol/tasks`) | https://modelcontextprotocol.io/extensions/tasks/overview | fastmcp-tasks 4.2.10 (`mcp-tasks` extra) | `src/agentpool_server/mcp_server/`, `src/agentpool/mcp_server/client.py` | https://gofastmcp.com/docs/servers/tasks |
 | Agent2Agent (A2A) | https://a2a-protocol.org/v1.0.0/specification/ | A2A 1.0 via fasta2a 2.1.1 (locked; agent card `protocolVersion: "1.0"`) | `src/agentpool_server/a2a_server/` | https://github.com/a2aproject/A2A/releases, https://pypi.org/project/fasta2a/ |
 | AG-UI | https://docs.ag-ui.com/spec/1.0 | 1.0 via ag-ui-protocol 1.0.0 (locked; types only, there is no Python client upstream); conformance streams of spec 1.0 in `tests/fixtures/ag_ui/streams-1.0/`, reference client `@ag-ui/client` 1.0.5 (`CLIENT_VERSION` in `scripts/agui_compliance.py`, run in CI and by `duty agui-compliance`) | `src/agentpool_server/agui_server/`, `src/agentpool/agents/agui_agent/` (consumer pipeline: `protocol.py`) | https://docs.ag-ui.com/spec/draft/changelog, https://github.com/ag-ui-protocol/ag-ui/releases |
-| OpenCode V2 HTTP API | https://opencode.ai/docs/server/ | opencode 2.5.1 (`OPENCODE_VERSION` in `src/opencode_v2_sdk/_version.py`) | `src/opencode_v2_sdk/`, `src/agentpool_server/opencode_v2_server/`, `src/agentpool/agents/opencode_v2_agent/`; design: `COMPLETE_OPENCODE_METADATA.md`, `src/agentpool_server/opencode_v2_server/README.md` | https://github.com/anomalyco/opencode/releases; bump: `duty bump-opencode <version>` (see below) |
+| OpenCode V2 HTTP API | https://opencode.ai/docs/server/ | opencode 2.5.1 (`OPENCODE_VERSION` in `src/opencode_v2_sdk/_version.py`) | `src/opencode_v2_sdk/`, `src/agentpool_server/opencode_v2_server/`, `src/agentpool/agents/opencode_v2_agent/`; design: `src/agentpool_server/opencode_v2_server/README.md`, `src/agentpool_server/opencode_v2_server/TOOL_DISPLAY.md` | https://github.com/anomalyco/opencode/releases; bump: `duty bump-opencode <version>` (see below) |
 | Open Responses | https://www.openresponses.org/specification | spec release 2026-04-24 (`OPEN_RESPONSES_SPEC` in `src/agentpool_server/openai_api_server/open_responses/_version.py`; models generated by `scripts/generate_open_responses_models.py`) | `src/agentpool_server/openai_api_server/`; design: `docs/proposals/open-responses-server.md` | https://www.openresponses.org/changelog; bump: `duty bump-open-responses <YYYY-MM-DD>`, and `SUITE_COMMIT` in `scripts/open_responses_compliance.py` (compliance suite, run in CI and by `duty open-responses-compliance`) |
 | OpenAI Chat Completions / Responses API | https://platform.openai.com/docs/api-reference/responses | unpinned (tracks latest; `openai` SDK types) | `src/agentpool_server/openai_api_server/` | https://platform.openai.com/docs/changelog |
-| Claude Code CLI | https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md | via clawd-code-sdk 1.7.0 (locked; CLI version in its `__cli_version__`) | `src/agentpool/agents/claude_code_agent/`; backlog: `CLAUDE_CODE_BACKLOG.md` | clawd-code-sdk AGENTS.md (Specs) |
-| Codex app-server | https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md | via codexed 1.13.0 (locked) | `src/agentpool/agents/codex_agent/` | codexed AGENTS.md (Specs) |
-| T3 Code | https://github.com/pingdotgg/t3code | via pyt3client 0.6.1 (locked) | `src/agentpool/agents/t3_agent/`; design: `T3_CODE_INTEGRATION.md` | pyt3client AGENTS.md (Specs) |
+| Claude Code CLI | https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md | via clawd-code-sdk 1.12.1 (locked; CLI version in its `__cli_version__`) | `src/agentpool/agents/claude_code_agent/`; open work: `BACKLOG.md` | clawd-code-sdk AGENTS.md (Specs) |
+| Codex app-server | https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md | via codexed 1.13.1 (locked) | `src/agentpool/agents/codex_agent/` | codexed AGENTS.md (Specs) |
+| T3 Code | https://github.com/pingdotgg/t3code | via pyt3client 0.8.1 (locked) | `src/agentpool/agents/t3_agent/`; docs: `docs/configuration/node-types/t3-agents.md` | pyt3client AGENTS.md (Specs) |
 
 ### Updating the OpenCode version
 
@@ -445,7 +445,7 @@ a time, and only to a `v2.x.y` tag (`releases/latest` can be the V1 line).
      (`packages/client/src/solid/data.ts`, `packages/tui/src/`, `packages/cli/src/`).
    - **Agent** (`src/agentpool/agents/opencode_v2_agent/`) and **client** (`src/opencode_v2_sdk/client.py`):
      renamed/removed fields and events they consume.
-   - Tool rendering (`tool_display.py`, `COMPLETE_OPENCODE_METADATA.md`): tool renames in the
+   - Tool rendering (`tool_display.py`, `src/agentpool_server/opencode_v2_server/TOOL_DISPLAY.md`): tool renames in the
      release notes and diffs of the TUI's tool renderers.
 4. Update the version in: the Specs row above, the server README, `docs/servers/opencode-server.md`,
    `docs/configuration/node-types/opencode-v2-agents.md`, `test_pinned_version_matches_spec` and
@@ -464,7 +464,7 @@ a time, and only to a `v2.x.y` tag (`releases/latest` can be the V1 line).
 - `src/agentpool/tools/tool.py` - Tool framework
 - `src/agentpool_server/acp_server/acp_agent.py` - ACP server agent wrapper
 - `src/agentpool/sessions/session.py` - `Session`, `SessionRegistry`
-- `ARCHITECTURE_SESSIONS_AGENTS.md` - session/agent/runtime design and its status
+- `BACKLOG.md` - open work, follow-ups, and pointers to `docs/proposals/`
 
 ## Documentation
 

@@ -4,7 +4,7 @@ Status: built 2026-12-10 (owner: default on, timeouts as below). The design belo
 current behaviour; "As built" lists where the code settled details the design left open.
 Why: an ACP server on another machine (`serve-acp --transport websocket` on the owner's
 server) as a worker that a client starts, leaves and comes back to; and the local daemon of
-`AGENT_DELEGATION.md` (`start` / `wait` / `reply`), which needs the same thing.
+`docs/proposals/agent-delegation.md` (`start` / `wait` / `reply`), which needs the same thing.
 
 ## Before (2026-12-10, `ef7f710ff`)
 

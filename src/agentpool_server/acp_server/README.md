@@ -1,9 +1,8 @@
 # ACP v2 for the agentpool ACP server
 
 Status: v2 is the core implementation (`serve-acp` serves v2 natively; v1 clients are served
-transparently through `aclientp.v1_adapter`). Built against `aclientp 0.14.0`, which pins
-`schema-v1.35.0` and `schema-v2.0.0-beta.4` plus prompt delivery (`PromptRequest.delivery`,
-`PromptCapabilities.delivery`; see the Specs table in `AGENTS.md`).
+transparently through `aclientp.v1_adapter`). Built against `aclientp 0.20.0`, which pins
+`schema-v1.39.0` and `schema-v2.0.0-beta.8` (see the Specs table in `AGENTS.md`).
 
 ## Goal
 
@@ -208,18 +207,5 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
 
 ## Open
 
-- **Subagent sessions:** Replaying child sessions on `session/resume` with `replayFrom` is
-  deferred until storage tracks the parent–child link: `log_session` does not persist
-  `parent_id` (and `Conversation.parent_id` is also used for forks), ACP child IDs and
-  `parent_tool_call_id`/metadata are ephemeral in memory, and non-native subagents
-  (teams, external agents, custom `SubAgentEvent` emitters) do not store separate child
-  histories. The turn tree (`parent` / `children`) in `docs/proposals/turn-as-unit.md` is
-  meant to provide that link.
-- **Tool call cancellation:** Cancelling a tool call that started no stoppable task is not
-  yet supported.
-- **Idle-time remote turns on `ACPAgent`:** Observing unsolicited remote turns started while
-  `ACPAgent` is idle (e.g. a remote background task completing or another client sharing
-  the session) via `BaseAgent.background_event` — plus a `remote_idle` gate before starting
-  a new prompt — is left as a follow-up (mirrors `claude_code_agent/idle_watch.py`).
-- **Transcript & message IDs:** Stable IDs per model response and a neutral transcript remain
-  tracked in `ARCHITECTURE_SESSIONS_AGENTS.md`.
+Tracked in `BACKLOG.md` (ACP section): subagent replay on `session/resume`, cancelling non-task
+tool calls, idle-time remote turns on `ACPAgent`, and stable per-response message IDs.

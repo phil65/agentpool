@@ -78,3 +78,18 @@ agents:
 - Prompts must be text: T3 threads take text messages.
 - AgentPool toolsets and MCP servers are not passed to the thread; its tools are those of the T3 provider.
 - Read-only commands (e.g. `ls`) need no approval in T3, even with `approval-required`.
+
+## Local Testing Notes
+
+When testing against T3 Code locally, run an isolated server rather than touching `~/.t3/userdata`:
+
+```bash
+t3 serve --base-dir /tmp/t3home --port 39731 --host 127.0.0.1 --no-browser /tmp/proj
+t3 auth pairing create --base-dir /tmp/t3home --json
+```
+
+When spawning Claude Code inside a test environment, unset `ANTHROPIC_API_KEY`, `CLAUDECODE`, and `CLAUDE_*` so turns use the subscription login instead of billing an API key:
+
+```bash
+env $(env | grep -oE '^(ANTHROPIC_[A-Z_]*|CLAUDECODE|CLAUDE_[A-Z_]*)' | sed 's/^/-u /') <cmd>
+```

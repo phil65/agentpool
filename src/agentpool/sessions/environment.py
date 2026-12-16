@@ -11,8 +11,6 @@ It is held in a context variable, so it reaches everything a turn runs in its ta
 tasks it starts: subagents' turns, background tasks. Work that runs in other tasks (MCP
 tool calls through the tool bridge, requests of a nested ACP agent) captures it with the
 turn and activates it there.
-
-Design: ``ARCHITECTURE_SESSIONS_AGENTS.md`` §11 (session environment).
 """
 
 from contextlib import contextmanager

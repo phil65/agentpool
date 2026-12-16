@@ -15,8 +15,7 @@ subagent B's turn (``task``), and both must find their own. So tools
 their own turn's state, and one instance runs turns of different sessions concurrently
 (where ``capabilities.concurrent_sessions``).
 
-Design: ``ARCHITECTURE_SESSIONS_AGENTS.md`` §9.3-§9.4 (runtime), §6 step 7, §11. The
-definition still lives on the agent instance; this splits off the session-bound part.
+The definition still lives on the agent instance; this splits off the session-bound part.
 """
 
 import asyncio

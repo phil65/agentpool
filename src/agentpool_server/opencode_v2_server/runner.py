@@ -1,10 +1,9 @@
 """Execution of session turns: inbox draining, agent binding and run streaming.
 
-Interim model (until sessions own their history, see ``ARCHITECTURE_SESSIONS_AGENTS.md``):
-pool agents are shared instances holding one active conversation. :class:`AgentBinder`
-serializes turns per agent instance and re-points the instance to the session of the
-current turn (``load_session`` for existing conversations, ``start_new_session`` for new
-ones) before running it.
+For agents without ``capabilities.concurrent_sessions``, pool agents are shared instances
+holding one active conversation: :class:`AgentBinder` serializes turns per agent instance
+and re-points the instance to the session of the current turn (``load_session`` for
+existing conversations, ``start_new_session`` for new ones) before running it.
 """
 
 import asyncio

@@ -2,7 +2,7 @@
 
 A turn's outcome and where its events go are independent of the ACP version: v1
 answers ``session/prompt`` with a stop reason once the turn ended, v2 reports the
-turn through ``state_update`` notifications (see ``ACP_V2_SERVER.md``). The session
+turn through ``state_update`` notifications (see ``README.md`` in this package). The session
 runs the turn (``ACPSession.run_turn``); each protocol supplies a ``TurnOutput`` and
 maps the ``TurnOutcome`` (``agentpool.turns``, shared with the other servers).
 """

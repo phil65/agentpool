@@ -1335,7 +1335,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         """Fork the OpenCode V2 session of ``source`` for ``target``.
 
         The whole one only: the server cuts ``before`` a message of its own, and we don't
-        know its IDs (``ARCHITECTURE_SESSIONS_AGENTS.md`` §10.4).
+        know its IDs.
         """
         from agentpool.agents.exceptions import UnsupportedOperationError
 
