@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 import sqlite3
 from typing import TYPE_CHECKING, Any
+from urllib.request import url2pathname
 
 import anyenv
 from pydantic_ai import (
@@ -36,6 +37,11 @@ from agentpool_storage.models import QueryFilters, StatsFilters
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+
+def _folder(path: str) -> str:
+    """A folder as the provider gives it: in the platform's spelling (backslashes on Windows)."""
+    return url2pathname(path)
 
 
 MAIN = "11111111-1111-4111-8111-111111111111"
@@ -238,9 +244,9 @@ async def test_conversations_are_sessions_newest_first(app: Path) -> None:
         "antigravity",
         MAIN,
     )
-    assert main.cwd == "/work/app"
+    assert main.cwd == _folder("/work/app")
     assert main.title == "Count the files"
-    assert main.metadata["workspaces"] == ["/work/app", "/work/lib two"]
+    assert main.metadata["workspaces"] == [_folder("/work/app"), _folder("/work/lib two")]
     assert (main.metadata["message_count"], main.metadata["step_count"]) == (5, 7)
     assert main.created_at == datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC)
     assert main.last_active == datetime(2026, 12, 2, 8, 0, 1, 123456, tzinfo=UTC)
@@ -307,7 +313,8 @@ async def test_a_conversation_in_two_indexes_is_listed_once(app: Path, tmp_path:
     assert sorted(ids) == sorted([cli_only, OTHER, MAIN, EMPTY])
     session = await provider.load_session(cli_only)
     assert session is not None
-    assert session.cwd == "/work/cli"  # The row of the directory that has the transcript
+    # The row of the directory that has the transcript
+    assert session.cwd == _folder("/work/cli")
     assert [m.content for m in await provider.get_session_messages(cli_only)] == [
         "from the cli",
         "Hello CLI.",
