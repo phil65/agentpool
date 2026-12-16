@@ -426,8 +426,8 @@ class OpenAIAPIServer(BaseServer):
             request_input = replace(request_input, context=[*earlier, *request_input.context])
         client_tools = None
         if body.tools:
-            if not isinstance(self.agent, Agent):
-                msg = f"{self.agent.name} can't call the client's tools (native agents only)"
+            if not self.agent.capabilities.session_tools:
+                msg = f"{self.agent.name} can't call the client's tools"
                 raise ApiError(400, msg, param="tools")
             try:
                 client_tools = ClientTools(body.tools)

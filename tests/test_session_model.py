@@ -178,13 +178,16 @@ async def test_agent_capabilities_and_base_fork_and_compact() -> None:
         native_fork=True,
         concurrent_sessions=True,
         session_instructions=True,
+        session_tools=True,
         native_steer=True,
     )
     assert expected_native == Agent.CAPABILITIES
     assert ClaudeCodeAgent.CAPABILITIES.native_steer
     assert ClaudeCodeAgent.CAPABILITIES.background_events
+    assert ClaudeCodeAgent.CAPABILITIES.session_tools
     assert CodexAgent.CAPABILITIES.native_steer
     assert CodexAgent.CAPABILITIES.native_fork
+    assert CodexAgent.CAPABILITIES.session_tools
     assert OpenCodeV2Agent.CAPABILITIES.native_steer
     assert OpenCodeV2Agent.CAPABILITIES.native_compaction
     assert OpenCodeV2Agent.CAPABILITIES.native_fork

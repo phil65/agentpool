@@ -113,11 +113,6 @@ agentpool 2.42.0 (2026-12-23).
   Open Responses connection (experimental there) and its Chat Completions connection are
   untested. Run it in Docker against `serve-api`, check conversations, tool call display
   (`agentpool:tool_call` vs `mcp_call`) and model selection.
-- **Session tools for external agents.** `SessionEnvironment.providers` (a session's own
-  tools) only reach native agents: the tool bridge registers one tool list per agent. Serve a
-  session's own tools on its route, so external agents (Claude Code, Codex, ACP) see them:
-  then `serve-api` client function tools work for them (now HTTP 400), and so do an ACP
-  client's MCP servers in Claude Code / Codex sessions.
 - **`serve_toolsets` for `serve-mcp`** (idea). The MCP server publishes agents
   (`serve_nodes`), prompts, skills and events, but not configured toolsets as plain MCP tools
   without an agent in between. An option like `serve_toolsets: [...]` on `MCPPoolServerConfig`

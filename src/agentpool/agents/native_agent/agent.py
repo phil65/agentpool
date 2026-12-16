@@ -153,6 +153,7 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
         native_fork=True,
         concurrent_sessions=True,
         session_instructions=True,  # Added per run (see _session_instructions)
+        session_tools=True,  # ToolManager.providers includes current_session_providers()
         native_steer=True,  # steer(): drained at the ModelRequestNode boundary
     )
 

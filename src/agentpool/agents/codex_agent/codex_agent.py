@@ -72,7 +72,11 @@ from agentpool.agents.runtime import activate, active_runtime
 from agentpool.log import get_logger
 from agentpool.mcp_server.tool_bridge import DEFAULT_ROUTE
 from agentpool.messaging import ChatMessage
-from agentpool.sessions.environment import current_instructions, instructions_update
+from agentpool.sessions.environment import (
+    current_instructions,
+    current_session_environment,
+    instructions_update,
+)
 from agentpool.tools.decisions import Approve, Deny, PermissionRule
 from agentpool.utils.streams.helpers import closing, empty_stream, merge_queue_into_iterator
 
@@ -157,6 +161,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         native_fork=True,
         concurrent_sessions=True,
         session_instructions=True,  # The thread's developer instructions, changes per turn
+        session_tools=True,  # Served per session on the tool bridge's route
         quota=True,  # account/rateLimits/read, kept current by account/rateLimits/updated
     )
 
@@ -274,6 +279,8 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         """How far each thread's MCP servers are, as Codex reports it."""
         self._mcp_unasked: dict[str, bool] = {}
         """Whether each open thread runs the configured servers' tools without asking."""
+        self._thread_has_bridge: dict[str, bool] = {}
+        """Whether each open thread was started/resumed with the tool bridge attached."""
         self._thread_modes: dict[str, ModeKind] = {}
         """The collaboration mode each thread was told (it keeps it), or may be in."""
         self._commands: dict[str, CodexCommand] = {}
@@ -402,6 +409,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
     def _open_thread(self, session: Session, mcp_servers: Mapping[str, McpServerConfig]) -> None:
         """Make ``session`` (a started or resumed thread) the thread of the session acting."""
         bridge = self._tool_bridge.resolved_server_name
+        self._thread_has_bridge[session.thread_id] = bridge in mcp_servers
         self._mcp_unasked[session.thread_id] = any(
             server.default_tools_approval_mode == "approve"
             for name, server in mcp_servers.items()
@@ -411,6 +419,19 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         self._sessions[session.thread_id] = session
         self._thread_routes[session.thread_id] = self._route
         self._release_notices(session.thread_id)
+
+    async def _prepare_session_bridge(self) -> bool:
+        """Expose the acting session's tools on its bridge route (starting the bridge if needed).
+
+        Returns whether the acting session contributes any enabled session tools.
+        """
+        env = current_session_environment()
+        has_tools = await self._tool_bridge.has_session_tools(env)
+        if has_tools:
+            await self._tool_bridge.ensure_started()
+        if self._tool_bridge.is_running:
+            await self._tool_bridge.set_route_environment(self._route, env)
+        return has_tools
 
     async def _resume_thread(self, thread_id: str) -> Session:
         """Resume ``thread_id`` for the session acting (its MCP servers on its route)."""
@@ -956,16 +977,23 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         store_history: bool = True,
     ) -> AsyncIterator[RichAgentStreamEvent[OutputDataT]]:
         """Stream events from Codex turn execution."""
-        from agentpool.agents.events import PlanUpdateEvent
+        from agentpool.agents.events import PlanUpdateEvent, ToolCallStartEvent
         from agentpool.messaging.messages import TokenCost
 
         if not self._client:
             raise AgentNotInitializedError
+        has_session_tools = await self._prepare_session_bridge()
         # The session's thread: new, or resumed in this client (e.g. after a restart)
         if self._sdk_session_id is None:
             await self._start_thread()
         elif self._sdk_session_id not in self._sessions:
             await self._resume_thread(self._sdk_session_id)
+        elif has_session_tools and not self._thread_has_bridge.get(self._sdk_session_id):
+            existing = self._sessions[self._sdk_session_id]
+            if not existing.response.thread.ephemeral:
+                await existing.unsubscribe()
+                self._mcp_status.pop(self._sdk_session_id, None)
+                await self._resume_thread(self._sdk_session_id)
         else:
             await self._apply_mcp_approvals(self._sdk_session_id)
         thread_id = self._sdk_session_id
@@ -1038,17 +1066,23 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         )
         self._adapters[thread_id] = adapter
         bridge_context = self._tool_bridge.set_run_context(
-            run_context, prompt=prompts, route=self._route
+            run_context, prompt=prompts, route=self._route, track_tool_starts=True
         )
         try:
             async with (
-                bridge_context,
+                bridge_context as bridge_route,
                 # Events of our tools (on the bridge), of subagents, and notices
                 merge_queue_into_iterator(
                     self._with_subagents(adapter), self._event_queue
                 ) as merged_events,
             ):
                 async for native_event in merged_events:
+                    if isinstance(native_event, ToolCallStartEvent):
+                        bridge_route.note_tool_start(
+                            native_event.tool_call_id,
+                            native_event.tool_name,
+                            native_event.raw_input,
+                        )
                     if isinstance(native_event, SteerInsertedEvent):
                         reconstructor.add_user_prompt(native_event.text)
                     else:

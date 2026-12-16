@@ -37,6 +37,8 @@ async def _should_confirm_tool(tool: Tool, confirmation_mode: ToolConfirmationMo
     Returns:
         True if confirmation is required
     """
+    if tool.source == "client":
+        return False
     match confirmation_mode:
         case "never":
             return False

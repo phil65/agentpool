@@ -43,6 +43,11 @@ class AgentCapabilities:
     changes since with the next turn's prompt. Otherwise servers put them (or their changes)
     into prompts."""
 
+    session_tools: bool = False
+    """Exposes a session's own tools (``SessionEnvironment.providers``) to its turns: native
+    and AG-UI agents through ``ToolManager``, and external agents (Claude Code, Codex, ACP
+    agents supporting HTTP MCP) on their ``ToolManagerBridge`` route."""
+
     background_events: bool = False
     """Backend streams between-turn / unsolicited events via ``BaseAgent.emit_event``."""
 

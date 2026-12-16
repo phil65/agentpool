@@ -61,6 +61,9 @@ class CliProcess:
     instructions: str = ""
     """The session's instructions as the process has them (its system prompt, then updates)."""
 
+    has_bridge: bool = False
+    """Whether this CLI process was started with the tool bridge in its MCP servers."""
+
     last_used: float = field(default_factory=time.monotonic)
     """When a turn last started on it (closing idle processes: least recent first)."""
 
