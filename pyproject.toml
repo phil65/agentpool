@@ -59,7 +59,7 @@ dependencies = [
   "promptantic>=2.1.0",
   "psygnal>=0.11.1",
   "pydantic>=2.10.0",
-  "pydantic-ai-slim[openai,google,anthropic,mistral,retries]>=2.77.0",
+  "pydantic-ai-slim[openai,google,anthropic,mistral,retries]>=2.81.0",  # 2.81: the capability spec functions the native agent's `capabilities` use
   # Only add below (Copier)
   "pydantic-monty>=0.0.11",
   "pydocket>=0.16.1",
