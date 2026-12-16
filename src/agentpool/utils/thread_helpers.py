@@ -6,14 +6,17 @@ to sequential or I/O-only concurrent execution on standard builds.
 """
 
 import asyncio
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from functools import wraps
+import os
 import sys
 from typing import TYPE_CHECKING
 
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Iterable
+    from collections.abc import Awaitable, Callable, Generator, Iterable
+    from concurrent.futures import Future
 
 
 # Detect free-threading support once at import time
@@ -23,6 +26,8 @@ FREE_THREADED = getattr(sys, "_is_gil_enabled", lambda: True)() is False
 # Based on benchmarks: thread pool setup costs ~50-100ms, so only parallelize
 # when the sequential work would take longer than that
 MIN_ITEMS_FOR_PARALLEL = 10
+# Worker threads of parallel_imap unless told otherwise (16 were no faster than 8)
+IMAP_WORKERS = 8
 
 
 def parallel_map[T, R](
@@ -58,6 +63,53 @@ def parallel_map[T, R](
 
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         return list(executor.map(func, items_list))
+
+
+def parallel_imap[T, R](
+    func: Callable[[T], R],
+    items: Iterable[T],
+    *,
+    max_workers: int | None = None,
+    ahead: int | None = None,
+) -> Generator[R]:
+    """Lazy parallel_map: the results in input order, computed a few items ahead.
+
+    On free-threaded Python the next ``ahead`` items are computed in threads while the
+    caller uses a result: at most that many results wait to be used, so memory stays
+    bounded and a caller that stops early wastes little. Closing the iterator (or
+    dropping it) cancels the calls that haven't started. On standard builds each item is
+    computed when its result is asked for.
+
+    Like parallel_map, only for CPU-bound work. Measured on free-threaded 3.14 (16 cores),
+    parsing 672 JSONL transcripts (277 MB, two of them 17 MB): 2.7s in one thread, 1.0s
+    with the defaults, 0.9s with 64 ahead, 0.65s with all of them ahead. The results wait
+    for the slowest item before them, so a larger ``ahead`` buys little for its memory.
+
+    Args:
+        func: Function to apply to each item
+        items: Iterable of items to process
+        max_workers: Maximum worker threads (default: 8, at most the CPUs available)
+        ahead: How many items to compute ahead of the caller (default: twice the workers)
+
+    Returns:
+        Iterator of results in same order as input items
+    """
+    if not FREE_THREADED:
+        yield from map(func, items)
+        return
+    workers = max_workers or min(IMAP_WORKERS, os.process_cpu_count() or 1)
+    ahead = ahead or 2 * workers
+    executor = ThreadPoolExecutor(max_workers=workers)
+    pending: deque[Future[R]] = deque()
+    try:
+        for item in items:
+            pending.append(executor.submit(func, item))
+            if len(pending) >= ahead:
+                yield pending.popleft().result()
+        while pending:
+            yield pending.popleft().result()
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
 
 
 def parallel_starmap[R](

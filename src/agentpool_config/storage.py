@@ -306,6 +306,49 @@ class T3StorageConfig(BaseStorageProviderConfig):
         return T3StorageProvider(self)
 
 
+class AntigravityStorageConfig(BaseStorageProviderConfig):
+    """Google Antigravity native storage format configuration.
+
+    Reads the conversations the Antigravity desktop app and the ``agy`` CLI keep on disk:
+    the index in ``conversation_summaries.db`` and the transcripts under
+    ``brain/<conversation id>/.system_generated/logs/``. Needs neither a running app nor
+    the Antigravity SDK.
+
+    This is a READ-ONLY provider - it never writes to Antigravity's files. (Reading the
+    index while the app is closed makes SQLite create its empty ``-wal`` and ``-shm`` files.)
+    """
+
+    model_config = ConfigDict(json_schema_extra={"x-doc-title": "Antigravity Storage"})
+
+    type: Literal["antigravity"] = Field("antigravity", init=False)
+    """Google Antigravity native storage configuration."""
+
+    paths: list[str] = Field(
+        default_factory=lambda: ["~/.gemini/antigravity", "~/.gemini/antigravity-cli"],
+        examples=[["~/.gemini/antigravity", "~/.gemini/antigravity-cli"], ["/data/antigravity"]],
+        title="Antigravity data directories",
+    )
+    """Antigravity app data directories (the desktop app's and the CLI's by default).
+
+    The desktop app's index also lists the CLI's conversations, whose transcripts are in
+    the CLI's directory: a conversation found in several directories is listed once.
+    Directories that don't exist are skipped."""
+
+    agent_name: str = Field(default="antigravity", title="Agent name")
+    """The agent the conversations are listed under."""
+
+    include_subagents: bool = Field(default=False, title="Include subagent conversations")
+    """Whether to list the conversations of subagents too (with their parent's ID).
+
+    Their messages can be read by ID and their tokens count in the statistics either way."""
+
+    def get_provider(self) -> StorageProvider:
+        """Create an Antigravity storage provider instance."""
+        from agentpool_storage.antigravity_provider import AntigravityStorageProvider
+
+        return AntigravityStorageProvider(self)
+
+
 StorageProviderConfig = Annotated[
     SQLStorageConfig
     | FileStorageConfig
@@ -314,7 +357,8 @@ StorageProviderConfig = Annotated[
     | ZedStorageConfig
     | ACPStorageConfig
     | CodexStorageConfig
-    | T3StorageConfig,
+    | T3StorageConfig
+    | AntigravityStorageConfig,
     Field(discriminator="type"),
 ]
 

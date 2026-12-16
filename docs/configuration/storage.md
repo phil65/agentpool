@@ -17,8 +17,15 @@ The storage configuration defines how agent interactions, messages, and tool usa
 ///
 
 Besides AgentPool's own SQL and file storage, providers read and write the native session
-stores of Claude Code, Codex, Zed, T3 Code and ACP agents, so their conversations show up as
-AgentPool sessions.
+stores of Claude Code, Codex, Zed, T3 Code, Google Antigravity and ACP agents, so their
+conversations show up as AgentPool sessions.
+
+The `antigravity` provider is read-only and needs neither a running app nor the Antigravity
+SDK: it lists the conversations of the desktop app and the `agy` CLI from their index
+(`conversation_summaries.db` under `~/.gemini/antigravity` and `~/.gemini/antigravity-cli`) and
+reads messages, token usage and text from the transcripts Antigravity writes for each
+conversation. A conversation without a transcript (one without steps, or of an old version) is
+listed without messages.
 
 ## Configuration Reference
 

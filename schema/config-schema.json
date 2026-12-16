@@ -4341,6 +4341,86 @@
       ],
       "type": "string"
     },
+    "AntigravityStorageConfig": {
+      "additionalProperties": false,
+      "description": "Google Antigravity native storage format configuration.\n\nReads the conversations the Antigravity desktop app and the ``agy`` CLI keep on disk:\nthe index in ``conversation_summaries.db`` and the transcripts under\n``brain/<conversation id>/.system_generated/logs/``. Needs neither a running app nor\nthe Antigravity SDK.\n\nThis is a READ-ONLY provider - it never writes to Antigravity's files. (Reading the\nindex while the app is closed makes SQLite create its empty ``-wal`` and ``-shm`` files.)",
+      "properties": {
+        "type": {
+          "const": "antigravity",
+          "default": "antigravity",
+          "description": "Google Antigravity native storage configuration.",
+          "title": "Type",
+          "type": "string"
+        },
+        "log_messages": {
+          "default": true,
+          "description": "Whether to log messages",
+          "title": "Log messages",
+          "type": "boolean"
+        },
+        "agents": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional set of agent names to include. If None, logs all agents.",
+          "title": "Agent filter"
+        },
+        "log_sessions": {
+          "default": true,
+          "description": "Whether to log conversations",
+          "title": "Log conversations",
+          "type": "boolean"
+        },
+        "log_commands": {
+          "default": true,
+          "description": "Whether to log command executions",
+          "title": "Log commands",
+          "type": "boolean"
+        },
+        "paths": {
+          "description": "Antigravity app data directories (the desktop app's and the CLI's by default).\n\nThe desktop app's index also lists the CLI's conversations, whose transcripts are in\nthe CLI's directory: a conversation found in several directories is listed once.\nDirectories that don't exist are skipped.",
+          "examples": [
+            [
+              "~/.gemini/antigravity",
+              "~/.gemini/antigravity-cli"
+            ],
+            [
+              "/data/antigravity"
+            ]
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Antigravity data directories",
+          "type": "array"
+        },
+        "agent_name": {
+          "default": "antigravity",
+          "description": "The agent the conversations are listed under.",
+          "title": "Agent name",
+          "type": "string"
+        },
+        "include_subagents": {
+          "default": false,
+          "description": "Whether to list the conversations of subagents too (with their parent's ID).\n\nTheir messages can be read by ID and their tokens count in the statistics either way.",
+          "title": "Include subagent conversations",
+          "type": "boolean"
+        }
+      },
+      "title": "AntigravityStorageConfig",
+      "type": "object",
+      "x-doc-title": "Antigravity Storage"
+    },
     "AntigravityThinkingLevel": {
       "enum": [
         "minimal",
@@ -36059,6 +36139,7 @@
                 "discriminator": {
                   "mapping": {
                     "acp": "#/$defs/ACPStorageConfig",
+                    "antigravity": "#/$defs/AntigravityStorageConfig",
                     "claude": "#/$defs/ClaudeStorageConfig",
                     "codex": "#/$defs/CodexStorageConfig",
                     "file": "#/$defs/FileStorageConfig",
@@ -36093,6 +36174,9 @@
                   },
                   {
                     "$ref": "#/$defs/T3StorageConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/AntigravityStorageConfig"
                   }
                 ]
               },

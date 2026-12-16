@@ -148,6 +148,7 @@ The codebase is organized into focused packages under `src/`:
   - `zed_provider/` - Zed IDE storage integration
   - `claude_provider/` - Claude storage integration
   - `codex_provider/` - Codex storage integration
+  - `antigravity_provider/` - Antigravity's conversations on disk (index + JSONL transcripts), read-only
   - `acp_provider/`, `file_provider/`, `memory_provider/`
 
 - **`agentpool_cli/`** - Command-line interface
@@ -252,7 +253,7 @@ AgentPool acts as a protocol adapter:
 - SQL-based with SQLModel/SQLAlchemy
 - Per-agent or shared database
 - Analytics via CLI: `agentpool history stats`
-- Providers that read another tool's history (Claude Code, Codex, Zed, T3, ACP) set
+- Providers that read another tool's history (Claude Code, Codex, Zed, T3, Antigravity, ACP) set
   `owns_data = False`: `StorageManager.reset` skips them, and the Claude provider's `reset`
   never deletes Claude Code transcripts. Session ids that become file names are validated.
 

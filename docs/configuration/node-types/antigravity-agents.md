@@ -36,6 +36,7 @@ To use an existing Google account login and its quota via the installed `agy` CL
 - AgentPool `tools` and toolsets are exposed to Antigravity through an in-process Streamable HTTP MCP bridge (`ToolManagerBridge`), alongside any configured `mcp_servers`.
 - Structured output (`output_type` / `to_structured()`) uses Antigravity's native `response_schema` and `finish` tool.
 - Sessions are persisted under `save_dir` (defaulting to an AgentPool-managed data directory) so `load_session` and config option changes can resume existing conversations.
+- The agent lists the sessions AgentPool stored for it. The conversations of the Antigravity desktop app and the `agy` CLI are read by the `antigravity` [storage provider](../storage.md) (`storage: providers: [{type: antigravity}]`), from Antigravity's own files.
 
 ## Configuration Reference
 

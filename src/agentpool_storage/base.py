@@ -61,7 +61,7 @@ class StorageProvider:
     """Whether agentpool owns the stored data.
 
     False for providers that read another tool's history (Claude Code, Codex, Zed,
-    T3, ACP servers). ``StorageManager.reset`` never resets those.
+    T3, Antigravity, ACP servers). ``StorageManager.reset`` never resets those.
     """
 
     def __init__(self, config: BaseStorageProviderConfig) -> None:
