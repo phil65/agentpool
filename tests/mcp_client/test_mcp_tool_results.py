@@ -235,14 +235,11 @@ async def main():
 
 
 async def test_codemode_stub_return_types() -> None:
-    """Without an output schema the result is mostly text, not the dict it used to promise.
-
-    (``Any`` would be exact: schemez renders an empty return schema as ``str``.)
-    """
+    """Without an output schema the result can be anything, not the dict it used to promise."""
     agent = Agent(name="caller", model="test", mcp_servers=[CONFIG], tool_mode="codemode")
     async with asyncio.timeout(TIMEOUT), agent:
         (execute,) = await agent.tools.get_tools()
-    assert "async def text_only() -> str" in execute.description
+    assert "async def text_only() -> Any" in execute.description
     assert "async def point() -> dict[str, typing.Any]" in execute.description
     assert "async def word() -> str" in execute.description
 
