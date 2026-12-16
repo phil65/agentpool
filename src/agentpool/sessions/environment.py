@@ -98,6 +98,17 @@ def use_session_environment(environment: SessionEnvironment | None) -> Generator
         _CURRENT.set(previous)
 
 
+@contextmanager
+def without_session_environment() -> Generator[None]:
+    """Temporarily clear the acting session environment (for agent-wide queries)."""
+    previous = _CURRENT.get()
+    _CURRENT.set(None)
+    try:
+        yield
+    finally:
+        _CURRENT.set(previous)
+
+
 @dataclass(frozen=True, slots=True)
 class SubagentRunContext:
     """Identifies the active subagent run in this async context."""

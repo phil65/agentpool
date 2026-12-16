@@ -168,6 +168,7 @@ class AGUIAgent[TDeps = None](BaseAgent[TDeps, str]):
         multimodal_input=True,
         native_fork=True,  # Each request brings the whole conversation: a fork is a new thread
         concurrent_sessions=True,  # A thread per session over one client
+        session_tools=True,  # ToolManager.get_tools() includes current_session_providers()
     )
 
     def __init__(

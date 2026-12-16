@@ -49,7 +49,11 @@ from agentpool.log import get_logger
 from agentpool.mcp_server.tool_bridge import DEFAULT_ROUTE
 from agentpool.messaging import ChatMessage
 from agentpool.messaging.messages import TokenCost
-from agentpool.sessions.environment import current_instructions, instructions_update
+from agentpool.sessions.environment import (
+    current_instructions,
+    current_session_environment,
+    instructions_update,
+)
 from agentpool.sessions.models import SessionData
 from agentpool.tools.decisions import Approve
 from agentpool.utils.streams import merge_queue_into_iterator
@@ -173,6 +177,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         background_events=True,
         concurrent_sessions=True,  # A CLI process per session (see cli_process)
         session_instructions=True,  # The process's system prompt, changes with the next turn
+        session_tools=True,  # Served per session on the tool bridge's route
         quota=True,  # get_usage, kept current by the rate limit events of the stream
     )
     TITLES_OWN_SESSIONS: ClassVar = True
@@ -482,12 +487,26 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
     def _pre_plan_mode(self, mode: PermissionMode) -> None:
         self._proc().pre_plan_mode = mode
 
+    async def _prepare_session_bridge(self) -> bool:
+        """Expose the acting session's tools on its bridge route (starting the bridge if needed).
+
+        Returns whether the acting session contributes any enabled session tools.
+        """
+        env = current_session_environment()
+        has_tools = await self._tool_bridge.has_session_tools(env)
+        if has_tools:
+            await self._tool_bridge.ensure_started()
+        if self._tool_bridge.is_running:
+            await self._tool_bridge.set_route_environment(self._route, env)
+        return has_tools
+
     async def _open_process(self) -> CliProcess:
         """Start the CLI process of the session acting (resuming its Claude session).
 
         Connected in the background from within the session's context, which the SDK's
         callbacks and the idle watcher inherit. Then idle processes beyond the limit close.
         """
+        await self._prepare_session_bridge()
         process = self._proc()
         process.last_used = time.monotonic()
         formatted_prompt = await self.sys_prompts.format_system_prompt(self)
@@ -495,6 +514,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         # prompt; later changes into the prompt of the next turn (see _stream_turn)
         process.instructions = current_instructions()
         system_prompt = "\n\n".join(p for p in (formatted_prompt, process.instructions) if p)
+        process.has_bridge = self._tool_bridge.is_running
         process.client = self._get_client(system_prompt=system_prompt)
         process.connection_task = asyncio.create_task(self._do_connect())
         self._schedule_closing(keep=process)
@@ -803,6 +823,11 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         tc_id = context.tool_use_id
         display_name = strip_mcp_prefix(tool_name)
         self.log.debug("Permission request", tool_name=display_name, tool_call_id=tc_id)
+        if display_name != tool_name:
+            # A client function tool (served on the bridge): the client itself runs it
+            route_tool = await self._tool_bridge.route_tool(self._route, display_name)
+            if route_tool is not None and route_tool.source == "client":
+                return PermissionResultAllow()
         if (run_context := self._tool_bridge.context(self._route)) is None:
             raise RuntimeError("Permission callback invoked outside of an active run")
         ctx = replace(
@@ -1206,9 +1231,13 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         from agentpool.agents.claude_code_agent.stream_adapter import ClaudeCodeStreamedResponse
 
         # The session's CLI process: started (resuming its Claude session) on first use
+        has_session_tools = await self._prepare_session_bridge()
         process = self._process
         if process is None or process.client is None:
             process = await self._open_process()
+        elif has_session_tools and not process.has_bridge:
+            await self.reconnect(resume_session=True)
+            process = self._proc()
         process.last_used = time.monotonic()
         await self.ensure_initialized()
         # Resolve input provider: explicit parameter overrides agent default
