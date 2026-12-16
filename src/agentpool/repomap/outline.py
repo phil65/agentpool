@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from tree_sitter import Node
 
 from agentpool.repomap.languages import filename_to_grammar, get_parser, is_language_supported
-from agentpool.repomap.tags import get_tags_from_content
+from agentpool.repomap.tags import BODY_NODE_TYPES, get_tags_from_content
 
 
 MAX_HEADER_LINES = 10
@@ -124,14 +124,19 @@ def get_file_map_from_content(content: str, filename: str, max_tokens: int = 204
 def _lines_to_show(root: Node, source_lines: list[str], lois: set[int]) -> set[int]:
     """Pick the lines of an outline: the lines of interest plus their scopes' headers.
 
-    A scope is a syntax node; its header is the line it starts on. When several
-    multi-line nodes start on one line, the header is the smallest of them without
-    its last line (at most ``MAX_HEADER_LINES``), which shows a wrapped signature whole.
+    A scope is a syntax node; its header is the line it starts on. A wrapped opener
+    (a parameter list, a condition, a decorator's arguments over several lines) is shown
+    too: when several multi-line nodes start on that line and the smallest ends before
+    the largest, the header is the smallest without its last line (at most
+    ``MAX_HEADER_LINES``). Body blocks don't count: ``function f() {`` opens its body
+    on the header line, and that body is not a header.
     A header on the file's first line is not added. Gaps of one line and the blank
     line after a shown line are filled in.
 
-    The selection is the one grep-ast's ``TreeContext`` makes with parent context only
-    (https://github.com/paul-gauthier/grep-ast, Apache-2.0), computed here.
+    Based on the selection grep-ast's ``TreeContext`` makes with parent context only
+    (https://github.com/paul-gauthier/grep-ast, Apache-2.0). That one takes the
+    smallest node whatever it is, which shows up to ten body lines per brace-language
+    definition.
 
     Args:
         root: Root node of the parsed file
@@ -141,14 +146,14 @@ def _lines_to_show(root: Node, source_lines: list[str], lois: set[int]) -> set[i
     if not lois:
         return set()
     ordered_lois = sorted(lois)
-    multi_line: dict[int, list[tuple[int, int]]] = {}  # start line -> (size, end line)
+    openers: dict[int, list[int]] = {}  # start line -> sizes of the multi-line nodes there
     scope_starts: set[int] = set()  # start lines of the nodes around a line of interest
     stack = [root]
     while stack:
         node = stack.pop()
         start, end = node.start_point[0], node.end_point[0]
-        if end > start:
-            multi_line.setdefault(start, []).append((end - start, end))
+        if end > start and node.type not in BODY_NODE_TYPES:
+            openers.setdefault(start, []).append(end - start)
         position = bisect_left(ordered_lois, start)
         if position < len(ordered_lois) and ordered_lois[position] <= end:
             scope_starts.add(start)
@@ -158,10 +163,9 @@ def _lines_to_show(root: Node, source_lines: list[str], lois: set[int]) -> set[i
     for start in scope_starts:
         if start == 0:
             continue
-        candidates = multi_line.get(start, [])
-        if len(candidates) > 1:
-            size, end = min(candidates)
-            show.update(range(start, start + min(size, MAX_HEADER_LINES)))
+        sizes = openers.get(start, [])
+        if len(sizes) > 1 and (smallest := min(sizes)) < max(sizes):
+            show.update(range(start, start + min(smallest, MAX_HEADER_LINES)))
         else:
             show.add(start)
 

@@ -69,6 +69,72 @@ if (
         return 1
 """
 
+BRACES_SOURCE = """\
+export function total(shapes: number[]): number {
+  let sum = 0;
+  for (const shape of shapes) {
+    sum += shape;
+  }
+  if (sum > 10) {
+    return 10;
+  } else {
+    return sum;
+  }
+}
+
+export function wrapped(
+  first: number,
+  second: number,
+): number {
+  return first + second;
+}
+
+export class Circle {
+  constructor(private r: number) {}
+
+  area(): number {
+    const squared = this.r ** 2;
+    return Math.PI * squared;
+  }
+}
+
+describe("shapes", () => {
+  const circle = new Circle(1);
+
+  function helper(): number {
+    return circle.area();
+  }
+});
+"""
+
+PY_BODIES_SOURCE = """\
+class First:
+    def method(self) -> int:
+        value = 1
+        other = 2
+        return value + other
+
+    def second(self) -> int:
+        return 2
+
+
+class Documented:
+    \"\"\"A documented class.
+
+    More about it.
+    And more.
+    \"\"\"
+
+    def method(self) -> int:
+        return 1
+"""
+
+
+def _outline_lines(content: str, filename: str) -> list[str]:
+    outline = get_file_map_from_content(content, filename)
+    assert outline is not None
+    return outline.split(f"{filename}:\n", 1)[1].splitlines()
+
 
 def _shown(source: str, lois: set[int]) -> set[int]:
     root = get_parser("python").parse(source.encode()).root_node
@@ -96,10 +162,44 @@ def test_tsx_uses_the_tsx_grammar():
     assert "│export function Button({ label }: Props) {  # [5-7]" in outline
 
 
+def test_a_body_that_opens_on_the_header_line_is_not_shown():
+    assert _outline_lines(BRACES_SOURCE, "shapes.ts") == [
+        "│export function total(shapes: number[]): number {  # [1-11]",
+        "⋮",
+        "│export function wrapped(  # [13-18]",
+        "│  first: number,",
+        "│  second: number,",
+        "⋮",
+        "│export class Circle {  # [20-27]",
+        "│  constructor(private r: number) {}  # [21]",
+        "│",
+        "│  area(): number {  # [23-26]",
+        "⋮",
+        '│describe("shapes", () => {',
+        "⋮",
+        "│  function helper(): number {  # [32-34]",
+        "⋮",
+    ]
+
+
+def test_a_class_body_shows_its_first_line_only():
+    assert _outline_lines(PY_BODIES_SOURCE, "mod.py") == [
+        "│class First:  # [1-8]",
+        "│    def method(self) -> int:  # [2-5]",
+        "⋮",
+        "│    def second(self) -> int:  # [7-8]",
+        "⋮",
+        "│class Documented:  # [11-19]",
+        '│    """A documented class.',
+        "│",
+        "⋮",
+        "│    def method(self) -> int:  # [18-19]",
+        "⋮",
+    ]
+
+
 def test_a_wrapped_scope_header_is_shown_without_its_last_line():
-    outline = get_file_map_from_content(WRAPPED_SCOPE_SOURCE, "mod.py")
-    assert outline is not None
-    assert outline.split("mod.py:\n", 1)[1].splitlines() == [
+    assert _outline_lines(WRAPPED_SCOPE_SOURCE, "mod.py") == [
         "⋮",
         "│if (",
         '│    sys.platform == "win32"',
