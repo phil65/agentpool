@@ -50,7 +50,7 @@ ExecutionEnvironmentToolName = Literal[
 ]
 
 SkillsToolName = Literal["load_skill", "list_skills", "read_skill_file"]
-CodeToolName = Literal["format_code", "ast_grep"]
+CodeToolName = Literal["format_code", "run_diagnostics"]
 PlanToolName = Literal["get_plan", "add_plan_entry", "update_plan_entry", "remove_plan_entry"]
 PlanToolMode = Literal["granular", "declarative"]
 

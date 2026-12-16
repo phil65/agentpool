@@ -27,13 +27,13 @@ async def test_skills_tool_filtering():
 
 async def test_code_toolset_filtering():
     """Test filtering tools in code toolset."""
-    config = CodeToolsetConfig(tools={"format_code": True, "ast_grep": False})
+    config = CodeToolsetConfig(tools={"format_code": True, "run_diagnostics": False})
     provider = config.get_provider()
     tools = await provider.get_tools()
     tool_names = {t.name for t in tools}
 
     assert "format_code" in tool_names
-    assert "ast_grep" not in tool_names
+    assert "run_diagnostics" not in tool_names
 
 
 async def test_filtering_provider_delegates_attributes():

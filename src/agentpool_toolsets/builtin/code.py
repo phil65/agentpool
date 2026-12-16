@@ -1,9 +1,7 @@
 """Provider for code formatting and linting tools."""
 
-import importlib.util
 from pathlib import Path
-import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from upathtools import is_directory
 
@@ -19,7 +17,7 @@ from agentpool_toolsets.fsspec_toolset.diagnostics import (
 
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Sequence
+    from collections.abc import Sequence
 
     from exxec.base import ExecutionEnvironment
     from fsspec.asyn import AsyncFileSystem
@@ -29,7 +27,7 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-# Map file extensions to ast-grep language identifiers
+# File extensions and the language names the formatter registry knows them by
 EXTENSION_TO_LANGUAGE: dict[str, str] = {
     ".py": "python",
     ".js": "javascript",
@@ -53,50 +51,8 @@ EXTENSION_TO_LANGUAGE: dict[str, str] = {
 }
 
 
-_METAVAR_RE = re.compile(r"\$\$\$([A-Z_][A-Z0-9_]*)|\$([A-Z_][A-Z0-9_]*)")
-
-
-def _rule_metavars(rule: Any) -> set[str]:
-    """Names of the metavariables a rule (its patterns, at any depth) defines."""
-    match rule:
-        case str():
-            return {multi or single for multi, single in _METAVAR_RE.findall(rule)}
-        case dict():
-            return {name for value in rule.values() for name in _rule_metavars(value)}
-        case list():
-            return {name for value in rule for name in _rule_metavars(value)}
-        case _:
-            return set()
-
-
-def _substitute_metavars(
-    match: Any, fix_pattern: str, source_code: str, defined: Collection[str] = ()
-) -> str:
-    """Substitute $METAVARS and $$$METAVARS in fix pattern with captured values.
-
-    One pass over the pattern, each metavariable matched with its whole name: replacing
-    them one after another with `str.replace` would turn the `$A` inside `$AB` into the
-    capture of `$A`. A `$$$` metavariable of the rule (``defined``) that matched no node
-    becomes empty; unknown metavariables are left as they are. Offsets from ast-grep
-    are character offsets, so they index `source_code` directly.
-    """
-
-    def replace(m: re.Match[str]) -> str:
-        if multi := m.group(1):
-            if captured_list := match.get_multiple_matches(multi):
-                start_idx = captured_list[0].range().start.index
-                end_idx = captured_list[-1].range().end.index
-                return source_code[start_idx:end_idx]
-            return "" if multi in defined else m.group(0)
-        if captured := match.get_match(m.group(2)):
-            return captured.text()
-        return m.group(0)
-
-    return _METAVAR_RE.sub(replace, fix_pattern)
-
-
 def _detect_language(path: str) -> str | None:
-    """Detect ast-grep language from file extension."""
+    """The language of a file, from its extension."""
     suffix = Path(path).suffix.lower()
     return EXTENSION_TO_LANGUAGE.get(suffix)
 
@@ -159,8 +115,6 @@ class CodeTools(ResourceProvider):
             return self._tools
 
         self._tools = [self.create_tool(self.format_code, category="execute")]
-        if importlib.util.find_spec("ast_grep_py"):
-            self._tools.append(self.create_tool(self.ast_grep, category="search", idempotent=True))
         # Always register - checks for env at runtime (self.execution_env or agent.env).
         # It runs external checkers (ty, pyright, mypy, biome, ...) in the environment,
         # which may load project config and plugins: an execute tool that needs
@@ -232,118 +186,6 @@ class CodeTools(ResourceProvider):
 
         except Exception as e:  # noqa: BLE001
             return f"❌ Error: {type(e).__name__}: {e}"
-
-    async def ast_grep(  # noqa: D417
-        self,
-        agent_ctx: AgentContext,
-        path: str,
-        rule: dict[str, Any],
-        fix: str | None = None,
-        dry_run: bool = True,
-    ) -> dict[str, Any]:
-        """Search or transform code in a file using AST patterns.
-
-        Uses ast-grep for structural code search and rewriting based on abstract
-        syntax trees. More precise than regex - understands code structure.
-
-        Args:
-            path: Path to the file to analyze
-            rule: AST matching rule dict (see examples below)
-            fix: Optional replacement pattern using $METAVARS from the rule
-            dry_run: If True, show changes without applying. If False, write changes.
-
-        Returns:
-            Dict with matches and optionally transformed code
-
-        ## Pattern Syntax
-
-        - `$NAME` - captures single node (identifier, expression, etc.)
-        - `$$$ITEMS` - captures multiple nodes (arguments, statements, etc.)
-        - Patterns match structurally, not textually
-
-        ## Rule Keys
-
-        | Key | Description | Example |
-        |-----|-------------|---------|
-        | pattern | Code pattern with metavars | `"print($MSG)"` |
-        | kind | AST node type | `"function_definition"` |
-        | regex | Regex on node text | `"^test_"` |
-        | inside | Must be inside matching node | `{"kind": "class_definition"}` |
-        | has | Must contain matching node | `{"pattern": "return"}` |
-        | all | All rules must match | `[{"kind": "call"}, {"has": ...}]` |
-        | any | Any rule must match | `[{"pattern": "print"}, {"pattern": "log"}]` |
-
-        ## Examples
-
-        **Find all print calls:**
-        ```
-        rule={"pattern": "print($MSG)"}
-        ```
-
-        **Find and replace console.log:**
-        ```
-        rule={"pattern": "console.log($MSG)"}
-        fix="logger.info($MSG)"
-        ```
-
-        **Find functions containing await:**
-        ```
-        rule={
-            "kind": "function_definition",
-            "has": {"pattern": "await $EXPR"}
-        }
-        ```
-        """
-        from ast_grep_py import SgRoot
-
-        resolved = self._resolve_path(path, agent_ctx)
-        fs = self._get_fs(agent_ctx)
-
-        # Detect language from extension
-        language = _detect_language(path)
-        if not language:
-            return {"error": f"Cannot detect language for: {path}"}
-
-        # Read file
-        try:
-            content = await fs._cat_file(resolved)
-            code = content.decode("utf-8") if isinstance(content, bytes) else content
-        except FileNotFoundError:
-            return {"error": f"File not found: {path}"}
-
-        root = SgRoot(code, language)
-        node = root.root()
-        matches = node.find_all(**rule)
-
-        result: dict[str, Any] = {
-            "path": path,
-            "language": language,
-            "match_count": len(matches),
-            "matches": [
-                {
-                    "text": m.text(),
-                    "range": {
-                        "start": {"line": m.range().start.line, "column": m.range().start.column},
-                        "end": {"line": m.range().end.line, "column": m.range().end.column},
-                    },
-                    "kind": m.kind(),
-                }
-                for m in matches
-            ],
-        }
-
-        if fix and matches:
-            defined = _rule_metavars(rule)
-            edits = [m.replace(_substitute_metavars(m, fix, code, defined)) for m in matches]
-            fixed_code = node.commit_edits(edits)
-            result["fixed_code"] = fixed_code
-            result["dry_run"] = dry_run
-
-            if not dry_run:
-                await fs._pipe_file(resolved, fixed_code.encode("utf-8"))
-                result["written"] = True
-
-        return result
 
     async def run_diagnostics(self, agent_ctx: AgentContext, path: str) -> str:  # noqa: D417
         """Run LSP diagnostics (type checking, linting) on files.

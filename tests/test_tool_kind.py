@@ -40,7 +40,6 @@ BUILTIN_TOOLS = [
     ("agent_cli", "other"),
     # code, execution environment, debug
     ("format_code", "execute"),
-    ("ast_grep", "search"),
     ("run_diagnostics", "execute"),
     ("start_process", "execute"),
     ("get_process_output", "execute"),
