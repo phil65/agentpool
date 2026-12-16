@@ -3,8 +3,13 @@
 from typing import TYPE_CHECKING
 
 from agentpool.repomap import languages
-from agentpool.repomap.languages import filename_to_grammar, get_supported_languages
-from agentpool.repomap.outline import get_file_map_from_content
+from agentpool.repomap.languages import (
+    GRAMMARS,
+    filename_to_grammar,
+    get_parser,
+    get_supported_languages,
+)
+from agentpool.repomap.outline import _lines_to_show, get_file_map_from_content
 from agentpool.repomap.tags import get_tags_from_content
 
 
@@ -52,6 +57,23 @@ class B:
         self.y = 2
 """
 
+WRAPPED_SCOPE_SOURCE = """\
+import sys
+
+if (
+    sys.platform == "win32"
+    and sys.version_info >= (3, 14)
+):
+
+    def helper() -> int:
+        return 1
+"""
+
+
+def _shown(source: str, lois: set[int]) -> set[int]:
+    root = get_parser("python").parse(source.encode()).root_node
+    return _lines_to_show(root, source.splitlines(), lois)
+
 
 def _defs(content: str, filename: str) -> set[str]:
     return {t.name for t in get_tags_from_content(content, filename) if t.kind == "def"}
@@ -69,6 +91,41 @@ def test_tsx_uses_the_tsx_grammar():
     assert filename_to_grammar("App.tsx") == "tsx"
     assert filename_to_grammar("app.ts") == "typescript"
     assert {"Props", "Button"} <= _defs(TSX_SOURCE, "App.tsx")
+    outline = get_file_map_from_content(TSX_SOURCE, "App.tsx")
+    assert outline is not None
+    assert "│export function Button({ label }: Props) {  # [5-7]" in outline
+
+
+def test_a_wrapped_scope_header_is_shown_without_its_last_line():
+    outline = get_file_map_from_content(WRAPPED_SCOPE_SOURCE, "mod.py")
+    assert outline is not None
+    assert outline.split("mod.py:\n", 1)[1].splitlines() == [
+        "⋮",
+        "│if (",
+        '│    sys.platform == "win32"',
+        "│    and sys.version_info >= (3, 14)",
+        "⋮",
+        "│    def helper() -> int:  # [8-9]",
+        "⋮",
+    ]
+
+
+def test_a_scope_on_the_first_line_is_not_shown():
+    source = "class A:\n    def f(self):\n        pass\n"
+    assert _shown(source, {1}) == {1}
+
+
+def test_one_line_gaps_and_the_blank_line_after_a_shown_line_are_filled():
+    source = "a = 1\nb = 2\nc = 3\n\nd = 4\ne = 5\n"
+    assert _shown(source, {0, 2}) == {0, 1, 2, 3}
+
+
+def test_no_lines_of_interest_show_nothing():
+    assert _shown("a = 1\n", set()) == set()
+
+
+def test_every_extension_has_a_tag_query():
+    assert set(GRAMMARS.values()) == get_supported_languages()
 
 
 def test_identical_signatures_get_their_own_line_ranges():

@@ -1,6 +1,11 @@
 """Language support utilities for tree-sitter."""
 
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
+
+
+if TYPE_CHECKING:
+    from tree_sitter import Language, Parser
 
 
 QUERY_DIRS = ("tree-sitter-language-pack", "tree-sitter-languages")
@@ -14,10 +19,73 @@ QUERY_DIRS = ("tree-sitter-language-pack", "tree-sitter-languages")
 QUERY_ALIASES = {"tsx": "typescript"}
 """Grammars that share another language's tag query."""
 
-GRAMMAR_OVERRIDES = {".tsx": "tsx"}
-"""Extensions whose grammar differs from grep-ast's mapping.
+GRAMMARS = {
+    ".ino": "arduino",
+    ".c": "c",
+    ".h": "c",
+    ".chatito": "chatito",
+    ".clj": "clojure",
+    ".cljc": "clojure",
+    ".cljs": "clojure",
+    ".edn": "clojure",
+    ".cl": "commonlisp",
+    ".lisp": "commonlisp",
+    ".cc": "cpp",
+    ".cpp": "cpp",
+    ".cxx": "cpp",
+    ".h++": "cpp",
+    ".hpp": "cpp",
+    ".hxx": "cpp",
+    ".cs": "csharp",
+    ".d": "d",
+    ".dart": "dart",
+    ".el": "elisp",
+    ".ex": "elixir",
+    ".exs": "elixir",
+    ".elm": "elm",
+    ".f": "fortran",
+    ".f03": "fortran",
+    ".f08": "fortran",
+    ".f90": "fortran",
+    ".f95": "fortran",
+    ".gleam": "gleam",
+    ".go": "go",
+    ".hs": "haskell",
+    ".hcl": "hcl",
+    ".tf": "hcl",
+    ".tfvars": "hcl",
+    ".java": "java",
+    ".js": "javascript",
+    ".jsx": "javascript",
+    ".mjs": "javascript",
+    ".kt": "kotlin",
+    ".kts": "kotlin",
+    ".lua": "lua",
+    ".m": "matlab",
+    ".mat": "matlab",
+    ".ml": "ocaml",
+    ".mli": "ocaml_interface",
+    ".php": "php",
+    ".pony": "pony",
+    ".properties": "properties",
+    ".py": "python",
+    ".R": "r",
+    ".r": "r",
+    ".rkt": "racket",
+    ".rb": "ruby",
+    ".rs": "rust",
+    ".sc": "scala",
+    ".scala": "scala",
+    ".sol": "solidity",
+    ".swift": "swift",
+    ".tsx": "tsx",  # not "typescript": that grammar cannot parse JSX
+    ".ts": "typescript",
+    ".rules": "udev",
+}
+"""File extension -> tree-sitter grammar, for the grammars that have a tag query here.
 
-grep-ast maps ``.tsx`` to the TypeScript grammar, which cannot parse JSX.
+An extension belongs in this table only together with a ``<grammar>-tags.scm`` file
+(or a ``QUERY_ALIASES`` entry) under ``repomap/queries``.
 """
 
 
@@ -30,12 +98,21 @@ def filename_to_grammar(fname: str) -> str | None:
     Returns:
         Grammar name, or None if the file type is unknown
     """
-    from grep_ast import filename_to_lang  # type: ignore[import-untyped]
+    return GRAMMARS.get(Path(fname).suffix)
 
-    if grammar := GRAMMAR_OVERRIDES.get(Path(fname).suffix):
-        return grammar
-    lang: str | None = filename_to_lang(fname)
-    return lang
+
+def get_language(grammar: str) -> Language:
+    """Get a grammar's tree-sitter language (fetched on first use by the language pack)."""
+    from tree_sitter_language_pack import SupportedLanguage, get_language
+
+    return get_language(cast(SupportedLanguage, grammar))
+
+
+def get_parser(grammar: str) -> Parser:
+    """Get a new tree-sitter parser for a grammar."""
+    from tree_sitter import Parser
+
+    return Parser(get_language(grammar))
 
 
 def get_scm_fname(lang: str) -> Path | None:
@@ -65,10 +142,7 @@ def get_supported_languages() -> set[str]:
     Returns:
         Set of language identifiers that have query files
     """
-    from grep_ast.parsers import PARSERS  # type: ignore[import-untyped]
-
-    languages = set(PARSERS.values()) | set(GRAMMAR_OVERRIDES.values())
-    return {lang for lang in languages if get_scm_fname(lang)}
+    return {lang for lang in set(GRAMMARS.values()) if get_scm_fname(lang)}
 
 
 def is_language_supported(fname: str) -> bool:
@@ -86,13 +160,10 @@ def is_language_supported(fname: str) -> bool:
 
 def get_supported_languages_md() -> str:
     """Generate markdown table of supported languages."""
-    from grep_ast.parsers import PARSERS
-
     supported = get_supported_languages()
     # Group by language
     lang_exts: dict[str, list[str]] = {}
-    for ext, lang in PARSERS.items():
-        grammar = GRAMMAR_OVERRIDES.get(ext, lang)
+    for ext, grammar in GRAMMARS.items():
         if grammar in supported:
             lang_exts.setdefault(grammar, []).append(ext)
 

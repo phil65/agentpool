@@ -119,9 +119,7 @@ braintrust = ["braintrust", "autoevals"]  # Braintrust Prompt Hub
 clipboard = ["copykitten"]  # Clipboard functionality
 coding = [
   "rustworkx>=0.17.1",
-  "grep-ast",
-  # <2: 2.x is a new API without get_parser / get_language, which grep-ast imports
-  "tree-sitter-language-pack>=1.6.2,<2",
+  "tree-sitter-language-pack>=1.6.2",  # 1.x and 2.x: the repo map only needs get_language
   "tree-sitter>=0.25.2",
   "tree-sitter-python>=0.25.0",
   "tree-sitter-c>=0.24.1",
