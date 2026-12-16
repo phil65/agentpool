@@ -2,7 +2,7 @@
 
 import inspect
 import re
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 
 if TYPE_CHECKING:
@@ -63,18 +63,15 @@ class FileTags(NamedTuple):
 
 def _load_parser_and_query(filename: str) -> tuple[Parser, Query] | None:
     """Get the tree-sitter parser and tag query for a file, if both are available."""
-    from grep_ast.tsl import get_language, get_parser  # type: ignore[import-untyped]
-    from tree_sitter import Query, QueryError
-    from tree_sitter_language_pack import SupportedLanguage
+    from tree_sitter import Parser, Query, QueryError
 
-    from agentpool.repomap.languages import filename_to_grammar, get_scm_fname
+    from agentpool.repomap.languages import filename_to_grammar, get_language, get_scm_fname
 
     if not (grammar := filename_to_grammar(filename)) or not (scm := get_scm_fname(grammar)):
         return None
-    lang = cast(SupportedLanguage, grammar)
     try:
-        language = get_language(lang)
-        parser: Parser = get_parser(lang)
+        language = get_language(grammar)
+        parser = Parser(language)
     except Exception:  # noqa: BLE001
         return None
     try:
