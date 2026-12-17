@@ -374,8 +374,8 @@ def _client_tools(agent: BaseAgent[Any, Any], tools: Sequence[Tool]) -> ClientTo
     """The application's tools, for agents that can call them."""
     if not tools:
         return None
-    if not isinstance(agent, Agent):
-        logger.warning("Only native agents can call the application's tools", agent=agent.name)
+    if not agent.capabilities.session_tools:
+        logger.warning("Agent cannot call the application's tools", agent=agent.name)
         return None
     usable: list[Tool] = []
     for tool in tools:

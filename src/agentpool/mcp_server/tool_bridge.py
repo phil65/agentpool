@@ -20,15 +20,18 @@ backends get in the MCP server config they are handed.
 """
 
 import asyncio
+from collections import deque
 from contextlib import asynccontextmanager, nullcontext, suppress
 from dataclasses import dataclass, field, replace
 import inspect
+import json
 import secrets
 import socket
 import time
 from typing import TYPE_CHECKING, Any, Self, cast, get_type_hints
 from urllib.parse import quote
 from uuid import uuid4
+from weakref import WeakSet
 
 import anyio
 from pydantic_ai import RunContext, RunUsage
@@ -41,11 +44,13 @@ from agentpool.sessions.environment import (
     SessionEnvironment,
     current_session_environment,
     use_session_environment,
+    without_session_environment,
 )
 from agentpool.utils.network import BearerAuth, wait_until_started
 from agentpool.utils.signatures import (
     annotation_names,
     filter_schema_params,
+    get_forwardref_signature,
     get_params_matching_predicate,
 )
 
@@ -54,7 +59,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 
     from fastmcp import Context, FastMCP
-    from fastmcp.tools import ToolResult as FastMCPToolResult
+    from fastmcp.tools import Tool as FastMCPTool, ToolResult as FastMCPToolResult
     from pydantic_ai import UserContent
     from uvicorn import Server
 
@@ -72,6 +77,18 @@ DEFAULT_ROUTE = ""
 ROUTE_PARAM = "route"
 """Query parameter of the bridge URL naming the route (see ``url_for``)."""
 
+_TOOL_START_WAIT_SECONDS = 0.5
+"""How long a bridge tool call waits for its backend's ToolCallStartEvent to arrive."""
+
+
+@dataclass(slots=True)
+class _StartedCall:
+    """A tool call announced on the backend's stream, awaiting bridge correlation."""
+
+    tool_call_id: str
+    tool_name: str
+    raw_input: dict[str, Any]
+
 
 @dataclass
 class BridgeRoute:
@@ -83,7 +100,67 @@ class BridgeRoute:
     prompt: str | Sequence[UserContent] | None = None
     """Prompt of the running turn (needed for a stub RunContext)."""
     environment: SessionEnvironment | None = None
-    """Session environment of the running turn: its tool calls run in it."""
+    """Session environment of this route: its tool calls run in it and see its providers."""
+    tracks_tool_starts: bool = False
+    """Whether the active turn feeds ``ToolCallStartEvent``s into :meth:`note_tool_start`."""
+    mcp_sessions: WeakSet[Any] = field(default_factory=WeakSet, repr=False)
+    """Active MCP server sessions that have requested tools on this route."""
+    last_tool_signature: tuple[tuple[str, str, str], ...] | None = field(default=None, repr=False)
+    """Signature of session tools last active on this route (detects cross-turn changes)."""
+    _started_calls: deque[_StartedCall] = field(default_factory=deque, repr=False)
+    _call_started: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
+
+    def note_tool_start(
+        self,
+        tool_call_id: str,
+        tool_name: str,
+        raw_input: Mapping[str, Any] | None = None,
+    ) -> None:
+        """Record a ``ToolCallStartEvent`` from the backend so MCP calls match its ID."""
+        self._started_calls.append(_StartedCall(tool_call_id, tool_name, dict(raw_input or {})))
+        event = self._call_started
+        self._call_started = asyncio.Event()
+        event.set()
+
+    def _pop_started_call(self, tool_name: str, args: Mapping[str, Any]) -> str | None:
+        for call in self._started_calls:
+            if call.tool_name == tool_name and call.raw_input == args:
+                self._started_calls.remove(call)
+                return call.tool_call_id
+        for call in self._started_calls:
+            if call.tool_name == tool_name:
+                self._started_calls.remove(call)
+                return call.tool_call_id
+        return None
+
+    async def resolve_tool_call_id(
+        self,
+        mcp_context: Context | None,
+        tool_name: str,
+        args: Mapping[str, Any],
+    ) -> str:
+        """Resolve the backend's ``tool_call_id`` for an incoming bridge call."""
+        if (claude_id := _extract_claude_tool_call_id(mcp_context)) is not None:
+            return claude_id
+        if self.tracks_tool_starts:
+            if (matched := self._pop_started_call(tool_name, args)) is not None:
+                return matched
+            try:
+                async with asyncio.timeout(_TOOL_START_WAIT_SECONDS):
+                    while True:
+                        await self._call_started.wait()
+                        if (matched := self._pop_started_call(tool_name, args)) is not None:
+                            return matched
+            except TimeoutError:
+                pass
+        return str(uuid4())
+
+    def record_session(self, mcp_context: Context | None) -> None:
+        """Remember the MCP ``ServerSession`` serving this route for list-changed pushes."""
+        if mcp_context is None:
+            return
+        with suppress(LookupError, RuntimeError):
+            self.mcp_sessions.add(mcp_context.session)
 
 
 def _request_route() -> str:
@@ -107,10 +184,23 @@ def _is_annotation_of_type(annotation: Any, type_name: str) -> bool:
     return type_name in annotation_names(annotation)
 
 
+def _get_context_params(fn: Callable[..., Any], type_name: str) -> list[inspect.Parameter]:
+    """Get signature parameters whose annotation matches ``type_name``."""
+    try:
+        sig = get_forwardref_signature(fn)
+    except ValueError, TypeError:
+        return []
+    return [p for p in sig.parameters.values() if _is_annotation_of_type(p.annotation, type_name)]
+
+
 def _get_context_param_names(fn: Callable[..., Any], type_name: str) -> set[str]:
-    """Get parameter names that are AgentContext (to be auto-injected)."""
+    """Get keyword-addressable parameter names matching ``type_name`` (for schema filtering)."""
     return get_params_matching_predicate(
-        fn, lambda p: _is_annotation_of_type(p.annotation, type_name)
+        fn,
+        lambda p: (
+            p.kind != inspect.Parameter.POSITIONAL_ONLY
+            and _is_annotation_of_type(p.annotation, type_name)
+        ),
     )
 
 
@@ -153,21 +243,19 @@ def _create_stub_run_context(
     )
 
 
-def _extract_tool_call_id(context: Context | None) -> str:
-    """Extract Claude's original tool_call_id from request metadata.
-
-    Claude Code passes the tool_use_id via the _meta field as
-    'claudecode/toolUseId'. This allows us to maintain consistent
-    tool_call_ids across ToolCallStartEvent and ToolCallCompleteEvent.
-
-    Falls back to generating a UUID if not available.
-    """
+def _extract_claude_tool_call_id(context: Context | None) -> str | None:
+    """Extract Claude's original tool_call_id from request metadata, if present."""
     if context and (request_ctx := context.request_context) and request_ctx.meta:
         claude_tool_id = request_ctx.meta.get("claudecode/toolUseId")
         if isinstance(claude_tool_id, str):
             logger.debug("Extracted Claude tool_call_id", tool_call_id=claude_tool_id)
             return claude_tool_id
-    return str(uuid4())  # Generate fallback UUID if no tool_call_id found in meta
+    return None
+
+
+def _extract_tool_call_id(context: Context | None) -> str:
+    """Extract Claude's original tool_call_id from request metadata, else a fresh UUID."""
+    return _extract_claude_tool_call_id(context) or str(uuid4())
 
 
 def _annotations_resolve(fn: Any) -> bool:
@@ -232,6 +320,22 @@ class ToolManagerBridge:
     _socket: socket.socket | None = field(default=None, init=False, repr=False)
     """The listening socket (bound by us, served by uvicorn)."""
 
+    _start_lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False, repr=False)
+    """Serializes lazy starts from concurrent sessions."""
+
+    @property
+    def is_running(self) -> bool:
+        """Whether the bridge HTTP server is started and bound."""
+        return self._actual_port is not None
+
+    async def ensure_started(self) -> None:
+        """Start the bridge if it isn't running yet (safe under concurrency)."""
+        if self._actual_port is not None:
+            return
+        async with self._start_lock:
+            if self._actual_port is None:
+                await self.start()
+
     def route(self, key: str = DEFAULT_ROUTE) -> BridgeRoute:
         """The route ``key`` (created on first use, then kept)."""
         if (route := self._routes.get(key)) is None:
@@ -257,6 +361,74 @@ class ToolManagerBridge:
                 return self.route(key)
         return self.route(_request_route())
 
+    async def _session_tools(self, environment: SessionEnvironment | None) -> list[Tool]:
+        """Enabled tools contributed by ``environment``'s session-scoped providers."""
+        if environment is None or not environment.providers:
+            return []
+        return [
+            tool
+            for provider in environment.providers
+            for tool in await provider.get_tools()
+            if tool.enabled
+        ]
+
+    async def has_session_tools(self, environment: SessionEnvironment | None) -> bool:
+        """Whether ``environment`` contributes any enabled session tools."""
+        return bool(await self._session_tools(environment))
+
+    async def route_tool(self, route: str, tool_name: str) -> Tool | None:
+        """Look up a session tool named ``tool_name`` on ``route``, if one exists."""
+        bridge_route = self._routes.get(route)
+        if bridge_route is None:
+            return None
+        for tool in await self._session_tools(bridge_route.environment):
+            if tool.name == tool_name:
+                return tool
+        return None
+
+    async def _tool_signature(
+        self, environment: SessionEnvironment | None
+    ) -> tuple[tuple[str, str, str], ...]:
+        tools = await self._session_tools(environment)
+        return tuple(
+            (
+                tool.name,
+                tool.description or "",
+                json.dumps(tool.schema["function"].get("parameters", {}), sort_keys=True),
+            )
+            for tool in tools
+        )
+
+    async def set_route_environment(
+        self,
+        route: str = DEFAULT_ROUTE,
+        environment: SessionEnvironment | None = None,
+    ) -> bool:
+        """Bind ``environment`` to ``route`` and notify its MCP sessions if its tools changed.
+
+        Returns whether the route's session tool set changed from its previous value.
+        """
+        bridge_route = self.route(route)
+        bridge_route.environment = environment
+        signature = await self._tool_signature(environment)
+        previous = bridge_route.last_tool_signature
+        bridge_route.last_tool_signature = signature
+        if previous is not None and previous != signature:
+            await self.notify_route_tools_changed(route)
+            return True
+        return False
+
+    async def notify_route_tools_changed(self, route: str = DEFAULT_ROUTE) -> None:
+        """Push ``notifications/tools/list_changed`` to MCP clients connected on ``route``."""
+        if self._mcp is not None:
+            await self._mcp.notify_tools_changed()
+        bridge_route = self._routes.get(route)
+        if bridge_route is None:
+            return
+        for session in list(bridge_route.mcp_sessions):
+            with suppress(Exception):
+                await session.send_tool_list_changed()
+
     async def __aenter__(self) -> Self:
         """Start the MCP server."""
         await self.start()
@@ -272,6 +444,7 @@ class ToolManagerBridge:
 
         self._mcp = FastMCP(name=self.resolved_server_name)
         await self._register_tools()
+        self._mcp.add_provider(self._make_route_provider())
         self._subscribe_to_tool_changes()
         await self._start_server()
 
@@ -303,14 +476,16 @@ class ToolManagerBridge:
         logger.info("ToolManagerBridge stopped")
 
     def _subscribe_to_tool_changes(self) -> None:
-        """Subscribe to tool changes from all providers via signals."""
-        for provider in self.node.tools.providers:
-            provider.tools_changed.connect(self._on_tools_changed)
+        """Subscribe to tool changes from all agent-level providers via signals."""
+        with without_session_environment():
+            for provider in self.node.tools.providers:
+                provider.tools_changed.connect(self._on_tools_changed)
 
     def _unsubscribe_from_tool_changes(self) -> None:
-        """Disconnect from tool change signals on all providers."""
-        for provider in self.node.tools.providers:
-            provider.tools_changed.disconnect(self._on_tools_changed)
+        """Disconnect from tool change signals on all agent-level providers."""
+        with without_session_environment():
+            for provider in self.node.tools.providers:
+                provider.tools_changed.disconnect(self._on_tools_changed)
 
     async def _on_tools_changed(self, event: ResourceChangeEvent) -> None:
         """Handle tool changes from a provider."""
@@ -335,7 +510,8 @@ class ToolManagerBridge:
 
         provider = self._mcp.local_provider
         current_names = {tool.name for tool in await provider.list_tools()}
-        new_tools = await self.node.tools.get_tools(state="enabled")
+        with without_session_environment():
+            new_tools = await self.node.tools.get_tools(state="enabled")
         new_names = {t.name for t in new_tools}
         # Remove tools that are no longer present
         for name in current_names - new_names:
@@ -376,19 +552,71 @@ class ToolManagerBridge:
         return self.server_name or f"agentpool-{self.node.name}-tools"
 
     async def _register_tools(self) -> None:
-        """Register all node tools with the FastMCP server."""
+        """Register all agent-level node tools with the FastMCP server."""
         if not self._mcp:
             return
 
-        tools = await self.node.tools.get_tools(state="enabled")
+        with without_session_environment():
+            tools = await self.node.tools.get_tools(state="enabled")
         for tool in tools:
             self._register_single_tool(tool)
         logger.info("Registered tools with MCP bridge", tools=[t.name for t in tools])
+
+    def _make_route_provider(self) -> Any:
+        """Build a dynamic FastMCP provider serving each route's ``SessionEnvironment`` tools."""
+        from fastmcp.server.dependencies import get_context
+        from fastmcp.server.providers import Provider
+
+        bridge = self
+
+        class _RouteToolsProvider(Provider):
+            async def get_tasks(self) -> Sequence[Any]:
+                # Route tools are session-scoped and never background tasks; returning []
+                # also avoids probing HTTP request state during server startup.
+                return []
+
+            def _current_route(self) -> BridgeRoute:
+                route = bridge.route(_request_route())
+                with suppress(LookupError):
+                    route.record_session(get_context())
+                return route
+
+            async def _list_tools(self) -> Sequence[FastMCPTool]:
+                route = self._current_route()
+                tools = await bridge._session_tools(route.environment)
+                if not tools:
+                    return []
+                static_names = (
+                    {t.name for t in await bridge._mcp.local_provider.list_tools()}
+                    if bridge._mcp is not None
+                    else set()
+                )
+                seen: set[str] = set()
+                wrapped: list[FastMCPTool] = []
+                for tool in tools:
+                    if tool.name in static_names or tool.name in seen:
+                        continue
+                    seen.add(tool.name)
+                    wrapped.append(bridge._wrap_tool(tool))
+                return wrapped
+
+            async def _get_tool(self, name: str, version: Any = None) -> FastMCPTool | None:
+                route = self._current_route()
+                for tool in await bridge._session_tools(route.environment):
+                    if tool.name == name:
+                        return bridge._wrap_tool(tool)
+                return None
+
+        return _RouteToolsProvider()
 
     def _register_single_tool(self, tool: Tool) -> None:
         """Register a single tool with the FastMCP server."""
         if not self._mcp:
             return
+        self._mcp.add_tool(self._wrap_tool(tool))
+
+    def _wrap_tool(self, tool: Tool) -> FastMCPTool:
+        """Wrap an agentpool ``Tool`` as a FastMCP ``Tool`` with context bridging."""
         from fastmcp.exceptions import ToolError as FastMCPToolError
         from fastmcp.tools import Tool as FastMCPTool
 
@@ -460,10 +688,10 @@ class ToolManagerBridge:
                     mcp_context: Context | None = get_context()
                 except LookupError:
                     mcp_context = None
-                # Try to get Claude's original tool_call_id from request metadata
-                tc_id = _extract_tool_call_id(mcp_context)
                 # Derive per-call context from the context of the turn on this route
                 route = await self._bridge.call_route(mcp_context)
+                route.record_session(mcp_context)
+                tc_id = await route.resolve_tool_call_id(mcp_context, self._tool.name, args)
                 base = route.context or self._bridge.node.get_context()
                 args_ = args.copy()
                 ctx = replace(base, tool_name=self._tool.name, tool_call_id=tc_id, tool_input=args_)
@@ -532,9 +760,7 @@ class ToolManagerBridge:
                     case _:
                         return self.convert_result(result)
 
-        # Create a custom FastMCP Tool that wraps our tool
-        bridge_tool = _BridgeTool(tool=tool, bridge=self)
-        self._mcp.add_tool(bridge_tool)
+        return _BridgeTool(tool=tool, bridge=self)
 
     @asynccontextmanager
     async def set_run_context(
@@ -543,6 +769,7 @@ class ToolManagerBridge:
         prompt: str | Sequence[UserContent] | None = None,
         *,
         route: str = DEFAULT_ROUTE,
+        track_tool_starts: bool = False,
     ) -> AsyncGenerator[BridgeRoute]:
         """Make ``context`` the context of tool calls on ``route`` while a turn runs.
 
@@ -552,18 +779,28 @@ class ToolManagerBridge:
             context: Base AgentContext of the turn (deps, input_provider, runtime, ...)
             prompt: The turn's prompt (needed for a stub RunContext)
             route: Route of the turn's session (see :meth:`url_for`)
+            track_tool_starts: Whether the caller feeds ``ToolCallStartEvent``s into
+                :meth:`BridgeRoute.note_tool_start` for tool-call ID correlation
         """
         bridge_route = self.route(route)
+        previous_env = bridge_route.environment
+        previous_sig = bridge_route.last_tool_signature
         bridge_route.context = context
         bridge_route.prompt = prompt
-        bridge_route.environment = current_session_environment()
+        bridge_route.tracks_tool_starts = track_tool_starts
+        bridge_route._started_calls.clear()
+        if (active_env := current_session_environment()) is not None:
+            await self.set_route_environment(route, active_env)
         try:
             yield bridge_route
         finally:
             if bridge_route.context is context:  # Not taken over by a later turn
                 bridge_route.context = None
                 bridge_route.prompt = None
-                bridge_route.environment = None
+                bridge_route.tracks_tool_starts = False
+                bridge_route._started_calls.clear()
+                bridge_route.environment = previous_env
+                bridge_route.last_tool_signature = previous_sig
 
     async def invoke_tool_with_context(
         self,
@@ -598,17 +835,28 @@ class ToolManagerBridge:
 
         fn = tool.get_callable()
         tool_input = dict(kwargs)  # What hooks see: the caller's arguments, no contexts
-        # Inject AgentContext parameters, over any value a caller passed for them
-        context_param_names = _get_context_param_names(fn, "AgentContext")
-        kwargs |= dict.fromkeys(context_param_names, ctx)
-        # Inject RunContext parameters (as stub since we're outside pydantic-ai)
-        run_context_param_names = _get_context_param_names(fn, "RunContext")
-        if run_context_param_names:
-            stub_run_ctx = _create_stub_run_context(ctx, prompt=prompt)
-            kwargs |= dict.fromkeys(run_context_param_names, stub_run_ctx)
+        # Inject AgentContext / RunContext parameters (positional-only params go in pos_args
+        # so tools like ClientTools can accept arbitrary keyword argument names like "ctx").
+        agent_params = _get_context_params(fn, "AgentContext")
+        run_params = _get_context_params(fn, "RunContext")
+        stub_run_ctx = _create_stub_run_context(ctx, prompt=prompt) if run_params else None
+        pos_args: list[Any] = []
+        param_values: dict[str, Any] = {p.name: ctx for p in agent_params}
+        if stub_run_ctx is not None:
+            param_values |= {p.name: stub_run_ctx for p in run_params}
+        for param in (*agent_params, *run_params):
+            if param.kind == inspect.Parameter.POSITIONAL_ONLY:
+                continue
+            kwargs[param.name] = param_values[param.name]
+        if any(p.kind == inspect.Parameter.POSITIONAL_ONLY for p in (*agent_params, *run_params)):
+            pos_args.extend(
+                param_values[param.name]
+                for param in get_forwardref_signature(fn).parameters.values()
+                if param.kind == inspect.Parameter.POSITIONAL_ONLY and param.name in param_values
+            )
 
         start_time = time.perf_counter()
-        result = fn(**kwargs)
+        result = fn(*pos_args, **kwargs)
         if inspect.isawaitable(result):
             result = await result
         duration_ms = (time.perf_counter() - start_time) * 1000
