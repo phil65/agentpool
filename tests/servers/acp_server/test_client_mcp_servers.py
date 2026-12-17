@@ -146,7 +146,9 @@ class _Served:
 
     async def new_session(self, *, mcp: bool) -> str:
         servers = [_echo_server()] if mcp else []
-        response = await self.conn.new_session(NewSessionRequest(cwd=".", mcp_servers=servers))
+        response = await self.conn.new_session(
+            NewSessionRequest(cwd=str(Path.cwd()), mcp_servers=servers)
+        )
         return response.session_id
 
     async def prompt(self, session_id: str) -> str:
@@ -202,9 +204,10 @@ async def test_client_mcp_tools_are_only_in_their_session() -> None:
                 protocol_version=2, info=v2.Implementation(name="test", version="1")
             )
         )
-        request = v2.NewSessionRequest(cwd=".", mcp_servers=[_v2_echo_server()])
+        cwd = str(Path.cwd())
+        request = v2.NewSessionRequest(cwd=cwd, mcp_servers=[_v2_echo_server()])
         with_mcp = (await acp_agent.new_session(request)).session_id
-        without = (await acp_agent.new_session(v2.NewSessionRequest(cwd="."))).session_id
+        without = (await acp_agent.new_session(v2.NewSessionRequest(cwd=cwd))).session_id
         manager = acp_agent.session_manager
 
         async def tool_names(session_id: str) -> set[str]:
@@ -242,7 +245,7 @@ async def test_pool_mcp_prompts_become_commands_without_client_servers() -> None
                 protocol_version=2, info=v2.Implementation(name="test", version="1")
             )
         )
-        response = await acp_agent.new_session(v2.NewSessionRequest(cwd="."))
+        response = await acp_agent.new_session(v2.NewSessionRequest(cwd=str(Path.cwd())))
         session = acp_agent.session_manager.get_session(response.session_id)
         assert session is not None
         await session.tasks.complete_tasks()  # Its setup runs in the background
@@ -274,7 +277,7 @@ async def test_a_failing_agent_does_not_kill_the_pool() -> None:
             )
         )
         with pytest.raises(RequestError):
-            await acp_agent.new_session(v2.NewSessionRequest(cwd="."))
+            await acp_agent.new_session(v2.NewSessionRequest(cwd=str(Path.cwd())))
 
 
 async def test_a_failing_pool_mcp_server_does_not_kill_the_pool() -> None:

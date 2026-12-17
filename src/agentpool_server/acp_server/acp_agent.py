@@ -9,9 +9,12 @@ One ``AgentPoolACPAgent`` serves one connection. The sessions belong to the serv
 without it (``DETACHED_SESSIONS.md``).
 """
 
+import asyncio
 import contextlib
 from dataclasses import KW_ONLY, dataclass, field
 from importlib.metadata import version as _version
+import os
+from pathlib import PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Any, assert_never
 import uuid
 
@@ -26,6 +29,7 @@ from agentpool.log import get_logger
 from agentpool.sessions.environment import use_session_environment
 from agentpool.utils.tasks import TaskManager
 from agentpool_server.acp_server.converters import (
+    given,
     system_prompt_text,
     to_auth_status_response,
     to_quota_pools,
@@ -77,21 +81,25 @@ async def _copy_config_options(source: ACPSession, target: ACPSession) -> None:
         for o in await target.config_options()
         if isinstance(o, v2.SelectSessionConfigOption | v2.BooleanSessionConfigOption)
     }
-    for option in await source.config_options():
-        if not isinstance(option, v2.SelectSessionConfigOption | v2.BooleanSessionConfigOption):
-            continue
-        match option, current.get(option.config_id):
-            case (
-                v2.SelectSessionConfigOption(current_value=value)
-                | v2.BooleanSessionConfigOption(current_value=value),
-                v2.SelectSessionConfigOption() | v2.BooleanSessionConfigOption() as mine,
-            ) if mine.current_value != value:
-                try:
-                    await target.set_mode(value, category_id=option.config_id)
-                except UnknownModeError, UnknownCategoryError:
-                    logger.warning("Fork could not take an option", option=option.config_id)
-            case _:
-                pass
+    target._suppress_state_updates = True
+    try:
+        for option in await source.config_options():
+            if not isinstance(option, v2.SelectSessionConfigOption | v2.BooleanSessionConfigOption):
+                continue
+            match option, current.get(option.config_id):
+                case (
+                    v2.SelectSessionConfigOption(current_value=value)
+                    | v2.BooleanSessionConfigOption(current_value=value),
+                    v2.SelectSessionConfigOption() | v2.BooleanSessionConfigOption() as mine,
+                ) if mine.current_value != value:
+                    try:
+                        await target.set_mode(value, category_id=option.config_id)
+                    except UnknownModeError, UnknownCategoryError:
+                        logger.warning("Fork could not take an option", option=option.config_id)
+                case _:
+                    pass
+    finally:
+        target._suppress_state_updates = False
 
 
 async def _set_mode(session: ACPSession, mode_id: str, *, category_id: str) -> None:
@@ -102,17 +110,52 @@ async def _set_mode(session: ACPSession, mode_id: str, *, category_id: str) -> N
         raise RequestError.invalid_params({"details": str(exc)}) from exc
 
 
-def _validate_mcp_servers(
+def _is_absolute_path(path: str) -> bool:
+    """Whether ``path`` is an absolute POSIX or Windows path."""
+    return bool(path) and (PurePosixPath(path).is_absolute() or PureWindowsPath(path).is_absolute())
+
+
+def _validate_session_setup(
     params: v2.NewSessionRequest | v2.ResumeSessionRequest | v2.ForkSessionRequest,
 ) -> None:
-    """Reject unknown MCP transports before creating or looking up a session."""
-    if not v2.is_set(params.mcp_servers):
-        return
-    for server in params.mcp_servers:
-        if isinstance(server, v2.UnknownMcpServer):
-            raise RequestError.invalid_params({
-                "details": f"Unsupported MCP transport: {server.type!r}"
-            })
+    """Validate common session setup parameters before creating or looking up a session."""
+    if not _is_absolute_path(params.cwd):
+        raise RequestError.invalid_params({
+            "cwd": params.cwd,
+            "details": "cwd must be an absolute path",
+        })
+    if v2.is_set(params.additional_directories):
+        for directory in params.additional_directories:
+            if not _is_absolute_path(directory):
+                raise RequestError.invalid_params({
+                    "additionalDirectories": directory,
+                    "details": "additionalDirectories entries must be absolute paths",
+                })
+    if v2.is_set(params.mcp_servers):
+        seen_names: set[str] = set()
+        for server in params.mcp_servers:
+            if isinstance(server, v2.UnknownMcpServer):
+                raise RequestError.invalid_params({
+                    "details": f"Unsupported MCP transport: {server.type!r}"
+                })
+            if server.name in seen_names:
+                raise RequestError.invalid_params({
+                    "details": f"Duplicate MCP server name: {server.name!r}"
+                })
+            seen_names.add(server.name)
+            if isinstance(server, v2.McpServerStdio) and not _is_absolute_path(server.command):
+                msg = f"Stdio MCP server command must be an absolute path: {server.command!r}"
+                raise RequestError.invalid_params({"details": msg})
+    system_prompt_text(params.system_prompt)
+    if v2.is_set(params.config_options) and params.config_options:
+        seen_configs: set[str] = set()
+        for option in params.config_options:
+            if option.config_id in seen_configs:
+                raise RequestError.invalid_params({
+                    "configId": option.config_id,
+                    "details": f"Duplicate initial config option: {option.config_id!r}",
+                })
+            seen_configs.add(option.config_id)
 
 
 @dataclass(eq=False)  # Connections compare (and hash) by identity
@@ -378,7 +421,7 @@ class AgentPoolACPAgent(V2Agent):
                 connection took it over (``invalid_request``)
         """
         if (session := self.session_manager.get_session(session_id)) is None:
-            raise RequestError.resource_not_found(session_id)
+            raise RequestError.session_not_found(session_id)
         self._refuse_taken(session)
         return session
 
@@ -454,7 +497,7 @@ class AgentPoolACPAgent(V2Agent):
             return await self._create_session(params, session_id=session_id, agent=agent)
         agent = self.default_agent
         if not await agent.has_backend_session(session_id):
-            raise RequestError.resource_not_found(session_id)
+            raise RequestError.session_not_found(session_id)
         logger.info("Opening a backend session", session_id=session_id, agent=agent.name)
         session = await self._create_session(params, session_id=session_id, agent=agent)
         await storage.update_sdk_session_id(session_id, session_id)
@@ -489,7 +532,13 @@ class AgentPoolACPAgent(V2Agent):
         """Start the setup tasks of ``session`` (its own: a turn may wait for them)."""
         session.open_acp_mcp_servers()  # The client knows the session from here on
         tasks = session.tasks
-        tasks.create_task(session.send_available_commands_update())
+
+        async def _send_commands_after_response() -> None:
+            # Flush setup response before notifying available_commands (ACP-SESSION-207).
+            await asyncio.sleep(0.05)
+            await session.send_available_commands_update()
+
+        tasks.create_task(_send_commands_after_response())
         tasks.create_task(session.register_mcp_prompts_as_commands())
         if new:
             session.rules_loading = tasks.create_task(session.agent.read_rules(session.cwd))
@@ -505,18 +554,19 @@ class AgentPoolACPAgent(V2Agent):
     async def new_session(self, params: v2.NewSessionRequest) -> v2.NewSessionResponse:
         """Create a new session."""
         self._require_initialized()
-        _validate_mcp_servers(params)
+        _validate_session_setup(params)
         logger.info("Creating new session", default_agent=self.default_agent.name)
         session = await self._create_session(params)
         config_options = await session.config_options()
+        commands = self._commands(session)
+        await session.flushed(self)
         self._schedule_session_setup(session, new=True)
         session.tasks.create_task(session._register_prompt_hub_commands())
         logger.info("Created session", session_id=session.session_id)
-        await session.flushed(self)
         return v2.NewSessionResponse(
             session_id=session.session_id,
             config_options=config_options if config_options else MISSING,
-            available_commands=self._commands(session),
+            available_commands=commands,
         )
 
     async def resume_session(self, params: v2.ResumeSessionRequest) -> v2.ResumeSessionResponse:
@@ -529,8 +579,21 @@ class AgentPoolACPAgent(V2Agent):
         """
         self._require_initialized()
         self._refuse_child(params.session_id, "session/resume")
-        _validate_mcp_servers(params)
+        _validate_session_setup(params)
+        if (
+            v2.is_set(params.replay_from)
+            and params.replay_from is not None
+            and not isinstance(params.replay_from, v2.ReplayFromStart)
+        ):
+            raise RequestError.invalid_params({
+                "details": f"Unsupported replayFrom cursor: {params.replay_from}"
+            })
         replay = v2.is_set(params.replay_from) and params.replay_from is not None
+        stored = await self.session_manager.storage.load_session(params.session_id)
+        info_update = v2.SessionInfoUpdate(
+            title=given(stored.title) if stored else MISSING,
+            updated_at=given(stored.updated_at) if stored else MISSING,
+        )
         if (session := self.session_manager.get_session(params.session_id)) is not None:
             mcp_servers = params.mcp_servers if v2.is_set(params.mcp_servers) else ()
             try:
@@ -540,6 +603,8 @@ class AgentPoolACPAgent(V2Agent):
             except SessionClosedError:  # Its idle timeout closed it meanwhile: restore it
                 logger.info("Session closed while resuming", session_id=params.session_id)
             else:
+                await session.send_update(info_update)
+                await session.flushed(self)
                 logger.info("Session reattached", session_id=params.session_id)
                 config_options = await session.config_options()
                 return v2.ResumeSessionResponse(
@@ -562,26 +627,28 @@ class AgentPoolACPAgent(V2Agent):
                 session_id=params.session_id,
                 message_count=len(model_messages),
             )
+        await session.send_update(info_update)
         config_options = await session.config_options()
+        commands = self._commands(session)
+        await session.flushed(self)  # The replay and session_info_update come first
         self._schedule_session_setup(session)
         logger.info("Session resumed", session_id=params.session_id)
-        await session.flushed(self)  # The replay comes first
         return v2.ResumeSessionResponse(
             config_options=config_options if config_options else MISSING,
-            available_commands=self._commands(session),
+            available_commands=commands,
         )
 
     async def fork_session(self, params: v2.ForkSessionRequest) -> v2.ForkSessionResponse:
         """Fork an existing session."""
         self._require_initialized()
         self._refuse_child(params.session_id, "session/fork")
-        _validate_mcp_servers(params)
+        _validate_session_setup(params)
         logger.info("Forking session", session_id=params.session_id)
         source = self.session_manager.get_session(params.session_id)
         if source is None and not await self.session_manager.storage.load_session(
             params.session_id
         ):
-            raise RequestError.resource_not_found(params.session_id)
+            raise RequestError.session_not_found(params.session_id)
         if v2.is_set(params.cursor_id) and params.cursor_id is not None:
             raise RequestError.invalid_params({
                 "cursorId": params.cursor_id,
@@ -591,13 +658,16 @@ class AgentPoolACPAgent(V2Agent):
         session = await self._create_session(params, session_id=forked_id)
         if source is not None:
             await _copy_config_options(source, session)
+            if v2.is_set(params.config_options) and params.config_options:
+                await session.apply_initial_config_options(params.config_options)
         config_options = await session.config_options()
-        self._schedule_session_setup(session, new=forked_id is None)
+        commands = self._commands(session)
         await session.flushed(self)
+        self._schedule_session_setup(session, new=forked_id is None)
         return v2.ForkSessionResponse(
             session_id=session.session_id,
             config_options=config_options if config_options else MISSING,
-            available_commands=self._commands(session),
+            available_commands=commands,
         )
 
     async def _fork_history(self, params: v2.ForkSessionRequest) -> str | None:
@@ -641,10 +711,32 @@ class AgentPoolACPAgent(V2Agent):
     async def list_sessions(self, params: v2.ListSessionsRequest) -> v2.ListSessionsResponse:
         """List available sessions."""
         self._require_initialized()
+        if v2.is_set(params.cursor) and params.cursor is not None:
+            raise RequestError.invalid_params({
+                "cursor": params.cursor,
+                "details": f"Invalid pagination cursor: {params.cursor!r}",
+            })
+        cwd_filter: str | None = None
+        if v2.is_set(params.cwd) and params.cwd is not None:
+            if not _is_absolute_path(params.cwd):
+                raise RequestError.invalid_params({
+                    "cwd": params.cwd,
+                    "details": "cwd filter must be an absolute path",
+                })
+            cwd_filter = os.path.normpath(params.cwd)
         first_session = next(iter(self.session_manager._active.values()), None)
         agent = first_session.agent if first_session else self.default_agent
         logger.info("Listing sessions for agent", agent_name=agent.name)
         agent_sessions = await agent.list_sessions()
+        if cwd_filter is not None:
+            agent_sessions = [
+                s for s in agent_sessions if s.cwd and os.path.normpath(s.cwd) == cwd_filter
+            ]
+        agent_sessions = sorted(
+            agent_sessions,
+            key=lambda s: s.updated_at or "",
+            reverse=True,
+        )
         sessions = [to_session_info(s) for s in agent_sessions]
         logger.info("Listed sessions", count=len(sessions))
         return v2.ListSessionsResponse(sessions=sessions)
@@ -656,7 +748,7 @@ class AgentPoolACPAgent(V2Agent):
             return v2.SessionStatusResponse(status="open")
         if await self.session_manager.storage.load_session(params.session_id):
             return v2.SessionStatusResponse(status="saved")
-        raise RequestError.resource_not_found(params.session_id)
+        raise RequestError.session_not_found(params.session_id)
 
     async def session_options(self, params: v2.SessionOptionsRequest) -> v2.SessionOptionsResponse:
         """Report the config options and commands a session has (or would start with)."""
@@ -666,6 +758,14 @@ class AgentPoolACPAgent(V2Agent):
         if session is not None:
             options = await session.config_options()
             available: Any = self._commands(session)
+        elif session_id is not None:
+            stored = await self.session_manager.storage.load_session(session_id)
+            if stored is None:
+                raise RequestError.session_not_found(session_id)
+            agent = self._stored_agent(stored.agent_name)
+            options = await get_session_config_options(agent)
+            commands = merge_commands(get_all_commands(debug=self.debug_commands), agent)
+            available = acp_commands(commands)
         else:
             options = await get_session_config_options(self.default_agent)
             commands = merge_commands(
@@ -683,8 +783,15 @@ class AgentPoolACPAgent(V2Agent):
         """Rename a session and notify the client if it is active."""
         self._refuse_child(params.session_id, "session/set_title")
         title = params.title.strip()
+        if not title:
+            raise RequestError.invalid_params({"details": "Session title must not be empty"})
+        session = self.session_manager.get_session(params.session_id)
+        if session is None and not await self.session_manager.storage.load_session(
+            params.session_id
+        ):
+            raise RequestError.session_not_found(params.session_id)
         await self.session_manager.storage.update_session_title(params.session_id, title)
-        if session := self.session_manager.get_session(params.session_id):
+        if session is not None:
             await session.send_update(v2.SessionInfoUpdate(title=title))
             await session.flushed(self)
         return v2.SetSessionTitleResponse(title=title)
@@ -721,7 +828,7 @@ class AgentPoolACPAgent(V2Agent):
         """Recreate a session that is not active anymore (e.g. after a pool swap)."""
         stored = await self.session_manager.storage.load_session(session_id)
         if stored is None:
-            raise RequestError.resource_not_found(session_id)
+            raise RequestError.session_not_found(session_id)
         logger.info("Session not active, recreating", session_id=session_id)
         session = await self.session_manager.create_session(
             agent=self._stored_agent(stored.agent_name),

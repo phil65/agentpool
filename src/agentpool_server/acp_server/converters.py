@@ -229,11 +229,14 @@ def from_acp_content(  # noqa: PLR0911
             return resource_to_content(resource)
 
         case SkillReference(name=name):
-            return f"/{name}"
+            raise RequestError.invalid_params({
+                "details": f"Unsupported prompt content block type 'skill' ({name!r})"
+            })
 
         case UnknownContent(type=kind):
-            logger.warning("Ignoring unknown ACP content block", block_type=kind)
-            return ""
+            raise RequestError.invalid_params({
+                "details": f"Unsupported prompt content block type: {kind!r}"
+            })
 
         case _ as unreachable:
             assert_never(unreachable)
@@ -269,13 +272,24 @@ def to_session_select_option(mode: ModeInfo) -> SessionConfigSelectOption:
 
 
 def to_session_config_option(category: ModeCategory) -> SelectSessionConfigOption:
+    seen: set[str] = set()
+    options: list[SessionConfigSelectOption] = []
+    for mode in category.available_modes:
+        val = str(mode.value)
+        if val in seen:
+            continue
+        seen.add(val)
+        options.append(to_session_select_option(mode))
+    current = category.current_mode_id
+    if current and current not in seen:
+        options.insert(0, SessionConfigSelectOption(value=current, name=current))
     return SelectSessionConfigOption(
         config_id=category.id,
         name=category.name,
         description=MISSING,
         category=category.category,
-        current_value=category.current_mode_id,
-        options=[to_session_select_option(mode) for mode in category.available_modes],
+        current_value=current,
+        options=options,
     )
 
 
@@ -347,10 +361,25 @@ def to_quota_exceeded_error(exceeded: QuotaExceeded) -> Error:
 
 
 def system_prompt_text(system_prompt: SystemPrompt | Any) -> str | None:
-    """Flatten a client-provided system prompt into text instructions."""
+    """Flatten a client-provided system prompt into text instructions.
+
+    Raises:
+        RequestError: For unsupported modes (only ``append`` is supported) or
+            non-text content blocks (``invalid_params``).
+    """
     if not is_set(system_prompt) or system_prompt is None:
         return None
-    texts = [block.text for block in system_prompt.content if isinstance(block, TextContent)]
+    if is_set(system_prompt.mode) and system_prompt.mode != "append":
+        raise RequestError.invalid_params({
+            "details": f"Unsupported systemPrompt mode: {system_prompt.mode!r}"
+        })
+    texts: list[str] = []
+    for block in system_prompt.content:
+        if not isinstance(block, TextContent):
+            raise RequestError.invalid_params({
+                "details": f"Unsupported systemPrompt content block: {type(block).__name__}"
+            })
+        texts.append(block.text)
     return "\n\n".join(texts) or None
 
 

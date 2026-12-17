@@ -367,6 +367,8 @@ class ACPSession:
     token_totals: TokenTotals = field(default_factory=TokenTotals, init=False, repr=False)
     """Tokens of this session's turns so far (reported as ``cumulativeUsage``)."""
 
+    _suppress_state_updates: bool = field(default=False, init=False, repr=False)
+
     def __post_init__(self) -> None:
         """Initialize session state and set up providers."""
         self.mcp_servers = self.mcp_servers or []
@@ -890,6 +892,8 @@ class ACPSession:
 
         A config option of another session (on an agent shared by sessions) is not ours.
         """
+        if self._suppress_state_updates:
+            return
         if isinstance(state, ConfigOptionChanged) and state.session_id not in (
             None,
             self.session_id,
@@ -1091,22 +1095,30 @@ class ACPSession:
         self, options: Sequence[v2.InitialSessionConfigOption]
     ) -> None:
         """Apply config option values the client sent on session setup."""
-        for option in options:
-            match option:
-                case v2.InitialConfigOptionId(config_id=config_id, value=value):
-                    try:
-                        await self.set_mode(value, category_id=config_id)
-                    except Exception:
-                        self.log.exception("Failed to apply initial config option", option=option)
-                case v2.InitialConfigOptionBoolean(config_id=config_id, value=flag):
-                    try:
-                        await self.set_mode(str(flag).lower(), category_id=config_id)
-                    except Exception:
-                        self.log.exception("Failed to apply initial config option", option=option)
-                case v2.InitialConfigOptionUnknown():
-                    self.log.warning("Unknown initial config option kind", option=option)
-                case _ as unreachable:
-                    assert_never(unreachable)
+        self._suppress_state_updates = True
+        try:
+            for option in options:
+                match option:
+                    case v2.InitialConfigOptionId(config_id=config_id, value=value):
+                        try:
+                            await self.set_mode(value, category_id=config_id)
+                        except Exception:
+                            self.log.exception(
+                                "Failed to apply initial config option", option=option
+                            )
+                    case v2.InitialConfigOptionBoolean(config_id=config_id, value=flag):
+                        try:
+                            await self.set_mode(str(flag).lower(), category_id=config_id)
+                        except Exception:
+                            self.log.exception(
+                                "Failed to apply initial config option", option=option
+                            )
+                    case v2.InitialConfigOptionUnknown():
+                        self.log.warning("Unknown initial config option kind", option=option)
+                    case _ as unreachable:
+                        assert_never(unreachable)
+        finally:
+            self._suppress_state_updates = False
 
     async def config_options(self) -> list[v2.SessionConfigOption]:
         """The agent's config options as this session sees them (see :meth:`set_mode`)."""

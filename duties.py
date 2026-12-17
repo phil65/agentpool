@@ -328,7 +328,7 @@ def acp_tck(  # noqa: D417
     k: str | None = None,
     config: str | None = None,
     report_json: str | None = None,
-    tck_ref: str = "v0.5.0",
+    tck_ref: str = "v0.6.0",
     verbose: bool = False,
 ):
     """Run the ACP Test Compatibility Kit (acp-tck) against ``agentpool serve-acp``.
