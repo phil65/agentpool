@@ -30,7 +30,7 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
-  "aclientp[bridge,fastmcp,http2,tracing,websocket]>=0.20.0",  # 0.20.0: schema v1.39.0 / v2.0.0-beta.8 (token usage released, session options stable, rewind v2-only); 0.19.0: token_usage, cumulativeUsage, QuotaPool.url; 0.18.0: agent_environment, prepare_launch, session/list -32601 for v1 agents
+  "aclientp[bridge,fastmcp,http2,tracing,websocket]>=0.20.1",  # 0.20.1: v1_adapter initialize(0) & set_mode unknown session, StrictBool config option values; 0.20.0: schema v1.39.0 / v2.0.0-beta.8 (token usage released, session options stable, rewind v2-only); 0.19.0: token_usage, cumulativeUsage, QuotaPool.url; 0.18.0: agent_environment, prepare_launch, session/list -32601 for v1 agents
   "alembic>=1.16.5",
   "anyenv[httpx2]>=3.0.0",
   "bashkit>=0.1.11",
