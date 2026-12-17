@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from opencode_v2_sdk.models import (
         PromptInputFileAttachment,
         PromptInputSkillAttachment,
+        SessionGenerateBody,
         SessionPromptBody,
     )
 
@@ -46,6 +47,22 @@ TEXT_MIME_TYPES = frozenset({
 
 class AttachmentError(ValueError):
     """An attachment could not be read."""
+
+
+class SkillNotFoundAttachmentError(ValueError):
+    """A referenced skill attachment does not exist."""
+
+    def __init__(self, skill: str) -> None:
+        self.skill = skill
+        super().__init__(f"Skill not found: {skill}")
+
+
+class SkillLoadAttachmentError(RuntimeError):
+    """A referenced skill attachment failed to load its instructions."""
+
+    def __init__(self, skill: str, message: str) -> None:
+        self.skill = skill
+        super().__init__(message)
 
 
 def _is_text_mime(mime: str) -> bool:
@@ -177,4 +194,27 @@ async def payload_to_prompts(
         f"task tool with agent_or_team={agent.name!r}."
         for agent in payload.agents or []
     )
+    return prompts
+
+
+async def admit_generate_prompts(
+    body: SessionGenerateBody,
+    *,
+    fs: AsyncFileSystem,
+    base_dir: str,
+    skills: SkillsManager,
+) -> list[UserContent]:
+    """Turn a ``session.generate`` request body into prompt content for ``run_stream``."""
+    files = [await admit_file(f, fs, base_dir) for f in body.files or []]
+    prompts: list[Any] = [body.prompt]
+    for attachment in body.skills or []:
+        if attachment.id not in skills.registry:
+            raise SkillNotFoundAttachmentError(attachment.id)
+        name = skills.get_skill(attachment.id).name
+        try:
+            instructions = await skills.get_skill_instructions(attachment.id)
+        except Exception as e:
+            raise SkillLoadAttachmentError(attachment.id, str(e)) from e
+        prompts.append(f"<skill name={name!r}>\n{instructions}\n</skill>")
+    prompts.extend(_file_content(file) for file in files)
     return prompts

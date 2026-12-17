@@ -51,6 +51,64 @@ async def test_generate_sees_the_sessions_history(
     assert len(session.history.get_history()) == 2  # Generating doesn't change the history
 
 
+async def test_generate_admits_files_and_skills(
+    client: AsyncClient, state: ServerState, pool: Any, tmp_path: Path
+) -> None:
+    """OpenCode 2.6.0: session.generate accepts optional files and skills."""
+    skill_dir = tmp_path / "skills" / "demo"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text("---\nname: demo\ndescription: Demo\n---\n\nBe brief.\n")
+    await state.pool.skills.registry.register_skills_from_path(tmp_path / "skills")
+
+    seen_parts: list[Any] = []
+
+    async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        seen_parts.extend(
+            part.content
+            for msg in messages
+            if isinstance(msg, ModelRequest)
+            for part in msg.parts
+            if isinstance(part, UserPromptPart)
+        )
+        yield "ok"
+
+    agent = pool.all_agents["helper"]
+    assert isinstance(agent, Agent)
+    agent._model = FunctionModel(stream_function=stream)
+    sid = await create_session(client, agent="helper")
+
+    data_uri = "data:text/plain;base64," + base64.b64encode(b"file body").decode()
+    response = await client.post(
+        f"/api/session/{sid}/generate",
+        json={
+            "prompt": "summarize",
+            "files": [{"uri": data_uri, "name": "note.txt"}],
+            "skills": [{"id": "demo"}],
+        },
+    )
+    assert response.status_code == 200, response.text
+    rendered = "\n".join(str(p) for p in seen_parts)
+    assert "summarize" in rendered
+    assert "Be brief." in rendered
+    assert "file body" in rendered
+
+    bad_skill = await client.post(
+        f"/api/session/{sid}/generate",
+        json={"prompt": "hi", "skills": [{"id": "missing-skill"}]},
+    )
+    assert bad_skill.status_code == 400
+    assert bad_skill.json()["_tag"] == "InvalidRequestError"
+    assert bad_skill.json()["field"] == "skills"
+
+    bad_file = await client.post(
+        f"/api/session/{sid}/generate",
+        json={"prompt": "hi", "files": [{"uri": "file:///does/not/exist.txt"}]},
+    )
+    assert bad_file.status_code == 400
+    assert bad_file.json()["_tag"] == "InvalidRequestError"
+    assert bad_file.json()["field"] == "files"
+
+
 def _user_texts(items: list[dict[str, Any]]) -> list[str]:
     return [m["text"] for m in items if m["type"] == "user"]
 

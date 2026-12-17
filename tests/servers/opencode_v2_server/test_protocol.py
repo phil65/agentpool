@@ -59,7 +59,7 @@ def test_every_spec_operation_has_a_route(app: FastAPI) -> None:
 
 
 def test_pinned_version_matches_spec() -> None:
-    assert OPENCODE_VERSION == "2.5.1"
+    assert OPENCODE_VERSION == "2.6.0"
     assert len(json.loads(SPEC.read_text())["paths"]) > 100
 
 
@@ -145,6 +145,46 @@ def test_projection_builds_assistant_message() -> None:
     assert isinstance(tool, models.SessionMessageAssistantTool)
     assert isinstance(tool.state, models.SessionMessageToolStateError)
     assert tool.state.error.message == "boom"
+
+
+def test_projection_keeps_credential_id() -> None:
+    sid = new_session_id()
+    projection = SessionProjection(session_id=sid)
+    model = {"id": "m", "providerID": "p"}
+    projection.apply(
+        _event(
+            models.SessionStepStarted,
+            {
+                "sessionID": sid,
+                "assistantMessageID": "msg_a",
+                "agent": "x",
+                "model": model,
+                "credentialID": "cred_1",
+                "started": 1,
+            },
+            1,
+            sid,
+        )
+    )
+    projection.apply(
+        _event(
+            models.SessionCompactionEnded,
+            {
+                "sessionID": sid,
+                "reason": "auto",
+                "model": model,
+                "credentialID": "cred_2",
+                "text": "summary",
+            },
+            2,
+            sid,
+        )
+    )
+    assistant, compacted = projection.messages
+    assert isinstance(assistant, models.SessionMessageAssistant)
+    assert assistant.credential_id == "cred_1"
+    assert isinstance(compacted, models.SessionMessageCompactionCompleted)
+    assert compacted.credential_id == "cred_2"
 
 
 def test_durable_tool_data_is_kept_on_the_running_tool() -> None:

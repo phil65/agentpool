@@ -26,6 +26,7 @@ from opencode_v2_sdk.models import (
     SessionBusyErrorEncoded,
     SessionNotFoundErrorEncoded,
     ShellNotFoundErrorEncoded,
+    SkillLoadErrorEncoded,
     SkillNotFoundErrorEncoded,
     UnauthorizedErrorEncoded,
     UnknownErrorEncoded,
@@ -185,6 +186,11 @@ def skill_not_found(skill: str) -> ApiError:
     return ApiError(
         404, SkillNotFoundErrorEncoded(skill=skill, message=f"Skill not found: {skill}")
     )
+
+
+def skill_load_error(skill: str, message: str) -> ApiError:
+    """502: skill instructions could not be loaded."""
+    return ApiError(502, SkillLoadErrorEncoded(skill=skill, message=message))
 
 
 def command_not_found(command: str) -> ApiError:

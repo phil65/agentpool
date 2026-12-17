@@ -1,4 +1,4 @@
-"""OpenCode V2 HTTP API models (generated from opencode v2.5.1, do not edit)."""
+"""OpenCode V2 HTTP API models (generated from opencode v2.6.0, do not edit)."""
 
 from __future__ import annotations
 from typing import Annotated, Any, Literal
@@ -85,6 +85,7 @@ class AutomationCodeActionInput(BaseModel):
     code: Annotated[str, Field(min_length=1)]
     '\n    Code Mode JavaScript run on each trigger with no model (32 KB output cap). Call tools statically as tools.<ns>.<tool>(...) or tools["ns-name"].tool(...); each is authorized once at creation to run unattended. A shell command still running at its timeout is stopped and the call throws; it never moves to the background. Receives input = { state, now, runs, args } (also globals): state starts null, now is epoch ms, runs counts earlier runs. Event triggers also receive input.event = { id, timestamp, data }; data follows the event type\'s payloadSchema. Return nothing, or { state?, done?, send? }. JSON state is kept for the next run; done: true stops. lastOutput shows the delivery target and any logs. Return at most one send per run. { send: { prompt } } steers the creating session; { send: { prompt, to: { subagent, model? } } } starts a permitted child that does not report back, where model "providerID/modelID" (or "providerID/modelID#variant") picks the child\'s model. No session IDs. Omit send to stay quiet. A rejected send commits neither state nor done. Example code string: if (runs < 2) return; return { done: true, send: { prompt: "Three checks elapsed. Review the build." } }\n    '
     args: Any | None = None
+    "\n    JSON passed to every run as input.args.\n    "
 
 
 class AutomationInfoTime(BaseModel):
@@ -130,6 +131,7 @@ class AutomationTriggerAt(BaseModel):
     at: str
     '\n    An instant with an offset, a wall-clock time in tz such as "2026-10-27T09:00", or "in 10 minutes".\n    '
     tz: str | None = None
+    "\n    IANA time zone. Defaults to the configured timezone, then the server's local zone.\n    "
 
 
 class AutomationTriggerCron(BaseModel):
@@ -137,6 +139,7 @@ class AutomationTriggerCron(BaseModel):
     type: Literal["cron"] = "cron"
     cron: str
     tz: str | None = None
+    "\n    IANA time zone. Defaults to the configured timezone, then the server's local zone.\n    "
 
 
 class AutomationTriggerEvent(BaseModel):
@@ -153,6 +156,7 @@ class AutomationTriggerEvery(BaseModel):
     every: str
     '\n    A duration such as "90 seconds", "5 minutes" or "2 hours".\n    '
     tz: str | None = None
+    "\n    IANA time zone. Defaults to the configured timezone, then the server's local zone.\n    "
 
 
 class BlobAudioTime(BaseModel):
@@ -447,6 +451,14 @@ class ConfigPluginEntryEncoded(BaseModel):
     model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     package: str
     options: dict[str, Any] | None = None
+
+
+class ConfigProviderEncodedDiscovery(BaseModel):
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True, regex_engine="python-re")
+    format: Literal["openai", "openrouter", "litellm"]
+    "\n    How to read the gateway's model list: `openai` reads model IDs, `openrouter` also limits, modalities, tool and reasoning support and prices, `litellm` reads LiteLLM's `/v1/model/info`.\n    "
+    path: Annotated[str | None, Field(pattern="^\\/(?![/\\\\])[^\\\\\\s]*$")] = None
+    "\n    The model list's URL path on the host of `settings.baseURL`, such as `/v1/models`. It isn't appended to the base URL's path. Defaults to the base URL's path plus `/models`, or for `litellm` that path without a trailing `/v1` plus `/v1/model/info`.\n    "
 
 
 class ConfigReferenceGitEncoded(BaseModel):
@@ -940,6 +952,13 @@ class GenerateTextResponseData(BaseModel):
     text: str
 
 
+class GenerateTranscriptionTiming(BaseModel):
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
+    text: str
+    start_seconds: Annotated[float, Field(alias="startSeconds")]
+    end_seconds: Annotated[float, Field(alias="endSeconds")]
+
+
 class GenerateUsage(BaseModel):
     """
     Token counts, when the provider reports them
@@ -1094,6 +1113,11 @@ class IntegrationEnvMethod(BaseModel):
     names: list[str]
 
 
+class IntegrationInfoExperimental(BaseModel):
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
+    status: ConnectionStatus | None = None
+
+
 class IntegrationMethodNotFoundErrorEncoded(BaseModel):
     model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["IntegrationMethodNotFoundError"], Field(alias="_tag")] = (
@@ -1134,6 +1158,22 @@ class InvalidRequestErrorEncoded(BaseModel):
     field: str | None = None
 
 
+class JobProgress(BaseModel):
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
+    progress: float | None = None
+    "\n    Completed units of work (0..1 fraction when total is omitted, or progress/total when total is set)\n    "
+    total: float | None = None
+    "\n    Total units of work, matching MCP progress notifications when known\n    "
+    message: str | None = None
+    "\n    Human-readable status label for the current step\n    "
+    phase: str | None = None
+    "\n    Coarse phase identifier such as rendering, refining, or finalizing\n    "
+    eta_seconds: Annotated[float | None, Field(alias="etaSeconds")] = None
+    "\n    Estimated seconds remaining until completion\n    "
+    previews: list[str] | None = None
+    "\n    Preview URLs or URIs produced while the job is running\n    "
+
+
 class JobTime(BaseModel):
     model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     started: float
@@ -1149,6 +1189,7 @@ class JobVideo(BaseModel):
     status: Literal["running", "completed", "error", "cancelled"]
     title: str | None = None
     time: JobTime
+    progress: JobProgress | None = None
     path: str
 
 
@@ -1441,6 +1482,13 @@ class ModelPromotion(BaseModel):
     until: str
 
 
+class ModelRealtime(BaseModel):
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
+    protocol: str
+    transports: list[Literal["webrtc", "websocket"]] | None = None
+    auth: Literal["ephemeral", "none", "direct"] | None = None
+
+
 class ModelRef(BaseModel):
     model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: str
@@ -1602,7 +1650,8 @@ class PluginFeatures(BaseModel):
 
 class PluginGuiBundle(BaseModel):
     model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
-    code: str
+    directory: str
+    manifest: str
     revision: str
     options: dict[str, Any]
 
@@ -2093,6 +2142,38 @@ class SessionArchivedDurable(BaseModel):
     version: Literal[1] = 1
 
 
+class SessionAssetCounts(BaseModel):
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
+    image: float
+    video: float
+    audio: float
+    document: float
+
+
+class BlobId(BaseModel):
+    pass
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class SessionAssetListResponseCursor(BaseModel):
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
+    next: str | None = None
+
+
+class SessionAssetRemovedData(BaseModel):
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
+    session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
+    asset_id: Annotated[str, Field(alias="assetID")]
+
+
+class SessionAssetTime(BaseModel):
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
+    created: float
+    "\n    When the message that shows it was created.\n    "
+    updated: float
+    "\n    When the index last changed this row.\n    "
+
+
 class SessionBusyErrorEncoded(BaseModel):
     model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     field_tag: Annotated[Literal["SessionBusyError"], Field(alias="_tag")] = "SessionBusyError"
@@ -2348,11 +2429,6 @@ class SessionForkedDurable(BaseModel):
     aggregate_id: Annotated[str, Field(alias="aggregateID")]
     seq: Annotated[int, Field(ge=0, le=9007199254740991)]
     version: Literal[2] = 2
-
-
-class SessionGenerateBody(BaseModel):
-    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
-    prompt: str
 
 
 class SessionIdleData(BaseModel):
@@ -2966,6 +3042,7 @@ class SessionStepStartedData(BaseModel):
     assistant_message_id: Annotated[str, Field(alias="assistantMessageID", pattern="^msg_")]
     agent: str
     model: ModelRef
+    credential_id: Annotated[str | None, Field(alias="credentialID")] = None
     snapshot: str | None = None
     started: Annotated[int, Field(ge=0, le=9007199254740991)]
 
@@ -3820,6 +3897,7 @@ class ConfigInfoEncodedExperimentalImageGenerateVariant1(BaseModel):
 class ConfigInfoEncodedExperimentalVideoGenerateVariant1(BaseModel):
     model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     model: str | ConfigInfoEncodedExperimentalVideoGenerateVariant1ModelVariant1 | None = None
+    duration: Annotated[int | None, Field(gt=0, le=9007199254740991)] = None
 
 
 class ConfigInfoEncodedMedia(BaseModel):
@@ -4364,6 +4442,7 @@ class GenerateImageResult(BaseModel):
     cost: float | None = None
     tokens: GenerateUsage | None = None
     native: dict[str, Any] | None = None
+    warnings: list[str] | None = None
 
 
 class GeneratePredicateQuestion(BaseModel):
@@ -4402,9 +4481,42 @@ class GenerateScoreQuestion(BaseModel):
     levels: Annotated[list[GenerateScoreQuestionLevelsItem], Field(min_length=1)]
 
 
+class GenerateSpeechRequest(BaseModel):
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
+    model: ModelRef
+    text: Annotated[str, Field(min_length=1)]
+    "\n    Text to speak; expressive models read inline tags such as [laughs]\n    "
+    voice: str | None = None
+    format: str | None = None
+    speed: Annotated[float | None, Field(gt=0.0)] = None
+    language: str | None = None
+    instructions: str | None = None
+
+
 class GenerateTextResponse(BaseModel):
     model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: GenerateTextResponseData
+
+
+class GenerateTranscriptionRequest(BaseModel):
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
+    model: ModelRef
+    audio: GenerateFile
+    language: str | None = None
+    prompt: str | None = None
+    timestamps: Literal["segment", "word"] | None = None
+
+
+class GenerateTranscriptionResult(BaseModel):
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
+    text: str
+    language: str | None = None
+    duration: float | None = None
+    segments: list[GenerateTranscriptionTiming] | None = None
+    words: list[GenerateTranscriptionTiming] | None = None
+    cost: float | None = None
+    tokens: GenerateUsage | None = None
+    native: dict[str, Any] | None = None
 
 
 class GenerateVideoCreateResponse(BaseModel):
@@ -4453,6 +4565,7 @@ class IntegrationAttemptEncoded(BaseModel):
     instructions: str
     mode: Literal["auto", "code"]
     paste: Literal[True] | None = None
+    notice: str | None = None
     time: IntegrationAttemptEncodedTime
 
 
@@ -4570,6 +4683,7 @@ class JobCodeMode(BaseModel):
     status: Literal["running", "completed", "error", "cancelled"]
     title: str | None = None
     time: JobTime
+    progress: JobProgress | None = None
 
 
 class JobImage(BaseModel):
@@ -4580,6 +4694,7 @@ class JobImage(BaseModel):
     status: Literal["running", "completed", "error", "cancelled"]
     title: str | None = None
     time: JobTime
+    progress: JobProgress | None = None
     path: str
     model: str
 
@@ -4592,8 +4707,10 @@ class JobShell(BaseModel):
     status: Literal["running", "completed", "error", "cancelled"]
     title: str | None = None
     time: JobTime
+    progress: JobProgress | None = None
     shell_id: Annotated[str, Field(alias="shellID")]
     command: str
+    persistent: bool | None = None
 
 
 class JobSubagent(BaseModel):
@@ -4604,6 +4721,7 @@ class JobSubagent(BaseModel):
     status: Literal["running", "completed", "error", "cancelled"]
     title: str | None = None
     time: JobTime
+    progress: JobProgress | None = None
     child_session_id: Annotated[str, Field(alias="childSessionID", pattern="^ses")]
     agent: str
     description: str
@@ -4770,6 +4888,7 @@ class ModelInfoExperimental(BaseModel):
     model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     speed: ModelSpeed | None = None
     promotion: ModelPromotion | None = None
+    default_variant: Annotated[str | None, Field(alias="defaultVariant")] = None
 
 
 class PermissionReplied(BaseModel):
@@ -5043,6 +5162,58 @@ class SessionArchived(BaseModel):
     data: SessionArchivedData
 
 
+class SessionAssetInfo(BaseModel):
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
+    id: str
+    "\n    Stable for the same message and slot: <messageID>:file:<index>, <messageID>:attachment:<index>, <messageID>:tool:<callID>:<index>, <messageID>:read:<callID>, <messageID>:generated:<index>, <messageID>:text:<part>:<index> (counted from 0 among the reply's text parts and the files each names) or <messageID>:written:<callID>. Nested read and written slots append :<index> for the call within execute.\n    "
+    session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
+    message_id: Annotated[str, Field(alias="messageID", pattern="^msg_")]
+    call_id: Annotated[str | None, Field(alias="callID")] = None
+    "\n    The tool call that produced it.\n    "
+    source: Literal["user", "tool", "generated", "reply", "written"]
+    "\n    Where it came from: a user attachment (inline, or sent as a path), a tool's output (a file it returned, or a document the read tool read), an image or video generation, a file a finished reply names, or a file the write tool wrote.\n    "
+    type: Literal["image", "video", "audio", "document"]
+    "\n    document is a PDF, office, iWork, OpenDocument, EPUB, RTF or ZIP file. Text files, as Markdown, plain text and code, are not assets.\n    "
+    mime: str
+    name: str | None = None
+    key: str
+    "\n    The same for every appearance of one file: file:<environmentID>:<path> for a file on disk, sha256:<hex> for bytes with no file behind them.\n    "
+    blob_id: Annotated[BlobId | None, Field(alias="blobID")] = None
+    path: str | None = None
+    "\n    The file's absolute path in its environment. When both are set, the file is current and blobID holds the bytes as they were shown.\n    "
+    environment_id: Annotated[str | None, Field(alias="environmentID")] = None
+    "\n    Where path is: local for the server's own disk, or a workspace or paired machine ID.\n    "
+    bytes: float | None = None
+    size: BlobSize | None = None
+    duration_ms: Annotated[float | None, Field(alias="durationMs")] = None
+    text: str | None = None
+    "\n    How a reply named the file, as written, so a client can place it under the text that names it.\n    "
+    time: SessionAssetTime
+
+
+class SessionAssetListResponse(BaseModel):
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
+    data: list[SessionAssetInfo]
+    cursor: SessionAssetListResponseCursor
+    counts: SessionAssetCounts | None = None
+
+
+class SessionAssetRemoved(BaseModel):
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
+    id: Annotated[str, Field(pattern="^evt_")]
+    created: float
+    metadata: dict[str, Any] | None = None
+    type: Literal["session.asset.removed"] = "session.asset.removed"
+    location: LocationRef | None = None
+    data: SessionAssetRemovedData
+
+
+class SessionAssetUpdatedData(BaseModel):
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
+    session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
+    asset: SessionAssetInfo
+
+
 class SessionCommandBody(BaseModel):
     model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     name: str
@@ -5205,6 +5376,13 @@ class SessionForkedData(BaseModel):
     instruction_entries: Annotated[
         list[InstructionEntrySnapshotItem] | None, Field(alias="instructionEntries")
     ] = None
+
+
+class SessionGenerateBody(BaseModel):
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
+    prompt: str
+    files: list[PromptInputFileAttachment] | None = None
+    skills: list[PromptInputSkillAttachment] | None = None
 
 
 class SessionIdle(BaseModel):
@@ -6008,28 +6186,36 @@ class ConfigInfoEncodedExperimental(BaseModel):
     model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     portable_shell_scanner: bool | None = None
     codemode_vm: bool | None = None
+    session_tools: bool | None = None
     all_flags: bool | None = None
     todo: bool | None = None
     media_blob: bool | None = None
+    session_asset: bool | None = None
     artifacts: bool | None = None
     console_watches: bool | None = None
     model_promotions: bool | None = None
     model_speeds: bool | None = None
     full_codemode: bool | None = None
+    codemode_wait: bool | None = None
+    subagent_join: bool | None = None
     codemode_repl: bool | None = None
+    codemode_shell_timeout: bool | None = None
     codemode_agents: bool | None = None
     machines: bool | None = None
     home_memory: bool | None = None
     project_overlay: bool | None = None
     opencode_api: bool | None = None
-    mcp_skills: bool | None = None
+    idle_compaction: bool | None = None
     compaction_jobs: bool | None = None
     sqlite_fts: bool | None = None
-    litellm: bool | None = None
+    portkey: bool | None = None
+    bifrost: bool | None = None
+    identity_status: bool | None = None
     browser_stream_tunnel: bool | None = None
-    identities: bool | None = None
     rich_media: bool | None = None
     mcp_apps: bool | None = None
+    no_project: bool | None = None
+    sidebar_multi_select: bool | None = None
     env_secrets: bool | None = None
     video_generate: bool | ConfigInfoEncodedExperimentalVideoGenerateVariant1 | None = None
     part_rows: bool | None = None
@@ -6282,6 +6468,11 @@ class GenerateImageResponse(BaseModel):
     data: GenerateImageResult
 
 
+class GenerateTranscriptionResponse(BaseModel):
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
+    data: GenerateTranscriptionResult
+
+
 class GenerateVideoCompleted(BaseModel):
     model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     id: Annotated[str, Field(pattern="^video_[0-9a-f]{12}[0-9A-Za-z]{14}$")]
@@ -6511,6 +6702,22 @@ class ProviderSettings(BaseModel):
     tls: ProviderTls | None = None
 
 
+class SessionAssetAddedData(BaseModel):
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
+    session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
+    asset: SessionAssetInfo
+
+
+class SessionAssetUpdated(BaseModel):
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
+    id: Annotated[str, Field(pattern="^evt_")]
+    created: float
+    metadata: dict[str, Any] | None = None
+    type: Literal["session.asset.updated"] = "session.asset.updated"
+    location: LocationRef | None = None
+    data: SessionAssetUpdatedData
+
+
 class SessionCompactResponse(BaseModel):
     model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: SessionInboxCompaction
@@ -6521,6 +6728,7 @@ class SessionCompactionEndedData(BaseModel):
     session_id: Annotated[str, Field(alias="sessionID", pattern="^ses")]
     reason: Literal["auto", "manual"]
     model: ModelRef | None = None
+    credential_id: Annotated[str | None, Field(alias="credentialID")] = None
     native: dict[str, Any] | None = None
     text: str
     cost: float | None = None
@@ -6668,6 +6876,7 @@ class SessionMessageCompactionCompleted(BaseModel):
     status: Literal["completed"] = "completed"
     reason: Literal["auto", "manual"]
     model: ModelRef | None = None
+    credential_id: Annotated[str | None, Field(alias="credentialID")] = None
     native: dict[str, Any] | None = None
     summary: str
     cost: float | None = None
@@ -6914,6 +7123,11 @@ class AutomationCreatePayload(BaseModel):
     ]
     '\n    What it does: { type: "prompt", prompt, to? } sends a prompt; { type: "code", code, args? } runs Code Mode; { type: "shell", command } runs a fixed shell command.\n    '
     expires: str | None = None
+    '\n    When it stops for good: an instant, a wall-clock time in tz, or "in 8 hours".\n    '
+    timeout: str | None = None
+    '\n    Max run duration for code and shell only, like "10 minutes" (no limit if unset).\n    '
+    state: Any | None = None
+    "\n    Initial JSON state (`input.state` for code actions). Defaults to `null`.\n    "
 
 
 class AutomationInfo(BaseModel):
@@ -6945,9 +7159,36 @@ class AutomationInfo(BaseModel):
         Field(alias="lastOutcome"),
     ] = None
     last_output: Annotated[str | None, Field(alias="lastOutput")] = None
+    timeout: str | None = None
+    '\n    A duration such as "90 seconds", "5 minutes" or "2 hours".\n    '
     running: bool | None = None
     state: Any | None = None
     time: AutomationInfoTime
+
+
+class AutomationUpdatePayload(BaseModel):
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
+    name: Annotated[str | None, Field(min_length=1)] = None
+    "\n    A short label shown in lists.\n    "
+    trigger: Annotated[
+        AutomationTriggerAt
+        | AutomationTriggerEvery
+        | AutomationTriggerCron
+        | AutomationTriggerEvent
+        | None,
+        Field(discriminator="type"),
+    ] = None
+    '\n    When it runs: { type: "at", at: "in 20 minutes" | "2026-10-27T09:00" }, { type: "every", every: "1 hour" } or { type: "cron", cron: "0 9 * * 1-5" }, each with an optional tz. Or { type: "event", server, event, args? } for a connected MCP server advertising push delivery.\n    '
+    action: Annotated[
+        AutomationPromptActionInput | AutomationCodeActionInput | AutomationShellActionInput | None,
+        Field(discriminator="type"),
+    ] = None
+    '\n    What it does: { type: "prompt", prompt, to? } sends a prompt; { type: "code", code, args? } runs Code Mode; { type: "shell", command } runs a fixed shell command.\n    '
+    expires: str | Literal[False] | None = None
+    '\n    When it stops for good: an instant, a wall-clock time in tz, "in 8 hours", or false to remove.\n    '
+    timeout: str | Literal[False] | None = None
+    '\n    Max run duration for code and shell only, like "10 minutes", or false to remove.\n    '
+    state: Any | None = None
 
 
 class ConfigModelCapabilities(BaseModel):
@@ -7017,6 +7258,11 @@ class ExperimentalAutomationResumeResponse(BaseModel):
 
 
 class ExperimentalAutomationRunResponse(BaseModel):
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
+    data: AutomationInfo
+
+
+class ExperimentalAutomationUpdateResponse(BaseModel):
     model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     data: AutomationInfo
 
@@ -7193,6 +7439,16 @@ class ProviderRequest(BaseModel):
     settings: ProviderSettings
     headers: dict[str, str]
     body: dict[str, Any]
+
+
+class SessionAssetAdded(BaseModel):
+    model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
+    id: Annotated[str, Field(pattern="^evt_")]
+    created: float
+    metadata: dict[str, Any] | None = None
+    type: Literal["session.asset.added"] = "session.asset.added"
+    location: LocationRef | None = None
+    data: SessionAssetAddedData
 
 
 class SessionCompactionEnded(BaseModel):
@@ -7458,7 +7714,9 @@ class ConfigModelEncoded(BaseModel):
     model_config = ConfigDict(extra=CLOSED_EXTRA, populate_by_name=True)
     model_id: Annotated[str | None, Field(alias="modelID")] = None
     type: (
-        Literal["chat", "decision", "image", "video", "realtime", "embedding", "transcription"]
+        Literal[
+            "chat", "decision", "image", "video", "realtime", "embedding", "transcription", "speech"
+        ]
         | str
         | None
     ) = None
@@ -7470,6 +7728,7 @@ class ConfigModelEncoded(BaseModel):
     "\n    Release date as YYYY-MM-DD or YYYY-MM\n    "
     compatibility: ModelCompatibility | None = None
     package: str | None = None
+    realtime: ModelRealtime | None = None
     settings: ConfigModelSettings | None = None
     headers: dict[str, str] | None = None
     body: dict[str, Any] | None = None
@@ -7491,6 +7750,7 @@ class ConfigProviderEncoded(BaseModel):
     headers: dict[str, str] | None = None
     body: dict[str, Any] | None = None
     identity: str | None = None
+    discovery: ConfigProviderEncodedDiscovery | None = None
     models: dict[str, ConfigModelEncoded] | None = None
 
 
@@ -7537,6 +7797,7 @@ class IntegrationInfo(BaseModel):
     connections: list[
         Annotated[ConnectionCredentialInfo | ConnectionEnvInfo, Field(discriminator="type")]
     ]
+    experimental: IntegrationInfoExperimental | None = None
 
 
 class IntegrationListResponse(BaseModel):
@@ -7552,7 +7813,9 @@ class ModelInfo(BaseModel):
     provider_id: Annotated[str, Field(alias="providerID")]
     canonical: str | None = None
     type: (
-        Literal["chat", "decision", "image", "video", "realtime", "embedding", "transcription"]
+        Literal[
+            "chat", "decision", "image", "video", "realtime", "embedding", "transcription", "speech"
+        ]
         | str
         | None
     ) = None
@@ -7560,6 +7823,7 @@ class ModelInfo(BaseModel):
     name: str
     compatibility: ModelCompatibility | None = None
     package: str | None = None
+    realtime: ModelRealtime | None = None
     settings: ModelSettings | None = None
     headers: dict[str, str] | None = None
     body: dict[str, Any] | None = None
@@ -7603,6 +7867,7 @@ class SessionMessageAssistant(BaseModel):
     type: Literal["assistant"] = "assistant"
     agent: str
     model: ModelRef
+    credential_id: Annotated[str | None, Field(alias="credentialID")] = None
     content: list[
         Annotated[
             SessionMessageAssistantText
@@ -8043,6 +8308,9 @@ class V2Event(
         | WebsearchUpdated
         | ExperimentalPushUpdated
         | ArtifactUpdated
+        | SessionAssetAdded
+        | SessionAssetUpdated
+        | SessionAssetRemoved
         | EnvSecretUpdated
         | SessionStatusUpdated
         | SessionIdle
@@ -8154,6 +8422,9 @@ class V2Event(
         | WebsearchUpdated
         | ExperimentalPushUpdated
         | ArtifactUpdated
+        | SessionAssetAdded
+        | SessionAssetUpdated
+        | SessionAssetRemoved
         | EnvSecretUpdated
         | SessionStatusUpdated
         | SessionIdle
@@ -8380,7 +8651,10 @@ type McpResourceContentPart = Annotated[
 ]
 type ModelReasoningField = Literal["reasoning", "reasoning_content", "reasoning_text"] | str
 type ModelType = (
-    Literal["chat", "decision", "image", "video", "realtime", "embedding", "transcription"] | str
+    Literal[
+        "chat", "decision", "image", "video", "realtime", "embedding", "transcription", "speech"
+    ]
+    | str
 )
 type PermissionSource = PermissionSourceTool
 type PluginSource = Annotated[
@@ -8466,6 +8740,7 @@ type BlobListCursor = str
 type ConfigCompactionPercent = str
 type ConfigIdentityToken = Literal["access", "id"]
 type ConfigModelShort = str
+type ConfigProviderDiscoveryFormat = Literal["openai", "openrouter", "litellm"]
 type CredentialID = str
 type EnvSecretID = str
 type EnvSecretName = str
@@ -8494,6 +8769,7 @@ type MediaHash = str
 type ModelCacheFormat = Literal["anthropic", "alibaba"]
 type ModelMaxTokensField = Literal["max_completion_tokens", "max_tokens"]
 type ModelMediaInput = Literal["assets", "state", "root"]
+type ModelRealtimeAuth = Literal["ephemeral", "none", "direct"]
 type MoneyUSD = float
 type MoneyUSDPerMillionTokens = float
 type PermissionEffect = Literal["allow", "deny", "ask"]
@@ -8516,6 +8792,10 @@ type RelativePath = str
 type SessionID = str
 type SessionInboxDelivery = Literal["steer", "queue"]
 type SessionMessageID = str
+type SessionAssetListCursor = str
+type SessionAssetOrder = Literal["asc", "desc"]
+type SessionAssetSource = Literal["user", "tool", "generated", "reply", "written"]
+type SessionAssetType = Literal["image", "video", "audio", "document"]
 type SessionContextUsageBucketID = Literal[
     "codemode",
     "files",

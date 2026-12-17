@@ -1,6 +1,6 @@
 """Context usage of a session (``/api/experimental/session/{id}/context/usage`` and ``/raw``).
 
-A port of OpenCode's ``session/context-usage.ts`` (2.5.1) onto the projected messages.
+A port of OpenCode's ``session/context-usage.ts`` (2.6.0) onto the projected messages.
 OpenCode attributes the exact request it sends (system prompt slices, tool definitions);
 AgentPool's agents build their own requests, so ``prompt`` stays empty (source
 ``"estimated"``) and the items of the active epoch (from the last completed compaction on)
@@ -183,6 +183,7 @@ class _Step:
 
     seq: int
     message_id: str
+    model_key: str
     prompt: int
     input: int
     output: int
@@ -427,6 +428,7 @@ def project_epoch(
                             _Step(
                                 seq=seqs.get(message.id, 0),
                                 message_id=message.id,
+                                model_key=f"{message.model.provider_id}/{message.model.id}",
                                 prompt=prompt,
                                 input=max(0, int(tokens.input)),
                                 output=max(0, int(tokens.output)),
@@ -559,6 +561,7 @@ def _attribute(entries: list[_Wire | _Step], top_items: int) -> _Attribution:  #
     pending_wires: list[_Wire] = []
     top: tuple[int, str] = (-1, "")
     previous_prompt: int | None = None
+    previous_model_key: str | None = None
     last_step: _Step | None = None
     total_input = total_read = total_write = misses = 0
     media_count = media_bytes = 0
@@ -607,8 +610,9 @@ def _attribute(entries: list[_Wire | _Step], top_items: int) -> _Attribution:  #
             if entry.tokens > 0:
                 pending_wires.append(entry)
             continue
-        first = previous_prompt is None
-        delta = entry.prompt if previous_prompt is None else entry.prompt - previous_prompt
+        model_changed = previous_model_key is not None and previous_model_key != entry.model_key
+        first = previous_prompt is None or model_changed
+        delta = entry.prompt if first or previous_prompt is None else entry.prompt - previous_prompt
         # A provider dropping earlier thinking on a new user turn shrinks the prompt sharply.
         if not first and delta < 0 and (reasoning := buckets.get("reasoning")) and reasoning.tokens:
             keep = max(0, reasoning.tokens + delta)
@@ -651,9 +655,15 @@ def _attribute(entries: list[_Wire | _Step], top_items: int) -> _Attribution:  #
         total_input += entry.input
         total_read += entry.cache_read
         total_write += entry.cache_write
-        if len(steps) > 1 and entry.prompt > 0 and entry.cache_read / entry.prompt < 0.5:  # noqa: PLR2004
+        if (
+            len(steps) > 1
+            and not model_changed
+            and entry.prompt > 0
+            and entry.cache_read / entry.prompt < 0.5  # noqa: PLR2004
+        ):
             misses += 1
         previous_prompt = entry.prompt
+        previous_model_key = entry.model_key
         last_step = entry
         pending.clear()
         pending_wires = []

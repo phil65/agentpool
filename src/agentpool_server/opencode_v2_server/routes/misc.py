@@ -2,11 +2,11 @@
 
 Listing endpoints answer with empty collections so clients render normally; mutating
 endpoints answer with a typed ``ServiceUnavailableError`` (503). Covered: plugins,
-integrations, credentials, generation (text/image/video/decisions), voice, client MCP,
-persistent PTYs, media/blobs, automations, artifacts, references, web search, usage
-limits, plugin RPC, push notifications, spaces, the browser tunnel and debugging. Machines,
-environment secrets and MCP Apps answer ``ForbiddenError`` (403), like an OpenCode server
-with those features off.
+integrations, credentials, generation (text/image/video/speech/transcription/decisions),
+voice, client MCP, persistent PTYs, media/blobs, session assets, automations, artifacts,
+references, web search, usage limits, plugin RPC, push notifications, spaces, the browser
+tunnel and debugging. Machines, environment secrets, MCP Apps and scratch locations answer
+``ForbiddenError`` (403), like an OpenCode server with those features off.
 Feature flags: none are on.
 """
 
@@ -197,12 +197,15 @@ async def machines() -> Response:
     raise ApiError(403, ForbiddenErrorEncoded(message=MACHINES_DISABLED))
 
 
-# --- environment secrets and MCP Apps ------------------------------------------------------
+# --- environment secrets, MCP Apps and scratch locations -----------------------------------
 
 ENV_SECRETS_DISABLED = (
     "Environment secrets are not supported by AgentPool (OpenCode's env_secrets flag is off)"
 )
 MCP_APPS_DISABLED = "MCP Apps are not enabled"
+SCRATCH_LOCATION_DISABLED = (
+    "Scratch locations are not supported by AgentPool (OpenCode's no_project flag is off)"
+)
 
 
 @router.get("/api/experimental/secret")
@@ -220,6 +223,12 @@ async def mcp_app(server: str) -> Response:
     raise ApiError(403, ForbiddenErrorEncoded(message=MCP_APPS_DISABLED))
 
 
+@router.post("/api/experimental/location/scratch")
+async def location_scratch() -> Response:
+    """Project-less scratch locations: refused like a server with ``no_project`` off."""
+    raise ApiError(403, ForbiddenErrorEncoded(message=SCRATCH_LOCATION_DISABLED))
+
+
 # --- unsupported mutations -----------------------------------------------------------------
 
 UNSUPPORTED: list[tuple[str, str, str]] = [
@@ -230,6 +239,8 @@ UNSUPPORTED: list[tuple[str, str, str]] = [
     ("POST", "/api/experimental/generate/text", "generation"),
     ("POST", "/api/experimental/generate", "generation"),
     ("POST", "/api/experimental/generate/image", "image generation"),
+    ("POST", "/api/experimental/generate/speech", "speech generation"),
+    ("POST", "/api/experimental/generate/transcription", "transcription"),
     ("POST", "/api/experimental/generate/video", "video generation"),
     ("GET", "/api/experimental/generate/video/{video_id}", "video generation"),
     ("POST", "/api/experimental/generate/decisions", "decision generation"),
@@ -270,10 +281,12 @@ UNSUPPORTED: list[tuple[str, str, str]] = [
     ("GET", "/api/experimental/persistent-pty/{pty_id}/connect", "persistent PTY"),
     ("POST", "/api/experimental/automation", "automations"),
     ("GET", "/api/experimental/automation/{automation_id}", "automations"),
+    ("PATCH", "/api/experimental/automation/{automation_id}", "automations"),
     ("DELETE", "/api/experimental/automation/{automation_id}", "automations"),
     ("POST", "/api/experimental/automation/{automation_id}/pause", "automations"),
     ("POST", "/api/experimental/automation/{automation_id}/resume", "automations"),
     ("POST", "/api/experimental/automation/{automation_id}/run", "automations"),
+    ("GET", "/api/experimental/session/{session_id}/asset", "session assets"),
     ("POST", "/api/experimental/artifacts", "artifacts"),
     ("GET", "/api/experimental/artifacts/{artifact_id}", "artifacts"),
     ("PATCH", "/api/experimental/artifacts/{artifact_id}", "artifacts"),

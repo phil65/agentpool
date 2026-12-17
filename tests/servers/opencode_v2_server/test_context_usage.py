@@ -39,13 +39,20 @@ def user(message_id: str, text: str) -> SessionMessageUser:
 
 
 def assistant(
-    message_id: str, text: str, *, input_tokens: int, cache_read: int = 0, output: int = 10
+    message_id: str,
+    text: str,
+    *,
+    input_tokens: int,
+    cache_read: int = 0,
+    output: int = 10,
+    model_id: str = "m",
+    provider_id: str = "p",
 ) -> SessionMessageAssistant:
     return SessionMessageAssistant.model_validate({
         "id": message_id,
         "time": {"created": 1},
         "agent": "helper",
-        "model": {"id": "m", "providerID": "p"},
+        "model": {"id": model_id, "providerID": provider_id},
         "content": [{"type": "text", "text": text}],
         "tokens": {
             "input": input_tokens,
@@ -171,12 +178,30 @@ async def test_context_usage_of_an_unknown_session(client: AsyncClient) -> None:
         ("DELETE", "/api/experimental/secret"),
         ("POST", "/api/experimental/mcp/server/app/call"),
         ("POST", "/api/experimental/mcp/server/app/resource"),
+        ("POST", "/api/experimental/location/scratch"),
     ],
 )
 async def test_secrets_and_mcp_apps_are_off(client: AsyncClient, method: str, path: str) -> None:
     response = await client.request(method, path)
     assert response.status_code == 403
     assert response.json()["_tag"] == "ForbiddenError"
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/api/experimental/session/ses_1/asset"),
+        ("PATCH", "/api/experimental/automation/auto_1"),
+        ("POST", "/api/experimental/generate/speech"),
+        ("POST", "/api/experimental/generate/transcription"),
+    ],
+)
+async def test_v2_6_unsupported_routes_return_503(
+    client: AsyncClient, method: str, path: str
+) -> None:
+    response = await client.request(method, path)
+    assert response.status_code == 503
+    assert response.json()["_tag"] == "ServiceUnavailableError"
 
 
 def test_a_failed_tool_call_counts_its_error() -> None:
@@ -227,3 +252,15 @@ def test_model_before_the_epoch_and_the_session_default() -> None:
     assert info.window.model.id == "m"
     default = ModelRef(id="d", provider_id="q")
     assert context_raw(SESSION, 1, [user("msg_1", "hi")], default_model=default).model == default
+
+
+def test_model_switch_resets_step_baseline_without_cache_miss() -> None:
+    messages: list[Any] = [
+        user("msg_1", "first"),
+        assistant("msg_2", "a1", input_tokens=500, model_id="m1"),
+        user("msg_3", "second"),
+        assistant("msg_4", "a2", input_tokens=600, cache_read=0, model_id="m2"),
+    ]
+    info = context_usage(SESSION, 4, messages)
+    assert [s.delta for s in info.steps] == [500, 600]
+    assert info.cache.misses == 0

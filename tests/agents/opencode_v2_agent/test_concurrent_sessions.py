@@ -290,7 +290,7 @@ async def test_a_background_subagents_requests_are_answered_after_the_turn() -> 
                 parentID=parent,
                 projectID="proj_1",
                 slug="s",
-                version="2.5.1",
+                version="2.6.0",
                 location={"directory": "/work"},
             )
         server.end("ses_11")

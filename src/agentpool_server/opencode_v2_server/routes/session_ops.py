@@ -28,10 +28,17 @@ from agentpool_server.opencode_v2_server.errors import (
     invalid_request,
     message_not_found,
     session_busy,
+    skill_load_error,
     unavailable,
 )
 from agentpool_server.opencode_v2_server.events import new_message_id
 from agentpool_server.opencode_v2_server.location import normalize_directory
+from agentpool_server.opencode_v2_server.prompt_input import (
+    AttachmentError,
+    SkillLoadAttachmentError,
+    SkillNotFoundAttachmentError,
+    admit_generate_prompts,
+)
 from agentpool_server.opencode_v2_server.run_converter import usage_to_tokens
 from agentpool_server.opencode_v2_server.session_ops import (
     changes_of_turns,
@@ -373,6 +380,16 @@ async def session_generate(
     session: SessionDep, body: SessionGenerateBody, state: StateDep
 ) -> Response:
     """Generate text from the session context without changing its history."""
+    try:
+        prompts = await admit_generate_prompts(
+            body, fs=state.fs, base_dir=session.directory, skills=state.pool.skills
+        )
+    except AttachmentError as e:
+        raise invalid_request(str(e), field="files") from None
+    except SkillNotFoundAttachmentError as e:
+        raise invalid_request(str(e), field="skills") from None
+    except SkillLoadAttachmentError as e:
+        raise skill_load_error(e.skill, str(e)) from None
     agent = _session_agent(state, session)
     has_history = any(isinstance(m, SessionMessageUser) for m in session.projection.messages)
     text = ""
@@ -384,7 +401,7 @@ async def session_generate(
         ) as pool_session:
             # On the session's own pool session (its history, model, turn order), if any
             stream = agent.run_stream(
-                body.prompt, session=pool_session, session_id=session.id, store_history=False
+                *prompts, session=pool_session, session_id=session.id, store_history=False
             )
             async for event in stream:
                 if isinstance(event, StreamCompleteEvent):

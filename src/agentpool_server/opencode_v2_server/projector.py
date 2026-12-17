@@ -520,6 +520,7 @@ class SessionProjection:
                         metadata=metadata,
                         reason=data.reason,
                         model=data.model,
+                        credential_id=data.credential_id,
                         native=data.native,
                         summary=data.text,
                         cost=data.cost,
@@ -740,6 +741,7 @@ class SessionProjection:
                     update={
                         "agent": data.agent,
                         "model": data.model,
+                        "credential_id": data.credential_id,
                         "retry": None,
                         "error": None,
                         "finish": None,
@@ -766,6 +768,7 @@ class SessionProjection:
                 id=message_id,
                 agent=data.agent,
                 model=data.model,
+                credential_id=data.credential_id,
                 metadata=event.metadata,
                 time=SessionMessageAssistantTime(created=data.started),
                 content=[],

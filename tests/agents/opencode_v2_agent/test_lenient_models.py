@@ -34,7 +34,7 @@ MESSAGES_PAYLOAD: dict[str, Any] = {
             "model": {"id": "m", "providerID": "p"},
             "content": [{"type": "text", "text": "hello"}],
             "finish": "stop",
-            "credentialID": "cred_1",
+            "futureField": "v_next",
         },
     ],
     "cursor": {},
@@ -50,7 +50,7 @@ STEP_STARTED_EVENT: dict[str, Any] = {
         "agent": "build",
         "model": {"id": "m", "providerID": "p"},
         "started": 1,
-        "credentialID": "cred_1",
+        "futureField": "v_next",
     },
 }
 
@@ -74,9 +74,9 @@ def test_tests_run_with_strict_models() -> None:
     """The conftest sets the env var, so spec-conformance tests reject unknown fields."""
     assert _strict.STRICT_MODELS
     assert SessionTextDelta.model_config.get("extra") == "forbid"
-    with pytest.raises(ValidationError, match="credentialID"):
+    with pytest.raises(ValidationError, match="futureField"):
         SessionMessagesResponse.model_validate(MESSAGES_PAYLOAD)
-    with pytest.raises(ValidationError, match="credentialID"):
+    with pytest.raises(ValidationError, match="futureField"):
         V2Event.model_validate(STEP_STARTED_EVENT)
 
 
@@ -100,7 +100,7 @@ def test_models_ignore_unknown_fields_without_the_env_var() -> None:
         check=False,
     )
     assert strict.returncode != 0
-    assert "credentialID" in strict.stderr
+    assert "futureField" in strict.stderr
 
 
 async def test_invalid_event_is_logged_and_yielded(caplog: pytest.LogCaptureFixture) -> None:
