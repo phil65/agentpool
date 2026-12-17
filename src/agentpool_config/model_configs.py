@@ -497,6 +497,12 @@ class OpenAIModelConfig(BaseSettingsModelConfig):
     )
     """`pro` performs more model work for reliability on hard tasks (GPT-5.6 family)."""
 
+    reasoning_deadline: Literal["24h"] | None = Field(
+        default=None,
+        title="Reasoning deadline",
+    )
+    """Deadline of a persistent reasoning turn (e.g. `24h`)."""
+
     send_reasoning_ids: bool | None = Field(default=None, title="Send reasoning IDs")
     """Whether to send the IDs of reasoning, text and function call parts from the history.
 
