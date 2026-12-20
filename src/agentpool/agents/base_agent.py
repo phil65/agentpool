@@ -1164,18 +1164,29 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         that act on their own (scheduled jobs) learn their agent (``attach_agent``) and
         open their resources; they close as the agent exits (:meth:`_exit_toolsets`).
         """
-        for provider in providers:
-            if any(entered is provider for entered in self._entered_toolsets):
-                continue  # A backend reconnecting sets its toolsets up again
-            provider.attach_agent(self)
-            await self._toolsets_stack.enter_async_context(provider)
-            self._entered_toolsets.append(provider)
+        try:
+            for provider in providers:
+                if any(entered is provider for entered in self._entered_toolsets):
+                    continue  # A backend reconnecting sets its toolsets up again
+                provider.attach_agent(self)
+                await self._toolsets_stack.enter_async_context(provider)
+                self._entered_toolsets.append(provider)
+        except BaseException:  # Close the ones entered so far: nothing keeps running
+            await self._exit_toolsets()
+            raise
 
     async def _exit_toolsets(self) -> None:
-        """Close the toolset providers entered with the agent (it can be entered again)."""
+        """Close the toolset providers entered with the agent (it can be entered again).
+
+        A provider failing to close is logged: the agent's own teardown (backend, bridge)
+        still runs after this.
+        """
         stack, self._toolsets_stack = self._toolsets_stack, AsyncExitStack()
         self._entered_toolsets.clear()
-        await stack.aclose()
+        try:
+            await stack.aclose()
+        except Exception:
+            self.log.exception("Closing the agent's toolsets failed")
 
     async def __aexit__(
         self,

@@ -669,6 +669,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         exc_tb: TracebackType | None,
     ) -> None:
         try:
+            await self._exit_toolsets()  # Stop scheduled jobs before the backend goes away
             await self._stop_sse_loop()
             if self._client is not None:
                 for directory, names in self._mcp_registered.items():

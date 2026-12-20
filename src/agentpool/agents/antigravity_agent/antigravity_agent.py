@@ -465,8 +465,12 @@ class AntigravityAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputD
         _ensure_sdk_available()
         await super().__aenter__()
         self._entered = True
-        await self._setup_toolsets()
-        await self._start_sdk_agent(resume_conversation_id=self._sdk_session_id)
+        try:
+            await self._setup_toolsets()
+            await self._start_sdk_agent(resume_conversation_id=self._sdk_session_id)
+        except BaseException as exc:  # Stop what was started: toolsets, bridge
+            await self.__aexit__(type(exc), exc, exc.__traceback__)
+            raise
         if self._sdk_session_id and self._sdk_agent is not None:
             history = self._sdk_agent.conversation.history
             if history:
@@ -487,6 +491,7 @@ class AntigravityAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputD
         exc_tb: TracebackType | None,
     ) -> None:
         self._entered = False
+        await self._exit_toolsets()  # Stop scheduled jobs before the backend goes away
         try:
             await self._close_sdk_agent()
         finally:

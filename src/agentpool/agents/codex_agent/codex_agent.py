@@ -692,6 +692,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         exc_tb: TracebackType | None,
     ) -> None:
         """Clean up Codex client."""
+        await self._exit_toolsets()  # Stop scheduled jobs before the backend goes away
         await self._cleanup()
         await super().__aexit__(exc_type, exc_val, exc_tb)
 

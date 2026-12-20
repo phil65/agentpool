@@ -978,9 +978,13 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
     async def __aenter__(self) -> Self:
         """Connect to Claude Code with deferred client connection."""
         await super().__aenter__()
-        await self._setup_toolsets()  # Setup toolsets before building opts (they add MCP servers)
-        # The default session's process, connected in the background (first-prompt latency)
-        await self._open_process()
+        try:
+            await self._setup_toolsets()  # Before building opts (they add MCP servers)
+            # The default session's process, connected in the background (first-prompt latency)
+            await self._open_process()
+        except BaseException as exc:  # Stop what was started: toolsets, bridge, process
+            await self.__aexit__(type(exc), exc, exc.__traceback__)
+            raise
         return self
 
     async def _do_connect(self) -> None:
@@ -1078,6 +1082,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         exc_tb: TracebackType | None,
     ) -> None:
         """Disconnect every CLI process, then the bridge."""
+        await self._exit_toolsets()  # Stop scheduled jobs before the backend goes away
         for task in list(self._closing_tasks):
             with contextlib.suppress(asyncio.CancelledError):
                 await task
