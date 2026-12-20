@@ -447,7 +447,6 @@ override-dependencies = ["centrifuge-python>=0.6"]
 [tool.uv.build-backend]
 module-name = [
   "agentpool",
-  "agentpool_bot",
   "agentpool_config",
   "agentpool_cli",
   "agentpool_jinja",
