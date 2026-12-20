@@ -26,7 +26,9 @@ def _channel() -> EmailChannel:
         smtp_password="x",
         allow_from=["alice@example.org"],
     )
-    return EmailChannel(config, Mock(receive=AsyncMock(), media=Mock()))
+    return EmailChannel(
+        config, Mock(receive=AsyncMock(), media=Mock(), awaits_answer=Mock(return_value=False))
+    )
 
 
 def test_answers_keep_the_thread():

@@ -17,7 +17,6 @@ from agentpool_server.chat_server.formatting import markdown_for_discord, split_
 if TYPE_CHECKING:
     from contextlib import AbstractAsyncContextManager
 
-    from upath import UPath
     from websockets.asyncio.client import ClientConnection
 
     from agentpool_config.chat_channels import DiscordChannelConfig, GroupPolicy
@@ -29,6 +28,8 @@ GATEWAY_URL = "wss://gateway.discord.gg"
 GATEWAY_QUERY = "/?v=10&encoding=json"
 MESSAGE_LIMIT = 2000
 MAX_BACKOFF = 60.0
+RESUME_CLOSE_CODE = 4000
+"""Code we close with to resume: closing with 1000 or 1001 invalidates the session."""
 MAX_RETRIES = 5
 HTTP_TOO_MANY_REQUESTS = 429
 
@@ -131,6 +132,9 @@ class DiscordChannel(ChatChannel):
         self._http: httpx2.AsyncClient | None = None
         self._limits = _RateLimits()
         self._acked = True
+        self._established = False
+        """The current connection got READY or RESUMED."""
+        self._downloads: httpx2.AsyncClient | None = None
         self._handlers: set[asyncio.Task[None]] = set()
 
     @property
@@ -148,19 +152,26 @@ class DiscordChannel(ChatChannel):
         from websockets.exceptions import ConnectionClosed, WebSocketException
 
         self._http = httpx2.AsyncClient(base_url=API_BASE, headers=self._auth, timeout=30.0)
+        # Attachments come from the CDN: never with the bot's token
+        self._downloads = httpx2.AsyncClient(timeout=60.0, follow_redirects=True)
         backoff = 1.0
         try:
             while True:
                 url = (self.session.resume_url or GATEWAY_URL) + GATEWAY_QUERY
                 code: int | None = None
+                connected = self._established = False
                 try:
                     async with connect(url, max_size=16 * 1024 * 1024) as ws:
+                        connected = True
                         await self.serve(ws)
-                        backoff = 1.0
                 except ConnectionClosed as e:
                     code = e.rcvd.code if e.rcvd is not None else None
                 except OSError, TimeoutError, WebSocketException, ValueError, KeyError:
                     self.log.warning("Discord gateway connection failed", exc_info=True)
+                if not connected and self.session.resume_url is not None:
+                    self.session.resume_url = None  # Resume through the default gateway
+                if self._established:  # READY / RESUMED: the next drop starts over
+                    backoff = 1.0
                 match after_close(code):
                     case "fatal":
                         msg = f"Discord gateway closed the connection for good (code {code})"
@@ -178,7 +189,8 @@ class DiscordChannel(ChatChannel):
                 task.cancel()
             await asyncio.gather(*self._handlers, return_exceptions=True)
             await self._http.aclose()
-            self._http = None
+            await self._downloads.aclose()
+            self._http = self._downloads = None
 
     def connect_payload(self) -> dict[str, Any]:
         """RESUME for a resumable session, else IDENTIFY."""
@@ -210,6 +222,9 @@ class DiscordChannel(ChatChannel):
             await ws.send(json.dumps(self.connect_payload()))
             async for raw in ws:
                 if await self.handle_frame(ws, json.loads(raw)) == "reconnect":
+                    # Not 1000/1001: those end the session on Discord's side
+                    code = RESUME_CLOSE_CODE if self.session.resumable else 1000
+                    await ws.close(code=code)
                     return
         finally:
             heartbeat.cancel()
@@ -222,7 +237,7 @@ class DiscordChannel(ChatChannel):
         while True:
             if not self._acked:  # A zombie connection: close it and resume
                 self.log.warning("Discord heartbeat not acknowledged, reconnecting")
-                await ws.close(code=4000)
+                await ws.close(code=RESUME_CLOSE_CODE)
                 return
             self._acked = False
             await ws.send(json.dumps({"op": OP_HEARTBEAT, "d": self.session.sequence}))
@@ -256,8 +271,10 @@ class DiscordChannel(ChatChannel):
                 self.session.session_id = data.get("session_id")
                 self.session.resume_url = data.get("resume_gateway_url")
                 self.user_id = str((data.get("user") or {}).get("id") or "") or None
+                self._established = True
                 self.log.info("Discord gateway ready", user_id=self.user_id)
             case "RESUMED":
+                self._established = True
                 self.log.info("Discord session resumed")
             case "MESSAGE_CREATE":
                 task = asyncio.create_task(self._on_message_safe(data))
@@ -291,16 +308,18 @@ class DiscordChannel(ChatChannel):
             return
         is_group = data.get("guild_id") is not None
         sender_ids = [sender_id, *([author["username"]] if author.get("username") else [])]
-        if not self.admits(sender_ids, is_group=is_group, mentioned=self._mentioned(data)):
+        if not self.admits(
+            sender_ids, chat_id=channel_id, is_group=is_group, mentioned=self._mentioned(data)
+        ):
             return
         text = data.get("content") or ""
         if self.user_id:
             text = re.sub(rf"<@!?{self.user_id}>", "", text).strip()
         attachments = []
-        if self._http is not None:
+        if self._downloads is not None:
             for item in data.get("attachments") or []:
                 attachment = await self.host.media.download(
-                    self._http,
+                    self._downloads,
                     item["url"],
                     item.get("filename") or "attachment",
                     size=item.get("size"),
@@ -346,11 +365,13 @@ class DiscordChannel(ChatChannel):
                 payload["message_reference"] = reference
             await self.request("POST", path, json=payload)
 
-    async def send_file(self, chat_id: str, path: UPath, caption: str | None = None) -> None:
+    async def send_file(
+        self, chat_id: str, filename: str, data: bytes, caption: str | None = None
+    ) -> None:
         payload = {"content": caption or "", "allowed_mentions": {"parse": []}}
-        files = {"files[0]": (path.name, path.read_bytes())}
-        data = {"payload_json": json.dumps(payload)}
-        await self.request("POST", f"/channels/{chat_id}/messages", data=data, files=files)
+        files = {"files[0]": (filename, data)}
+        form = {"payload_json": json.dumps(payload)}
+        await self.request("POST", f"/channels/{chat_id}/messages", data=form, files=files)
 
     def working(self, chat_id: str, reply_to: ReplyRef | None) -> AbstractAsyncContextManager[None]:
         """Typing indicator (renewed every 8 seconds, it lasts 10)."""

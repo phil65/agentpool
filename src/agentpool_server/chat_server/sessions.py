@@ -1,14 +1,14 @@
 """Which session each chat continues: ``chat/<channel>/<chat id>``, a new one after ``/new``."""
 
-import hashlib
 import json
-import re
 from typing import TYPE_CHECKING
 
 import platformdirs
 from upathtools import to_upath
 
 from agentpool.log import get_logger
+from agentpool.utils.atomic_files import atomic_write_text
+from agentpool.utils.identifiers import safe_segment
 
 
 if TYPE_CHECKING:
@@ -19,28 +19,12 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-_SAFE = re.compile(r"[A-Za-z0-9._-]+")
-_UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 SESSION_PREFIX = "chat"
 
 
 def default_state_path() -> UPath:
     """Where the chat server keeps its state by default."""
     return to_upath(platformdirs.user_data_dir("agentpool")) / "chat_sessions.json"
-
-
-def safe_segment(value: str) -> str:
-    """``value`` as a session ID segment: kept if it is safe, else cleaned and hashed.
-
-    Session IDs become file and URL path parts in some storages: only ``[A-Za-z0-9._-]``
-    is kept. A cleaned value gets a short hash of the original, so two chats never share
-    a segment (``alice@example.com`` -> ``alice_example.com-<hash>``).
-    """
-    if _SAFE.fullmatch(value) and not value.startswith("."):
-        return value
-    digest = hashlib.sha256(value.encode()).hexdigest()[:10]
-    cleaned = _UNSAFE.sub("_", value).strip("._")[:60]
-    return f"{cleaned}-{digest}" if cleaned else digest
 
 
 def chat_session_id(address: ChatAddress, generation: int = 0) -> str:
@@ -76,6 +60,7 @@ class ChatSessionIds:
 
     @staticmethod
     def _key(address: ChatAddress) -> str:
+        """Unambiguous: channel names hold no ``/`` (``CHANNEL_NAME_PATTERN``)."""
         return f"{address.channel}/{address.chat_id}"
 
     def current(self, address: ChatAddress) -> str:
@@ -86,7 +71,6 @@ class ChatSessionIds:
         """Start a new session for the chat: its ID."""
         key = self._key(address)
         self._generations[key] = self._generations.get(key, 0) + 1
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {"generations": self._generations}
-        self.path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+        atomic_write_text(self.path, json.dumps(payload, indent=2, sort_keys=True))
         return self.current(address)

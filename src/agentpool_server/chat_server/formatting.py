@@ -4,18 +4,31 @@ import html
 import re
 
 
-_FENCE = re.compile(r"^\s*(```|~~~)")
-_FENCE_CLOSE = "\n```"
+_FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 _TABLE = re.compile(r"(?m)^\|.*\|[ \t]*$(?:\n\|[\s:|-]*\|[ \t]*$)(?:\n\|.*\|[ \t]*$)*")
-_MIN_LIMIT = 64
+_MIN_LIMIT = 100
+MAX_INFO_CHARS = 20
+"""Longer info strings of a fence are cut where a code block is reopened."""
+MAX_MARKER_CHARS = 16
+"""Longer fence markers are reopened shorter (the original closing line still closes)."""
 
 
-def _open_fence(text: str) -> str | None:
-    """The opening line of a code fence still open at the end of ``text`` (else None)."""
-    opener: str | None = None
+def _open_fence(text: str) -> tuple[str, str] | None:
+    """The fence still open at the end of ``text``: its opening line and its marker.
+
+    A fence is closed by a line of the same character, at least as long, and nothing but
+    whitespace after it.
+    """
+    opener: tuple[str, str] | None = None
     for line in text.splitlines():
-        if _FENCE.match(line):
-            opener = None if opener is not None else line.strip()
+        if (match := _FENCE.match(line)) is None:
+            continue
+        marker, rest = match.groups()
+        if opener is None:
+            short = marker[:MAX_MARKER_CHARS]
+            opener = (f"{short}{rest.strip()[:MAX_INFO_CHARS]}", short)
+        elif marker[0] == opener[1][0] and len(marker) >= len(opener[1]) and not rest.strip():
+            opener = None
     return opener
 
 
@@ -36,8 +49,9 @@ def split_markdown(text: str, limit: int) -> list[str]:
     """Split ``text`` into messages of at most ``limit`` characters.
 
     Cuts at paragraph breaks, line breaks or spaces where it can. A code block cut in two
-    is closed at the end of one message and opened again (with its language) in the next,
-    so each message renders on its own.
+    is closed at the end of one message and opened again (with its language, cut to
+    ``MAX_INFO_CHARS``) in the next, so each message renders on its own. Every message
+    takes new text (its prefix and closing fence are bounded), so splitting always ends.
     """
     if limit < _MIN_LIMIT:
         msg = f"Message limit {limit} is too small (at least {_MIN_LIMIT})"
@@ -46,20 +60,21 @@ def split_markdown(text: str, limit: int) -> list[str]:
     if len(text) <= limit:
         return [text] if text else []
     chunks: list[str] = []
-    opener: str | None = None
+    fence: tuple[str, str] | None = None
     rest = text
+    reserve = 1 + MAX_MARKER_CHARS  # A closing fence: newline and marker
     while rest:
-        prefix = f"{opener}\n" if opener else ""
+        prefix = f"{fence[0]}\n" if fence else ""
         if len(prefix) + len(rest) <= limit:
             chunks.append(prefix + rest)
             break
-        budget = limit - len(prefix) - len(_FENCE_CLOSE)
+        budget = limit - len(prefix) - reserve  # At least 46 characters of new text
         end, skip = _cut(rest, budget)
         body = prefix + rest[:end].rstrip("\n")
         rest = rest[end + skip :]
-        opener = _open_fence(body)
-        if opener is not None:
-            body += _FENCE_CLOSE
+        fence = _open_fence(body)
+        if fence is not None:
+            body += f"\n{fence[1]}"
         chunks.append(body)
     return [chunk for chunk in chunks if chunk.strip()]
 

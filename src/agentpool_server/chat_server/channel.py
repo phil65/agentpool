@@ -14,8 +14,6 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
     from contextlib import AbstractAsyncContextManager
 
-    from upath import UPath
-
     from agentpool_config.chat_channels import BaseChatChannelConfig, GroupPolicy
     from agentpool_server.chat_server.media import Attachment, MediaStore
 
@@ -49,6 +47,9 @@ class IncomingMessage:
     reply_to: ReplyRef | None = None
     """What the answer refers to (threads, quoted messages, mail subjects)."""
     attachments: tuple[Attachment, ...] = field(default_factory=tuple)
+    context: str | None = None
+    """What the agent should know about the message besides its text (an email's sender
+    and subject). Only in the prompt: commands and answers are read from ``text``."""
 
 
 class ChannelHost(Protocol):
@@ -58,6 +59,10 @@ class ChannelHost(Protocol):
 
     async def receive(self, channel: ChatChannel, message: IncomingMessage) -> None:
         """Handle a message of an admitted sender (returns quickly: turns run elsewhere)."""
+        ...
+
+    def awaits_answer(self, channel: ChatChannel, chat_id: str, sender_id: str) -> bool:
+        """Whether a turn of the chat waits for an answer from ``sender_id``."""
         ...
 
 
@@ -95,12 +100,18 @@ class ChatChannel(ABC):
 
     # --- Access -----------------------------------------------------------------------
 
-    def admits(self, sender_ids: Sequence[str], *, is_group: bool, mentioned: bool) -> bool:
-        """Whether a message from a sender (their IDs and names) is handled.
+    def admits(
+        self, sender_ids: Sequence[str], *, chat_id: str, is_group: bool, mentioned: bool
+    ) -> bool:
+        """Whether a message from a sender in a chat is handled.
 
-        Group messages first need the group policy's consent (mentions); then the sender
-        must be on the allowlist (empty: nobody). A denied sender is logged once.
+        ``sender_ids``: the sender's platform ID first, then other IDs and names.
+        Group messages first need the group policy's consent (mentions), unless they come
+        from the sender a turn of the chat asked a question; then the sender must be on the
+        allowlist (empty: nobody). A denied sender is logged once.
         """
+        if is_group and sender_ids:
+            mentioned = mentioned or self.host.awaits_answer(self, chat_id, sender_ids[0])
         if is_group:
             match self.group_policy:
                 case "disabled":
@@ -139,8 +150,10 @@ class ChatChannel(ABC):
         """Send ``text`` (Markdown) to the chat, split to the platform's limit."""
 
     @abstractmethod
-    async def send_file(self, chat_id: str, path: UPath, caption: str | None = None) -> None:
-        """Send the file at ``path`` to the chat."""
+    async def send_file(
+        self, chat_id: str, filename: str, data: bytes, caption: str | None = None
+    ) -> None:
+        """Send a file (already read and size-checked) to the chat."""
 
     def working(self, chat_id: str, reply_to: ReplyRef | None) -> AbstractAsyncContextManager[None]:
         """Show that the agent works on the chat's message while the block runs.

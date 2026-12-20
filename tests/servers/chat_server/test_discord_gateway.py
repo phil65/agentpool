@@ -22,7 +22,9 @@ if TYPE_CHECKING:
 
 def _channel() -> DiscordChannel:
     config = DiscordChannelConfig(token="tok", allow_from=["*"])
-    return DiscordChannel(config, Mock(receive=AsyncMock(), media=Mock()))
+    return DiscordChannel(
+        config, Mock(receive=AsyncMock(), media=Mock(), awaits_answer=Mock(return_value=False))
+    )
 
 
 def _sent(ws: Any) -> list[dict[str, Any]]:

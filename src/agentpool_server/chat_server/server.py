@@ -3,6 +3,7 @@
 import asyncio
 from collections import deque
 from dataclasses import dataclass, field
+import re
 from typing import TYPE_CHECKING, Any
 
 from upathtools import to_upath
@@ -14,6 +15,7 @@ from agentpool.messaging.chat_routes import (
     unregister_chat_channel,
 )
 from agentpool.sessions.environment import SessionEnvironment, use_session_environment
+from agentpool_config.chat_channels import CHANNEL_NAME_PATTERN
 from agentpool_server.base import BaseServer
 from agentpool_server.chat_server.asking import ChatInputProvider
 from agentpool_server.chat_server.media import MediaStore
@@ -54,6 +56,15 @@ def parse_command(text: str) -> str | None:
 
 
 @dataclass
+class _Question:
+    """A question of a running turn, posted to its chat."""
+
+    sender_id: str
+    """Who sent the message whose turn asks: only their answer counts."""
+    answer: asyncio.Future[str]
+
+
+@dataclass
 class _Chat:
     """A chat's turns (one at a time, in order) and the question it waits on."""
 
@@ -61,8 +72,8 @@ class _Chat:
     channel: ChatChannel
     queue: deque[IncomingMessage] = field(default_factory=deque)
     worker: asyncio.Task[None] | None = None
-    question: asyncio.Future[str] | None = None
-    """The question of a running turn that the next message answers."""
+    question: _Question | None = None
+    """The posted question of a running turn that its sender's next message answers."""
     asking: asyncio.Lock = field(default_factory=asyncio.Lock)
     """One question at a time (a turn may ask for several tool calls at once)."""
 
@@ -139,6 +150,9 @@ class ChatServer(BaseServer):
         if len(set(names)) != len(names):
             msg = f"Chat channel names must be unique: {names}"
             raise ValueError(msg)
+        if invalid := [name for name in names if not re.fullmatch(CHANNEL_NAME_PATTERN, name)]:
+            msg = f"Chat channel names may hold letters, digits, '.', '_', '-': {invalid}"
+            raise ValueError(msg)
         for channel in self.channels:
             self.agent_for(channel)  # Fail early on a missing agent
         self.media.open()
@@ -152,14 +166,15 @@ class ChatServer(BaseServer):
                 asyncio.create_task(self._run_channel(channel), name=f"chat-{channel.name}")
                 for channel in self.channels
             ]
-            await asyncio.gather(*tasks)
+            await asyncio.wait(tasks)  # Unlike gather, cancelling it leaves them running
         finally:
+            # The chats' turns first, while their channels can still send
+            await self.task_manager.cancel_tasks()
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             for channel in registered:
                 unregister_chat_channel(channel.name, channel)
-            await self.task_manager.cancel_tasks()  # The chats' turns
             self._chats.clear()
             self.media.close()
 
@@ -184,19 +199,33 @@ class ChatServer(BaseServer):
             chat = self._chats[address] = _Chat(address, channel)
         return chat
 
+    def awaits_answer(self, channel: ChatChannel, chat_id: str, sender_id: str) -> bool:
+        """Whether a turn of the chat waits for an answer from ``sender_id``.
+
+        Channels admit that sender's next group message without a mention.
+        """
+        chat = self._chats.get(ChatAddress(channel.name, chat_id))
+        question = chat.question if chat is not None else None
+        return question is not None and question.sender_id == sender_id
+
     async def receive(self, channel: ChatChannel, message: IncomingMessage) -> None:
         """Handle a message of an admitted sender.
 
-        ``/help`` is answered right away; a message while a turn of the chat waits for an
-        answer answers it; anything else queues up for the chat's turns (``/new`` too, so
-        it applies after what was sent before it).
+        ``/help`` is answered right away. A message from the sender whose turn waits for
+        an answer (to a question already posted) answers it; anything else queues up for
+        the chat's turns (``/new`` too, so it applies after what was sent before it).
         """
         chat = self._chat(channel, message.chat_id)
         if parse_command(message.text) in {"help", "start"}:
             await channel.send_text(message.chat_id, HELP_TEXT, reply_to=message.reply_to)
             return
-        if chat.question is not None and not chat.question.done():
-            chat.question.set_result(message.text)
+        question = chat.question
+        if (
+            question is not None
+            and question.sender_id == message.sender_id
+            and not question.answer.done()
+        ):
+            question.answer.set_result(message.text)
             return
         chat.queue.append(message)
         if chat.worker is None or chat.worker.done():
@@ -228,9 +257,14 @@ class ChatServer(BaseServer):
             return
         agent = self.agent_for(chat.channel)
         session = await self.open_session(agent, chat.address)
-        scope = ChatScope(chat.address, chat.channel, max_file_bytes=self.media.max_file_bytes)
+        scope = ChatScope(
+            chat.address,
+            chat.channel,
+            max_file_bytes=self.media.max_file_bytes,
+            host_roots=[self.media.directory.path],
+        )
         environment = SessionEnvironment(env=agent.env, providers=(scope,))
-        provider = ChatInputProvider(lambda question: self._ask(chat, question))
+        provider = ChatInputProvider(lambda question: self._ask(chat, message, question))
         async with chat.channel.working(chat_id, message.reply_to):
             with use_session_environment(environment):
                 async with agent.session_turn():
@@ -248,25 +282,37 @@ class ChatServer(BaseServer):
 
     @staticmethod
     def prompt_of(message: IncomingMessage) -> str:
-        """The agent's prompt for a message: its text, who wrote it (in groups), its files."""
+        """The agent's prompt for a message: who wrote it, its text, its files.
+
+        The sender is named in groups, the channel's ``context`` (an email's sender and
+        subject) goes first.
+        """
         parts = [message.text.strip()] if message.text.strip() else []
         if message.is_group:
             sender = message.sender_name or message.sender_id
             parts.insert(0, f"[{sender}]:")
+        if message.context:
+            parts.insert(0, message.context)
         parts += [attachment.describe() for attachment in message.attachments]
         return "\n".join(parts) or "(empty message)"
 
-    async def _ask(self, chat: _Chat, question: str) -> str | None:
-        """Ask the chat and wait for the next message (None: no answer in time)."""
+    async def _ask(self, chat: _Chat, message: IncomingMessage, question: str) -> str | None:
+        """Ask the sender of ``message`` in the chat and wait for their answer.
+
+        The question goes where the answer to ``message`` goes (its thread). Only once it
+        is posted do messages count as answers, and only those of the same sender.
+        None: no answer in time.
+        """
+        chat_id = chat.address.chat_id
         async with chat.asking:
-            future: asyncio.Future[str] = asyncio.get_running_loop().create_future()
-            chat.question = future
+            await chat.channel.send_text(chat_id, question, reply_to=message.reply_to)
+            pending = _Question(message.sender_id, asyncio.get_running_loop().create_future())
+            chat.question = pending
             try:
-                await chat.channel.send_text(chat.address.chat_id, question)
-                return await asyncio.wait_for(future, self.config.approval_timeout)
+                return await asyncio.wait_for(pending.answer, self.config.approval_timeout)
             except TimeoutError:
                 text = "No answer in time: treated as no."
-                await chat.channel.send_text(chat.address.chat_id, text)
+                await chat.channel.send_text(chat_id, text, reply_to=message.reply_to)
                 return None
             finally:
                 chat.question = None

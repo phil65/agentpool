@@ -121,7 +121,12 @@ class TelegramChannel(ChatChannel):
             return
         is_group = message.chat.type != "private"
         sender_ids = [str(user.id), *([user.username] if user.username else [])]
-        if not self.admits(sender_ids, is_group=is_group, mentioned=self._mentioned(message)):
+        if not self.admits(
+            sender_ids,
+            chat_id=str(message.chat.id),
+            is_group=is_group,
+            mentioned=self._mentioned(message),
+        ):
             return
         text = message.text or message.caption or ""
         if self.username:
@@ -238,13 +243,14 @@ class TelegramChannel(ChatChannel):
                 await bot.send_message(chat_id, part, reply_parameters=reply)
                 reply = None
 
-    async def send_file(self, chat_id: str, path: UPath, caption: str | None = None) -> None:
+    async def send_file(
+        self, chat_id: str, filename: str, data: bytes, caption: str | None = None
+    ) -> None:
         bot = self._bot()
-        data = path.read_bytes()
-        if path.suffix.lower() in _PHOTO_SUFFIXES:
-            await bot.send_photo(chat_id, data, caption=caption, filename=path.name)
+        if filename.lower().endswith(_PHOTO_SUFFIXES):
+            await bot.send_photo(chat_id, data, caption=caption, filename=filename)
         else:
-            await bot.send_document(chat_id, data, caption=caption, filename=path.name)
+            await bot.send_document(chat_id, data, caption=caption, filename=filename)
 
     def working(self, chat_id: str, reply_to: ReplyRef | None) -> AbstractAsyncContextManager[None]:
         """Typing indicator (renewed every 4 seconds, it lasts 5)."""

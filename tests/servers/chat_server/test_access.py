@@ -18,22 +18,24 @@ from tests.servers.chat_server.fakes import FakeChannel
 
 
 def _host() -> Any:
-    return Mock(receive=AsyncMock(), media=Mock())
+    return Mock(receive=AsyncMock(), media=Mock(), awaits_answer=Mock(return_value=False))
 
 
 def test_an_empty_allowlist_admits_nobody(caplog: pytest.LogCaptureFixture):
     channel = FakeChannel(_host(), allow_from=[])
-    assert not channel.admits(["123", "alice"], is_group=False, mentioned=False)
-    assert not channel.admits(["123", "alice"], is_group=False, mentioned=False)
+    assert not channel.admits(["123", "alice"], chat_id="c", is_group=False, mentioned=False)
+    assert not channel.admits(["123", "alice"], chat_id="c", is_group=False, mentioned=False)
     assert len(channel._denied_logged) == 1  # Logged once, not per message
 
 
 def test_allowlists_match_ids_and_names():
     channel = FakeChannel(_host(), allow_from=["@Alice", "42"])
-    assert channel.admits(["99", "alice"], is_group=False, mentioned=False)
-    assert channel.admits(["42"], is_group=False, mentioned=False)
-    assert not channel.admits(["43", "bob"], is_group=False, mentioned=False)
-    assert FakeChannel(_host(), allow_from=["*"]).admits(["x"], is_group=False, mentioned=False)
+    assert channel.admits(["99", "alice"], chat_id="c", is_group=False, mentioned=False)
+    assert channel.admits(["42"], chat_id="c", is_group=False, mentioned=False)
+    assert not channel.admits(["43", "bob"], chat_id="c", is_group=False, mentioned=False)
+    assert FakeChannel(_host(), allow_from=["*"]).admits(
+        ["x"], chat_id="c", is_group=False, mentioned=False
+    )
 
 
 @pytest.mark.parametrize(
@@ -47,8 +49,10 @@ def test_allowlists_match_ids_and_names():
 )
 def test_group_policies(policy: Any, mentioned: bool, admitted: bool):
     channel = FakeChannel(_host(), allow_from=["alice"], group_policy=policy)
-    assert channel.admits(["alice"], is_group=True, mentioned=mentioned) is admitted
-    assert not channel.admits(["bob"], is_group=True, mentioned=True)  # Allowlist still applies
+    assert channel.admits(["alice"], chat_id="c", is_group=True, mentioned=mentioned) is admitted
+    assert not channel.admits(
+        ["bob"], chat_id="c", is_group=True, mentioned=True
+    )  # Allowlist still applies
 
 
 def test_channel_names_must_be_unique():

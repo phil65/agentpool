@@ -100,10 +100,18 @@ with what to do instead), **stop** (deny and end the turn), or **rule N** for a 
 backend proposes. No answer within `approval_timeout`: denied. Questions of MCP servers
 (elicitations) are asked field by field; **cancel** cancels.
 
+The question is posted where the answer goes (Slack: the message's thread), and only the person
+whose message started the turn can answer it. In a group their answer needs no mention; messages
+of others, and messages sent before the question appeared, are handled as new messages. In email
+the answer is the reply's new text (the quoted mail below it is ignored).
+
 ## Messages outside a reply
 
 Each turn has a `send_message(text, file_paths)` tool that writes to its own chat (and no other),
-for progress on long tasks or to send files. Jobs of the [cron toolset](../configuration/toolsets/more.md#cron)
+for progress on long tasks or to send files. Files are read through the agent's execution
+environment, like the `read` tool, and only from below its working directory (symlinks are
+resolved first), or files people sent in the chat; URLs and other protocols are refused, and
+files larger than `max_media_bytes` too. If one file is refused, nothing is sent. Jobs of the [cron toolset](../configuration/toolsets/more.md#cron)
 created in a chat send their results to that chat while `serve-chat` runs in the same process;
 otherwise they stay in the job's session.
 

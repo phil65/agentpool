@@ -18,6 +18,9 @@ GroupPolicy = Literal["mention", "open", "disabled"]
 - ``disabled``: never (direct messages only)
 """
 
+CHANNEL_NAME_PATTERN = r"^[A-Za-z0-9._-]+$"
+"""What a channel name may hold (it is part of session IDs and of chat addresses)."""
+
 ALLOW_EVERYONE = "*"
 """``allow_from`` entry admitting every sender."""
 
@@ -28,8 +31,14 @@ class BaseChatChannelConfig(Schema):
     type: str = Field(title="Channel type")
     """Type discriminator of the channel."""
 
-    name: str | None = Field(default=None, title="Channel name", examples=["support", "family"])
-    """Unique name of the channel in the server (default: its type).
+    name: str | None = Field(
+        default=None,
+        title="Channel name",
+        examples=["support", "family"],
+        pattern=CHANNEL_NAME_PATTERN,
+    )
+    """Unique name of the channel in the server (default: its type; letters, digits,
+    ``.``, ``_``, ``-``).
 
     Part of each chat's session ID (``chat/<name>/<chat id>``) and of the address cron jobs
     created in a chat deliver to: changing it starts the chats over.

@@ -1,8 +1,11 @@
 """Replies split to a platform's limit, Markdown converted for it."""
 
+import random
+
 import pytest
 
 from agentpool_server.chat_server.formatting import (
+    _open_fence,
     markdown_for_discord,
     markdown_to_slack,
     markdown_to_telegram_html,
@@ -77,3 +80,43 @@ def test_slack_mrkdwn():
     converted = markdown_to_slack("**bold** [link](https://x.org)")
     assert "*bold*" in converted
     assert "<https://x.org|link>" in converted
+
+
+def test_a_tilde_fence_is_closed_with_tildes():
+    code = "\n".join(f"step {i}" for i in range(80))
+    chunks = split_markdown(f"~~~text\n{code}\n~~~", 200)
+    assert len(chunks) > 1
+    assert chunks[0].endswith("\n~~~")
+    assert chunks[1].startswith("~~~text\n")
+    assert all(_open_fence(chunk) is None for chunk in chunks)
+
+
+def test_a_long_single_line_fence_still_splits():
+    """A fence line longer than the limit (no newline): bounded, and splitting ends."""
+    text = "```" + "y" * 5000
+    chunks = split_markdown(text, 2000)
+    assert all(len(chunk) <= 2000 for chunk in chunks)
+    assert sum(chunk.count("y") for chunk in chunks) >= 5000 - 20 * len(chunks)
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_random_markdown_splits_within_the_limit(seed: int):
+    rng = random.Random(seed)
+    pieces = []
+    for _ in range(rng.randint(5, 40)):
+        match rng.randrange(5):
+            case 0:
+                marker = rng.choice(["```", "````", "~~~", "`" * 30])
+                info = rng.choice(["", "python", "x" * rng.randint(0, 3000)])
+                body = "\n".join("z" * rng.randint(0, 300) for _ in range(rng.randint(0, 30)))
+                pieces.append(f"{marker}{info}\n{body}\n{marker}")
+            case 1:
+                pieces.append("w" * rng.randint(0, 5000))
+            case _:
+                pieces.append(" ".join("word" for _ in range(rng.randint(1, 400))))
+    text = "\n\n".join(pieces)
+    limit = rng.choice([100, 300, 2000, 4096])
+    chunks = split_markdown(text, limit)
+    assert chunks
+    assert all(len(chunk) <= limit for chunk in chunks)
+    assert all(_open_fence(chunk) is None for chunk in chunks)

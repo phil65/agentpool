@@ -18,7 +18,6 @@ if TYPE_CHECKING:
     from slack_sdk.socket_mode.async_client import AsyncBaseSocketModeClient
     from slack_sdk.socket_mode.request import SocketModeRequest
     from slack_sdk.web.async_client import AsyncWebClient
-    from upath import UPath
 
     from agentpool_config.chat_channels import GroupPolicy, SlackChannelConfig
     from agentpool_server.chat_server.channel import ChannelHost
@@ -98,7 +97,7 @@ class SlackChannel(ChatChannel):
         mentioned = kind == "app_mention" or (mention is not None and mention in text)
         if is_group and kind == "message" and mentioned:
             return  # The app_mention event of the same message handles it
-        if not self.admits([sender], is_group=is_group, mentioned=mentioned):
+        if not self.admits([sender], chat_id=str(chat_id), is_group=is_group, mentioned=mentioned):
             return
         if mention:
             text = re.sub(rf"{re.escape(mention)}\s*", "", text).strip()
@@ -146,9 +145,11 @@ class SlackChannel(ChatChannel):
                 channel=chat_id, text=markdown_to_slack(chunk), thread_ts=thread
             )
 
-    async def send_file(self, chat_id: str, path: UPath, caption: str | None = None) -> None:
+    async def send_file(
+        self, chat_id: str, filename: str, data: bytes, caption: str | None = None
+    ) -> None:
         await self._web().files_upload_v2(
-            channel=chat_id, file=path.read_bytes(), filename=path.name, initial_comment=caption
+            channel=chat_id, file=data, filename=filename, initial_comment=caption
         )
 
     def working(self, chat_id: str, reply_to: ReplyRef | None) -> AbstractAsyncContextManager[None]:

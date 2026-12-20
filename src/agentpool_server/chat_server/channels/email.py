@@ -19,13 +19,16 @@ from agentpool_server.chat_server.channel import ChatChannel, IncomingMessage, R
 
 
 if TYPE_CHECKING:
-    from upath import UPath
-
     from agentpool_config.chat_channels import EmailChannelConfig
     from agentpool_server.chat_server.channel import ChannelHost
 
 
 MAX_REMEMBERED_UIDS = 10_000
+IMAP_TIMEOUT = 30
+_QUOTE_HEADER = re.compile(
+    r"^(On\b.*\bwrote:|Am\b.*\bschrieb.*:|-{2,}\s*Original Message\s*-{2,}|_{20,})\s*$",
+    re.IGNORECASE,
+)
 _UID = re.compile(rb"UID\s+(\d+)")
 _AUTOMATIC_PRECEDENCE = frozenset({"bulk", "junk", "list", "auto_reply"})
 
@@ -51,6 +54,22 @@ def is_automatic(mail: Message) -> bool:
         or mail.get("List-Id") is not None
         or mail.get("X-Autoreply") is not None
     )
+
+
+def strip_quoted(body: str) -> str:
+    """The new part of a reply, without the quoted mail below it.
+
+    Drops ``> ...`` lines and everything from ``On ... wrote:`` or ``-----Original
+    Message-----`` on. The whole body if nothing else is left.
+    """
+    lines: list[str] = []
+    for line in body.splitlines():
+        if _QUOTE_HEADER.match(line.strip()):
+            break
+        if not line.lstrip().startswith(">"):
+            lines.append(line)
+    stripped = "\n".join(lines).strip()
+    return stripped or body.strip()
 
 
 def text_body(mail: Message) -> str:
@@ -90,6 +109,8 @@ class EmailChannel(ChatChannel):
         super().__init__(config, host)
         self.config: EmailChannelConfig = config
         self._seen_uids: set[str] = set()
+        self._imap: imaplib.IMAP4 | None = None
+        """The connection of the fetch running in a thread (to abort it on stop)."""
 
     @property
     def own_address(self) -> str:
@@ -99,6 +120,9 @@ class EmailChannel(ChatChannel):
         while True:
             try:
                 mails = await asyncio.to_thread(self.fetch_new)
+            except asyncio.CancelledError:
+                self._abort_imap()  # Stop now: the thread would wait for the IMAP server
+                raise
             except OSError, imaplib.IMAP4.error:
                 self.log.warning("Checking the mailbox failed", exc_info=True)
                 mails = []
@@ -111,14 +135,14 @@ class EmailChannel(ChatChannel):
 
     async def on_mail(self, mail: ReceivedMail) -> None:
         """Hand a new mail on (if its sender is admitted)."""
-        if not self.admits([mail.sender], is_group=False, mentioned=False):
+        if not self.admits([mail.sender], chat_id=mail.sender, is_group=False, mentioned=False):
             return
-        text = f"Email from {mail.sender}\nSubject: {mail.subject}\n\n{mail.body}"
         incoming = IncomingMessage(
             chat_id=mail.sender,
             sender_id=mail.sender,
-            text=text,
+            text=mail.body,  # Commands and answers ("yes") are read from it
             reply_to=ReplyRef(mail.message_id, subject=mail.subject),
+            context=f"Email from {mail.sender}, subject: {mail.subject}",
         )
         await self.host.receive(self, incoming)
 
@@ -126,7 +150,8 @@ class EmailChannel(ChatChannel):
         """Unread mail of the mailbox (blocking: run in a thread); marked read."""
         config = self.config
         client_type = imaplib.IMAP4_SSL if config.imap_use_ssl else imaplib.IMAP4
-        client = client_type(config.imap_host, config.imap_port, timeout=60)
+        client = client_type(config.imap_host, config.imap_port, timeout=IMAP_TIMEOUT)
+        self._imap = client
         mails: list[ReceivedMail] = []
         try:
             client.login(config.imap_username, config.imap_password.get_secret_value())
@@ -146,9 +171,16 @@ class EmailChannel(ChatChannel):
                 if status == "OK" and (mail := self._parse(uid, fetched)) is not None:
                     mails.append(mail)
         finally:
+            self._imap = None
             with suppress(Exception):
                 client.logout()
         return mails
+
+    def _abort_imap(self) -> None:
+        """Close the connection of a running fetch, so its thread ends right away."""
+        if (client := self._imap) is not None:
+            with suppress(Exception):
+                client.shutdown()
 
     def _remember(self, uid: str) -> None:
         if len(self._seen_uids) >= MAX_REMEMBERED_UIDS:
@@ -166,7 +198,7 @@ class EmailChannel(ChatChannel):
         sender = parseaddr(str(mail.get("From", "")))[1].strip().lower()
         if not sender or sender == self.own_address or is_automatic(mail):
             return None
-        body = text_body(mail)[: self.config.max_body_chars] or "(empty mail)"
+        body = strip_quoted(text_body(mail))[: self.config.max_body_chars] or "(empty mail)"
         return ReceivedMail(
             uid=uid,
             sender=sender,
@@ -215,11 +247,11 @@ class EmailChannel(ChatChannel):
     async def send_text(self, chat_id: str, text: str, *, reply_to: ReplyRef | None = None) -> None:
         await asyncio.to_thread(self._smtp_send, self.compose(chat_id, text, reply_to))
 
-    async def send_file(self, chat_id: str, path: UPath, caption: str | None = None) -> None:
-        mail = self.compose(chat_id, caption or f"Attached: {path.name}", None)
-        mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    async def send_file(
+        self, chat_id: str, filename: str, data: bytes, caption: str | None = None
+    ) -> None:
+        mail = self.compose(chat_id, caption or f"Attached: {filename}", None)
+        mime = mimetypes.guess_type(filename)[0] or "application/octet-stream"
         maintype, _, subtype = mime.partition("/")
-        mail.add_attachment(
-            path.read_bytes(), maintype=maintype, subtype=subtype, filename=path.name
-        )
+        mail.add_attachment(data, maintype=maintype, subtype=subtype, filename=filename)
         await asyncio.to_thread(self._smtp_send, mail)

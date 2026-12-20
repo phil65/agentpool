@@ -27,12 +27,21 @@ Direct, no message bus: **channel → server → agent session → channel reply
 - `asking.py`: `ChatInputProvider`, given to each turn (`run(input_provider=...)`). Tool
   approvals are asked as a message (yes / always / no + reason / stop / rule N); MCP
   elicitations field by field; no answer within `approval_timeout` denies. Questions of one
-  chat are asked one at a time.
+  chat are asked one at a time, in the thread of the message whose turn asks. Only that
+  message's sender answers (`_Question.sender_id`), and only after the question is posted;
+  channels admit that sender's group messages without a mention meanwhile
+  (`ChannelHost.awaits_answer`). Channels put platform context (an email's sender and
+  subject) into `IncomingMessage.context`, which only the prompt shows: commands and answers
+  are read from `text`.
 - Each turn runs with a `SessionEnvironment` holding a `ChatScope` provider: its
-  `send_message` tool writes to that chat only (no shared mutable target), and
+  `send_message` tool writes to that chat only (no shared mutable target; files only from
+  below the agent environment's working directory, read through its file system, or from the
+  server's media directory; no URLs; symlinks resolved; size checked before reading), and
   `current_chat()` tells tools which chat the turn belongs to: the cron toolset stores it as
   the job's `deliver_to`, and delivers results through the chat routes while the server runs
   in the same process.
+- Shutdown: the chats' turns are cancelled first, while their channels can still send,
+  then the channels stop (an email fetch in its thread is aborted by closing its socket).
 - `media.py`: downloads go to one temporary directory per server, with a per-file and a total
   size limit (oldest evicted), removed on stop.
 - `formatting.py`: `split_markdown` (paragraph / line / word boundaries, code fences closed
@@ -50,8 +59,11 @@ Direct, no message bus: **channel → server → agent session → channel reply
 - Discord (`channels/discord.py`): our own Gateway client (websockets) with heartbeat ACK
   tracking (zombie connections are dropped), RESUME with session ID / resume URL / sequence,
   re-IDENTIFY after close codes 4007 / 4009 or a non-resumable INVALID_SESSION, fatal close
-  codes (4004, 4010-4014) end the channel. REST calls wait out per-route and global rate
-  limits. Replies never ping (`allowed_mentions: {parse: []}`).
+  codes (4004, 4010-4014) end the channel. To resume it closes with 4000 (1000 / 1001 end
+  the session on Discord's side); a resume URL that can't be reached falls back to the
+  default gateway; the backoff resets after READY / RESUMED. REST calls wait out per-route
+  and global rate limits. Attachments are downloaded with a client of their own (the bot
+  token only goes to the API). Replies never ping (`allowed_mentions: {parse: []}`).
 - Email (`channels/email.py`): IMAP polling (`UNSEEN`, marked read) in a thread, SMTP
   replies threaded with `In-Reply-To` / `Re:`. Mail sent by programs (`Auto-Submitted`,
   `Precedence: bulk/list`, `List-Id`) and from the channel's own address is ignored; replies

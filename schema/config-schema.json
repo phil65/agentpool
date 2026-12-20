@@ -10545,17 +10545,22 @@
           "type": "string"
         },
         "name": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9._-]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "default": null,
-          "description": "Unique name of the channel in the server (default: its type).\n\nPart of each chat's session ID (``chat/<name>/<chat id>``) and of the address cron jobs\ncreated in a chat deliver to: changing it starts the chats over.",
+          "description": "Unique name of the channel in the server (default: its type; letters, digits,\n``.``, ``_``, ``-``).\n\nPart of each chat's session ID (``chat/<name>/<chat id>``) and of the address cron jobs\ncreated in a chat deliver to: changing it starts the chats over.",
           "examples": [
             "support",
             "family"
           ],
-          "title": "Channel name",
-          "type": [
-            "string",
-            "null"
-          ]
+          "title": "Channel name"
         },
         "agent": {
           "default": null,
@@ -11770,17 +11775,22 @@
           "type": "string"
         },
         "name": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9._-]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "default": null,
-          "description": "Unique name of the channel in the server (default: its type).\n\nPart of each chat's session ID (``chat/<name>/<chat id>``) and of the address cron jobs\ncreated in a chat deliver to: changing it starts the chats over.",
+          "description": "Unique name of the channel in the server (default: its type; letters, digits,\n``.``, ``_``, ``-``).\n\nPart of each chat's session ID (``chat/<name>/<chat id>``) and of the address cron jobs\ncreated in a chat deliver to: changing it starts the chats over.",
           "examples": [
             "support",
             "family"
           ],
-          "title": "Channel name",
-          "type": [
-            "string",
-            "null"
-          ]
+          "title": "Channel name"
         },
         "agent": {
           "default": null,
@@ -35645,17 +35655,22 @@
           "type": "string"
         },
         "name": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9._-]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "default": null,
-          "description": "Unique name of the channel in the server (default: its type).\n\nPart of each chat's session ID (``chat/<name>/<chat id>``) and of the address cron jobs\ncreated in a chat deliver to: changing it starts the chats over.",
+          "description": "Unique name of the channel in the server (default: its type; letters, digits,\n``.``, ``_``, ``-``).\n\nPart of each chat's session ID (``chat/<name>/<chat id>``) and of the address cron jobs\ncreated in a chat deliver to: changing it starts the chats over.",
           "examples": [
             "support",
             "family"
           ],
-          "title": "Channel name",
-          "type": [
-            "string",
-            "null"
-          ]
+          "title": "Channel name"
         },
         "agent": {
           "default": null,
@@ -41678,17 +41693,22 @@
           "type": "string"
         },
         "name": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9._-]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "default": null,
-          "description": "Unique name of the channel in the server (default: its type).\n\nPart of each chat's session ID (``chat/<name>/<chat id>``) and of the address cron jobs\ncreated in a chat deliver to: changing it starts the chats over.",
+          "description": "Unique name of the channel in the server (default: its type; letters, digits,\n``.``, ``_``, ``-``).\n\nPart of each chat's session ID (``chat/<name>/<chat id>``) and of the address cron jobs\ncreated in a chat deliver to: changing it starts the chats over.",
           "examples": [
             "support",
             "family"
           ],
-          "title": "Channel name",
-          "type": [
-            "string",
-            "null"
-          ]
+          "title": "Channel name"
         },
         "agent": {
           "default": null,
