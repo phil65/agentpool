@@ -568,6 +568,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         """Start the tool bridge, and collect the MCP servers our sessions get."""
         servers_to_add = self._mcp_configs = []
         if self._toolsets:
+            await self._enter_toolsets(self._toolsets)
             for provider in self._toolsets:
                 self.tools.add_provider(provider)
             await self._tool_bridge.start()

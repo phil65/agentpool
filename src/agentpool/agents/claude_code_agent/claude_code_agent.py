@@ -630,6 +630,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
 
         if not self._toolsets:
             return
+        await self._enter_toolsets(self._toolsets)
         # Add toolset providers to tool manager
         for provider in self._toolsets:
             self.tools.add_provider(provider)

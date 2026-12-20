@@ -57,7 +57,6 @@ if TYPE_CHECKING:
         Coroutine,
         Sequence,
     )
-    from types import TracebackType
 
     from exxec import ExecutionEnvironment
     from pydantic_ai import (
@@ -157,7 +156,7 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
         native_steer=True,  # steer(): drained at the ModelRequestNode boundary
     )
 
-    def __init__(  # noqa: PLR0915
+    def __init__(
         # we dont use AgentKwargs here so that we can work with explicit ones in the ctor
         self,
         name: str = "agentpool",
@@ -289,9 +288,7 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
         self.tools = ToolManager(tools, tool_mode=tool_mode)
         self._toolsets = list(toolsets or [])
         """Toolset providers: entered with the agent, so they can open and close resources."""
-        self._toolsets_stack = AsyncExitStack()
         for toolset_provider in self._toolsets:
-            toolset_provider.attach_agent(self)
             self.tools.add_provider(toolset_provider)
         aggregating_provider = self.mcp.get_aggregating_provider()
         self.tools.add_provider(aggregating_provider)
@@ -442,14 +439,13 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
             else:
                 for coro in coros:
                     await coro
-            for toolset in self._toolsets:
-                await self._toolsets_stack.enter_async_context(toolset)
+            await self._enter_toolsets(self._toolsets)
             # Format system prompt once at startup (enables caching)
             self._formatted_system_prompt = await self.sys_prompts.format_system_prompt(self)
         except BaseException as e:
             for coro in coros:  # Not started (sequential init stopped early)
                 coro.close()
-            await self._toolsets_stack.aclose()
+            await self._exit_toolsets()
             if base_entered:
                 await super().__aexit__(type(e), e, e.__traceback__)
             if not isinstance(e, Exception):
@@ -457,18 +453,6 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
             raise RuntimeError("Failed to initialize agent") from e
         else:
             return self
-
-    async def __aexit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_val: BaseException | None,
-        exc_tb: TracebackType | None,
-    ) -> None:
-        """Exit async context (closes the toolsets' resources, such as connections)."""
-        try:
-            await self._toolsets_stack.aclose()
-        finally:
-            await super().__aexit__(exc_type, exc_val, exc_tb)
 
     @overload
     @classmethod

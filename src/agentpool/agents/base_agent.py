@@ -2,7 +2,7 @@
 
 from abc import abstractmethod
 import asyncio
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import AsyncExitStack, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 import os
@@ -81,6 +81,7 @@ if TYPE_CHECKING:
     from agentpool.llm.model_info import ModelInfo
     from agentpool.messaging import ChatMessage
     from agentpool.messaging.compaction import CompactionPipeline
+    from agentpool.resource_providers import ResourceProvider
     from agentpool.resource_providers.mcp_provider import MCPResourceProvider
     from agentpool.sessions import Session, SessionData
     from agentpool.storage import StorageManager
@@ -363,6 +364,9 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         self._command_store._initialize_sync()
         # Internal filesystem for tool/session state (can get written to via AgentContext)
         self._internal_fs = IsolatedMemoryFileSystem()
+        self._toolsets_stack = AsyncExitStack()
+        """Toolset providers entered with the agent (see :meth:`_enter_toolsets`)."""
+        self._entered_toolsets: list[ResourceProvider] = []
 
     # --- Runtimes (one per session; see agentpool.agents.runtime) ----------------------
 
@@ -1153,15 +1157,41 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         self._background_task = task
         return task
 
+    async def _enter_toolsets(self, providers: Sequence[ResourceProvider]) -> None:
+        """Attach the agent's toolset providers to it and enter them (each once).
+
+        Every agent type calls this as it starts, before its tools are listed: providers
+        that act on their own (scheduled jobs) learn their agent (``attach_agent``) and
+        open their resources; they close as the agent exits (:meth:`_exit_toolsets`).
+        """
+        for provider in providers:
+            if any(entered is provider for entered in self._entered_toolsets):
+                continue  # A backend reconnecting sets its toolsets up again
+            provider.attach_agent(self)
+            await self._toolsets_stack.enter_async_context(provider)
+            self._entered_toolsets.append(provider)
+
+    async def _exit_toolsets(self) -> None:
+        """Close the toolset providers entered with the agent (it can be entered again)."""
+        stack, self._toolsets_stack = self._toolsets_stack, AsyncExitStack()
+        self._entered_toolsets.clear()
+        await stack.aclose()
+
     async def __aexit__(
         self,
         exc_type: type[BaseException] | None,
         exc_val: BaseException | None,
         exc_tb: TracebackType | None,
     ) -> None:
-        """Stop the background run (it would go on with the agent's resources closed)."""
+        """Stop the background run (it would go on with the agent's resources closed).
+
+        Then close the toolsets' resources (connections, schedulers).
+        """
         await self.stop()
-        await super().__aexit__(exc_type, exc_val, exc_tb)
+        try:
+            await self._exit_toolsets()
+        finally:
+            await super().__aexit__(exc_type, exc_val, exc_tb)
 
     async def stop(self) -> None:
         """Stop continuous execution if running."""

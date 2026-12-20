@@ -413,6 +413,7 @@ class AntigravityAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputD
     async def _setup_toolsets(self) -> None:
         if not self._toolsets:
             return
+        await self._enter_toolsets(self._toolsets)
         for provider in self._toolsets:
             self.tools.add_provider(provider)
         await self._tool_bridge.start()

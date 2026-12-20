@@ -532,6 +532,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         """Initialize toolsets and start bridge if needed."""
         if not self._tool_providers:
             return
+        await self._enter_toolsets(self._tool_providers)
         for provider in self._tool_providers:
             self.tools.add_provider(provider)
         await self._tool_bridge.start()  # Each ACP session reaches it on its own route
