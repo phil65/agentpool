@@ -33,8 +33,6 @@ from agentpool_toolsets.cron.toolset import parse_schedule
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from upath import UPath
-
 
 class FakeChat:
     """A chat channel that records what it is sent."""
@@ -47,8 +45,10 @@ class FakeChat:
         self.texts.append((chat_id, text))
         self.sent.set()
 
-    async def send_file(self, chat_id: str, path: UPath, caption: str | None = None) -> None:
-        self.texts.append((chat_id, f"file:{path.name}"))
+    async def send_file(
+        self, chat_id: str, filename: str, data: bytes, caption: str | None = None
+    ) -> None:
+        self.texts.append((chat_id, f"file:{filename}"))
 
 
 def _soon() -> CronSchedule:
@@ -112,7 +112,10 @@ async def test_a_failing_job_records_its_error(tmp_path: Path):
 def test_default_store_is_per_agent():
     assert default_store_path("a") != default_store_path("b")
     assert default_store_path("a").name == "a.json"
-    assert default_store_path("../x y").name == ".._x_y.json"
+    unsafe = default_store_path("../x y").name
+    assert unsafe.startswith("x_y-")
+    assert "/" not in unsafe
+    assert job_session_id("a/b", "j") != job_session_id("a", "b/j")
 
 
 async def test_agents_sharing_a_store_run_only_their_own_jobs(tmp_path: Path):
@@ -287,3 +290,73 @@ async def test_a_non_native_agent_attaches_and_starts_its_toolsets(tmp_path: Pat
     finally:
         await agent._exit_toolsets()
     assert not cron.service.running
+
+
+async def test_a_job_is_saved_before_the_next_one_runs(tmp_path: Path):
+    """Stopped during the second due job: the first one's run is on disk (it won't rerun)."""
+    store = tmp_path / "s.json"
+    second_started = asyncio.Event()
+
+    async def on_job(job: CronJob) -> None:
+        if job.name == "second":
+            second_started.set()
+            await asyncio.sleep(10)
+
+    service = CronService(to_upath(store), "a", on_job=on_job)
+    await service.start()
+    first = service.add_job("first", _soon(), "x", delete_after_run=True)
+    second = service.add_job("second", _soon(), "y")
+    second.state.next_run_at = first.state.next_run_at  # Due in the same batch
+    await asyncio.wait_for(second_started.wait(), 5)
+    await service.stop()
+    stored = json.loads(store.read_text())["jobs"]
+    assert [j["name"] for j in stored] == ["second"]  # "first" ran and was removed
+
+
+async def test_a_job_removed_by_an_earlier_job_of_the_batch_does_not_run(tmp_path: Path):
+    ran: list[str] = []
+    service: CronService | None = None
+
+    async def on_job(job: CronJob) -> None:
+        assert service is not None
+        ran.append(job.name)
+        if job.name == "first":
+            service.remove_job(second.id)
+
+    service = CronService(to_upath(tmp_path / "s.json"), "a", on_job=on_job)
+    await service.start()
+    try:
+        first = service.add_job("first", _soon(), "x")
+        second = service.add_job("second", _soon(), "y")
+        second.state.next_run_at = first.state.next_run_at
+        await _wait_for(lambda: ran)
+        await asyncio.sleep(0.1)
+    finally:
+        await service.stop()
+    assert ran == ["first"]
+
+
+async def test_an_unreadable_store_is_kept_not_overwritten(tmp_path: Path):
+    store = tmp_path / "s.json"
+    store.write_text("{not json")
+    service = CronService(to_upath(store), "a", on_job=AsyncMock())
+    await service.start()
+    await service.stop()
+    [aside] = tmp_path.glob("s.json.unreadable-*")
+    assert aside.read_text() == "{not json"  # Moved aside at load, not wiped
+    other = {
+        "id": "o1",
+        "name": "theirs",
+        "agent": "b",
+        "prompt": "p",
+        "schedule": {"kind": "every", "every": 3600},
+    }
+    store.write_text("{broken")  # Unreadable when saving: nothing is written
+    service._jobs = []
+    service.add_job("mine", CronSchedule(kind="every", every=timedelta(hours=1)), "x")
+    assert store.read_text() == "{broken"
+    store.write_text(json.dumps({"version": 2, "jobs": [other]}))
+    service._save()
+    names = [j["name"] for j in json.loads(store.read_text())["jobs"]]
+    assert names == ["theirs", "mine"]
+    assert not list(tmp_path.glob(".s.json.*.tmp"))  # Written through a temporary file

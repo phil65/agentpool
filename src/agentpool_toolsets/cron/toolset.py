@@ -11,6 +11,7 @@ from agentpool.log import get_logger
 from agentpool.messaging.chat_routes import ChatRouteError, current_chat, deliver_to_chat
 from agentpool.resource_providers import ResourceProvider
 from agentpool.talk.sessions import SessionPicker, run_in
+from agentpool.utils.identifiers import safe_segment
 from agentpool_toolsets.cron.models import CronSchedule
 from agentpool_toolsets.cron.service import CronService, default_store_path
 
@@ -34,7 +35,7 @@ AGENT_PLACEHOLDER = "{agent}"
 
 def job_session_id(agent_name: str, job_id: str) -> str:
     """The standing session a job's runs take place in."""
-    return f"cron/{agent_name}/{job_id}"
+    return f"cron/{safe_segment(agent_name)}/{safe_segment(job_id)}"
 
 
 def parse_schedule(
@@ -118,7 +119,8 @@ class CronTools(ResourceProvider):
         """The store file of ``agent_name``'s jobs."""
         if self._store_path is None:
             return default_store_path(agent_name)
-        return to_upath(self._store_path.replace(AGENT_PLACEHOLDER, agent_name)).expanduser()
+        path = self._store_path.replace(AGENT_PLACEHOLDER, safe_segment(agent_name))
+        return to_upath(path).expanduser()
 
     async def __aenter__(self) -> Self:
         """Start running the agent's jobs."""

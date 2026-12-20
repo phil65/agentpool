@@ -124,3 +124,24 @@ def script_slug(title: str, max_length: int = 50) -> str:
     """Turn a model-supplied title into a safe file name part (no separators, no ``..``)."""
     slug = _UNSAFE_CHARS.sub("_", title).strip("_")[:max_length]
     return slug or "script"
+
+
+_SAFE_SEGMENT = re.compile(r"[A-Za-z0-9._-]+")
+_UNSAFE_SEGMENT_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def safe_segment(value: str) -> str:
+    """``value`` as one segment of a session ID or file name.
+
+    Session IDs become file and URL path parts in some storages: only ``[A-Za-z0-9._-]``
+    is kept, and no leading dot (no ``..``, no hidden files). A value that needs cleaning
+    gets a short hash of the original, so two values never share a segment
+    (``alice@example.com`` -> ``alice_example.com-<hash>``).
+    """
+    if _SAFE_SEGMENT.fullmatch(value) and not value.startswith("."):
+        return value
+    import hashlib
+
+    digest = hashlib.sha256(value.encode()).hexdigest()[:10]
+    cleaned = _UNSAFE_SEGMENT_CHARS.sub("_", value).strip("._")[:60]
+    return f"{cleaned}-{digest}" if cleaned else digest

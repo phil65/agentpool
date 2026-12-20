@@ -3,7 +3,6 @@
 import asyncio
 from contextlib import suppress
 from datetime import UTC, datetime
-import re
 from typing import TYPE_CHECKING
 import uuid
 
@@ -12,6 +11,8 @@ from pydantic import ValidationError
 from upathtools import to_upath
 
 from agentpool.log import get_logger
+from agentpool.utils.atomic_files import atomic_write_text
+from agentpool.utils.identifiers import safe_segment
 from agentpool_toolsets.cron.models import CronJob, CronJobState, CronStore
 
 
@@ -26,13 +27,18 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-_UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
+
+class StoreUnreadableError(RuntimeError):
+    """The store file exists but can't be read or parsed."""
 
 
 def default_store_path(agent_name: str) -> UPath:
     """Where an agent's jobs are kept by default: a file of its own."""
-    filename = _UNSAFE.sub("_", agent_name) or "agent"
-    return to_upath(platformdirs.user_data_dir("agentpool")) / "cron" / f"{filename}.json"
+    return (
+        to_upath(platformdirs.user_data_dir("agentpool"))
+        / "cron"
+        / f"{safe_segment(agent_name)}.json"
+    )
 
 
 def _now() -> datetime:
@@ -67,18 +73,36 @@ class CronService:
     # --- Store ------------------------------------------------------------------------
 
     def _read_store(self) -> CronStore:
+        """The store file's jobs (empty without a file).
+
+        Raises:
+            StoreUnreadableError: The file exists but can't be read or parsed
+        """
         if not self.store_path.exists():
             return CronStore()
         try:
             return CronStore.model_validate_json(self.store_path.read_text(encoding="utf-8"))
-        except OSError, ValidationError, ValueError:
-            logger.exception("Unreadable cron store, starting empty", path=str(self.store_path))
-            return CronStore()
+        except (OSError, ValidationError, ValueError) as e:
+            msg = f"Unreadable cron store {self.store_path}: {e}"
+            raise StoreUnreadableError(msg) from e
 
     def _load(self) -> None:
-        """Load this agent's jobs (claiming unowned version 1 jobs)."""
+        """Load this agent's jobs (claiming unowned version 1 jobs).
+
+        An unreadable store is moved aside (``<name>.unreadable-<time>``, kept for
+        inspection) and the agent starts without jobs: saving never overwrites it.
+        """
+        try:
+            stored = self._read_store().jobs
+        except StoreUnreadableError:
+            aside = self.store_path.with_name(
+                f"{self.store_path.name}.unreadable-{_now().strftime('%Y%m%dT%H%M%S')}"
+            )
+            logger.exception("Cron store unreadable, moved aside", path=str(aside))
+            self.store_path.replace(aside)
+            stored = []
         jobs = []
-        for job in self._read_store().jobs:
+        for job in stored:
             if job.agent is None:
                 job.agent = self.agent_name
             if job.agent == self.agent_name:
@@ -86,16 +110,22 @@ class CronService:
         self._jobs = jobs
 
     def _save(self) -> None:
-        """Write this agent's jobs, keeping the other agents' jobs in the file."""
+        """Write this agent's jobs, keeping the other agents' jobs in the file.
+
+        Written atomically (temporary file + replace). If the file can't be read now (it
+        is never written half, so another program changed it), nothing is written: the
+        jobs stay in memory and the next save tries again, instead of dropping the other
+        agents' jobs.
+        """
         own_ids = {job.id for job in self._jobs}
-        others = [
-            job
-            for job in self._read_store().jobs
-            if job.agent != self.agent_name and job.id not in own_ids
-        ]
+        try:
+            stored = self._read_store().jobs
+        except StoreUnreadableError:
+            logger.exception("Cron jobs not saved", agent=self.agent_name)
+            return
+        others = [j for j in stored if j.agent != self.agent_name and j.id not in own_ids]
         store = CronStore(jobs=[*others, *self._jobs])
-        self.store_path.parent.mkdir(parents=True, exist_ok=True)
-        self.store_path.write_text(store.model_dump_json(indent=2), encoding="utf-8")
+        atomic_write_text(self.store_path, store.model_dump_json(indent=2))
 
     # --- Lifecycle --------------------------------------------------------------------
 
@@ -139,9 +169,12 @@ class CronService:
             now = _now()
             due = [job for job in self._jobs if self._is_due(job, now)]
             for job in due:
-                await self._execute(job)
-            if due:
-                self._save()
+                if not any(j is job for j in self._jobs) or not job.enabled:
+                    continue  # Removed or disabled by an earlier job of the batch
+                try:
+                    await self._execute(job)
+                finally:  # Also when stopped during a later job: no job runs twice
+                    self._save()
             wake = self.next_wake()
             timeout = None if wake is None else max(0.0, (wake - _now()).total_seconds())
             with suppress(TimeoutError):

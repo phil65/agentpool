@@ -44,6 +44,9 @@ default). Needs the `bot` extra (croniter).
   stays in the job's session; `cron_list` shows how the last run went.
 - A one-shot job whose time passed while the agent wasn't running runs when it starts;
   recurring jobs skip missed runs. Times are stored in UTC.
+- Store files are written atomically and after every job run, so a stop in the middle of a
+  batch never runs a job twice. A store file that can't be read is moved aside
+  (`<name>.unreadable-<time>`) instead of being overwritten.
 
 ## Configuration Reference
 
