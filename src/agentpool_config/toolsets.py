@@ -975,12 +975,15 @@ class MCPDiscoveryToolsetConfig(BaseToolsetConfig):
 
 
 class CronToolsetConfig(BaseToolsetConfig):
-    """Configuration for cron scheduling toolset.
+    """Configuration for the cron scheduling toolset.
 
-    Gives agents the ability to schedule, list, and remove recurring or
-    one-shot jobs at runtime. Jobs are persisted to a JSON file.
+    Gives the agent tools to schedule prompts for itself at runtime (once, at an
+    interval, or by a cron expression), list and remove them. The jobs run on the agent
+    the toolset is configured on (any agent type), each in a standing session of its own
+    (``cron/<agent>/<job id>``). A job scheduled from a chat of the chat server sends its
+    results to that chat while the chat server runs in the same process.
 
-    Requires the ``bot`` extra: ``pip install agentpool[bot]``
+    Requires the ``bot`` extra (croniter): ``pip install agentpool[bot]``
     """
 
     model_config = ConfigDict(
@@ -993,23 +996,22 @@ class CronToolsetConfig(BaseToolsetConfig):
     type: Literal["cron"] = Field("cron", init=False)
     """Cron scheduling toolset."""
 
-    store_path: str = Field(
-        default="~/.agentpool/cron_jobs.json",
+    store_path: str | None = Field(
+        default=None,
         title="Job store path",
-        examples=["~/.agentpool/cron_jobs.json", "/tmp/cron.json"],
+        examples=["~/.agentpool/cron/{agent}.json", "/var/lib/agentpool/cron.json"],
     )
-    """Path to the JSON file where scheduled jobs are persisted."""
+    """JSON file the jobs are kept in (``{agent}`` is replaced by the agent's name).
+
+    Default: a file per agent in the user data directory. A file shared by several
+    agents keeps each agent's jobs apart: every agent runs only its own.
+    """
 
     def get_provider(self) -> ResourceProvider:
         """Create cron tools provider."""
-        from pathlib import Path
-
-        from agentpool_bot.cron.service import CronService
         from agentpool_toolsets.cron import CronTools
 
-        resolved = Path(self.store_path).expanduser()
-        service = CronService(store_path=resolved)
-        return CronTools(service=service, name=self.namespace or "cron")
+        return CronTools(store_path=self.store_path, name=self.namespace or "cron")
 
 
 ToolsetConfig = Annotated[

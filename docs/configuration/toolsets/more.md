@@ -26,6 +26,25 @@ agents:
           - type: process_management
 ```
 
+## Cron
+
+`type: cron` gives the agent `cron_add`, `cron_list` and `cron_remove`: it schedules prompts
+for itself, once (`at`, an ISO 8601 time; without an offset it is read in `tz`, else UTC), at
+an interval (`every_seconds`) or by a cron expression (`cron_expr`, read in `tz`, UTC by
+default). Needs the `bot` extra (croniter).
+
+- The jobs belong to the agent the toolset is configured on, of any agent type. They start
+  with the agent and stop with it. Each agent keeps its own store file
+  (`<user data dir>/agentpool/cron/<agent>.json`); a `store_path` shared by several agents
+  (`{agent}` is replaced by the agent's name) keeps their jobs apart, each runs only its own.
+- A job runs in a standing session of its own, `cron/<agent>/<job id>`: its runs share a
+  history (in the pool's storage), apart from the agent's other conversations.
+- A job scheduled from a chat of the [chat server](../../servers/chat-server.md) sends its
+  results to that chat while `serve-chat` runs in the same process. Otherwise the result
+  stays in the job's session; `cron_list` shows how the last run went.
+- A one-shot job whose time passed while the agent wasn't running runs when it starts;
+  recurring jobs skip missed runs. Times are stored in UTC.
+
 ## Configuration Reference
 
 /// mknodes

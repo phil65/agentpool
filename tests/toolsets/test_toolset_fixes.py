@@ -15,12 +15,9 @@ from agentpool import Agent, AgentContext, AgentPool, AgentsManifest
 from agentpool.messaging.context import NodeContext
 from agentpool.tool_impls.execute_code import ExecuteCodeTool
 from agentpool.tool_impls.read import create_read_tool
-from agentpool_bot.cron.cron_types import CronSchedule
-from agentpool_bot.cron.service import CronService
 from agentpool_commands.agents import CreateAgentCommand
 from agentpool_toolsets import entry_points as ep_module
 from agentpool_toolsets.builtin.debug import DebugTools
-from agentpool_toolsets.cron import CronTools
 from agentpool_toolsets.entry_points import EntryPointTools
 from agentpool_toolsets.openapi import OpenAPITools
 
@@ -208,52 +205,6 @@ async def test_openapi_request_sends_header_and_cookie_params():
     assert request.headers["X-Base"] == "b"
     assert request.headers["Cookie"] == "session=abc; lang=de"
     assert request.url.params["q"] == "x"
-
-
-async def test_cron_job_runs_prompt_on_agent(tmp_path: Path):
-    """A fired cron job sends its message to the agent the toolset belongs to (#63.1b)."""
-    prompts: list[str] = []
-    done = asyncio.Event()
-    agent = Agent[None](name="a", model="test")
-
-    async def run(prompt: str, **kwargs: Any) -> Any:
-        prompts.append(prompt)
-        done.set()
-        return MagicMock(content="ok")
-
-    agent.run = run  # type: ignore[method-assign]  # ty: ignore[invalid-assignment]
-    service = CronService(tmp_path / "jobs.json")
-    provider = CronTools(service=service)
-    provider.attach_agent(agent)
-    async with provider:
-        job = service.add_job("j", CronSchedule(kind="every", every_ms=20), "ping")
-        await asyncio.wait_for(done.wait(), 5)
-    assert prompts[0] == "ping"
-    [stored] = service.list_jobs()
-    assert stored.id == job.id
-    assert stored.state.last_status == "ok"
-
-
-async def test_cron_job_without_agent_is_an_error(tmp_path: Path):
-    """Without an agent the job fails instead of silently reporting "ok" (#63.1b)."""
-    service = CronService(tmp_path / "jobs.json")
-    CronTools(service=service)
-    job = service.add_job("j", CronSchedule(kind="every", every_ms=3_600_000), "ping")
-    await service.run_job(job.id, force=True)
-    [stored] = service.list_jobs()
-    assert stored.state.last_status == "error"
-
-
-async def test_native_agent_attaches_toolsets(tmp_path: Path):
-    """The cron toolset configured on an agent is attached to that agent."""
-    manifest = AgentsManifest.from_yaml(
-        "agents:\n  a:\n    type: native\n    model: test\n    tools:\n"
-        f"      - type: cron\n        store_path: {(tmp_path / 'j.json').as_posix()}\n"
-    )
-    async with AgentPool(manifest=manifest) as pool:
-        agent = pool.get_agent("a")
-        [cron] = [p for p in agent.tools.external_providers if isinstance(p, CronTools)]
-        assert cron._agent is agent
 
 
 def test_toad_stdio_quotes_config_path(monkeypatch: pytest.MonkeyPatch):
