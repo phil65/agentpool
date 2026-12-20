@@ -135,6 +135,7 @@ antigravity = [
     { name = "google-antigravity" },
 ]
 bot = [
+    { name = "aiohttp" },
     { name = "croniter" },
     { name = "python-telegram-bot", extra = ["socks"] },
     { name = "slack-sdk" },
@@ -227,6 +228,7 @@ lint = [
 requires-dist = [
     { name = "aclientp", extras = ["bridge", "fastmcp", "http2", "tracing", "websocket"], specifier = ">=0.20.1" },
     { name = "ag-ui-protocol", marker = "extra == 'ag-ui'", specifier = ">=1.0.0" },
+    { name = "aiohttp", marker = "extra == 'bot'", specifier = ">=3.9" },
     { name = "alembic", specifier = ">=1.16.5" },
     { name = "anyenv", extras = ["httpx2"], specifier = ">=3.0.0" },
     { name = "anyvoice-rs", marker = "extra == 'tts'", specifier = ">=0.2.0" },
@@ -270,7 +272,7 @@ requires-dist = [
     { name = "pydocket", specifier = ">=0.16.1" },
     { name = "pyt3client", extras = ["native"], specifier = ">=0.6.1" },
     { name = "python-dotenv", specifier = ">=1.0.1" },
-    { name = "python-telegram-bot", extras = ["socks"], marker = "extra == 'bot'", specifier = ">=21.0" },
+    { name = "python-telegram-bot", extras = ["socks"], marker = "extra == 'bot'", specifier = ">=22.0" },
     { name = "rich" },
     { name = "ripgrep-rs", specifier = ">=0.5.2" },
     { name = "rustworkx", marker = "extra == 'coding'", specifier = ">=0.17.1" },

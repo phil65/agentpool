@@ -233,7 +233,7 @@ async def test_jobs_run_in_a_standing_session_of_their_own(tmp_path: Path):
 async def test_a_job_created_in_a_chat_delivers_to_that_chat(tmp_path: Path):
     chat = FakeChat()
     address = ChatAddress("tg", "42")
-    agent = Agent("a", model=TestModel(custom_output_text="reminder!"))
+    agent = Agent("a", model=TestModel(call_tools=[], custom_output_text="reminder!"))
     cron = CronTools(store_path=str(tmp_path / "jobs.json"))
     register_chat_channel("tg", chat)
     try:
@@ -256,7 +256,7 @@ async def test_a_job_created_in_a_chat_delivers_to_that_chat(tmp_path: Path):
 
 
 async def test_a_result_for_a_chat_that_is_not_running_stays_in_the_session(tmp_path: Path):
-    agent = Agent("a", model=TestModel(custom_output_text="done"))
+    agent = Agent("a", model=TestModel(call_tools=[], custom_output_text="done"))
     cron = CronTools(store_path=str(tmp_path / "jobs.json"))
     async with AgentPool() as pool:
         await pool.add_agent(agent)

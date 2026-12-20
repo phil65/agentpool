@@ -110,11 +110,12 @@ a2a = ["fasta2a", "starlette"]  # A2A Server
 ag-ui = ["ag-ui-protocol>=1.0.0"]  # Ag-UI Agents
 antigravity = ["google-antigravity>=0.1.24"]  # Google Antigravity Agents
 bot = [
-  "python-telegram-bot[socks]>=21.0",
+  "aiohttp>=3.9",  # slack-sdk's async web client
+  "croniter>=2.0.0",  # cron toolset: cron expressions
+  "python-telegram-bot[socks]>=22.0",
   "slack-sdk>=3.26.0",
   "slackify-markdown>=0.2.0",
-  "croniter>=2.0.0",
-]  # Chat channel integrations (Telegram, Slack, Discord, etc.)
+]  # serve-chat (Telegram, Slack; Discord and email need nothing extra) and the cron toolset
 braintrust = ["braintrust", "autoevals"]  # Braintrust Prompt Hub
 clipboard = ["copykitten"]  # Clipboard functionality
 coding = [

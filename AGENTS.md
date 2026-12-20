@@ -92,6 +92,9 @@ agentpool serve-agui config.yml
 # Start OpenAI-compatible API server
 agentpool serve-api config.yml
 
+# Agents on chat platforms (manifest section chat_server)
+agentpool serve-chat config.yml
+
 # Watch for triggers
 agentpool watch --config agents.yml
 
@@ -130,6 +133,7 @@ The codebase is organized into focused packages under `src/`:
 
 - **`agentpool_server/`** - Protocol servers
   - `acp_server/` - Agent Client Protocol server
+  - `chat_server/` - Chat platforms (Telegram, Slack, Discord, email) for `serve-chat`: a standing session per chat, approvals asked in the chat
   - `opencode_v2_server/` - OpenCode V2 HTTP/SSE server (`serve-opencode`)
   - `a2a_server/` - A2A protocol server
   - `agui_server/` - AG-UI protocol server

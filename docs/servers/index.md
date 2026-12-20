@@ -17,6 +17,7 @@ AgentPool can expose agents through multiple server protocols, enabling integrat
 | [MCP Server](mcp-server.md) | Model Context Protocol | Expose tools to other agents | `agentpool serve-mcp` |
 | [AG-UI Server](agui-server.md) | AG-UI Protocol | AG-UI compatible clients | `agentpool serve-agui` |
 | [OpenAI API Server](openai-api-server.md) | OpenAI API | Drop-in OpenAI replacement | `agentpool serve-api` |
+| [Chat Server](chat-server.md) | Telegram, Slack, Discord, email | Agents in people's chats | `agentpool serve-chat` |
 | Vercel AI Server | Vercel AI Data Stream Protocol | Vercel AI SDK frontends (`POST /chat`) | [`agentpool serve-vercel`](../cli/serve-vercel.md) |
 
 All of them also run in a container: see [Docker](docker.md). `serve-acp` as a coding agent

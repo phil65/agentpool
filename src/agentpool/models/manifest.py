@@ -18,6 +18,7 @@ from agentpool.models.codex_agents import CodexAgentConfig
 from agentpool.models.file_agents import FileAgentConfig
 from agentpool.models.opencode_v2_agents import OpenCodeV2AgentConfig
 from agentpool.models.t3_agents import T3AgentConfig
+from agentpool_config.chat_channels import ChatServerConfig
 from agentpool_config.commands import CommandConfig, StaticCommandConfig
 from agentpool_config.compaction import CompactionConfig
 from agentpool_config.converters import ConversionConfig
@@ -332,6 +333,18 @@ class AgentsManifest(Schema):
 
     This MCP server configuration is used for the pool MCP server,
     which exposes pool functionality to other applications / clients."""
+
+    chat_server: ChatServerConfig = Field(
+        default_factory=ChatServerConfig,
+        title="Chat server",
+        json_schema_extra={
+            "documentation_url": "https://phil65.github.io/agentpool/servers/chat-server/"
+        },
+    )
+    """The chat platforms ``agentpool serve-chat`` serves the agents on.
+
+    Docs: https://phil65.github.io/agentpool/servers/chat-server/
+    """
 
     prompts: PromptLibraryConfig = Field(
         default_factory=PromptLibraryConfig,

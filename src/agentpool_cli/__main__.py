@@ -13,6 +13,7 @@ from agentpool_cli.run import run_command
 from agentpool_cli.serve_acp import acp_command
 from agentpool_cli.serve_agui import agui_command
 from agentpool_cli.serve_api import api_command
+from agentpool_cli.serve_chat import chat_command
 from agentpool_cli.serve_mcp import serve_command
 from agentpool_cli.serve_opencode import opencode_command
 from agentpool_cli.serve_vercel import vercel_command
@@ -82,6 +83,7 @@ cli.command(name="serve-acp")(acp_command)
 cli.command(name="serve-agui")(agui_command)
 cli.command(name="serve-mcp")(serve_command)
 cli.command(name="serve-api")(api_command)
+cli.command(name="serve-chat")(chat_command)
 cli.command(name="serve-opencode")(opencode_command)
 cli.command(name="serve-vercel")(vercel_command)
 cli.command(name="task")(task_command)

@@ -6215,6 +6215,90 @@
         }
       ]
     },
+    "ChatServerConfig": {
+      "additionalProperties": false,
+      "description": "The chat server (``agentpool serve-chat``): agents on chat platforms.\n\nEach chat (channel + chat ID) has a standing session, ``chat/<channel>/<chat id>``,\nkept in the pool's storage and resumed after a restart. ``/new`` starts a fresh one.",
+      "properties": {
+        "agent": {
+          "default": null,
+          "description": "The agent of channels that name none (default: the pool's default agent).",
+          "examples": [
+            "assistant"
+          ],
+          "title": "Default agent",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "channels": {
+          "description": "The chat platforms to listen on (each one listed runs).",
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "discord": "#/$defs/DiscordChannelConfig",
+                "email": "#/$defs/EmailChannelConfig",
+                "slack": "#/$defs/SlackChannelConfig",
+                "telegram": "#/$defs/TelegramChannelConfig"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/TelegramChannelConfig"
+              },
+              {
+                "$ref": "#/$defs/SlackChannelConfig"
+              },
+              {
+                "$ref": "#/$defs/DiscordChannelConfig"
+              },
+              {
+                "$ref": "#/$defs/EmailChannelConfig"
+              }
+            ]
+          },
+          "title": "Channels",
+          "type": "array"
+        },
+        "approval_timeout": {
+          "default": 300.0,
+          "description": "How long a tool approval or question waits for an answer in the chat (then: denied).",
+          "exclusiveMinimum": 0,
+          "title": "Approval timeout (seconds)",
+          "type": "number"
+        },
+        "max_media_bytes": {
+          "default": 20971520,
+          "description": "Larger files are neither downloaded from nor sent to a chat.",
+          "exclusiveMinimum": 0,
+          "title": "Maximum file size",
+          "type": "integer"
+        },
+        "max_media_total_bytes": {
+          "default": 209715200,
+          "description": "Downloaded files are kept in a temporary directory up to this size (oldest dropped\nfirst); it is removed when the server stops.",
+          "exclusiveMinimum": 0,
+          "title": "Maximum media cache size",
+          "type": "integer"
+        },
+        "state_path": {
+          "default": null,
+          "description": "Where the server notes which session each chat continues (after ``/new``).\n\nDefault: ``chat_sessions.json`` in the user data directory.",
+          "examples": [
+            "~/.local/share/agentpool/chat.json"
+          ],
+          "title": "State file",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "ChatServerConfig",
+      "type": "object",
+      "x-doc-title": "Chat Server"
+    },
     "ClaudeCodeAgentConfig": {
       "additionalProperties": false,
       "description": "Configuration for Claude Code agents.\n\nClaude Code agents use the Claude Agent SDK to interact with Claude Code CLI,\nenabling file operations, terminal access, and code editing capabilities.\n\nExample:\n    ```yaml\n    agent:\n      coder:\n        type: claude_code\n        model: claude-sonnet-4-5\n        allowed_tools:\n          - Read\n          - Write\n          - Bash\n        system_prompt: \"You are a helpful coding assistant.\"\n        max_turns: 10\n\n      planner:\n        permission_mode: plan\n        reasoning_effort: max\n        include_builtin_system_prompt: false\n        system_prompt:\n          - \"You are a planning-only assistant.\"\n          - \"Focus on architecture decisions.\"\n    ```",
@@ -9613,7 +9697,7 @@
     },
     "CronToolsetConfig": {
       "additionalProperties": false,
-      "description": "Configuration for cron scheduling toolset.\n\nGives agents the ability to schedule, list, and remove recurring or\none-shot jobs at runtime. Jobs are persisted to a JSON file.\n\nRequires the ``bot`` extra: ``pip install agentpool[bot]``",
+      "description": "Configuration for the cron scheduling toolset.\n\nGives the agent tools to schedule prompts for itself at runtime (once, at an\ninterval, or by a cron expression), list and remove them. The jobs run on the agent\nthe toolset is configured on (any agent type), each in a standing session of its own\n(``cron/<agent>/<job id>``). A job scheduled from a chat of the chat server sends its\nresults to that chat while the chat server runs in the same process.\n\nRequires the ``bot`` extra (croniter): ``pip install agentpool[bot]``",
       "properties": {
         "namespace": {
           "default": null,
@@ -9636,14 +9720,17 @@
           "type": "string"
         },
         "store_path": {
-          "default": "~/.agentpool/cron_jobs.json",
-          "description": "Path to the JSON file where scheduled jobs are persisted.",
+          "default": null,
+          "description": "JSON file the jobs are kept in (``{agent}`` is replaced by the agent's name).\n\nDefault: a file per agent in the user data directory. A file shared by several\nagents keeps each agent's jobs apart: every agent runs only its own.",
           "examples": [
-            "~/.agentpool/cron_jobs.json",
-            "/tmp/cron.json"
+            "~/.agentpool/cron/{agent}.json",
+            "/var/lib/agentpool/cron.json"
           ],
           "title": "Job store path",
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "title": "CronToolsetConfig",
@@ -10445,6 +10532,94 @@
       },
       "title": "Delete Path Tool",
       "type": "object"
+    },
+    "DiscordChannelConfig": {
+      "additionalProperties": false,
+      "description": "A Discord bot over the Gateway (resumes dropped sessions).\n\nThe bot needs the Message Content intent. ``allow_from`` takes user IDs and user names.",
+      "properties": {
+        "type": {
+          "const": "discord",
+          "default": "discord",
+          "description": "Discord channel.",
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "default": null,
+          "description": "Unique name of the channel in the server (default: its type).\n\nPart of each chat's session ID (``chat/<name>/<chat id>``) and of the address cron jobs\ncreated in a chat deliver to: changing it starts the chats over.",
+          "examples": [
+            "support",
+            "family"
+          ],
+          "title": "Channel name",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "agent": {
+          "default": null,
+          "description": "The agent answering on this channel (default: the server's ``--agent``, else the\n``chat_server.agent``, else the pool's default agent).",
+          "examples": [
+            "assistant"
+          ],
+          "title": "Agent",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "allow_from": {
+          "description": "Who may talk to the agent: platform user IDs, user names or addresses.\n\nEmpty: nobody (the agent has tools, so access is opt-in). ``\"*\"``: everyone. A denied\nsender's ID is logged once, so it can be added here.",
+          "examples": [
+            [
+              "123456789",
+              "alice"
+            ],
+            [
+              "*"
+            ]
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed senders",
+          "type": "array"
+        },
+        "token": {
+          "description": "Token of the bot.",
+          "examples": [
+            "${DISCORD_BOT_TOKEN}"
+          ],
+          "format": "password",
+          "title": "Bot token",
+          "type": "string",
+          "writeOnly": true
+        },
+        "group_policy": {
+          "default": "mention",
+          "description": "When the bot answers in guild channels (``mention``: when mentioned or replied to).",
+          "enum": [
+            "mention",
+            "open",
+            "disabled"
+          ],
+          "title": "Guild policy",
+          "type": "string"
+        },
+        "intents": {
+          "default": 37377,
+          "description": "Gateway intents (default: guilds, guild messages, direct messages, message content).",
+          "title": "Gateway intents",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "token"
+      ],
+      "title": "DiscordChannelConfig",
+      "type": "object",
+      "x-doc-title": "Discord"
     },
     "DistributionFilesystemConfig": {
       "additionalProperties": true,
@@ -11582,6 +11757,181 @@
       },
       "title": "Edge TTS Event Handler",
       "type": "object"
+    },
+    "EmailChannelConfig": {
+      "additionalProperties": false,
+      "description": "A mailbox: new mail is polled over IMAP, answers go out over SMTP.\n\nEach sender address is a chat. ``allow_from`` takes addresses. Automatic mail\n(``Auto-Submitted``, bulk and list mail) and mail from the channel's own address are\nignored, so two bots can't answer each other forever.",
+      "properties": {
+        "type": {
+          "const": "email",
+          "default": "email",
+          "description": "Email channel.",
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "default": null,
+          "description": "Unique name of the channel in the server (default: its type).\n\nPart of each chat's session ID (``chat/<name>/<chat id>``) and of the address cron jobs\ncreated in a chat deliver to: changing it starts the chats over.",
+          "examples": [
+            "support",
+            "family"
+          ],
+          "title": "Channel name",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "agent": {
+          "default": null,
+          "description": "The agent answering on this channel (default: the server's ``--agent``, else the\n``chat_server.agent``, else the pool's default agent).",
+          "examples": [
+            "assistant"
+          ],
+          "title": "Agent",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "allow_from": {
+          "description": "Who may talk to the agent: platform user IDs, user names or addresses.\n\nEmpty: nobody (the agent has tools, so access is opt-in). ``\"*\"``: everyone. A denied\nsender's ID is logged once, so it can be added here.",
+          "examples": [
+            [
+              "123456789",
+              "alice"
+            ],
+            [
+              "*"
+            ]
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed senders",
+          "type": "array"
+        },
+        "imap_host": {
+          "description": "IMAP server.",
+          "examples": [
+            "imap.example.com"
+          ],
+          "title": "IMAP host",
+          "type": "string"
+        },
+        "imap_port": {
+          "default": 993,
+          "description": "IMAP port.",
+          "title": "IMAP port",
+          "type": "integer"
+        },
+        "imap_username": {
+          "description": "IMAP login.",
+          "title": "IMAP user",
+          "type": "string"
+        },
+        "imap_password": {
+          "description": "IMAP password.",
+          "examples": [
+            "${IMAP_PASSWORD}"
+          ],
+          "format": "password",
+          "title": "IMAP password",
+          "type": "string",
+          "writeOnly": true
+        },
+        "imap_mailbox": {
+          "default": "INBOX",
+          "description": "Mailbox to watch.",
+          "title": "Mailbox",
+          "type": "string"
+        },
+        "imap_use_ssl": {
+          "default": true,
+          "description": "Connect to IMAP over SSL.",
+          "title": "IMAP over SSL",
+          "type": "boolean"
+        },
+        "smtp_host": {
+          "description": "SMTP server.",
+          "examples": [
+            "smtp.example.com"
+          ],
+          "title": "SMTP host",
+          "type": "string"
+        },
+        "smtp_port": {
+          "default": 587,
+          "description": "SMTP port.",
+          "title": "SMTP port",
+          "type": "integer"
+        },
+        "smtp_username": {
+          "description": "SMTP login.",
+          "title": "SMTP user",
+          "type": "string"
+        },
+        "smtp_password": {
+          "description": "SMTP password.",
+          "examples": [
+            "${SMTP_PASSWORD}"
+          ],
+          "format": "password",
+          "title": "SMTP password",
+          "type": "string",
+          "writeOnly": true
+        },
+        "smtp_security": {
+          "default": "starttls",
+          "description": "How the SMTP connection is secured.",
+          "enum": [
+            "starttls",
+            "ssl",
+            "none"
+          ],
+          "title": "SMTP security",
+          "type": "string"
+        },
+        "from_address": {
+          "default": null,
+          "description": "Sender of answers (default: the SMTP user).",
+          "title": "From address",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "poll_interval": {
+          "default": 30.0,
+          "description": "How often the mailbox is checked.",
+          "minimum": 5.0,
+          "title": "Poll interval (seconds)",
+          "type": "number"
+        },
+        "max_body_chars": {
+          "default": 12000,
+          "description": "Longer mail bodies are cut to this many characters.",
+          "title": "Maximum body length",
+          "type": "integer"
+        },
+        "default_subject": {
+          "default": "Message from your agent",
+          "description": "Subject of mail that answers nothing (a cron job's result).",
+          "title": "Default subject",
+          "type": "string"
+        }
+      },
+      "required": [
+        "imap_host",
+        "imap_username",
+        "imap_password",
+        "smtp_host",
+        "smtp_username",
+        "smtp_password"
+      ],
+      "title": "EmailChannelConfig",
+      "type": "object",
+      "x-doc-title": "Email"
     },
     "EmailConfig": {
       "additionalProperties": false,
@@ -20175,7 +20525,7 @@
     },
     "KagiConfig": {
       "additionalProperties": false,
-      "description": "Kagi provider configuration.\n\nUses the Kagi API for web search.\nAlso supports summarization via the Universal Summarizer.",
+      "description": "Kagi provider configuration.\n\nUses the Kagi Search API (v1) for web and news search (with country filtering).\nAlso supports summarization via the legacy Universal Summarizer (v0).",
       "properties": {
         "type": {
           "const": "kagi",
@@ -20200,8 +20550,8 @@
           "title": "API Key"
         },
         "base_url": {
-          "default": "https://kagi.com/api/v0",
-          "description": "Base URL for the API.",
+          "default": "https://kagi.com/api/v1",
+          "description": "Base URL for the Search API (v1).",
           "title": "Base URL",
           "type": "string"
         }
@@ -27656,6 +28006,20 @@
           "description": "`pro` performs more model work for reliability on hard tasks (GPT-5.6 family).",
           "title": "Reasoning mode"
         },
+        "reasoning_deadline": {
+          "anyOf": [
+            {
+              "const": "24h",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Deadline of a persistent reasoning turn (e.g. `24h`).",
+          "title": "Reasoning deadline"
+        },
         "send_reasoning_ids": {
           "default": null,
           "description": "Whether to send the IDs of reasoning, text and function call parts from the history.\n\nEnabled by default for reasoning models. Disable if you get errors about items not\nmatching.",
@@ -34903,10 +35267,10 @@
                 "mapping": {
                   "brave": "#/$defs/BraveSearchConfig",
                   "dataforseo": "#/$defs/DataForSEOConfig",
+                  "kagi": "#/$defs/KagiConfig",
                   "serpapi": "#/$defs/SerpAPIConfig",
                   "serper": "#/$defs/SerperConfig",
-                  "tavily": "#/$defs/TavilyConfig",
-                  "you": "#/$defs/YouConfig"
+                  "tavily": "#/$defs/TavilyConfig"
                 },
                 "propertyName": "type"
               },
@@ -34918,6 +35282,9 @@
                   "$ref": "#/$defs/DataForSEOConfig"
                 },
                 {
+                  "$ref": "#/$defs/KagiConfig"
+                },
+                {
                   "$ref": "#/$defs/SerpAPIConfig"
                 },
                 {
@@ -34925,9 +35292,6 @@
                 },
                 {
                   "$ref": "#/$defs/TavilyConfig"
-                },
-                {
-                  "$ref": "#/$defs/YouConfig"
                 }
               ]
             },
@@ -34935,10 +35299,10 @@
               "enum": [
                 "brave",
                 "dataforseo",
+                "kagi",
                 "serpapi",
                 "serper",
-                "tavily",
-                "you"
+                "tavily"
               ],
               "type": "string"
             },
@@ -35268,6 +35632,114 @@
       "type": "object",
       "x-doc-title": "Skills Toolset",
       "x-icon": "octicon:mortar-board-16"
+    },
+    "SlackChannelConfig": {
+      "additionalProperties": false,
+      "description": "A Slack app over Socket Mode (no public address needed).\n\nNeeds a bot token (``xoxb-``, scopes ``chat:write``, ``reactions:write``,\n``files:read``, ``files:write``, ``app_mentions:read``, ``im:history``,\n``channels:history``) and an app-level token (``xapp-``, ``connections:write``).\n``allow_from`` takes Slack user IDs (``U0123ABCD``).",
+      "properties": {
+        "type": {
+          "const": "slack",
+          "default": "slack",
+          "description": "Slack channel.",
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "default": null,
+          "description": "Unique name of the channel in the server (default: its type).\n\nPart of each chat's session ID (``chat/<name>/<chat id>``) and of the address cron jobs\ncreated in a chat deliver to: changing it starts the chats over.",
+          "examples": [
+            "support",
+            "family"
+          ],
+          "title": "Channel name",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "agent": {
+          "default": null,
+          "description": "The agent answering on this channel (default: the server's ``--agent``, else the\n``chat_server.agent``, else the pool's default agent).",
+          "examples": [
+            "assistant"
+          ],
+          "title": "Agent",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "allow_from": {
+          "description": "Who may talk to the agent: platform user IDs, user names or addresses.\n\nEmpty: nobody (the agent has tools, so access is opt-in). ``\"*\"``: everyone. A denied\nsender's ID is logged once, so it can be added here.",
+          "examples": [
+            [
+              "123456789",
+              "alice"
+            ],
+            [
+              "*"
+            ]
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed senders",
+          "type": "array"
+        },
+        "bot_token": {
+          "description": "Bot user OAuth token (``xoxb-...``).",
+          "examples": [
+            "${SLACK_BOT_TOKEN}"
+          ],
+          "format": "password",
+          "title": "Bot token",
+          "type": "string",
+          "writeOnly": true
+        },
+        "app_token": {
+          "description": "App-level token for Socket Mode (``xapp-...``).",
+          "examples": [
+            "${SLACK_APP_TOKEN}"
+          ],
+          "format": "password",
+          "title": "App token",
+          "type": "string",
+          "writeOnly": true
+        },
+        "group_policy": {
+          "default": "mention",
+          "description": "When the bot answers in channels (``mention``: when mentioned).",
+          "enum": [
+            "mention",
+            "open",
+            "disabled"
+          ],
+          "title": "Channel policy",
+          "type": "string"
+        },
+        "reply_in_thread": {
+          "default": true,
+          "description": "Answer channel messages in a thread (direct messages are answered inline).",
+          "title": "Reply in thread",
+          "type": "boolean"
+        },
+        "working_reaction": {
+          "default": "eyes",
+          "description": "Reaction on a message while the agent works on it (None: none).",
+          "title": "Working reaction",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "bot_token",
+        "app_token"
+      ],
+      "title": "SlackChannelConfig",
+      "type": "object",
+      "x-doc-title": "Slack"
     },
     "SpritesExecutionEnvironmentConfig": {
       "additionalProperties": false,
@@ -41194,6 +41666,118 @@
       "title": "TeamWorkerConfig",
       "type": "object"
     },
+    "TelegramChannelConfig": {
+      "additionalProperties": false,
+      "description": "A Telegram bot (long polling: no public address needed).\n\n``allow_from`` takes user IDs and user names (with or without ``@``).",
+      "properties": {
+        "type": {
+          "const": "telegram",
+          "default": "telegram",
+          "description": "Telegram channel.",
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "default": null,
+          "description": "Unique name of the channel in the server (default: its type).\n\nPart of each chat's session ID (``chat/<name>/<chat id>``) and of the address cron jobs\ncreated in a chat deliver to: changing it starts the chats over.",
+          "examples": [
+            "support",
+            "family"
+          ],
+          "title": "Channel name",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "agent": {
+          "default": null,
+          "description": "The agent answering on this channel (default: the server's ``--agent``, else the\n``chat_server.agent``, else the pool's default agent).",
+          "examples": [
+            "assistant"
+          ],
+          "title": "Agent",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "allow_from": {
+          "description": "Who may talk to the agent: platform user IDs, user names or addresses.\n\nEmpty: nobody (the agent has tools, so access is opt-in). ``\"*\"``: everyone. A denied\nsender's ID is logged once, so it can be added here.",
+          "examples": [
+            [
+              "123456789",
+              "alice"
+            ],
+            [
+              "*"
+            ]
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed senders",
+          "type": "array"
+        },
+        "token": {
+          "description": "Token of the bot (from @BotFather).",
+          "examples": [
+            "${TELEGRAM_BOT_TOKEN}"
+          ],
+          "format": "password",
+          "title": "Bot token",
+          "type": "string",
+          "writeOnly": true
+        },
+        "group_policy": {
+          "default": "mention",
+          "description": "When the bot answers in groups (``mention``: when mentioned or replied to).",
+          "enum": [
+            "mention",
+            "open",
+            "disabled"
+          ],
+          "title": "Group policy",
+          "type": "string"
+        },
+        "proxy": {
+          "default": null,
+          "description": "Proxy URL for the Bot API.",
+          "examples": [
+            "socks5://127.0.0.1:1080"
+          ],
+          "title": "Proxy",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "groq_api_key": {
+          "anyOf": [
+            {
+              "format": "password",
+              "type": "string",
+              "writeOnly": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Key for transcribing voice messages with Groq's Whisper (default: ``GROQ_API_KEY``\nfrom the environment). Without one, voice messages reach the agent as files.",
+          "examples": [
+            "${GROQ_API_KEY}"
+          ],
+          "title": "Groq API key"
+        }
+      },
+      "required": [
+        "token"
+      ],
+      "title": "TelegramChannelConfig",
+      "type": "object",
+      "x-doc-title": "Telegram"
+    },
     "TestModelConfig": {
       "additionalProperties": false,
       "description": "Configuration for test models.",
@@ -43715,7 +44299,7 @@
     },
     "YouConfig": {
       "additionalProperties": false,
-      "description": "You.com provider configuration.\n\nUses the You.com API for web and news search.\nSupports country, language, and freshness filtering.",
+      "description": "You.com provider configuration.\n\nUses the You.com Web Search API (v1).\nSupports country, language, and freshness filtering.",
       "properties": {
         "type": {
           "const": "you",
@@ -43740,7 +44324,7 @@
           "title": "API Key"
         },
         "base_url": {
-          "default": "https://api.ydc-index.io",
+          "default": "https://ydc-index.io/v1",
           "description": "Base URL for the API.",
           "title": "Base URL",
           "type": "string"
@@ -44524,6 +45108,12 @@
     "pool_server": {
       "$ref": "#/$defs/MCPPoolServerConfig",
       "description": "Pool server configuration.\n\nThis MCP server configuration is used for the pool MCP server,\nwhich exposes pool functionality to other applications / clients."
+    },
+    "chat_server": {
+      "$ref": "#/$defs/ChatServerConfig",
+      "description": "The chat platforms ``agentpool serve-chat`` serves the agents on.\n\nDocs: https://phil65.github.io/agentpool/servers/chat-server/",
+      "documentation_url": "https://phil65.github.io/agentpool/servers/chat-server/",
+      "title": "Chat server"
     },
     "prompts": {
       "$ref": "#/$defs/PromptLibraryConfig",
