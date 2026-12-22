@@ -98,7 +98,7 @@ class GrepTool(Tool[ToolResult]):
         Args:
             ctx: Agent context for event emission and filesystem access
             pattern: Regex pattern to search for
-            path: Base directory to search in
+            path: Directory or file to search in
             file_pattern: Glob pattern to filter files (e.g. "**/*.py")
             case_sensitive: Whether search is case-sensitive
             max_matches: Maximum number of matches to return
