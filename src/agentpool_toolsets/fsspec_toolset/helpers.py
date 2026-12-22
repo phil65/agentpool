@@ -2,11 +2,15 @@
 
 from dataclasses import dataclass
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic_ai import ModelRetry
 
 from agentpool.log import get_logger
+
+
+if TYPE_CHECKING:
+    from sublime_search import MatchRange
 
 
 logger = get_logger(__name__)
@@ -105,7 +109,8 @@ def apply_diff_hunks_streaming(
         # Use best match or first match
         match_range = best_match or matches[0]
         # Extract the matched text and replace with new_text
-        matched_text = content[match_range.start : match_range.end]
+        start, end = _match_span(content, match_range)
+        matched_text = content[start:end]
         # Apply the replacement
         # We need to be careful about indentation - the matcher finds the range,
         # but we should preserve the original indentation structure
@@ -121,7 +126,7 @@ def apply_diff_hunks_streaming(
             reindented_new = hunk.new_text
 
         # Apply the edit
-        content = content[: match_range.start] + reindented_new + content[match_range.end :]
+        content = content[:start] + reindented_new + content[end:]
         applied_edits += 1
 
         logger.debug(
@@ -157,6 +162,40 @@ def apply_diff_hunks_streaming(
 
     logger.info("Applied diff edits (streaming)", applied=applied_edits, total=len(hunks))
     return content
+
+
+def replace_match(content: str, match: MatchRange, old_text: str, new_text: str) -> str:
+    """Replace the matched ``old_text`` with ``new_text`` (empty: remove the lines).
+
+    The match may be larger than ``old_text`` (e.g. blank lines before it): what is not in
+    ``old_text`` stays.
+    """
+    start, end = _match_span(content, match)
+    old, new = old_text.strip("\n"), new_text.strip("\n")
+    newline = "\r\n" if "\r\n" in content[start : end + 2] else "\n"
+    old, new = old.replace("\n", newline), new.replace("\n", newline)
+    if (index := content.find(old, start, end)) >= 0:
+        start, end = index, index + len(old)
+    else:  # Fuzzy match: replaced as a whole
+        new = new_text.removesuffix("\n").replace("\n", newline)
+    if not new_text and content.startswith(newline, end):
+        end += len(newline)  # Removed lines leave no empty line behind
+    return content[:start] + new + content[end:]
+
+
+def _match_span(content: str, match: MatchRange) -> tuple[int, int]:
+    """The position of ``match`` in ``content``.
+
+    The matcher counts UTF-8 bytes, and one byte for each line end, also for CRLF.
+    """
+    data = content.replace("\r\n", "\n").encode()
+    line_ends = [len(m[0]) - 1 for m in re.finditer(r"\r?\n", content)]
+
+    def position(offset: int) -> int:
+        text = data[:offset].decode()
+        return len(text) + sum(line_ends[: text.count("\n")])
+
+    return position(match.start), position(match.end)
 
 
 def _get_leading_indent(text: str) -> str:

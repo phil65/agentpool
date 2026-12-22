@@ -211,8 +211,8 @@ class StreamingDiffParser:
         if self.current_hunk_old:
             # Emit final old text marker
             events.append(OldTextChunk(chunk="", done=True))
-        if self.current_hunk_new:
-            # Emit final new text marker
+        if self.current_hunk_old or self.current_hunk_new:
+            # Emit final new text marker (also for a hunk that only removes lines)
             events.append(NewTextChunk(chunk="", done=True))
         # Reset for next hunk
         self.current_hunk_old = []
