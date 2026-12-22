@@ -2,8 +2,7 @@
 
 from dataclasses import dataclass
 from fnmatch import fnmatch
-import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from upathtools import is_directory
@@ -21,6 +20,12 @@ if TYPE_CHECKING:
 
 
 logger = get_logger(__name__)
+
+
+def _relative_path(path: str, root: str) -> str:
+    """``path`` relative to ``root``, both as the filesystem names them ("." for the root)."""
+    entry, base = PurePosixPath(path.strip("/")), PurePosixPath(root.strip("/"))
+    return str(entry.relative_to(base) if entry.is_relative_to(base) else entry)
 
 
 @dataclass
@@ -77,7 +82,7 @@ class ListDirectoryTool(Tool[ToolResult]):
             return str(Path(cwd) / path)
         return path
 
-    async def _list_directory(
+    async def _list_directory(  # noqa: PLR0915
         self,
         ctx: AgentContext,
         path: str,
@@ -123,6 +128,8 @@ class ListDirectoryTool(Tool[ToolResult]):
             paths = await fs._glob(glob_pattern, maxdepth=max_depth, detail=True)
             paths = await filter_listing_detail(fs, path, paths)
 
+            # The listed directory as the filesystem spells it, like the paths found below it
+            root = str((await fs._info(path))["name"])
             files: list[dict[str, Any]] = []
             dirs: list[dict[str, Any]] = []
 
@@ -144,7 +151,7 @@ class ListDirectoryTool(Tool[ToolResult]):
                 )
 
             for file_path, file_info in paths.items():
-                rel_path = os.path.relpath(str(file_path), path)
+                rel_path = _relative_path(str(file_path), root)
 
                 # Skip excluded patterns
                 if exclude and any(fnmatch(rel_path, pat) for pat in exclude):
@@ -154,9 +161,8 @@ class ListDirectoryTool(Tool[ToolResult]):
                 is_dir = await is_directory(fs, file_path, entry_type=file_info.get("type"))
 
                 item_info = {
-                    "name": Path(file_path).name,
+                    "name": rel_path,  # "**" patterns find files in subdirectories
                     "path": file_path,
-                    "relative_path": rel_path,
                     "size": file_info.get("size", 0),
                     "type": "directory" if is_dir else "file",
                 }
