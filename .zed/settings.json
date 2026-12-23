@@ -1,6 +1,6 @@
 {
 	"languages": {
-		"Python": { "language_servers": ["ty", "ruff", "basedpyright"] },
+		"Python": { "language_servers": ["ty", "ruff"] },
 		"TypeScript": { "language_servers": [] }
 	}
 }
