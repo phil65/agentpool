@@ -153,14 +153,7 @@ class ReadTool(Tool[ToolResult]):
         from agentpool_toolsets.fsspec_toolset.helpers import truncate_lines
 
         if line is not None or limit is not None:
-            offset = (line if line < 0 else line - 1) if line else 0
-            shown, was_truncated = truncate_lines(
-                markdown.splitlines(), offset, limit, max_file_size
-            )
-            content = "\n".join(shown)
-            if was_truncated:
-                content += f"\n\n[Content truncated at {max_file_size} bytes]"
-            return content
+            return self._select_lines(markdown, line, limit, max_file_size)
         budget = min(max_file_size, self.large_file_tokens * 4)  # Bytes
         if len(markdown.encode()) <= budget:
             return markdown
@@ -181,6 +174,24 @@ class ReadTool(Tool[ToolResult]):
             f"Showing lines 1-{len(shown)}; read on with line={len(shown) + 1} and limit. "
             "Page markers (<!-- docler:page_break ... -->) show where pages start.]"
         )
+
+    def _select_lines(
+        self, content: str, line: int | None, limit: int | None, max_file_size: int
+    ) -> str:
+        """The lines of `content` from `line` on, cut off (with a note) at `max_file_size`."""
+        from agentpool_toolsets.fsspec_toolset.helpers import truncate_content, truncate_lines
+
+        lines = content.splitlines()
+        offset = (line if line < 0 else line - 1) if line else 0
+        shown, was_truncated = truncate_lines(lines, offset, limit, max_file_size)
+        if was_truncated and not shown:
+            # The first line alone is over the limit (e.g. minified JSON): show its start
+            first = lines[max(offset, -len(lines))]
+            shown = [truncate_content(first, max_file_size)[0]]
+        text = "\n".join(shown)
+        if was_truncated:
+            text += f"\n\n[Content truncated at {max_file_size} bytes]"
+        return text
 
     async def _read(  # noqa: PLR0911, PLR0915
         self,
@@ -207,7 +218,6 @@ class ReadTool(Tool[ToolResult]):
         """
         from agentpool.agents.events import FileContentItem, LocationContentItem
         from agentpool.repomap import truncate_with_notice
-        from agentpool_toolsets.fsspec_toolset.helpers import truncate_lines
         from agentpool_toolsets.fsspec_toolset.image_utils import resize_image_if_needed
 
         path = self._resolve_path(path, ctx)
@@ -279,19 +289,15 @@ class ReadTool(Tool[ToolResult]):
                     content = map_result
                 else:
                     # Fallback: head + tail for unsupported languages
-                    content = truncate_with_notice(path, content)
+                    budget = min(max_file_size, self.large_file_tokens * 4)  # Bytes
+                    content = truncate_with_notice(path, content, max_bytes=budget)
                     await ctx.events.file_operation("read", path=path, success=True)
             else:
                 # Normal read with optional offset/limit
-                lines = content.splitlines()
-                offset = (line if line < 0 else line - 1) if line else 0
-                result_lines, was_truncated = truncate_lines(lines, offset, limit, max_file_size)
-                content = "\n".join(result_lines)
+                content = self._select_lines(content, line, limit, max_file_size)
                 # Don't pass negative line numbers to events (ACP requires >= 0)
                 display_line = line if (line and line > 0) else 0
                 await ctx.events.file_operation("read", path=path, success=True, line=display_line)
-                if was_truncated:
-                    content += f"\n\n[Content truncated at {max_file_size} bytes]"
 
         except Exception as e:  # noqa: BLE001
             await ctx.events.file_operation("read", path=path, success=False, error=str(e))
