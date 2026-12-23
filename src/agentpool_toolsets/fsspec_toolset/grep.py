@@ -79,64 +79,68 @@ async def detect_grep_backend(env: ExecutionEnvironment) -> GrepBackend:
     return "fsspec"
 
 
-def _is_path_inside_ignored_dir(path: str) -> bool:
-    """Check if path is explicitly inside a commonly ignored directory.
+# Directories of tools and dependencies: excluded wherever they are in a path
+_TOOL_DIRS = frozenset({
+    ".venv",
+    "venv",
+    ".env",
+    "env",
+    "node_modules",
+    ".git",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".tox",
+    ".nox",
+})
+# Build output. Projects can lie in directories of these names: they count only below the
+# working directory
+_OUTPUT_DIRS = frozenset({"dist", "build", "htmlcov"})
+# Left out also inside an excluded directory
+_NEVER_SEARCHED = frozenset({".git/", "__pycache__/"})
 
-    Args:
-        path: The search path
 
-    Returns:
-        True if path is inside a directory that would typically be gitignored
+def _path_parts(path: str) -> tuple[str, ...]:
+    return tuple(part for part in path.replace("\\", "/").split("/") if part not in {"", "."})
+
+
+def _parts_below(path: str, cwd: str | None) -> tuple[str, ...]:
+    """The segments of ``path`` below ``cwd`` (all of them if it lies elsewhere)."""
+    parts = _path_parts(path)
+    base = _path_parts(cwd) if cwd else ()
+    return parts[len(base) :] if parts[: len(base)] == base else parts
+
+
+def _is_inside_excluded_dir(path: str, cwd: str | None) -> bool:
+    """Whether ``path`` is, or lies in, a directory searches leave out by default.
+
+    Who names such a path wants its files, also if they are gitignored.
     """
-    # Common ignored directory patterns (without trailing slash)
-    ignored_dirs = [
-        ".venv",
-        "venv",
-        ".env",
-        "env",
-        "node_modules",
-        ".git",
-        "__pycache__",
-        ".pytest_cache",
-        ".mypy_cache",
-        ".tox",
-        ".nox",
+    in_tool_dir = not _TOOL_DIRS.isdisjoint(_path_parts(path))
+    return in_tool_dir or not _OUTPUT_DIRS.isdisjoint(_parts_below(path, cwd))
+
+
+def _filter_exclude_patterns(
+    path: str, exclude_patterns: list[str], cwd: str | None = None
+) -> list[str]:
+    """Drop the patterns that would hide what a search in ``path`` is for.
+
+    These are the directories the path itself lies in and, inside an excluded directory, the
+    other default ones too: packages in ``node_modules`` keep their code in ``dist``.
+    """
+    inside = _is_inside_excluded_dir(path, cwd)
+    parts = {*_parts_below(path, cwd), *_TOOL_DIRS.intersection(_path_parts(path))}
+    return [
+        pattern
+        for pattern in exclude_patterns
+        if pattern.rstrip("/") not in parts
+        and not (
+            inside
+            and pattern.endswith("/")
+            and pattern in DEFAULT_EXCLUDE_PATTERNS
+            and pattern not in _NEVER_SEARCHED
+        )
     ]
-    for ignored in ignored_dirs:
-        if (
-            path.startswith((f"{ignored}/", f"./{ignored}/"))
-            or f"/{ignored}/" in f"{path}/"  # Also the directory itself
-            or path == ignored
-        ):
-            return True
-    return False
-
-
-def _filter_exclude_patterns(path: str, exclude_patterns: list[str]) -> list[str]:
-    """Filter out exclude patterns that the search path is explicitly inside.
-
-    If user explicitly searches inside an excluded directory (e.g., .venv/),
-    don't exclude that directory from results.
-
-    Args:
-        path: The search path
-        exclude_patterns: List of patterns to potentially exclude
-
-    Returns:
-        Filtered list of exclude patterns
-    """
-    filtered = []
-    for pattern in exclude_patterns:
-        # Normalize pattern (remove trailing slash for comparison)
-        pattern_normalized = pattern.rstrip("/")
-        # Check if the search path starts with or contains this excluded dir
-        # e.g., path=".venv/lib/python" should not exclude ".venv/"
-        if not (
-            path.startswith((pattern_normalized, f"./{pattern_normalized}"))
-            or f"/{pattern_normalized}/" in f"{path}/"  # Also the directory itself
-        ):
-            filtered.append(pattern)
-    return filtered
 
 
 async def grep_with_subprocess(
@@ -183,10 +187,10 @@ async def grep_with_subprocess(
 
     base_exclude = exclude_patterns or DEFAULT_EXCLUDE_PATTERNS
     # Filter out patterns that the user is explicitly searching inside
-    exclude = _filter_exclude_patterns(path, base_exclude)
+    exclude = _filter_exclude_patterns(path, base_exclude, env.cwd)
     # Disable gitignore if explicitly searching inside an ignored directory
     # (e.g., searching .venv/ when .venv is in .gitignore)
-    effective_use_gitignore = use_gitignore and not _is_path_inside_ignored_dir(path)
+    effective_use_gitignore = use_gitignore and not _is_inside_excluded_dir(path, env.cwd)
 
     if backend == "ripgrep":
         cmd_list = _build_ripgrep_command(
@@ -200,7 +204,10 @@ async def grep_with_subprocess(
             file_pattern,
         )
     else:
-        include = _gnu_include_glob(file_pattern)
+        # GNU grep applies its filters to a file named on the command line too
+        is_file = await env.get_fs()._isfile(path)
+        exclude = [] if is_file else exclude
+        include = None if is_file else _gnu_include_glob(file_pattern)
         if include is False:
             return {
                 "error": f"grep cannot filter by {file_pattern!r} (only file name globs)",
@@ -468,6 +475,7 @@ async def grep_with_fsspec(  # noqa: PLR0915
     max_matches: int = 100,
     max_output_bytes: int = DEFAULT_MAX_SIZE,
     context_lines: int = 0,
+    cwd: str | None = None,
 ) -> dict[str, Any]:
     """Execute grep using fsspec filesystem (Python implementation).
 
@@ -480,6 +488,7 @@ async def grep_with_fsspec(  # noqa: PLR0915
         max_matches: Maximum total matches across all files
         max_output_bytes: Maximum total output bytes
         context_lines: Number of context lines before/after match
+        cwd: Working directory (``dist`` or ``build`` above it are no build output)
 
     Returns:
         Dictionary with matches as markdown table
@@ -500,7 +509,12 @@ async def grep_with_fsspec(  # noqa: PLR0915
         else:
             # The base is a path, not a pattern ([id] directories of web routes)
             glob_path = f"{glob.escape(path.rstrip('/'))}/{file_pattern}"
-            file_paths = await filter_listing(fs, path, await fs._glob(glob_path))
+            file_paths = await filter_listing(
+                fs,
+                path,
+                await fs._glob(glob_path),
+                use_ignore_files=not _is_inside_excluded_dir(path, cwd),
+            )
         for file_path in file_paths:
             if was_truncated or total_bytes >= max_output_bytes:
                 was_truncated = True

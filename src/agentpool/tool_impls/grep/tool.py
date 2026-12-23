@@ -151,6 +151,7 @@ class GrepTool(Tool[ToolResult]):
             # Fallback to fsspec grep if subprocess didn't work
             if result is None or "error" in result:
                 fs = self._get_fs(ctx)
+                fs_env = self.env or (ctx.agent.env if self.fs is None else None)
                 result = await grep_with_fsspec(
                     fs=fs,
                     pattern=pattern,
@@ -160,6 +161,7 @@ class GrepTool(Tool[ToolResult]):
                     max_matches=max_matches,
                     max_output_bytes=max_output_bytes,
                     context_lines=context_lines,
+                    cwd=self.cwd or (fs_env.cwd if fs_env else None),
                 )
 
             if "error" in result:

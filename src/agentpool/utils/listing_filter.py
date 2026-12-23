@@ -63,6 +63,8 @@ async def filter_listing(
     fs: AbstractFileSystem,
     root: str,
     paths: Iterable[str],
+    *,
+    use_ignore_files: bool = True,
 ) -> list[str]:
     """Return ``paths`` (in order) without hidden and, on local roots, ignored entries.
 
@@ -71,6 +73,7 @@ async def filter_listing(
         root: The listed directory; only segments below it count (listing a hidden
             directory itself works).
         paths: Paths returned by ``fs._find`` / ``fs._glob``.
+        use_ignore_files: Whether to leave out ignored entries (hidden ones always are).
     """
     candidates: list[tuple[str, tuple[str, ...]]] = []
     for path in paths:
@@ -78,7 +81,7 @@ async def filter_listing(
         if parts is not None and _is_hidden(parts):
             continue
         candidates.append((path, parts or ()))
-    local_root = _local_path(fs, root)
+    local_root = _local_path(fs, root) if use_ignore_files else None
     if local_root is None or not candidates or not Path(local_root).is_dir():
         return [path for path, _ in candidates]
     depth = max((len(parts) for _, parts in candidates), default=0)

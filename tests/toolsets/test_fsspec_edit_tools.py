@@ -141,6 +141,9 @@ class _RecordingEnv:
         self.stdout = stdout
         self.cwd: str | None = None
 
+    def get_fs(self) -> Any:
+        return to_async_fs(MemoryFileSystem())
+
     async def execute_command(self, command: str, *, timeout: float | None = None) -> Any:
         self.calls.append((command, timeout))
         return SimpleNamespace(stdout=self.stdout, stderr="", exit_code=0)
