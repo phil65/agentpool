@@ -207,7 +207,7 @@ class MessageHistory:
         from agentpool.messaging import ChatMessage, ChatMessageList
         from agentpool.prompts.convert import convert_prompts
 
-        old_history = self.chat_messages.copy()
+        old_history = ChatMessageList(self.chat_messages)
         messages: Sequence[ChatMessage[Any]] = ChatMessageList()
         try:
             if history is not None:

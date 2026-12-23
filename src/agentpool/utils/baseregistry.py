@@ -4,13 +4,9 @@ from abc import ABC, abstractmethod
 from collections.abc import MutableMapping
 from typing import TYPE_CHECKING, Any
 
-from psygnal.containers import EventedDict
-
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
-
-    from psygnal.containers import DictEvents
 
 
 class AgentPoolError(Exception):
@@ -18,26 +14,13 @@ class AgentPoolError(Exception):
 
 
 class BaseRegistry[TKey, TItem](MutableMapping[TKey, TItem], ABC):
-    """Base class for registries providing item storage and change notifications.
-
-    This registry implements a dictionary-like interface backed by an EventedDict,
-    providing automatic event emission for all mutations (additions, removals,
-    modifications).
+    """Base class for registries: a mapping that validates its items.
 
     Features:
     - Dictionary-like access (registry[key] = item)
-    - Event emission for all changes
     - Item validation
     - Type safety
     - Customizable error handling
-
-    Available events (accessed via .events):
-        - adding(key, value): Before an item is added
-        - added(key, value): After an item is added
-        - removing(key, value): Before an item is removed
-        - removed(key, value): After an item is removed
-        - changing(key, value): Before an item is modified
-        - changed(key, value): After an item is modified
 
     To implement, override:
     - _validate_item: Custom validation/transformation of items
@@ -46,7 +29,7 @@ class BaseRegistry[TKey, TItem](MutableMapping[TKey, TItem], ABC):
 
     def __init__(self) -> None:
         """Initialize an empty registry."""
-        self._items = EventedDict[TKey, TItem]()
+        self._items: dict[TKey, TItem] = {}
         self._initialized = False
         self._configs: dict[TKey, Any] = {}
 
@@ -61,11 +44,6 @@ class BaseRegistry[TKey, TItem](MutableMapping[TKey, TItem], ABC):
     def has_item(self, key: TKey) -> bool:
         """Check if an item is registered."""
         return key in self._items
-
-    @property
-    def events(self) -> DictEvents:
-        """Access to all dictionary events."""
-        return self._items.events
 
     def register(self, key: TKey, item: TItem | Any, replace: bool = False) -> None:
         """Register an item."""

@@ -1,13 +1,10 @@
-from typing import TYPE_CHECKING
-
 from pydantic_ai.models.test import TestModel
 import pytest
 
 from agentpool import Agent, AgentPool
-
-
-if TYPE_CHECKING:
-    from agentpool.talk import Talk
+from agentpool.messaging import ChatMessage
+from agentpool.talk import ConnectionRegistry, Talk
+from agentpool.talk.registry import ConnectionRegistryError
 
 
 @pytest.fixture
@@ -90,6 +87,45 @@ async def test_broadcast_communication(pool: AgentPool):
     targets = {t for m in messages for t in m.targets}
     assert targets == {agent2, agent3}
     assert all(m.source == agent1 for m in messages)
+
+
+async def test_registry_follows_only_registered_talks():
+    """Replaced and removed talks no longer reach the registry's message flow."""
+    registry = ConnectionRegistry()
+    flow: list[Talk.ConnectionProcessed] = []
+    registry.message_flow.connect(flow.append)
+    agents = [Agent(name, model=TestModel()) for name in ("a", "b")]
+    talks = [Talk(agents[0], [agents[1]], name="talk") for _ in range(4)]
+    events = [
+        Talk.ConnectionProcessed(
+            message=ChatMessage(content=str(i), role="user"),
+            source=agents[0],
+            targets=[agents[1]],
+            queued=False,
+            connection_type="run",
+        )
+        for i in range(4)
+    ]
+
+    async def emit_all() -> list[str]:
+        flow.clear()
+        for talk, event in zip(talks, events, strict=True):
+            await talk.connection_processed.emit(event)
+        return [event.message.content for event in flow]
+
+    registry.register("x", talks[0])
+    registry.register("x", talks[1], replace=True)
+    registry["y"] = talks[2]
+    registry["z"] = talks[3]
+    with pytest.raises(ConnectionRegistryError):
+        registry.register("y", talks[0])
+    assert await emit_all() == ["1", "2", "3"]
+    del registry["y"]
+    assert await emit_all() == ["1", "3"]
+    assert registry.pop("x") is talks[1]
+    assert await emit_all() == ["3"]
+    registry.reset()
+    assert await emit_all() == []
 
 
 if __name__ == "__main__":

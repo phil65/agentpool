@@ -99,7 +99,6 @@ dependencies = [
     { name = "pillow" },
     { name = "platformdirs" },
     { name = "promptantic" },
-    { name = "psygnal" },
     { name = "pydantic" },
     { name = "pydantic-ai-slim", extra = ["anthropic", "google", "mistral", "openai", "retries"] },
     { name = "pydantic-monty" },
@@ -260,7 +259,6 @@ requires-dist = [
     { name = "platformdirs" },
     { name = "promptantic", specifier = ">=2.1.0" },
     { name = "promptlayer", marker = "extra == 'promptlayer'" },
-    { name = "psygnal", specifier = ">=0.11.1" },
     { name = "pydantic", specifier = ">=2.10.0" },
     { name = "pydantic-ai-slim", extras = ["openai", "google", "anthropic", "mistral", "retries"], specifier = ">=2.81.0" },
     { name = "pydantic-monty", specifier = ">=0.0.11" },
@@ -275,7 +273,7 @@ requires-dist = [
     { name = "searchly", extras = ["all"], specifier = ">=2.0.1" },
     { name = "slack-sdk", marker = "extra == 'bot'", specifier = ">=3.26.0" },
     { name = "slackify-markdown", marker = "extra == 'bot'", specifier = ">=0.2.0" },
-    { name = "slashed", specifier = ">=1.3.1" },
+    { name = "slashed", specifier = ">=1.6.0" },
     { name = "sqlalchemy", extras = ["aiosqlite"] },
     { name = "sqlmodel", specifier = ">=0.0.22" },
     { name = "starlette", marker = "extra == 'a2a'" },
@@ -4026,25 +4024,6 @@ wheels = [
 ]
 
 [[package]]
-name = "psygnal"
-version = "0.17.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/15/db/28806ea82cd8a3da0d3529b86b3aeefccd961cc2a5d022fb38bc051c13cd/psygnal-0.17.0.tar.gz", hash = "sha256:6fc6d071724cf4ca8a35f1f0d0c3c953518bcb0253ccb4fcc5ea54faf4aabfad", size = 131690, upload-time = "2026-11-17T14:16:25.596Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/2d/99/cbe4602f160a920cc07e2915abd6f486c8cc8efea0500c805b7d54e7c807/psygnal-0.17.0-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:f12a0c77784c69131c32e76783590cc3db3b9fc67ee476a4e1211d69a6b18b67", size = 1384214, upload-time = "2026-11-17T14:16:07.408Z" },
-    { url = "https://files.pythonhosted.org/packages/66/8d/37fe78132d32a4c52ba9e745da8aa19c5b99327d432d0566b2ff37cc44e0/psygnal-0.17.0-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:ba431c446e63c8ac706b2dfa6916d06633306a3b8213f9166ac73c45e9fbcbb2", size = 1322008, upload-time = "2026-11-17T14:16:08.838Z" },
-    { url = "https://files.pythonhosted.org/packages/73/e2/7053789754234a950d31a4423ee2f4f676ac708e76ea4d664b4f6530500e/psygnal-0.17.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:65edb839d888c687f520563a61076a201e0a093db461f99122e55555fc96a5bc", size = 1791746, upload-time = "2026-11-17T14:16:10.837Z" },
-    { url = "https://files.pythonhosted.org/packages/3d/28/cab5d8d7a2ad36fdce63cd988afa30816da2d2806e4ab17fcc61f24b1afa/psygnal-0.17.0-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:589683d73017d3b9c51db2ea81317928f57939d65b42aff8c2966a0252e47995", size = 1756212, upload-time = "2026-11-17T14:16:12.463Z" },
-    { url = "https://files.pythonhosted.org/packages/70/47/8e22517c6f85c41d349ac02648fa514cdf369d988f869ba40d2b50644cdf/psygnal-0.17.0-cp314-cp314-win_amd64.whl", hash = "sha256:ff3bdadfcb9f6827589ff172556954e308e28e8cc50528c23cb581dcaa2f89b4", size = 948230, upload-time = "2026-11-17T14:16:13.881Z" },
-    { url = "https://files.pythonhosted.org/packages/d4/0a/81e669edc3417a595d48941925444215ebb98d958bd44aa2dfb8b933cab6/psygnal-0.17.0-cp315-cp315-macosx_10_15_x86_64.whl", hash = "sha256:cae3486c7ef4c9ad242e9f121e62fb15dce6e3297f50b3616c4868327720b75d", size = 1384121, upload-time = "2026-11-17T14:16:15.552Z" },
-    { url = "https://files.pythonhosted.org/packages/fa/a8/6344a2efeb966027f5862b88b0c3c9af29e02cd2766b2f4303b5b4e34c91/psygnal-0.17.0-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:b51df6fdb57d809f6b2aa83a75047120a49a16d1645c33e35d126b4e1a263261", size = 1320111, upload-time = "2026-11-17T14:16:17.101Z" },
-    { url = "https://files.pythonhosted.org/packages/be/d4/3ef7275d9d51843e73ca369194f7111f74a5997bfdff3170f707a654d813/psygnal-0.17.0-cp315-cp315-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:2e87d919ada8df35f28907370c631b500cb6f833e9b95c99da08d24d4d4f9a93", size = 1794892, upload-time = "2026-11-17T14:16:18.688Z" },
-    { url = "https://files.pythonhosted.org/packages/fb/88/76af1b8334dcae1f72032743aa695d4ceecb81109c9be82f3d0c9672c58d/psygnal-0.17.0-cp315-cp315-musllinux_1_2_x86_64.whl", hash = "sha256:1f56ba595bcc052b1c6a00de04bb26a28be8f38b2cd7fece20f41c7be0e4bd2c", size = 1753164, upload-time = "2026-11-17T14:16:20.571Z" },
-    { url = "https://files.pythonhosted.org/packages/9a/a8/9137ccdadd78c7b77368c4e0f142fbd1c06a6c0240a631abedb32f3b8952/psygnal-0.17.0-cp315-cp315-win_amd64.whl", hash = "sha256:c8b1181b3be33ca30998e6c0a147746743241e3e4ec7b93b64a7b3b66eaa5f22", size = 948303, upload-time = "2026-11-17T14:16:22.268Z" },
-    { url = "https://files.pythonhosted.org/packages/fa/43/f95c6a8c34de8ee34aa537b787c6a90cdbc31de3584b83f63dddccfc0ace/psygnal-0.17.0-py3-none-any.whl", hash = "sha256:65ccbeffccd958cf83790bb1f91756affff644d94fd66a214c080f2bd27d4d85", size = 95032, upload-time = "2026-11-17T14:16:24.249Z" },
-]
-
-[[package]]
 name = "py-key-value-aio"
 version = "0.5.0"
 source = { registry = "https://pypi.org/simple" }
@@ -5336,16 +5315,15 @@ wheels = [
 
 [[package]]
 name = "slashed"
-version = "1.5.0"
+version = "1.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "bashlex" },
-    { name = "psygnal" },
     { name = "universal-pathlib" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/89/1f/d9f0fb095619a426d40922d89e1ef4f442a8f567d43d2ab0f50e64e39a33/slashed-1.5.0.tar.gz", hash = "sha256:d95e4f710655c7b83bed6c39c61f56658c36052f775c6e07dc6e9fc9c9afdeec", size = 60874, upload-time = "2026-12-15T16:39:01.952Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e1/1a/5de90a65122217adfc89498a7fab671ca921267ae9fe805b747da0d876d7/slashed-1.6.0.tar.gz", hash = "sha256:deab0c26862fb99c225226891bcd3a85ef65d59e50f3791ceee896067e18cf27", size = 61399, upload-time = "2026-12-23T15:53:06.205Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/56/38/808c2680ebefc9e660fec9b77eb887037aba2761030db663ac7acf04ccb2/slashed-1.5.0-py3-none-any.whl", hash = "sha256:fa808f68efba3ae04fa3e426ef2f924fd289f127292dfdf5aea33d92918c3d95", size = 65380, upload-time = "2026-12-15T16:39:00.642Z" },
+    { url = "https://files.pythonhosted.org/packages/08/b7/84085417a6449cf94ae94a8aa75d78e0f2c77f9d76d59e97fdc505f6e6f1/slashed-1.6.0-py3-none-any.whl", hash = "sha256:3fcf25d6e0d24dd511298f91d60bf4ad9586041473e42e6d8422897e736534cf", size = 66397, upload-time = "2026-12-23T15:53:04.966Z" },
 ]
 
 [[package]]

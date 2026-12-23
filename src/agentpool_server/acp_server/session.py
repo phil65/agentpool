@@ -983,8 +983,7 @@ class ACPSession:
             if watch:
                 signal.connect(self._on_agent_commands_changed)
             else:
-                with contextlib.suppress(ValueError):
-                    signal.disconnect(self._on_agent_commands_changed)
+                signal.disconnect(self._on_agent_commands_changed)
 
     def _on_agent_commands_changed(self, *_: object) -> None:
         self._commands_changed = True

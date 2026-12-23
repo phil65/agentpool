@@ -3,8 +3,6 @@
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Literal
 
-from psygnal.containers import EventedList
-
 from agentpool.log import get_logger
 from agentpool.messaging import ChatMessage
 from agentpool.messaging.chat_filesystem import ChatMessageFileSystem
@@ -23,10 +21,10 @@ logger = get_logger(__name__)
 DEFAULT_TOKEN_MODEL = "gpt-4.1"
 
 
-class ChatMessageList(EventedList[ChatMessage[Any]]):
+class ChatMessageList(list[ChatMessage[Any]]):
     """Container for tracking and managing chat messages.
 
-    Extends EventedList to provide:
+    A list (copies and slices are plain lists) with:
     - Message statistics (tokens, costs)
     - History formatting
     - Token-aware context window management

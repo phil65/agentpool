@@ -54,7 +54,6 @@ dependencies = [
   "pillow>=11.3.0",
   "platformdirs",
   "promptantic>=2.1.0",
-  "psygnal>=0.11.1",
   "pydantic>=2.10.0",
   "pydantic-ai-slim[openai,google,anthropic,mistral,retries]>=2.81.0",  # 2.81: the capability spec functions the native agent's `capabilities` use
   # Only add below (Copier)
@@ -67,7 +66,7 @@ dependencies = [
   "schemez[codegen]>=3.0.0",
   # "schemez @ file:///home/phil65/dev/oss/schemez",
   "searchly[all]>=2.0.1",
-  "slashed>=1.3.1",
+  "slashed>=1.6.0",
   "sqlalchemy[aiosqlite]",
   "sqlmodel>=0.0.22",
   "structlog>=25.5.0",
@@ -220,7 +219,6 @@ docstring-style = "google"
 # paid live_model ones (also integration) in one job only.
 addopts = ["-m", "not slow and not acp_snapshot and not integration"]
 filterwarnings = [
-  "ignore::DeprecationWarning:psygnal.*",
   "ignore::DeprecationWarning:pydantic.*:",
   "ignore::DeprecationWarning:typer.*",
 ]

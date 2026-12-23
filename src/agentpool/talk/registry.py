@@ -64,29 +64,25 @@ class ConnectionRegistry(BaseRegistry[str, Talk]):
 
     message_flow = Signal[Talk.ConnectionProcessed]()
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        """Initialize registry and connect event handlers."""
-        super().__init__(*args, **kwargs)
-        # Connect handlers to EventedDict events
-        self._items.events.added.connect(self._on_talk_added)
-        self._items.events.removed.connect(self._on_talk_removed)
-        self._items.events.changed.connect(self._on_talk_changed)
+    def register(self, key: str, item: Talk | Any, replace: bool = False) -> None:
+        """Register a talk and forward its message flow."""
+        old = self._items.get(key)
+        super().register(key, item, replace=replace)
+        if old is not None:
+            old.connection_processed.disconnect(self._handle_message_flow)
+        self._items[key].connection_processed.connect(self._handle_message_flow)
 
-    def _on_talk_added(self, name: str, talk: Talk) -> None:
-        """Handle new talk being added to registry."""
-        talk.connection_processed.connect(self._handle_message_flow)
-        logger.debug("Connected signal for talk", name=name)
+    def __delitem__(self, key: str) -> None:
+        talk = self._items.get(key)
+        super().__delitem__(key)
+        if talk is not None:
+            talk.connection_processed.disconnect(self._handle_message_flow)
 
-    def _on_talk_removed(self, name: str, talk: Talk) -> None:
-        """Handle talk being removed from registry."""
-        talk.connection_processed.disconnect(self._handle_message_flow)
-        logger.debug("Disconnected signal for talk", name=name)
-
-    def _on_talk_changed(self, name: str, old_talk: Talk, new_talk: Talk) -> None:
-        """Handle talk being replaced in registry."""
-        old_talk.connection_processed.disconnect(self._handle_message_flow)
-        new_talk.connection_processed.connect(self._handle_message_flow)
-        logger.debug("Reconnected signal for talk", name=name)
+    def reset(self) -> None:
+        """Remove all talks and stop forwarding their message flow."""
+        for name in list(self._items):
+            del self[name]
+        super().reset()
 
     async def _handle_message_flow(self, event: Talk.ConnectionProcessed) -> None:
         """Forward message flow to global stream."""
