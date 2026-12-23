@@ -146,6 +146,7 @@ class GrepTool(Tool[ToolResult]):
                             use_gitignore=True,
                             context_lines=context_lines,
                             file_pattern=file_pattern,
+                            cwd=self.cwd,
                         )
 
             # Fallback to fsspec grep if subprocess didn't work

@@ -80,18 +80,18 @@ async def test_grep_tool_falls_back_for_a_single_file(project: Path):
     assert "Found 1 matches" in str(text)
 
 
-async def _search(backend: str, path: Path, cwd: Path, file_pattern: str = "**/*") -> str:
+async def _search(backend: str, path: Path, cwd: Path | None, file_pattern: str = "**/*") -> str:
     """The matches of a search, by any backend."""
     if backend == "python":
         result = await grep_with_fsspec(
             to_async_fs(LocalFileSystem()),
             "needle",
             path.as_posix(),
-            cwd=str(cwd),
+            cwd=str(cwd) if cwd else None,
             file_pattern=file_pattern,
         )
     else:
-        async with LocalExecutionEnvironment(cwd=str(cwd)) as env:
+        async with LocalExecutionEnvironment(cwd=str(cwd) if cwd else None) as env:
             result = await grep_with_subprocess(
                 env, "needle", str(path), backend=backend, file_pattern=file_pattern
             )
@@ -137,10 +137,42 @@ async def test_a_project_below_a_build_directory_keeps_its_excludes(tmp_path: Pa
         (project / name / "lib.py").write_text("needle\n")
     (project / ".git").mkdir()
     (project / ".gitignore").write_text("node_modules\nbuild\n")
+    assert "node_modules/lib.py" not in await _search(
+        backend, project / "build" / ".." / "src" / "..", project
+    )
     found = await _search(backend, project, project)
     assert "app/src/lib.py" in found
     assert "app/node_modules/lib.py" not in found
     assert "app/build/lib.py" not in found
+    # Seen from a package of the project, or from a directory next to it
+    (tmp_path / "build" / "other").mkdir()
+    for cwd in (project / "src", tmp_path / "build" / "other", None):
+        found = await _search(backend, project, cwd)
+        assert "app/src/lib.py" in found
+        assert "app/node_modules/lib.py" not in found
+
+
+@pytest.mark.parametrize("backend", ALL_BACKENDS)
+async def test_a_working_directory_named_build_is_searched(tmp_path: Path, backend: Any):
+    project = tmp_path / "build"
+    (project / "src").mkdir(parents=True)
+    (project / "src" / "lib.py").write_text("needle\n")
+    assert "src/lib.py" in await _search(backend, project, project)
+
+
+async def test_grep_tool_uses_its_own_working_directory(tmp_path: Path):
+    """The tool's ``cwd`` counts, the environment may have none."""
+    project = tmp_path / "build" / "app"
+    for name in ("src", "node_modules"):
+        (project / name).mkdir(parents=True)
+        (project / name / "lib.py").write_text("needle\n")
+    agent = Agent[None](name="grep_agent", model="test")
+    ctx = AgentContext(node=agent, tool_call_id="call_1", tool_name="grep", tool_input={})
+    async with LocalExecutionEnvironment() as env:
+        tool = create_grep_tool(env=env, cwd=str(project))
+        text = str(await tool.execute_and_unwrap(ctx=ctx, pattern="needle", path="."))
+    assert "src" in text
+    assert "node_modules" not in text
 
 
 @pytest.mark.parametrize("backend", ALL_BACKENDS)

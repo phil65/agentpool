@@ -1,7 +1,12 @@
 """Grep functionality for filesystem search operations."""
 
+import asyncio
+from fnmatch import fnmatch
 import glob
+from pathlib import Path
+import posixpath
 import re
+import shlex
 from typing import TYPE_CHECKING, Any, Literal
 
 import anyenv
@@ -93,22 +98,32 @@ _TOOL_DIRS = frozenset({
     ".tox",
     ".nox",
 })
-# Build output. Projects can lie in directories of these names: they count only below the
-# working directory
+# Build output. Projects can lie in directories of these names: see `_named_parts`
 _OUTPUT_DIRS = frozenset({"dist", "build", "htmlcov"})
 # Left out also inside an excluded directory
 _NEVER_SEARCHED = frozenset({".git/", "__pycache__/"})
 
 
 def _path_parts(path: str) -> tuple[str, ...]:
-    return tuple(part for part in path.replace("\\", "/").split("/") if part not in {"", "."})
+    normalized = posixpath.normpath(path.replace("\\", "/"))  # Without "..", "." and "//"
+    return tuple(part for part in normalized.split("/") if part not in {"", "."})
 
 
-def _parts_below(path: str, cwd: str | None) -> tuple[str, ...]:
-    """The segments of ``path`` below ``cwd`` (all of them if it lies elsewhere)."""
+def _named_parts(path: str, cwd: str | None) -> tuple[str, ...]:
+    """The segments of ``path`` that say what is searched, not where the project lies.
+
+    Those below the working directory. Of a path elsewhere only the last one, and none of a
+    directory the working directory lies in.
+    """
     parts = _path_parts(path)
     base = _path_parts(cwd) if cwd else ()
-    return parts[len(base) :] if parts[: len(base)] == base else parts
+    # Case doesn't count: Windows drive letters come in both
+    lower, lower_base = [[part.lower() for part in p] for p in (parts, base)]
+    if base and lower[: len(base)] == lower_base:
+        return parts[len(base) :]
+    if base and lower_base[: len(parts)] == lower:
+        return ()
+    return parts if not path.startswith(("/", "\\")) and path[1:2] != ":" else parts[-1:]
 
 
 def _is_inside_excluded_dir(path: str, cwd: str | None) -> bool:
@@ -117,7 +132,7 @@ def _is_inside_excluded_dir(path: str, cwd: str | None) -> bool:
     Who names such a path wants its files, also if they are gitignored.
     """
     in_tool_dir = not _TOOL_DIRS.isdisjoint(_path_parts(path))
-    return in_tool_dir or not _OUTPUT_DIRS.isdisjoint(_parts_below(path, cwd))
+    return in_tool_dir or not _OUTPUT_DIRS.isdisjoint(_named_parts(path, cwd))
 
 
 def _filter_exclude_patterns(
@@ -129,7 +144,9 @@ def _filter_exclude_patterns(
     other default ones too: packages in ``node_modules`` keep their code in ``dist``.
     """
     inside = _is_inside_excluded_dir(path, cwd)
-    parts = {*_parts_below(path, cwd), *_TOOL_DIRS.intersection(_path_parts(path))}
+    every = _path_parts(path)
+    # GNU grep applies --exclude-dir to the searched directory itself too: its name never counts
+    parts = {*_named_parts(path, cwd), *_TOOL_DIRS.intersection(every), *every[-1:]}
     return [
         pattern
         for pattern in exclude_patterns
@@ -141,6 +158,19 @@ def _filter_exclude_patterns(
             and pattern not in _NEVER_SEARCHED
         )
     ]
+
+
+async def _is_file(env: ExecutionEnvironment, path: str) -> bool:
+    """Whether ``path`` is a file for the commands of ``env`` (its file system may differ)."""
+    from exxec import LocalExecutionEnvironment
+
+    if isinstance(env, LocalExecutionEnvironment):  # Windows has no ``test``
+        return await asyncio.to_thread(Path(env.cwd or ".", path).is_file)
+    try:
+        result = await env.execute_command(f"test -f {shlex.quote(path)}", timeout=10)
+    except Exception:  # noqa: BLE001
+        return False
+    return result.exit_code == 0
 
 
 async def grep_with_subprocess(
@@ -157,6 +187,7 @@ async def grep_with_subprocess(
     context_lines: int = 0,
     file_pattern: str = "**/*",
     timeout: int = 60,
+    cwd: str | None = None,
 ) -> dict[str, Any]:
     """Execute grep using ExecutionEnvironment (ripgrep or GNU grep).
 
@@ -173,24 +204,24 @@ async def grep_with_subprocess(
         context_lines: Number of context lines before/after match
         file_pattern: Glob pattern to filter files (e.g. "**/*.py")
         timeout: Command timeout in seconds
+        cwd: Working directory the path was resolved with (default: the environment's)
 
     Returns:
         Dictionary with matches, match_count, and was_truncated flag
     """
-    import shlex
-
     if backend is None:
         backend = await detect_grep_backend(env)
 
     if backend == "fsspec":
         raise ValueError("Subprocess grep requested but no grep/ripgrep found")
 
+    cwd = cwd or env.cwd
     base_exclude = exclude_patterns or DEFAULT_EXCLUDE_PATTERNS
     # Filter out patterns that the user is explicitly searching inside
-    exclude = _filter_exclude_patterns(path, base_exclude, env.cwd)
+    exclude = _filter_exclude_patterns(path, base_exclude, cwd)
     # Disable gitignore if explicitly searching inside an ignored directory
     # (e.g., searching .venv/ when .venv is in .gitignore)
-    effective_use_gitignore = use_gitignore and not _is_inside_excluded_dir(path, env.cwd)
+    effective_use_gitignore = use_gitignore and not _is_inside_excluded_dir(path, cwd)
 
     if backend == "ripgrep":
         cmd_list = _build_ripgrep_command(
@@ -204,10 +235,12 @@ async def grep_with_subprocess(
             file_pattern,
         )
     else:
+        include = _gnu_include_glob(file_pattern)
         # GNU grep applies its filters to a file named on the command line too
-        is_file = await env.get_fs()._isfile(path)
-        exclude = [] if is_file else exclude
-        include = None if is_file else _gnu_include_glob(file_pattern)
+        name = path.replace("\\", "/").rpartition("/")[2]
+        filtered = include is not None or any(fnmatch(name, pattern) for pattern in exclude)
+        if filtered and await _is_file(env, path):
+            exclude, include = [], None
         if include is False:
             return {
                 "error": f"grep cannot filter by {file_pattern!r} (only file name globs)",
