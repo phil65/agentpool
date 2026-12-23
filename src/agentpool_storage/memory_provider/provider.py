@@ -269,7 +269,7 @@ class MemoryStorageProvider(StorageProvider):
         return filtered
 
     async def get_sessions(self, filters: QueryFilters) -> list[ConversationData]:
-        """Get filtered conversations from memory."""
+        """Get filtered conversations from memory, the newest first."""
         results: list[ConversationData] = []
         # First get matching conversations
         convs = {}
@@ -281,7 +281,8 @@ class MemoryStorageProvider(StorageProvider):
             convs[conv["id"]] = conv
 
         # Then get messages for each conversation
-        for conv_id, conv in convs.items():
+        newest_first = sorted(convs.items(), key=lambda x: x[1]["start_time"], reverse=True)
+        for conv_id, conv in newest_first:
             conv_messages = [
                 msg
                 for msg in self.messages
@@ -290,8 +291,8 @@ class MemoryStorageProvider(StorageProvider):
                 and (not filters.model or msg.model_name == filters.model)
             ]
 
-            # Skip if no matching messages for content filter
-            if filters.query and not conv_messages:
+            # Skip if no matching messages for content or model filter
+            if (filters.query or filters.model) and not conv_messages:
                 continue
 
             conv_data = ConversationData(

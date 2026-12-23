@@ -427,35 +427,34 @@ class SQLModelProvider(StorageProvider):
             return [h.command for h in result.scalars()]
 
     async def get_sessions(self, filters: QueryFilters) -> list[ConversationData]:
-        """Get filtered conversations using SQL queries."""
+        """Get filtered conversations using SQL queries, the newest first."""
+        # The messages the conversations are shown with
+        matches: list[Any] = []
+        if filters.query:
+            matches.append(Message.content.contains(filters.query))  # type: ignore
+        if filters.model:
+            matches.append(Message.model_name == filters.model)
+
         async with AsyncSession(self.engine) as session:
             results: list[ConversationData] = []
-            # Base conversation query
-            conv_query = select(Conversation)
+            # Only conversations with such a message, so that the limit counts no others
+            session_ids = select(Message.session_id).where(*matches)
+            conv_query = select(Conversation).where(Conversation.id.in_(session_ids))  # type: ignore
             if filters.agent_name:
                 conv_query = conv_query.where(Conversation.agent_name == filters.agent_name)
             # Apply time filters if provided
             if filters.since:
                 conv_query = conv_query.where(Conversation.start_time >= filters.since)
+            conv_query = conv_query.order_by(desc(Conversation.start_time))
             if filters.limit:
                 conv_query = conv_query.limit(filters.limit)
             conv_result = await session.execute(conv_query)
             for conv in conv_result.scalars().all():
                 # Get messages for this conversation
-                msg_query = select(Message).where(Message.session_id == conv.id)
-
-                if filters.query:
-                    msg_query = msg_query.where(Message.content.contains(filters.query))  # type: ignore
-                if filters.model:
-                    msg_query = msg_query.where(Message.model_name == filters.model)
-
+                msg_query = select(Message).where(Message.session_id == conv.id, *matches)
                 msg_query = msg_query.order_by(Message.timestamp.asc())  # type: ignore
                 msg_result = await session.execute(msg_query)
-                messages = msg_result.scalars().all()
-
-                if not messages:
-                    continue
-                chat_msgs = [to_chat_message(msg) for msg in messages]
+                chat_msgs = [to_chat_message(msg) for msg in msg_result.scalars().all()]
                 results.append(format_conversation(conv, chat_msgs))
 
             return results
