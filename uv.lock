@@ -21,7 +21,7 @@ wheels = [
 
 [[package]]
 name = "aclientp"
-version = "0.20.2"
+version = "0.21.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyenv", extra = ["httpx2"] },
@@ -33,9 +33,9 @@ dependencies = [
     { name = "structlog" },
     { name = "upathtools" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/02/5f/8c4696f8076758a8acf7bf1d28e8c64cbc4f651c4355f8f83c01927e7473/aclientp-0.20.2.tar.gz", hash = "sha256:8e1de76a22dbb6810b026e73cff8121f68e86ad3eb690cb607df4f47b1be82cf", size = 287399, upload-time = "2026-12-23T04:15:05.147Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/cb/b9/14c4b61bac382692050bc020a65e77da05a40348c22d111910dabcdb93b1/aclientp-0.21.0.tar.gz", hash = "sha256:08b84f3287f21ce71e577df55bc2644352f992dd6619beedb2686b8f4dc644be", size = 288970, upload-time = "2026-12-23T12:08:16.227Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2d/9d/16a275408936bcff7b55a0067413067408243a1c091bf5c5c982ab4e58a9/aclientp-0.20.2-py3-none-any.whl", hash = "sha256:823ebaf48bcc64e07e74e7d155b3f3d3c65bcd23cc332e3c68745546cc10e3bd", size = 333440, upload-time = "2026-12-23T04:15:03.743Z" },
+    { url = "https://files.pythonhosted.org/packages/b4/6a/944342841c67d87947e6af2f5c80a8368702239e93e18bd1686c704025aa/aclientp-0.21.0-py3-none-any.whl", hash = "sha256:d1d3a7e592ff0dc04c1b3b47cbd45f4a2522a1627d77121c52bf30b96dcdbe0a", size = 335103, upload-time = "2026-12-23T12:08:14.731Z" },
 ]
 
 [package.optional-dependencies]
@@ -227,7 +227,7 @@ lint = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aclientp", extras = ["bridge", "fastmcp", "http2", "tracing", "websocket"], specifier = ">=0.20.1" },
+    { name = "aclientp", extras = ["bridge", "fastmcp", "http2", "tracing", "websocket"], specifier = ">=0.21.0" },
     { name = "ag-ui-protocol", marker = "extra == 'ag-ui'", specifier = ">=1.0.0" },
     { name = "aiohttp", marker = "extra == 'bot'", specifier = ">=3.9" },
     { name = "alembic", specifier = ">=1.16.5" },

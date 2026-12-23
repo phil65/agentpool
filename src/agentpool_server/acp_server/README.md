@@ -1,8 +1,8 @@
 # ACP v2 for the agentpool ACP server
 
 Status: v2 is the core implementation (`serve-acp` serves v2 natively; v1 clients are served
-transparently through `aclientp.v1_adapter`). Built against `aclientp 0.20.0`, which pins
-`schema-v1.39.0` and `schema-v2.0.0-beta.8` (see the Specs table in `AGENTS.md`).
+transparently through `aclientp.v1_adapter`). Built against `aclientp 0.21.0`, which pins
+`schema-v1.39.1` and `schema-v2.0.0-beta.9` (see the Specs table in `AGENTS.md`).
 
 ## Goal
 

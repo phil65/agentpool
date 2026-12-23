@@ -185,8 +185,7 @@ from a phone or a dashboard, answer a permission request from either.
 - `session/close` only leaves the session while others are in it; the last one ends it.
   `session/delete` ends it for all.
 
-ACP v2 clients see all of this. A v1 client joins with `session/load`; it gets the answers and
-permission requests, but not the prompts other clients send while it is connected.
+This works for ACP v2 and v1 clients alike. A v1 client joins with `session/load`.
 
 ## External ACP Agents
 

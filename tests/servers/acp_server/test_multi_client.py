@@ -13,14 +13,17 @@ from unittest.mock import AsyncMock
 from aclientp import RequestError, schema as v1
 from aclientp.client.connection import ClientSideConnection as V1ClientSideConnection
 from aclientp.client.implementations import NoOpClient
+from aclientp.router import RoutedAgentConnection
 from aclientp.schema import v2
 from aclientp.v2.client import ClientSideConnection
 from aclientp.ws_transport import connect_remote_transport
+import anyio
 from mcp import types
 from pydantic_ai.models.function import FunctionModel
 import pytest
 
 from agentpool_server.acp_server import acp_agent
+from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
 from agentpool_server.acp_server.client_link import ClientRequests
 from agentpool_server.acp_server.delivery import PendingPrompt, SessionDeliveryQueue
 from agentpool_server.acp_server.mcp_over_acp import AcpMcpTransport
@@ -43,6 +46,7 @@ from tests.servers.acp_server.test_detached_sessions import (
     _until,
     _user_texts_of,
 )
+from tests.servers.acp_server.test_v2_delivery import _Reader, _Writer
 
 
 if TYPE_CHECKING:
@@ -973,38 +977,88 @@ async def test_v1_and_v2_clients_share_a_session_over_websockets(tmp_path: Any) 
     assert ran == ["ran"]
 
 
+class _V1Watcher(NoOpClient):
+    """A v1 client that records the messages it is shown."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.shown: list[tuple[str, str]] = []
+
+    async def session_update(self, params: v1.SessionNotification) -> None:
+        match params.update:
+            case v1.UserMessageChunk(content=v1.TextContentBlock(text=text)):
+                self.shown.append(("user", text))
+            case v1.AgentMessageChunk(content=v1.TextContentBlock(text=text)):
+                self.shown.append(("agent", text))
+
+
+@asynccontextmanager
+async def _connect_v1(
+    server: _Server, client: NoOpClient
+) -> AsyncGenerator[V1ClientSideConnection]:
+    """A v1 client's connection to ``server``'s sessions."""
+    to_agent_send, to_agent_recv = anyio.create_memory_object_stream[bytes](500)
+    to_client_send, to_client_recv = anyio.create_memory_object_stream[bytes](500)
+    agent_conn = RoutedAgentConnection(
+        _Writer(to_client_send),
+        _Reader(to_agent_recv),
+        v2=lambda c: AgentPoolACPAgent(
+            c, default_agent=server.agent, load_skills=False, sessions=server.manager
+        ),
+    )
+    conn = V1ClientSideConnection(lambda _: client, _Writer(to_agent_send), _Reader(to_client_recv))
+    await conn.initialize(v1.InitializeRequest(protocol_version=1))
+    try:
+        yield conn
+    finally:
+        await conn.close()
+        await agent_conn.close()
+
+
+async def _new_v1(conn: V1ClientSideConnection, cwd: Any) -> str:
+    params = v1.NewSessionRequest(cwd=str(cwd), mcp_servers=[])
+    return (await conn.new_session(params)).session_id
+
+
+def _v1_prompt(session_id: str, text: str) -> v1.PromptRequest:
+    return v1.PromptRequest(session_id=session_id, prompt=[v1.TextContentBlock(text=text)])
+
+
+async def test_a_v1_client_sees_the_prompts_of_others_but_not_its_own(tmp_path: Any) -> None:
+    model = _Gated()
+    old = _V1Watcher()
+    async with (
+        _server(FunctionModel(stream_function=model)) as server,
+        server.connect() as (conn, _),
+        _connect_v1(server, old) as old_conn,
+    ):
+        sid = await _new_v1(old_conn, tmp_path)
+        await conn.prompt(_prompt(sid, "theirs"))
+        await _wait(model.first_part_sent)
+        mine = asyncio.create_task(old_conn.prompt(_v1_prompt(sid, "mine")))
+        await _until(lambda: bool(server.session(sid).delivery.in_flight_steers))
+        model.gate.set()
+        answer = await asyncio.wait_for(mine, TIMEOUT)
+        assert answer.stop_reason == "end_turn"
+        # Answered after its own turn, not with the end of the other client's
+        assert old.shown == [
+            ("user", "theirs"),
+            ("agent", "first part. "),
+            ("agent", "second part."),
+            ("agent", "reply 2"),
+        ]
+
+
 async def test_a_v1_client_that_closes_mid_turn_gets_its_prompt_answered(tmp_path: Any) -> None:
     """Its ``session/prompt`` waits for an ``idle`` it would not get after leaving."""
-    from aclientp.router import RoutedAgentConnection
-    import anyio
-
-    from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
-    from tests.servers.acp_server.test_v2_delivery import _Reader, _Writer
-
     model = _Gated()
     async with (
         _server(FunctionModel(stream_function=model)) as server,
         server.connect() as (conn, _),
+        _connect_v1(server, NoOpClient()) as old_conn,
     ):
-        to_agent_send, to_agent_recv = anyio.create_memory_object_stream[bytes](500)
-        to_client_send, to_client_recv = anyio.create_memory_object_stream[bytes](500)
-        agent_conn = RoutedAgentConnection(
-            _Writer(to_client_send),
-            _Reader(to_agent_recv),
-            v2=lambda c: AgentPoolACPAgent(
-                c, default_agent=server.agent, load_skills=False, sessions=server.manager
-            ),
-        )
-        old_conn = V1ClientSideConnection(
-            lambda _: NoOpClient(), _Writer(to_agent_send), _Reader(to_client_recv)
-        )
-        await old_conn.initialize(v1.InitializeRequest(protocol_version=1))
-        created = await old_conn.new_session(
-            v1.NewSessionRequest(cwd=str(tmp_path), mcp_servers=[])
-        )
-        sid = created.session_id
-        prompt = v1.PromptRequest(session_id=sid, prompt=[v1.TextContentBlock(text="one")])
-        turn = asyncio.create_task(old_conn.prompt(prompt))
+        sid = await _new_v1(old_conn, tmp_path)
+        turn = asyncio.create_task(old_conn.prompt(_v1_prompt(sid, "one")))
         await _wait(model.first_part_sent)
         await conn.resume_session(_resume(sid, str(tmp_path), replay=False))
         await old_conn.close_session(v1.CloseSessionRequest(session_id=sid))
@@ -1012,5 +1066,3 @@ async def test_a_v1_client_that_closes_mid_turn_gets_its_prompt_answered(tmp_pat
         assert answer.stop_reason == "cancelled"
         assert server.session(sid).delivery.turn_running
         model.gate.set()
-        await old_conn.close()
-        await agent_conn.close()

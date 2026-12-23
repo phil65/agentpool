@@ -92,9 +92,9 @@ fail or stall.
 
 ## Known limits
 
-- **v1 clients don't see the prompts of others.** `aclientp.v1_adapter` drops live
-  `user_message` updates, since a v1 client shows its own prompts itself. A v1 client that
-  joins sees the answers, and it can prompt and answer permission requests.
+- **v1 clients** see the prompts of others (aclientp 0.21), but not their own again: a v1
+  client shows those itself. While one of its own prompts waits, another client's message
+  may reach it a moment later than a v2 client, before the agent's next output.
 - `configOptions` in a `session/resume` of an active session are ignored (as before).
 - One process: clients must connect to the same server (WebSocket or HTTP; stdio has one
   client by nature).
