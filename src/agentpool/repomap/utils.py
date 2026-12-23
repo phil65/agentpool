@@ -69,14 +69,18 @@ def truncate_with_notice(
     content: str,
     head_lines: int = 100,
     tail_lines: int = 50,
+    max_bytes: int = 64_000,
 ) -> str:
     """Show head + tail for files where structure map isn't supported.
+
+    A file of few but long lines (e.g. minified JSON) is cut off at ``max_bytes``.
 
     Args:
         path: File path for display
         content: Full file content
         head_lines: Number of lines to show from start
         tail_lines: Number of lines to show from end
+        max_bytes: Maximum size of the shown content
 
     Returns:
         Truncated content with notice about omitted lines
@@ -84,22 +88,25 @@ def truncate_with_notice(
     lines = content.splitlines()
     total = len(lines)
 
-    if total <= head_lines + tail_lines:
+    if total > head_lines + tail_lines:
+        head = lines[:head_lines]
+        tail = lines[-tail_lines:]
+        omitted = total - head_lines - tail_lines
+        content = (
+            f"# File: {path} ({total} lines)\n"
+            f"# Showing first {head_lines} and last {tail_lines} lines "
+            f"(language not supported for structure map)\n\n"
+            + "\n".join(head)
+            + f"\n\n... [{omitted} lines omitted] ...\n\n"
+            + "\n".join(tail)
+            + "\n\n# Use line/limit params to read specific sections"
+        )
+
+    data = content.encode()
+    if len(data) <= max_bytes:
         return content
-
-    head = lines[:head_lines]
-    tail = lines[-tail_lines:]
-    omitted = total - head_lines - tail_lines
-
-    return (
-        f"# File: {path} ({total} lines)\n"
-        f"# Showing first {head_lines} and last {tail_lines} lines "
-        f"(language not supported for structure map)\n\n"
-        + "\n".join(head)
-        + f"\n\n... [{omitted} lines omitted] ...\n\n"
-        + "\n".join(tail)
-        + "\n\n# Use offset/limit params to read specific sections"
-    )
+    shown = data[:max_bytes].decode(errors="ignore")
+    return f"{shown}\n\n[Content truncated at {max_bytes} bytes]"
 
 
 async def find_src_files(fs: AsyncFileSystem, directory: str) -> list[str]:

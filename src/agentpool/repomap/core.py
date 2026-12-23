@@ -172,7 +172,7 @@ class RepoMap:
         tokens = self.token_count(tree_output)
         header = (
             f"# File: {rel_fname} ({lines} lines{size_info})\n"
-            f"# Structure map ({tokens:.0f} tokens). Use offset/limit to read sections.\n\n"
+            f"# Structure map ({tokens:.0f} tokens). Use line/limit to read sections.\n\n"
         )
         result = header + tree_output
         max_chars = max_tokens * 4
