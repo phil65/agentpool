@@ -4,26 +4,31 @@ import logging
 import sys
 from typing import TYPE_CHECKING
 
+import pytest
 import structlog
 
 from agentpool import log
+from agentpool_cli import log as cli_log
 
 
 if TYPE_CHECKING:
-    import pytest
+    from types import ModuleType
 
 
 def _explode() -> None:
     raise RuntimeError("tool exploded")
 
 
-def test_the_console_renderer_renders_plain_tracebacks(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("module", [log, cli_log])
+def test_the_console_renderer_renders_plain_tracebacks(
+    monkeypatch: pytest.MonkeyPatch, module: ModuleType
+) -> None:
     saved = structlog.get_config()
     root = logging.getLogger()
     handlers, level = list(root.handlers), root.level
-    monkeypatch.setattr(log, "_LOGGING_CONFIGURED", False)
+    monkeypatch.setattr(module, "_LOGGING_CONFIGURED", False)
     try:
-        log.configure_logging("INFO", use_colors=True, force=True)
+        module.configure_logging("INFO", use_colors=True)
         renderer = structlog.get_config()["processors"][-1]
     finally:
         structlog.configure(**saved)

@@ -50,7 +50,10 @@ def configure_logging(
         structlog.processors.TimeStamper(fmt="iso"),
         structlog.processors.StackInfoRenderer(),
         structlog.processors.UnicodeDecoder(),
-        structlog.dev.ConsoleRenderer(colors=colors),
+        # Not rich's default: with all locals it blocks the event loop for seconds (agentpool.log)
+        structlog.dev.ConsoleRenderer(
+            colors=colors, exception_formatter=structlog.dev.plain_traceback
+        ),
     ]
 
     structlog.configure(
