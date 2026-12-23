@@ -263,8 +263,9 @@ async def test_a2a_cancel_stops_the_running_task():
                 await asyncio.wait_for(stopped.wait(), 5)  # The agent run was interrupted
 
 
-async def test_a2a_cancel_before_the_run_starts(monkeypatch: pytest.MonkeyPatch):
-    """A cancel that comes while "working" is published keeps the agent from running."""
+@pytest.mark.parametrize("moment", ["publish_status", "publish_artifact"])
+async def test_a2a_cancel_while_publishing(monkeypatch: pytest.MonkeyPatch, moment: str):
+    """A cancel before the run starts or after it ended counts, and is stored at once."""
     from fasta2a.client import A2AClient
     import httpx
 
@@ -278,11 +279,13 @@ async def test_a2a_cancel_before_the_run_starts(monkeypatch: pytest.MonkeyPatch)
 
     async def cancel_meanwhile(self: Any, task_id: str, *args: Any, **kwargs: Any) -> None:
         await publish(self, task_id, *args, **kwargs)
-        if args[1] == "working":
+        if args[1] == "working" or kwargs.get("last_chunk"):  # Not while the run streams
             await self.cancel_task({"id": task_id})
+            states.append((await self.storage.load_task(task_id))["status"]["state"])
 
-    publish = AgentWorker.publish_status
-    monkeypatch.setattr(AgentWorker, "publish_status", cancel_meanwhile)
+    states: list[str] = []
+    publish = getattr(AgentWorker, moment)
+    monkeypatch.setattr(AgentWorker, moment, cancel_meanwhile)
     async with AgentPool() as pool:
         await pool.add_agent(Agent.from_callback(name="cb", callback=answer))
         server = A2AServer(pool, port=TEST_PORT_BASE + 17)
@@ -295,7 +298,8 @@ async def test_a2a_cancel_before_the_run_starts(monkeypatch: pytest.MonkeyPatch)
                 events = [e["result"] async for e in client.stream_message(message)]  # type: ignore[arg-type]
                 task = (await client.get_task(events[0]["task"]["id"]))["result"]
                 assert task["status"]["state"] == "canceled"
-                assert not calls
+                assert states == ["canceled"]
+                assert len(calls) == (moment == "publish_artifact")
                 assert not server.workers["cb"]._canceled
 
 

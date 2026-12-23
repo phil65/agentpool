@@ -258,7 +258,7 @@ class AgentWorker[WorkerOutputT, AgentDepsT](Worker[Session]):  # type: ignore[m
         except Exception:
             await self.storage.update_task(task_id, state="failed")
             raise
-        else:
+        if task_id not in self._canceled:  # Canceled while the result was published
             await self.storage.update_task(
                 task_id, state="completed", new_artifacts=artifacts, new_messages=a2a_messages
             )
@@ -294,11 +294,13 @@ class AgentWorker[WorkerOutputT, AgentDepsT](Worker[Session]):  # type: ignore[m
         A task that already ended keeps its state.
         """
         task_id = params["id"]
-        if task_id in self._active:  # Its ``run_task`` marks it canceled
+        if task_id in self._active:
             self._canceled.add(task_id)
             if (run := self._runs.get(task_id)) is not None:
-                run.cancel()
-            return
+                run.cancel()  # Its ``run_task`` marks it canceled
+                return
+            # Before or after the run ``run_task`` may be waiting for a slow stream client:
+            # the state is stored here, and it keeps it.
         task = await self.storage.load_task(task_id)
         if task is not None and task["status"]["state"] not in FINAL_STATES:
             await self.storage.update_task(task_id, state="canceled")
