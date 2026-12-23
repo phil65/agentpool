@@ -1,11 +1,11 @@
 """Test enum elicitation response handling in ACP server."""
 
+from aclientp.schema import v2
 from aclientp.schema.v2 import RequestPermissionResponse
-from mcp import types
 
 from agentpool_server.acp_server.input_provider import (
+    _enum_answer,
     _enum_field,
-    _handle_enum_elicitation_response,
 )
 
 
@@ -33,10 +33,9 @@ def test_enum_elicitation_response_returns_dict_format():
     })
 
     # Call the function
-    result = _handle_enum_elicitation_response(response, None, schema)
+    result = _enum_answer(response, None, schema)
 
-    # Verify the result is an ElicitResult (not ErrorData)
-    assert isinstance(result, types.ElicitResult)
+    assert isinstance(result, v2.AcceptElicitationResponse)
 
     # According to MCP spec and OpenCode implementation,
     # content should be a dict with "value" key
@@ -66,11 +65,9 @@ def test_enum_elicitation_response_handles_cancel():
         }
     })
 
-    result = _handle_enum_elicitation_response(response, None, schema)
+    result = _enum_answer(response, None, schema)
 
-    # Verify the result is an ElicitResult (not ErrorData)
-    assert isinstance(result, types.ElicitResult)
-    assert result.action == "cancel"
+    assert isinstance(result, v2.CancelElicitationResponse)
 
 
 def test_enum_elicitation_response_handles_multiple_options():
@@ -88,10 +85,9 @@ def test_enum_elicitation_response_handles_multiple_options():
         }
     })
 
-    result = _handle_enum_elicitation_response(response, None, schema)
+    result = _enum_answer(response, None, schema)
 
-    # Verify the result is an ElicitResult (not ErrorData)
-    assert isinstance(result, types.ElicitResult)
+    assert isinstance(result, v2.AcceptElicitationResponse)
     assert result.action == "accept"
     assert isinstance(result.content, dict)
     assert result.content["value"] == "option_y"
@@ -104,10 +100,9 @@ def test_enum_elicitation_response_handles_multiple_options():
         }
     })
 
-    result2 = _handle_enum_elicitation_response(response2, None, schema)
+    result2 = _enum_answer(response2, None, schema)
 
-    # Verify the result is an ElicitResult (not ErrorData)
-    assert isinstance(result2, types.ElicitResult)
+    assert isinstance(result2, v2.AcceptElicitationResponse)
     assert result2.action == "accept"
     assert isinstance(result2.content, dict)
     assert result2.content["value"] == "option_z"
@@ -121,8 +116,8 @@ def test_form_with_one_enum_property_is_an_enum_question():
     response = RequestPermissionResponse.model_validate({
         "outcome": {"outcome": "selected", "optionId": "enum_1_Blue"}
     })
-    result = _handle_enum_elicitation_response(response, "color", prop)
-    assert isinstance(result, types.ElicitResult)
+    result = _enum_answer(response, "color", prop)
+    assert isinstance(result, v2.AcceptElicitationResponse)
     assert (result.action, result.content) == ("accept", {"color": "Blue"})
 
 

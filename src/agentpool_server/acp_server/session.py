@@ -7,7 +7,7 @@ between agents and ACP v2 clients through the JSON-RPC protocol.
 import asyncio
 import contextlib
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 from decimal import Decimal
 import functools
 import re
@@ -50,8 +50,9 @@ from agentpool_config.mcp_server import AcpMCPServerConfig
 from agentpool_server.acp_server.client_link import (
     DEFAULT_REQUEST_TIMEOUT,
     ClientRequests,
-    Outbox,
+    ElicitationFallback,
     TurnBuffer,
+    Viewer,
 )
 from agentpool_server.acp_server.converters import (
     TokenTotals,
@@ -68,7 +69,7 @@ from agentpool_server.acp_server.v2_subagents import SubagentSessions
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Callable, Sequence
+    from collections.abc import AsyncGenerator, Callable, Collection, Sequence
 
     from exxec.base import ExecutionEnvironment
     from pydantic_ai import UserContent
@@ -291,6 +292,26 @@ def _refusal(params: v2.RequestPermissionRequest) -> v2.RequestPermissionRespons
     return v2.RequestPermissionResponse(outcome=v2.CancelledPermissionOutcome())
 
 
+def _shows_prompt_suggestions(handler: AgentPoolACPAgent) -> bool:
+    """Whether the client renders ``prompt_suggestions_update`` session updates."""
+    session_caps = handler.client_capabilities.session
+    return bool(
+        v2.is_set(session_caps)
+        and session_caps is not None
+        and v2.is_set(session_caps.prompt_suggestions)
+        and session_caps.prompt_suggestions is not None
+    )
+
+
+def _shows_elicitation(handler: AgentPoolACPAgent, request: v2.CreateElicitationRequest) -> bool:
+    """Whether the client supports the mode of an elicitation."""
+    caps = handler.client_capabilities.elicitation
+    if not v2.is_set(caps) or caps is None:
+        return False
+    mode = caps.url if isinstance(request, v2.UrlElicitationRequest) else caps.form
+    return v2.is_set(mode) and mode is not None
+
+
 @dataclass
 class ACPSession:
     """Individual ACP v2 session state and management.
@@ -315,10 +336,11 @@ class ACPSession:
     cwd: str
     """Working directory for the session"""
 
-    acp_agent: AgentPoolACPAgent | None
-    """The connection the session is attached to (None while detached).
+    acp_agent: InitVar[AgentPoolACPAgent | None]
+    """The connection that opens the session, its first one (see ``connections``).
 
-    The session outlives it: ``attach`` / ``detach`` swap it (``DETACHED_SESSIONS.md``).
+    More can join and each can leave (``attach`` / ``detach``, ``MULTI_CLIENT.md``); the
+    session outlives them (``DETACHED_SESSIONS.md``).
     """
 
     mcp_servers: Sequence[v2.McpServer] | None = None
@@ -330,11 +352,8 @@ class ACPSession:
     system_prompt: str | None = None
     """Client-provided system instructions (``append`` mode)."""
 
-    client_capabilities: v2.ClientCapabilities = field(default_factory=v2.ClientCapabilities)
-    """Client capabilities from ``initialize``."""
-
     client_info: v2.Implementation | None = None
-    """Client implementation info (name, version, title)"""
+    """The client that opened the session (name, version, title)."""
 
     manager: ACPSessionManager | None = None
     """Session manager for managing sessions. Used for session management commands."""
@@ -369,7 +388,7 @@ class ACPSession:
 
     _suppress_state_updates: bool = field(default=False, init=False, repr=False)
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, acp_agent: AgentPoolACPAgent | None) -> None:
         """Initialize session state and set up providers."""
         self.mcp_servers = self.mcp_servers or []
         self.log = logger.bind(session_id=self.session_id)
@@ -386,10 +405,16 @@ class ACPSession:
         self.requests = ClientRequests(timeout=self.request_timeout, on_lost=self._connection_lost)
         self._waiting: dict[str, int] = {}
         """Requests waiting for the user, per session (this one or a child)."""
-        self._outbox: Outbox | None = None
-        """Writes to ``acp_agent`` (made on the first send to it)."""
+        self._viewers: dict[AgentPoolACPAgent, Viewer] = {}
+        """The attached connections, in the order they attached."""
+        self._leaving: dict[AgentPoolACPAgent, asyncio.Task[None]] = {}
+        """Connections that left, until their outbox has written the last updates."""
+        self._url_elicitations: dict[str, AgentPoolACPAgent] = {}
+        """Accepted URL elicitations (by ID) and the connection whose user accepted."""
         self.closed = False
-        debug = self.acp_agent is not None and self.acp_agent.debug_commands
+        if acp_agent is not None:
+            self._join(acp_agent, self.mcp_servers).confirmed = True
+        debug = acp_agent is not None and acp_agent.debug_commands
         commands = get_all_commands(debug=debug)
         self.command_store = CommandStore(commands=commands)
         self.command_store._initialize_sync()
@@ -412,6 +437,12 @@ class ACPSession:
         self.input_provider = ACPInputProvider(self)
         self.env: ExecutionEnvironment = LocalExecutionEnvironment(cwd=self.cwd)
         self.fs = self.env.get_fs()
+        self._listen_to_agents()
+        self._watch_agent_commands(self.agent, watch=True)
+        self.log.info("Created ACP session", current_agent=self.agent.name)
+
+    def _listen_to_agents(self) -> None:
+        """Get the permission requests, changes and background events of the pool's agents."""
         # The agents run this session's turns in its environment (see `environment`)
         for agent in self.agent_pool.all_agents.values():
             if isinstance(agent, ACPAgent):
@@ -430,43 +461,62 @@ class ACPSession:
             # Subscribe to state change signal for all agents
             agent.state_updated.connect(self._on_state_updated)
             agent.background_event.connect(self._on_background_event)
-        self._watch_agent_commands(self.agent, watch=True)
-        self.log.info("Created ACP session", current_agent=self.agent.name)
 
-    # --- The attached connection (``DETACHED_SESSIONS.md``) ------------------------
+    # --- The attached connections (``MULTI_CLIENT.md``, ``DETACHED_SESSIONS.md``) ----
 
-    def _outbox_now(self) -> Outbox | None:
-        """The outbox to the attached connection (None while detached)."""
-        if (handler := self.acp_agent) is None:
-            return None
-        if self._outbox is None or self._outbox.handler is not handler:
-            if self._outbox is not None:
-                self._outbox.close()
-            self._outbox = Outbox(handler, on_lost=self._connection_lost)
-        return self._outbox
+    @property
+    def connections(self) -> tuple[AgentPoolACPAgent, ...]:
+        """The attached connections, in the order they attached (none while detached)."""
+        return tuple(self._viewers)
 
-    async def send_update(self, update: v2.SessionUpdate, *, session_id: str | None = None) -> None:
+    def viewer(self, handler: AgentPoolACPAgent) -> Viewer | None:
+        """``handler``'s attachment to the session."""
+        return self._viewers.get(handler)
+
+    def is_attached(self, handler: AgentPoolACPAgent) -> bool:
+        """Whether the session is active on ``handler``'s connection."""
+        return handler in self._viewers
+
+    async def send_update(
+        self,
+        update: v2.SessionUpdate,
+        *,
+        session_id: str | None = None,
+        only: AgentPoolACPAgent | None = None,
+    ) -> None:
         """Send a v2 ``session/update`` of this session (or of one of its child sessions).
 
         It goes into the running turn's buffer (but this session's own state: an
-        attaching connection gets the current one) and to the attached connection, if
-        any, without waiting for the write (see ``Outbox``).
+        attaching connection gets the current one) and to every attached connection,
+        without waiting for the writes (see ``Outbox``). With ``only``: to that
+        connection alone, about its attaching or leaving (nothing to replay).
         """
         notification = v2.UpdateSessionNotification(
             session_id=session_id or self.session_id, update=update
         )
+        if only is not None:
+            if (viewer := self._viewers.get(only)) is not None:
+                self._send_to(viewer, notification)
+            return
         if notification.session_id != self.session_id or not isinstance(update, _STATE_UPDATES):
             self.turn_buffer.add(notification)
-        if (outbox := self._outbox_now()) is not None:
-            outbox.put(
-                functools.partial(outbox.handler.send_update, notification.session_id, update)
-            )
+        for viewer in self._viewers.values():
+            self._send_to(viewer, notification)
+
+    def _send_to(self, viewer: Viewer, notification: v2.UpdateSessionNotification) -> None:
+        """Queue an update for one connection, unless its client can't show it."""
+        handler, update = viewer.handler, notification.update
+        if isinstance(update, v2.PromptSuggestionsUpdate) and not _shows_prompt_suggestions(
+            handler
+        ):
+            return
+        viewer.outbox.put(functools.partial(handler.send_update, notification.session_id, update))
 
     async def flushed(self, handler: AgentPoolACPAgent) -> None:
         """Wait until ``handler`` has what was sent so far: a response follows its updates."""
-        if (outbox := self._outbox) is not None and outbox.handler is handler:
+        if (viewer := self._viewers.get(handler)) is not None:
             with contextlib.suppress(ConnectionError):
-                await outbox.written()
+                await viewer.outbox.written()
 
     async def _written(self, handler: AgentPoolACPAgent) -> None:
         """Before a request to ``handler``: the updates before it are written.
@@ -474,9 +524,9 @@ class ACPSession:
         Raises:
             ConnectionError: They can't be, ``handler`` is no longer attached
         """
-        if (outbox := self._outbox_now()) is None or outbox.handler is not handler:
+        if (viewer := self._viewers.get(handler)) is None:
             raise ConnectionError("The connection is no longer attached")
-        await outbox.written()
+        await viewer.outbox.written()
 
     async def attach(
         self,
@@ -489,15 +539,15 @@ class ACPSession:
 
         With ``replay``: the finished turns from the history, the running turn's updates
         so far, ``replay_complete``. Then the current ``state_update`` and the requests
-        waiting for the user. A connection attached until now is detached first
-        (takeover): it gets nothing further for this session. Returns once that is
-        written (the response to the request that attaches comes after it).
+        waiting for the user. The connections attached already stay and notice nothing.
+        Returns once that is written (the response to the request that attaches comes
+        after it).
 
         Args:
             handler: The connection attaching
             replay: Whether to replay the conversation (``replayFrom``)
-            mcp_servers: The client's MCP servers; the MCP-over-ACP ones (by name) are
-                reached over this connection from now on
+            mcp_servers: The client's MCP servers; the MCP-over-ACP ones the session uses
+                (by name) are reached over this connection from now on
 
         Raises:
             SessionClosedError: The session closed meanwhile
@@ -510,60 +560,118 @@ class ACPSession:
             self.manager is not None and self.manager.get_session(self.session_id) is not self
         ):
             raise SessionClosedError(self.session_id)
-        if handler.closed is True:  # Its disconnect has detached the others already
+        if handler.closed is True:  # Its disconnect has detached it from the others already
             raise ConnectionError("The connection went away")
-        if self.acp_agent is not None and self.acp_agent is not handler:
-            self._detach_now()
-        self.acp_agent = handler
-        outbox = self._outbox_now()
-        assert outbox is not None
-        updates: list[tuple[str, v2.SessionUpdate]] = []
+        updates: list[v2.UpdateSessionNotification] = []
+
+        def own(update: v2.SessionUpdate) -> v2.UpdateSessionNotification:
+            return v2.UpdateSessionNotification(session_id=self.session_id, update=update)
+
         if history is not None:
             finished = list(history.chat_messages)
             if (mark := self.turn_buffer.history_mark) is not None:
                 finished = finished[:mark]  # The running turn is in the buffer
             model_messages = [msg for chat in finished for msg in chat.messages]
-            stored = model_messages_to_session_updates(model_messages)
-            updates += [(self.session_id, update) for update in stored]
-            updates += [(n.session_id, n.update) for n in self.turn_buffer.entries]
-            updates.append((self.session_id, v2.ReplayComplete()))
-        updates.append((self.session_id, self.current_state()))
-        for session_id, update in updates:
-            outbox.put(functools.partial(handler.send_update, session_id, update))
-        written = outbox.written()
-        self.client_capabilities = handler.client_capabilities
-        self.client_info = handler.client_info
-        self.requests.attached(handler)
-        offered = {s.name: s.server_id for s in mcp_servers if isinstance(s, v2.McpServerAcp)}
-        for name, transport in self._acp_mcp_transports.items():
-            if (server_id := offered.get(name)) is not None:
-                transport.attach(handler.mcp_caller, handler.conn.connection, server_id)
-        self.log.info("Attached a connection", replay=replay)
+            updates += [own(update) for update in model_messages_to_session_updates(model_messages)]
+            updates += self.turn_buffer.entries
+            updates.append(own(v2.ReplayComplete()))
+        updates.append(own(self.current_state()))
+        viewer = self._join(handler, mcp_servers)
+        for notification in updates:
+            self._send_to(viewer, notification)
+        written = viewer.outbox.written()
+        self._route_acp_mcp_servers()
+        self.log.info("Attached a connection", replay=replay, connections=len(self._viewers))
         with contextlib.suppress(ConnectionError):  # Then it is detached again already
             await written
 
-    def detach(self, handler: AgentPoolACPAgent | None = None) -> None:
-        """Detach the connection (only if it is ``handler``): the session goes on without it."""
-        if self.acp_agent is not None and (handler is None or self.acp_agent is handler):
-            self._detach_now()
-            self.log.info("Detached from its connection")
+    def _join(
+        self, handler: AgentPoolACPAgent, mcp_servers: Sequence[v2.McpServer] | None
+    ) -> Viewer:
+        """Add ``handler`` to the attached connections (again: it moves to the end).
+
+        The requests waiting for the user go out to it once what is queued until then
+        is written: the state comes first.
+        """
+        offered = {s.name: s.server_id for s in mcp_servers or () if isinstance(s, v2.McpServerAcp)}
+        if (viewer := self._viewers.pop(handler, None)) is None:
+            # Back at once after leaving: the end of its last stay is written first
+            left = self._leaving.get(handler)
+            viewer = Viewer(handler, on_lost=self._connection_lost, after=left)
+        viewer.acp_mcp_servers = offered
+        self._viewers[handler] = viewer
+        self.requests.attached(handler)
+        return viewer
+
+    def _route_acp_mcp_servers(self) -> None:
+        """Reach each MCP-over-ACP server over the connection that offered it last.
+
+        The last one, since a client that reconnects offers its servers again while its
+        old connection may still look open. With none left, its requests fail.
+        """
+        for name, transport in self._acp_mcp_transports.items():
+            for viewer in reversed(self._viewers.values()):
+                if (server_id := viewer.acp_mcp_servers.get(name)) is not None:
+                    handler = viewer.handler
+                    transport.attach(handler.mcp_caller, handler.conn.connection, server_id)
+                    break
+            else:
+                transport.detach()
+
+    def detach(self, handler: AgentPoolACPAgent) -> None:
+        """Detach ``handler``'s connection, if attached: the session goes on without it."""
+        if (viewer := self._viewers.get(handler)) is not None:
+            self._remove(viewer)
+            viewer.outbox.close()
+
+    async def leave(
+        self, handler: AgentPoolACPAgent, prompts: Collection[PendingPrompt] = ()
+    ) -> None:
+        """Detach ``handler``'s connection at its client's wish (``session/close``).
+
+        For this client the session's work ends here: it gets what was sent so far and a
+        cancelled ``idle`` if a turn runs, its requests are withdrawn, then nothing more.
+        Its ``prompts`` that are not inserted yet are withdrawn too.
+        """
+        if (viewer := self._viewers.get(handler)) is None:
+            return
+        withdrawals = self._remove(viewer)
+        if self.delivery.turn_running:
+            idle = v2.IdleStateSessionUpdate(stop_reason="cancelled")
+            self._send_to(
+                viewer, v2.UpdateSessionNotification(session_id=self.session_id, update=idle)
+            )
+        written = viewer.outbox.end()
+        self._leaving[handler] = viewer.outbox.task
+        viewer.outbox.task.add_done_callback(functools.partial(self._left, handler))
+        # First: until it awaits, no turn can start with one of the prompts
+        await self.delivery.withdraw(prompts)
+        with contextlib.suppress(ConnectionError):
+            await written
+        if withdrawals:
+            await asyncio.wait(withdrawals)
+
+    def _left(self, handler: AgentPoolACPAgent, task: asyncio.Task[None]) -> None:
+        if self._leaving.get(handler) is task:
+            del self._leaving[handler]
+
+    def _remove(self, viewer: Viewer) -> list[asyncio.Task[None]]:
+        """Forget an attached connection.
+
+        Returns:
+            The withdrawals of the requests it was asked (see ``ClientRequests.detached``)
+        """
+        del self._viewers[viewer.handler]
+        withdrawals = self.requests.detached(viewer.handler)
+        self._route_acp_mcp_servers()
+        self.log.info("Detached a connection", connections=len(self._viewers))
+        return withdrawals
 
     def _connection_lost(self, handler: AgentPoolACPAgent) -> None:
         """A write to ``handler`` failed or stalled: detach it (its disconnect may not come)."""
-        if self.acp_agent is not handler:
-            return
         self.detach(handler)
         if self.manager is not None:
             self.manager.session_idle(self)
-
-    def _detach_now(self) -> None:
-        self.acp_agent = None
-        if self._outbox is not None:
-            self._outbox.close()
-            self._outbox = None
-        self.requests.detached()
-        for transport in self._acp_mcp_transports.values():
-            transport.detach()
 
     async def history(self) -> MessageHistory:
         """The conversation of this session (finished turns only)."""
@@ -652,10 +760,10 @@ class ACPSession:
     ) -> v2.RequestPermissionResponse:
         """Ask the user for permission (``requires_action`` meanwhile).
 
-        A child's tool call is asked under the child session. The request outlives the
-        connection: the next one gets it; unanswered while detached for
-        ``request_timeout``, it is answered with ``refusal`` (default: the reject option,
-        else ``cancelled``).
+        A child's tool call is asked under the child session. Every attached connection
+        is asked, and the ones attaching later; the first answer counts. The request
+        outlives them: unanswered while detached for ``request_timeout``, it is answered
+        with ``refusal`` (default: the reject option, else ``cancelled``).
         """
         owner = self.subagents.session_of_tool_call(
             _permission_tool_call_id(params), params.session_id
@@ -669,40 +777,73 @@ class ACPSession:
             return await handler.request_permission(request)
 
         async with self._awaiting_user(request.session_id):
-            return await self.requests.ask(
-                ask, refusal=refusal or _refusal(request), handler=self.acp_agent
-            )
+            return await self.requests.ask(ask, refusal=refusal or _refusal(request))
 
     async def create_elicitation(
-        self, params: v2.CreateElicitationRequest
+        self,
+        params: v2.CreateElicitationRequest | None,
+        *,
+        fallback: ElicitationFallback | None = None,
     ) -> v2.CreateElicitationResponse:
         """Ask the user for structured input (``requires_action`` meanwhile).
 
-        Like :meth:`request_permission`; unanswered, it is declined.
+        Like :meth:`request_permission`, but clients differ in what they can show: each
+        gets the elicitation if it supports its mode, else ``fallback``. Declined if no
+        attached client can show either, or unanswered.
+
+        Args:
+            params: The elicitation (None: ACP can't express it, only ``fallback`` can)
+            fallback: The same question as a permission request
         """
-        session_id: str | None = None
+        session_id = self.session_id
         if isinstance(params, v2.FormElicitationRequest | v2.UrlElicitationRequest):
-            session_id = params.session_id if v2.is_set(params.session_id) else None
             tool_call_id = params.tool_call_id if v2.is_set(params.tool_call_id) else None
-            if session_id is not None:
-                owner = self.subagents.session_of_tool_call(tool_call_id, session_id)
-                if owner != session_id:
-                    params = params.model_copy(update={"session_id": owner})
-                session_id = owner
+            session_id = self.subagents.session_of_tool_call(tool_call_id, self.session_id)
+            if session_id != self.session_id:
+                params = params.model_copy(update={"session_id": session_id})
         request = params
-
-        async def ask(handler: AgentPoolACPAgent) -> v2.CreateElicitationResponse:
-            await self._written(handler)  # After the requires_action it sees first
-            return await handler.create_elicitation(request)
-
         decline: v2.CreateElicitationResponse = v2.DeclineElicitationResponse()
+
+        def shows(handler: AgentPoolACPAgent) -> bool:
+            return request is not None and _shows_elicitation(handler, request)
+
+        if fallback is None and self._viewers and not any(map(shows, self._viewers)):
+            return decline  # Nobody to ask: no `requires_action` in between
+
+        async def ask(
+            handler: AgentPoolACPAgent,
+        ) -> tuple[AgentPoolACPAgent | None, v2.CreateElicitationResponse]:
+            await self._written(handler)  # After the requires_action it sees first
+            if request is not None and shows(handler):
+                return handler, await handler.create_elicitation(request)
+            assert fallback is not None  # See `can_ask`
+            question = fallback.request.model_copy(update={"session_id": session_id})
+            return handler, fallback.answer(await handler.request_permission(question))
+
         async with self._awaiting_user(session_id):
-            return await self.requests.ask(ask, refusal=decline, handler=self.acp_agent)
+            answered_by, response = await self.requests.ask(
+                ask,
+                refusal=(None, decline),
+                can_ask=lambda handler: fallback is not None or shows(handler),
+            )
+        if (
+            answered_by is not None
+            and isinstance(request, v2.UrlElicitationRequest)
+            and isinstance(response, v2.AcceptElicitationResponse)
+        ):
+            self._url_elicitations[request.elicitation_id] = answered_by
+        return response
 
     async def complete_elicitation(self, params: v2.CompleteElicitationNotification) -> None:
-        """Report completion of a forwarded URL elicitation (if a connection is attached)."""
-        if (outbox := self._outbox_now()) is not None:
-            outbox.put(functools.partial(outbox.handler.complete_elicitation, params))
+        """Report completion of an accepted URL elicitation to the client that accepted it.
+
+        If its connection is gone, to every attached one: the client may be back on
+        another connection, and the others ignore an ID they don't know.
+        """
+        accepted_by = self._url_elicitations.pop(params.elicitation_id, None)
+        viewer = self._viewers.get(accepted_by) if accepted_by is not None else None
+        for receiver in [viewer] if viewer is not None else list(self._viewers.values()):
+            receiver.outbox.put(functools.partial(receiver.handler.complete_elicitation, params))
 
     # --- Turns ----------------------------------------------------------------------
 
@@ -975,7 +1116,11 @@ class ACPSession:
         """
         from agentpool.resource_providers.mcp_provider import MCPResourceProvider
 
-        if (handler := self.acp_agent) is None:
+        name = config.name or config.client_id
+        viewers = reversed(self._viewers.values())
+        if (
+            handler := next((v.handler for v in viewers if name in v.acp_mcp_servers), None)
+        ) is None:
             msg = "No connection serves the client's MCP servers"
             raise RuntimeError(msg)
 
@@ -993,10 +1138,11 @@ class ACPSession:
             self.session_id,
             resolve_session=resolve_session,
         )
-        name = f"session_mcp_{config.name or config.client_id}"
-        provider = MCPResourceProvider(server=config, name=name, transport=transport)
+        provider = MCPResourceProvider(
+            server=config, name=f"session_mcp_{name}", transport=transport
+        )
         await provider.__aenter__()
-        self._acp_mcp_transports[config.name or config.client_id] = transport
+        self._acp_mcp_transports[name] = transport
         return provider
 
     def open_acp_mcp_servers(self) -> None:
@@ -1082,14 +1228,8 @@ class ACPSession:
 
     @property
     def supports_prompt_suggestions(self) -> bool:
-        """Whether the client renders ``prompt_suggestions_update`` session updates."""
-        session_caps = self.client_capabilities.session
-        return bool(
-            v2.is_set(session_caps)
-            and session_caps is not None
-            and v2.is_set(session_caps.prompt_suggestions)
-            and session_caps.prompt_suggestions is not None
-        )
+        """Whether an attached client renders ``prompt_suggestions_update`` session updates."""
+        return any(_shows_prompt_suggestions(handler) for handler in self._viewers)
 
     async def apply_initial_config_options(
         self, options: Sequence[v2.InitialSessionConfigOption]
@@ -1402,10 +1542,10 @@ class ACPSession:
             # Not only the turn waits for them: an external agent's callback does too
             self.requests.close()
             await self.tasks.cancel_tasks()
-            if (outbox := self._outbox) is not None:  # The stopped turn's last updates
-                self._outbox, self.acp_agent = None, None
-                with contextlib.suppress(ConnectionError):
-                    await outbox.end()
+            viewers, self._viewers = list(self._viewers.values()), {}
+            # The stopped turn's last updates
+            ends = [viewer.outbox.end() for viewer in viewers]
+            await asyncio.gather(*ends, return_exceptions=True)
             self.subagents.forget(self.session_id)
             await self.env.__aexit__(None, None, None)
             for pool_agent in self.agent_pool.all_agents.values():

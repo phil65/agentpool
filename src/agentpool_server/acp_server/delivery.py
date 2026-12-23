@@ -26,7 +26,7 @@ from agentpool.log import get_logger
 
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Sequence
+    from collections.abc import Awaitable, Callable, Collection, Sequence
 
     from pydantic_ai import UserContent
 
@@ -40,7 +40,7 @@ logger = get_logger(__name__)
 type SendUpdate = Callable[[v2.SessionUpdate], Awaitable[None]]
 
 
-@dataclass
+@dataclass(eq=False)  # Prompts compare (and hash) by identity
 class PendingPrompt:
     """One accepted-but-not-yet-inserted ``session/prompt`` awaiting its delivery point."""
 
@@ -162,28 +162,28 @@ class SessionDeliveryQueue:
         handle = await session.agent.steer(
             text, session_id=self.session_id, fallback_to_queue=False
         )
-        if handle.outcome == "not_inserted":
-            return False
         if handle.outcome == "inserted":
             # Backend already inserted it during the steer() await
             await self.commit_insert(pending, send_update)
             return True
-        if pending.cancelled or pending.dropped:
-            # Withdrawn while awaiting agent.steer()
+        if pending.gone:  # Withdrawn while awaiting agent.steer()
             await handle.withdraw()
             return True
-        if self.turns_ended != turns_ended:
-            # The turn ended while the backend took it, past ``reclaim_uninserted_steers``:
-            # nothing reports its insertion any more. Like a steer that missed its safe
-            # point it goes into the next turn, unless the client withdrew it meanwhile
+        if handle.outcome == "not_inserted" or self.turns_ended != turns_ended:
+            # The backend didn't take it, or took it past ``reclaim_uninserted_steers``
+            # (the turn ended: nothing reports its insertion any more). Like a steer that
+            # missed its safe point it goes into the next turn, unless the client withdrew
+            # it meanwhile
+            if handle.outcome is None:
+                await handle.withdraw()
             if pending.withdraw_requested:
-                pending.dropped = True
-                pending.inserted.set()
-                self._forget_key(pending)
+                self.drop([pending])
                 return True
             return False
         pending.steer_handle = handle
         self.in_flight_steers[handle.steer_id] = pending
+        if pending.withdraw_requested:  # While the backend took it
+            await self._revoke(pending)
         return True
 
     async def dispatch_waiting_steers(
@@ -337,7 +337,7 @@ class SessionDeliveryQueue:
                         task.uncancel()
                     return pending.message_id
                 raise
-            if pending.gone or await self._withdraw_pending(pending):
+            if pending.gone or self._withdraw_waiting(pending) or await self._revoke(pending):
                 raise
             # Backend could not revoke (e.g. Codex turn/steer already accepted): wait to
             # learn whether it inserts during the turn or misses and gets dropped at turn end
@@ -352,8 +352,28 @@ class SessionDeliveryQueue:
             raise asyncio.CancelledError
         return pending.message_id
 
-    async def _withdraw_pending(self, pending: PendingPrompt) -> bool:
-        """Attempt to withdraw ``pending`` before insertion."""
+    async def withdraw(self, prompts: Collection[PendingPrompt]) -> None:
+        """Withdraw those not inserted yet (their connection left the session).
+
+        Their ``session/prompt`` ends like one withdrawn by ``$/cancel_request``. All are
+        marked before anything awaits, so none starts a turn from here on. One the backend
+        took and can't give back is dropped if the turn ends without it.
+        """
+        handed_over: list[PendingPrompt] = []
+        for pending in prompts:
+            if pending.committing or pending.gone or pending.inserted.is_set():
+                continue
+            if not self._withdraw_waiting(pending):
+                pending.withdraw_requested = True
+                handed_over.append(pending)
+        for pending in handed_over:
+            try:
+                await self._revoke(pending)
+            except Exception:
+                logger.exception("Failed to withdraw an in-flight steer")
+
+    def _withdraw_waiting(self, pending: PendingPrompt) -> bool:
+        """Withdraw ``pending`` if it still waits here (not handed to the backend)."""
         if pending in self.waiting_steers:
             self.waiting_steers.remove(pending)
             self._withdrawn(pending)
@@ -362,6 +382,10 @@ class SessionDeliveryQueue:
             self.waiting_queue.remove(pending)
             self._withdrawn(pending)
             return True
+        return False
+
+    async def _revoke(self, pending: PendingPrompt) -> bool:
+        """Have the backend give back a steer it has not inserted yet."""
         if (handle := pending.steer_handle) is not None:
             withdrawn = await asyncio.shield(handle.withdraw())
             if pending.committing or pending.inserted.is_set():

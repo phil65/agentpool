@@ -186,7 +186,14 @@ class DebugSessionInfoCommand(NodeCommand):
                 "current_agent": session.agent.name,
                 "available_agents": list(session.agent_pool.all_agents.keys()),
                 "cwd": session.cwd,
-                "client_capabilities": v2.to_wire(session.client_capabilities),
+                "clients": [
+                    {
+                        "info": info and v2.to_wire(info),
+                        "capabilities": v2.to_wire(connection.client_capabilities),
+                    }
+                    for connection in session.connections
+                    for info in [connection.client_info]
+                ],
             }
 
             text = anyenv.dump_json(info, indent=True)
@@ -342,7 +349,9 @@ class DebugSetPoolCommand(NodeCommand):
         if not session:
             raise RuntimeError("Session not available in command context")
 
-        if (connection := session.acp_agent) is None or not connection.server:
+        # A pool swap from any connection reaches them all
+        connection = next((c for c in session.connections if c.server), None)
+        if connection is None:
             await ctx.output.print("❌ **Server reference not available - cannot switch pools**")
             return
 

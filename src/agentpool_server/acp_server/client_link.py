@@ -1,15 +1,17 @@
-"""What a session keeps for the connection it is attached to, or the next one.
+"""What a session keeps for the connections attached to it, or the next one.
 
-Sessions outlive their connection (``DETACHED_SESSIONS.md``): a running turn goes on
-while no client is attached. Three things bridge the gap:
+A session can have several connections at once (``MULTI_CLIENT.md``), and it outlives
+them (``DETACHED_SESSIONS.md``): a running turn goes on while no client is attached.
 
-- :class:`Outbox`: what the session sends to its connection, written by a task of its
-  own, so a client that stops reading never stalls the turn or a takeover.
+- :class:`Outbox`: what the session sends to one connection, written by a task of its
+  own, so a client that stops reading stalls neither the turn nor the other clients.
+- :class:`Viewer`: an attached connection: its outbox and the MCP servers it serves.
 - :class:`TurnBuffer`: the running turn's updates, numbered, so a connection that
   attaches mid-turn gets the part it missed (the stored history has only finished turns).
 - :class:`ClientRequests`: permission requests and elicitations waiting for the user.
-  They are sent to the attached connection, sent again to the next one when it goes away
-  before answering, and refused once no connection answered for ``timeout`` seconds.
+  Every attached connection gets them, and the ones attaching later; the first answer
+  counts and withdraws them from the others. They are refused once no connection that
+  could answer was attached for ``timeout`` seconds.
 """
 
 import asyncio
@@ -20,7 +22,7 @@ from agentpool.log import get_logger
 
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Mapping
 
     from aclientp.schema import v2
 
@@ -39,23 +41,39 @@ aclientp's ``max_output_stall``: a client that takes nothing that long isn't rea
 type LostCallback = Callable[[AgentPoolACPAgent], None]
 
 
+@dataclass(frozen=True)
+class ElicitationFallback:
+    """An elicitation as a permission request, for clients that don't support its mode."""
+
+    request: v2.RequestPermissionRequest
+    answer: Callable[[v2.RequestPermissionResponse], v2.CreateElicitationResponse]
+    """The elicitation's answer that a choice stands for."""
+
+
 class Outbox:
-    """What a session sends to its attached connection, written in order by one task.
+    """What a session sends to one attached connection, written in order by one task.
 
     Senders only enqueue (synchronously, so the order is the order of the calls): a
     client that stops reading (a sleeping laptop, a half-open TCP connection) stalls
-    this task only, not the turn or a takeover. A write that fails, or takes longer than
+    this task only, not the turn or the other connections. A write that fails, or takes longer than
     ``SEND_TIMEOUT``, ends the outbox and reports the connection lost (``on_lost``).
     """
 
-    def __init__(self, handler: AgentPoolACPAgent, *, on_lost: LostCallback) -> None:
+    def __init__(
+        self,
+        handler: AgentPoolACPAgent,
+        *,
+        on_lost: LostCallback,
+        after: asyncio.Task[None] | None = None,
+    ) -> None:
+        """Start writing to ``handler`` (once ``after``, the task of its last outbox, is done)."""
         self.handler = handler
         self.failed = False
         """No more writes: the connection failed or the outbox was closed."""
         self._on_lost = on_lost
         self._queue: asyncio.Queue[Callable[[], Awaitable[None]] | asyncio.Future[None] | None]
         self._queue = asyncio.Queue()
-        self._task = asyncio.create_task(self._run(), name="acp-session-outbox")
+        self.task = asyncio.create_task(self._run(after), name="acp-session-outbox")
 
     def put(self, send: Callable[[], Awaitable[None]]) -> None:
         """Write ``send()`` after everything put before it."""
@@ -82,8 +100,8 @@ class Outbox:
     def close(self) -> None:
         """Stop now, dropping what is not written yet (the connection gets nothing more)."""
         self.failed = True
-        if self._task is not asyncio.current_task():
-            self._task.cancel()
+        if self.task is not asyncio.current_task():
+            self.task.cancel()
         self._fail_queued()
 
     def _fail_queued(self) -> None:
@@ -92,8 +110,10 @@ class Outbox:
             if isinstance(item, asyncio.Future) and not item.done():
                 item.set_exception(ConnectionError("The session's connection is gone"))
 
-    async def _run(self) -> None:
+    async def _run(self, after: asyncio.Task[None] | None) -> None:
         try:
+            if after is not None:
+                await asyncio.wait({after})
             while (item := await self._queue.get()) is not None:
                 if isinstance(item, asyncio.Future):
                     if not item.done():
@@ -112,6 +132,25 @@ class Outbox:
         finally:
             self.failed = True
             self._fail_queued()
+
+
+class Viewer:
+    """A connection attached to a session: it gets the session's updates and requests."""
+
+    def __init__(
+        self,
+        handler: AgentPoolACPAgent,
+        *,
+        on_lost: LostCallback,
+        after: asyncio.Task[None] | None = None,
+    ) -> None:
+        self.handler = handler
+        self.outbox = Outbox(handler, on_lost=on_lost, after=after)
+        self.acp_mcp_servers: Mapping[str, str] = {}
+        """The MCP-over-ACP servers its client offers for the session (name -> ``serverId``)."""
+        self.confirmed = False
+        """Whether its client knows that it is attached: a request that attached it
+        succeeded. Until then a failed one detaches it again."""
 
 
 class TurnBuffer:
@@ -153,27 +192,47 @@ class TurnBuffer:
 @dataclass(eq=False)
 class _Request:
     send: Callable[[AgentPoolACPAgent], Awaitable[Any]]
+    can_ask: Callable[[AgentPoolACPAgent], bool]
     refusal: Any
     result: asyncio.Future[Any]
-    handler: AgentPoolACPAgent | None = None
-    """The connection the request was sent to (its answer resolves ``result``)."""
-    attempt: asyncio.Task[None] | None = None
+    attempts: dict[AgentPoolACPAgent, asyncio.Task[None]] = field(default_factory=dict)
+    """The connections being asked (their answer resolves ``result``)."""
+    error: Exception | None = None
+    """How the last connection that was asked and could not answer failed."""
+    waits: bool = False
+    """Asked while no connection was attached, or lost one that was being asked: it waits
+    for the next one that can answer, whatever the attached ones can do."""
     deadline: asyncio.TimerHandle | None = field(default=None, repr=False)
 
-    def stop_attempt(self) -> None:
-        if self.attempt is not None and not self.attempt.done():
-            self.attempt.cancel()  # Withdraws it there (`$/cancel_request`)
-        self.attempt = None
-        self.handler = None
+    def stop_attempt(self, handler: AgentPoolACPAgent) -> asyncio.Task[None] | None:
+        attempt = self.attempts.pop(handler, None)
+        if attempt is not None:
+            attempt.cancel()  # Withdraws it there (`$/cancel_request`)
+        return attempt
+
+    def stop_attempts(self) -> None:
+        for handler in list(self.attempts):
+            self.stop_attempt(handler)
 
     def stop_deadline(self) -> None:
         if self.deadline is not None:
             self.deadline.cancel()
             self.deadline = None
 
+    def resolve(self, answer: Any) -> None:
+        if not self.result.done():
+            self.result.set_result(answer)
+
 
 class ClientRequests:
-    """Requests of one session to its client that wait for the user."""
+    """Requests of one session that wait for the user, at any of its connections.
+
+    A request goes to every attached connection. The first answer counts, whatever it
+    is; the others get ``$/cancel_request``. A connection that fails to answer (an error,
+    a capability it lacks) is no answer while another one can still give one. When none is
+    left, the request fails if every client failed it, but waits for the next client if one
+    that was being asked went away (a laptop that sleeps must not deny a tool call).
+    """
 
     def __init__(
         self,
@@ -182,10 +241,13 @@ class ClientRequests:
         on_lost: LostCallback = lambda handler: None,
     ) -> None:
         self.timeout = timeout
-        """Seconds a request may wait while no connection is attached."""
+        """Seconds a request may wait while no attached connection is being asked."""
         self._on_lost = on_lost
         """Told when a request finds its connection gone (before the disconnect is)."""
         self._waiting: list[_Request] = []
+        self._handlers: list[AgentPoolACPAgent] = []
+        """The attached connections."""
+        self._closed = False
 
     def __len__(self) -> int:
         return len(self._waiting)
@@ -195,73 +257,98 @@ class ClientRequests:
         send: Callable[[AgentPoolACPAgent], Awaitable[T]],
         *,
         refusal: T,
-        handler: AgentPoolACPAgent | None,
+        can_ask: Callable[[AgentPoolACPAgent], bool] = lambda handler: True,
     ) -> T:
-        """Send a request to ``handler`` (or the next attached connection) and wait.
+        """Send a request to every attached connection (or the next one) and wait.
 
         Args:
             send: Sends the request to a connection and returns its answer
-            refusal: The answer once no connection answered within ``timeout``
-            handler: The attached connection, None while detached
+            refusal: The answer if no attached client can be asked, once none that can
+                was attached for ``timeout``, or when the session closes
+            can_ask: Whether a connection's client can show the request
+
+        Raises:
+            Exception: Every attached connection failed to answer (the last one's error)
         """
-        request = _Request(send, refusal, asyncio.get_running_loop().create_future())
+        if self._closed:
+            return refusal
+        request = _Request(send, can_ask, refusal, asyncio.get_running_loop().create_future())
         self._waiting.append(request)
         try:
-            if handler is None:
-                self._arm(request)
-            else:
+            for handler in filter(can_ask, self._handlers):
                 self._start(request, handler)
+            self._settle(request)
             return await request.result  # type: ignore[no-any-return]
         finally:
             self._waiting.remove(request)
-            request.stop_attempt()
+            request.stop_attempts()
             request.stop_deadline()
 
     def attached(self, handler: AgentPoolACPAgent) -> None:
         """A connection attached: it gets every waiting request (the ones it has keep on)."""
+        if handler not in self._handlers:
+            self._handlers.append(handler)
         for request in self._waiting:
-            request.stop_deadline()
-            if request.handler is not handler:
-                request.stop_attempt()
+            if handler not in request.attempts and request.can_ask(handler):
+                request.stop_deadline()
                 self._start(request, handler)
 
-    def detached(self) -> None:
-        """The connection went away: the requests wait for the next one, until the timeout."""
+    def detached(self, handler: AgentPoolACPAgent) -> list[asyncio.Task[None]]:
+        """A connection went away: the others keep its requests, or the next one gets them.
+
+        Returns:
+            The withdrawals of its requests: done once ``$/cancel_request`` is sent
+        """
+        if handler in self._handlers:
+            self._handlers.remove(handler)
+        withdrawals = []
         for request in self._waiting:
-            request.stop_attempt()
-            self._arm(request)
+            if (attempt := request.stop_attempt(handler)) is not None:
+                request.waits = True
+                withdrawals.append(attempt)
+            self._settle(request)
+        return withdrawals
 
     def close(self) -> None:
-        """The session closed: every waiting request is refused (withdrawn from the client)."""
+        """The session closed: every request is refused (waiting ones are withdrawn)."""
+        self._closed = True
+        self._handlers.clear()
         for request in list(self._waiting):
-            request.stop_attempt()
+            request.stop_attempts()
             request.stop_deadline()
-            if not request.result.done():
-                request.result.set_result(request.refusal)
+            request.resolve(request.refusal)
 
     def _start(self, request: _Request, handler: AgentPoolACPAgent) -> None:
-        request.handler = handler
-        request.attempt = asyncio.create_task(self._attempt(request, handler))
+        request.attempts[handler] = asyncio.create_task(self._attempt(request, handler))
 
     async def _attempt(self, request: _Request, handler: AgentPoolACPAgent) -> None:
         try:
             answer = await request.send(handler)
-        except ConnectionError:  # The connection is gone: the next one gets the request
+        except ConnectionError:  # The connection is gone: the others or the next one answer
             logger.debug("Connection lost while a request waited for the user")
-            # A failed write is not a disconnect (aclientp notices only EOF): say so,
-            # and wait with the timeout running, as for a detached session
-            request.attempt = None
-            request.handler = None
+            request.attempts.pop(handler, None)
+            request.waits = True
+            # A failed write is not a disconnect (aclientp notices only EOF): say so
             self._on_lost(handler)
-            if request.handler is None and request.deadline is None:
-                self._arm(request)
+            self.detached(handler)  # Settles the request, as for any that went away
+        except Exception as exc:  # noqa: BLE001 - the asker raises it if nobody else answers
+            request.attempts.pop(handler, None)
+            request.error = exc
+            self._settle(request)
+        else:
+            request.resolve(answer)
+
+    def _settle(self, request: _Request) -> None:
+        """What happens to a request that no attached connection is being asked (any more)."""
+        if request.attempts or request.result.done():
             return
-        except Exception as exc:  # noqa: BLE001 - the asker raises it, as without detaching
-            if not request.result.done():
-                request.result.set_exception(exc)
-            return
-        if not request.result.done():
-            request.result.set_result(answer)
+        if request.waits or not self._handlers:  # For the next connection, or the timeout
+            request.waits = True
+            self._arm(request)
+        elif request.error is not None:
+            request.result.set_exception(request.error)
+        else:  # The clients still attached can't show it
+            request.resolve(request.refusal)
 
     def _arm(self, request: _Request) -> None:
         if request.deadline is not None:

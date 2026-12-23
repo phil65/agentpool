@@ -40,7 +40,7 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
 - `acp_agent.py`: `AgentPoolACPAgent(aclientp.v2.agent.Agent)` — the single request handler,
   one per connection. The sessions are the server's (`ACPSessionManager`); the connection
   attaches to them (`session/new`, `session/resume`, `session/fork`, a `session/prompt` on a
-  detached session) and detaches from them when it goes away (`aclose`).
+  session it isn't attached to) and detaches from them when it goes away (`aclose`).
   Implements `initialize`, `auth/login`, `auth/logout`, `auth/status`, `session/new`,
   `session/resume` (with `replayFrom` history replay + `replay_complete`), `session/fork`,
   `session/close`, `session/delete`, `session/list`, `session/status`, `session/options`,
@@ -72,16 +72,16 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
   and rules loading, per-session MCP servers (including `"type": "acp"`), slash commands,
   turn execution (`run_turn`, the turn loop `start_turns` with `running` → `idle` and the
   queued prompts after it, in the session's own `tasks`), its delivery queue, and plain v2
-  permission passthrough for nested `ACPAgent`s. Its link to the client: `acp_agent` (the
-  attached connection, None while detached), `attach` / `detach`, `send_update` (queued
-  for the attached connection, and into the running turn's buffer; `flushed` before a
-  response), `request_permission` /
+  permission passthrough for nested `ACPAgent`s. Its link to the clients: `connections` (the
+  attached ones, none while detached), `attach` / `detach`, `send_update` (queued for each
+  attached connection, and into the running turn's buffer; `flushed` before a response), `request_permission` /
   `create_elicitation` (`requires_action` while they wait; they survive a disconnect).
-- `client_link.py`: `Outbox` (a session's writes to its connection, by a task of their own:
-  a client that stops reading stalls nothing else, and is detached after 60 s),
+- `client_link.py`: `Viewer` (an attached connection), its `Outbox` (a session's writes to
+  it, by a task of their own: a client that stops reading stalls nothing else, and is
+  detached after 60 s),
   `TurnBuffer` (the running turn's updates, for a connection attaching mid-turn) and
-  `ClientRequests` (requests for the user: re-sent to the next connection,
-  refused after the detached-request timeout).
+  `ClientRequests` (requests for the user: sent to every attached connection and to later
+  ones, the first answer counts; refused after the detached-request timeout).
 - `session_manager.py`: `ACPSessionManager` — the server's session registry (one per
   `ACPServer`), storage delegation, shared client MCP connections, the child-session
   registry, generated titles, attach / detach and the idle timeout of detached sessions.
@@ -188,9 +188,14 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
   after `--detached-request-timeout` (default 24 h) without one. `session/resume` of a
   session still active in this process attaches it: with `replayFrom` the stored turns,
   the running turn's updates so far, `replay_complete`; then the current `state_update`,
-  then live updates. A resume from another connection takes the session over. An idle
+  then live updates. An idle
   session without a connection closes after `--detached-session-timeout` (default 30 min;
   it stays resumable from storage). Over stdio the process ends with the client anyway.
+- **Several clients (`MULTI_CLIENT.md`):** each `session/resume` adds its connection to the
+  session. All get every update and may prompt; permission requests and elicitations go to
+  all of them, the first answer counts and withdraws the request from the others
+  (`$/cancel_request`). `session/close` leaves the session to the others; the last one's
+  stops it.
 - **MCP-over-ACP:** Both v2 and v1 clients can declare `"type": "acp"` MCP servers (v2
   `session.mcp.acp`, v1 `mcpCapabilities.acp`); requests wait until `open_acp_mcp_servers`
   so the client's admit check knows the session.
@@ -202,8 +207,8 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
   `test_v2_terminals.py`, `test_mcp_over_acp.py`, `test_mcp_transport_validation.py`,
   `test_tool_call_snapshots.py` (v1 wire snapshots through `RoutedAgentConnection` +
   `v1_adapter`), `test_acp_via_acp_snapshots.py`, and `test_detached_sessions.py`
-  (disconnect mid-turn, resume mid-turn, idle timeout, takeover, waiting permission
-  requests, retried prompts across connections).
+  (disconnect mid-turn, resume mid-turn, idle timeout, waiting permission requests, retried
+  prompts across connections) and `test_multi_client.py` (several clients on one session).
 
 ## Open
 

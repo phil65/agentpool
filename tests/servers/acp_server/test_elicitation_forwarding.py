@@ -1,13 +1,13 @@
 """Tests for forwarding MCP elicitation to ACP v2 clients."""
 
-from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 from aclientp.schema import v2
 from mcp import types
 
-from agentpool_server.acp_server.input_provider import ACPInputProvider
+from agentpool import Agent, AgentPool
+from agentpool_server.acp_server.session import ACPSession
 
 
 FORM_SCHEMA = {
@@ -20,18 +20,24 @@ FORM_SCHEMA = {
 def _provider(
     caps: v2.ClientCapabilities, response: v2.CreateElicitationResponse | None = None
 ) -> Any:
-    session: Any = SimpleNamespace(
-        session_id="sess-1",
-        client_capabilities=caps,
-        create_elicitation=AsyncMock(return_value=response),
-        request_permission=AsyncMock(
-            return_value=v2.RequestPermissionResponse(
-                outcome=v2.SelectedPermissionOutcome(option_id="false")
-            )
-        ),
-        complete_elicitation=AsyncMock(),
+    """An input provider whose session has one client with ``caps`` (``provider.client``)."""
+    client: Any = Mock(closed=False, debug_commands=False, client_info=None)
+    client.client_capabilities = caps
+    client.send_update = AsyncMock()
+    client.create_elicitation = AsyncMock(return_value=response)
+    client.request_permission = AsyncMock(
+        return_value=v2.RequestPermissionResponse(
+            outcome=v2.SelectedPermissionOutcome(option_id="false")
+        )
     )
-    return ACPInputProvider(session)
+    client.complete_elicitation = AsyncMock()
+    pool = AgentPool()
+    agent = Agent(name="a", model="test", agent_pool=pool)
+    pool.register("a", agent)
+    session = ACPSession(session_id="sess-1", agent=agent, cwd="/tmp", acp_agent=client)
+    provider: Any = session.input_provider
+    provider.client = client
+    return provider
 
 
 def _form_caps() -> v2.ClientCapabilities:
@@ -47,12 +53,12 @@ async def test_form_elicitation_is_forwarded() -> None:
     result = await provider.get_elicitation(params, tool_call_id="tc1")
 
     assert result == types.ElicitResult(action="accept", content={"name": "x", "count": 2})
-    request: v2.FormElicitationRequest = provider.session.create_elicitation.call_args.args[0]
+    request: v2.FormElicitationRequest = provider.client.create_elicitation.call_args.args[0]
     assert isinstance(request, v2.FormElicitationRequest)
     assert request.mode == "form"
     assert request.tool_call_id == "tc1"
     assert set(request.requested_schema.properties) == {"name", "count"}
-    provider.session.request_permission.assert_not_called()
+    provider.client.request_permission.assert_not_called()
 
 
 async def test_single_value_schema_is_forwarded_as_a_value_field() -> None:
@@ -63,10 +69,10 @@ async def test_single_value_schema_is_forwarded_as_a_value_field() -> None:
     result = await provider.get_elicitation(params, tool_call_id="tc1")
 
     assert result == types.ElicitResult(action="accept", content={"value": "blue"})
-    request: v2.FormElicitationRequest = provider.session.create_elicitation.call_args.args[0]
+    request: v2.FormElicitationRequest = provider.client.create_elicitation.call_args.args[0]
     assert list(request.requested_schema.properties) == ["value"]
     assert request.requested_schema.required == ["value"]
-    provider.session.request_permission.assert_not_called()
+    provider.client.request_permission.assert_not_called()
 
 
 async def test_url_elicitation_needs_url_capability() -> None:
@@ -74,7 +80,8 @@ async def test_url_elicitation_needs_url_capability() -> None:
         message="Log in", url="https://example.com", elicitation_id="e1"
     )
     provider = _provider(_form_caps(), v2.DeclineElicitationResponse())
-    assert provider._to_acp_elicitation(params) is None
+    assert await provider.get_elicitation(params) == types.ElicitResult(action="decline")
+    provider.client.create_elicitation.assert_not_called()
 
     caps = v2.ClientCapabilities(
         elicitation=v2.ElicitationCapabilities(url=v2.ElicitationUrlCapabilities())
@@ -82,7 +89,7 @@ async def test_url_elicitation_needs_url_capability() -> None:
     provider = _provider(caps, v2.DeclineElicitationResponse())
     result = await provider.get_elicitation(params)
     assert result == types.ElicitResult(action="decline")
-    request: v2.UrlElicitationRequest = provider.session.create_elicitation.call_args.args[0]
+    request: v2.UrlElicitationRequest = provider.client.create_elicitation.call_args.args[0]
     assert isinstance(request, v2.UrlElicitationRequest)
     assert (request.mode, request.elicitation_id, request.url) == (
         "url",
@@ -105,7 +112,8 @@ async def test_url_elicitation_completion_is_relayed() -> None:
     await provider.elicitation_complete("e1")
     await provider.elicitation_complete("e1")
 
-    complete = provider.session.complete_elicitation
+    await provider.session.flushed(provider.client)
+    complete = provider.client.complete_elicitation
     assert complete.call_count == 1
     assert complete.call_args.args[0].elicitation_id == "e1"
 
@@ -116,14 +124,19 @@ async def test_url_elicitation_without_client_support_is_declined() -> None:
         message="Log in", url="https://example.com", elicitation_id="e1"
     )
     assert await provider.get_elicitation(params) == types.ElicitResult(action="decline")
-    provider.session.request_permission.assert_not_called()
+    provider.client.request_permission.assert_not_called()
 
 
 async def test_unsupported_schema_falls_back_to_permission_options() -> None:
     nested = {"type": "object", "properties": {"a": {"type": "object"}}}
     provider = _provider(_form_caps())
     params = types.ElicitRequestFormParams(message="Nested?", requested_schema=nested)
-    assert provider._to_acp_elicitation(params) is None
+
+    result = await provider.get_elicitation(params)
+
+    assert result == types.ElicitResult(action="decline")  # Accept / decline, not "accept"
+    provider.client.create_elicitation.assert_not_called()
+    provider.client.request_permission.assert_awaited_once()
 
 
 async def test_fallback_boolean_reports_declined_value() -> None:
@@ -133,7 +146,7 @@ async def test_fallback_boolean_reports_declined_value() -> None:
     result = await provider.get_elicitation(params)
 
     assert result == types.ElicitResult(action="accept", content={"value": False})
-    provider.session.create_elicitation.assert_not_called()
+    provider.client.create_elicitation.assert_not_called()
 
 
 QUESTION_SCHEMA = {
@@ -163,7 +176,7 @@ async def test_custom_answer_flag_reaches_the_client_and_custom_text_comes_back(
     result = await provider.get_elicitation(params)
 
     assert result == types.ElicitResult(action="accept", content={"q0": "MariaDB"})
-    request: v2.FormElicitationRequest = provider.session.create_elicitation.call_args.args[0]
+    request: v2.FormElicitationRequest = provider.client.create_elicitation.call_args.args[0]
     wire = v2.to_wire(request)["requestedSchema"]["properties"]["q0"]
     assert wire["_meta"] == {"agentpool/allowCustom": True}
     assert wire["oneOf"][0] == {"const": "pg", "title": "Postgres", "description": "Relational"}
@@ -172,7 +185,7 @@ async def test_custom_answer_flag_reaches_the_client_and_custom_text_comes_back(
 async def test_titled_enum_falls_back_to_permission_options() -> None:
     """Clients without elicitation pick a titled option (``oneOf``) as a permission choice."""
     provider = _provider(v2.ClientCapabilities())
-    provider.session.request_permission.return_value = v2.RequestPermissionResponse(
+    provider.client.request_permission.return_value = v2.RequestPermissionResponse(
         outcome=v2.SelectedPermissionOutcome(option_id="enum_1_sqlite")
     )
     params = types.ElicitRequestFormParams(message="Question", requested_schema=QUESTION_SCHEMA)
@@ -180,5 +193,5 @@ async def test_titled_enum_falls_back_to_permission_options() -> None:
     result = await provider.get_elicitation(params)
 
     assert result == types.ElicitResult(action="accept", content={"q0": "sqlite"})
-    options = provider.session.request_permission.call_args.args[0].options
+    options = provider.client.request_permission.call_args.args[0].options
     assert [o.name for o in options] == ["Postgres", "SQLite", "Cancel"]

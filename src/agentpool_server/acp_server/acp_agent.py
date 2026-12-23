@@ -10,6 +10,7 @@ without it (``DETACHED_SESSIONS.md``).
 """
 
 import asyncio
+from collections import Counter
 import contextlib
 from dataclasses import KW_ONLY, dataclass, field
 from importlib.metadata import version as _version
@@ -49,7 +50,7 @@ from agentpool_server.acp_server.v2_output import acp_commands
 
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Generator
 
     from pydantic_ai import ModelMessage
 
@@ -202,6 +203,10 @@ class AgentPoolACPAgent(V2Agent):
         """The connection's own tasks (sessions run theirs: they outlive it)."""
         self._initialized = False
         self._watching_connection = False
+        self._joins: Counter[str] = Counter()
+        """Requests under way that attach this connection to a session, by session ID."""
+        self._pending_prompts: dict[str, set[PendingPrompt]] = {}
+        """This connection's prompts waiting for insertion, by session."""
         self.closed = False
         """The client disconnected (``aclose``): sessions no longer attach here."""
         self.mcp_caller = McpOverAcpCaller(
@@ -237,7 +242,7 @@ class AgentPoolACPAgent(V2Agent):
             self.server.connections.discard(self)
         self._watch_quota(None)
         for session in self.session_manager.active_sessions:
-            if session.acp_agent is self:
+            if session.is_attached(self):
                 self.session_manager.detach(session, self)
         await self.tasks.cancel_tasks()
         if self._owns_sessions:
@@ -414,25 +419,28 @@ class AgentPoolACPAgent(V2Agent):
             raise RequestError.invalid_request({"details": "Connection not initialized"})
 
     def _require_session(self, session_id: str) -> ACPSession:
-        """The active session, unless another connection holds it.
+        """The active session, unless only other connections are attached to it.
 
         Raises:
-            RequestError: The session is not active (``resource_not_found``), or another
-                connection took it over (``invalid_request``)
+            RequestError: The session is not active (``resource_not_found``), or active
+                on other connections only (``invalid_request``)
         """
         if (session := self.session_manager.get_session(session_id)) is None:
             raise RequestError.session_not_found(session_id)
-        self._refuse_taken(session)
+        self._refuse_elsewhere(session)
         return session
 
-    def _refuse_taken(self, session: ACPSession) -> None:
-        """Reject a request for a session another connection is attached to.
+    def _refuse_elsewhere(self, session: ACPSession) -> None:
+        """Reject a request for a session that is active on other connections only.
+
+        Attached clients are equal (``MULTI_CLIENT.md``): one that wants to act on the
+        session resumes it first. A session without a connection takes any.
 
         Raises:
-            RequestError: Another connection holds the session (``invalid_request``)
+            RequestError: This connection is not attached, others are (``invalid_request``)
         """
-        if session.acp_agent is not None and session.acp_agent is not self:
-            details = f"Session {session.session_id!r} is attached to another connection"
+        if session.connections and not session.is_attached(self):
+            details = f"Session {session.session_id!r} is active on another connection only"
             raise RequestError.invalid_request({"details": details})
 
     def _stored_agent(self, agent_name: str) -> BaseAgent[Any, Any]:
@@ -470,14 +478,17 @@ class AgentPoolACPAgent(V2Agent):
             cwd=params.cwd or "",
             acp_agent=self,
             mcp_servers=mcp_servers,
-            client_capabilities=self.client_capabilities,
             client_info=self.client_info,
             session_id=session_id,
             additional_directories=additional_dirs,
             system_prompt=system_prompt_text(params.system_prompt),
         )
         if v2.is_set(params.config_options) and params.config_options:
-            await session.apply_initial_config_options(params.config_options)
+            try:
+                await session.apply_initial_config_options(params.config_options)
+            except BaseException:  # The client never learns of the session
+                await self.session_manager.close_session(session.session_id)
+                raise
         return session
 
     async def _open_stored_session(self, params: v2.ResumeSessionRequest) -> ACPSession:
@@ -572,10 +583,10 @@ class AgentPoolACPAgent(V2Agent):
     async def resume_session(self, params: v2.ResumeSessionRequest) -> v2.ResumeSessionResponse:
         """Resume a session; with ``replayFrom``, replay history + ``replay_complete``.
 
-        A session still active in this process (its turn may be running, another
-        connection may hold it) is attached to this connection: it gets the history, the
-        running turn's updates so far, ``replay_complete``, the current ``state_update``,
-        then the live updates. Another session is restored from storage.
+        A session still active in this process (its turn may be running, other
+        connections may be attached: they stay) is attached to this connection: it gets
+        the history, the running turn's updates so far, ``replay_complete``, the current
+        ``state_update``, then the live updates. Another session is restored from storage.
         """
         self._require_initialized()
         self._refuse_child(params.session_id, "session/resume")
@@ -594,23 +605,62 @@ class AgentPoolACPAgent(V2Agent):
             title=given(stored.title) if stored else MISSING,
             updated_at=given(stored.updated_at) if stored else MISSING,
         )
-        if (session := self.session_manager.get_session(params.session_id)) is not None:
-            mcp_servers = params.mcp_servers if v2.is_set(params.mcp_servers) else ()
-            try:
-                await self.session_manager.attach(
-                    session, self, replay=replay, mcp_servers=mcp_servers or ()
-                )
-            except SessionClosedError:  # Its idle timeout closed it meanwhile: restore it
-                logger.info("Session closed while resuming", session_id=params.session_id)
-            else:
-                await session.send_update(info_update)
-                await session.flushed(self)
-                logger.info("Session reattached", session_id=params.session_id)
+        # Clients opening a stored session together: the first restores it, the others join
+        async with self.session_manager.opening(params.session_id):
+            session = self.session_manager.get_session(params.session_id)
+            if restored := session is None:
+                try:
+                    session = await self._resume_stored(params, info_update, replay=replay)
+                except BaseException:  # Nobody may join a session restored halfway
+                    await self.session_manager.close_session(params.session_id)
+                    raise
+        mcp_servers = params.mcp_servers if v2.is_set(params.mcp_servers) else ()
+        try:
+            with self._joining(params.session_id):
+                if not restored:
+                    await self.session_manager.attach(
+                        session, self, replay=replay, mcp_servers=mcp_servers or ()
+                    )
+                    await session.send_update(info_update, only=self)
+                await session.flushed(self)  # Replay and session_info_update come first
                 config_options = await session.config_options()
-                return v2.ResumeSessionResponse(
-                    config_options=config_options if config_options else MISSING,
-                    available_commands=self._commands(session),
-                )
+        except SessionClosedError:  # Its idle timeout closed it meanwhile: restore it
+            logger.info("Session closed while resuming", session_id=params.session_id)
+            return await self.resume_session(params)
+        logger.info("Session resumed", session_id=params.session_id, restored=restored)
+        return v2.ResumeSessionResponse(
+            config_options=config_options if config_options else MISSING,
+            available_commands=self._commands(session),
+        )
+
+    @contextlib.contextmanager
+    def _joining(self, session_id: str) -> Generator[None]:
+        """Around a request that attaches this connection, unless it is attached already.
+
+        If it fails or is cancelled its client doesn't know that it is attached, so it
+        would never leave: detach it again, unless another request attached it as well.
+        """
+        self._joins[session_id] += 1
+        succeeded = False
+        try:
+            yield
+            succeeded = True
+        finally:
+            self._joins[session_id] -= 1
+            session = self.session_manager.get_session(session_id)
+            viewer = session.viewer(self) if session is not None else None
+            if session is not None and viewer is not None:
+                if succeeded:
+                    viewer.confirmed = True
+                elif not viewer.confirmed and not self._joins[session_id]:
+                    self.session_manager.detach(session, self)
+            if not self._joins[session_id]:
+                del self._joins[session_id]
+
+    async def _resume_stored(
+        self, params: v2.ResumeSessionRequest, info_update: v2.SessionInfoUpdate, *, replay: bool
+    ) -> ACPSession:
+        """Restore a session from storage for this connection (and send it the replay)."""
         session = await self._open_stored_session(params)
         conversation = await self._restore_session(session, "resume")
         if replay:
@@ -628,15 +678,11 @@ class AgentPoolACPAgent(V2Agent):
                 message_count=len(model_messages),
             )
         await session.send_update(info_update)
-        config_options = await session.config_options()
-        commands = self._commands(session)
-        await session.flushed(self)  # The replay and session_info_update come first
+        if (viewer := session.viewer(self)) is not None:
+            viewer.confirmed = False  # Until the response
+        # Not once this client has read its replay: the others' turns need the setup too
         self._schedule_session_setup(session)
-        logger.info("Session resumed", session_id=params.session_id)
-        return v2.ResumeSessionResponse(
-            config_options=config_options if config_options else MISSING,
-            available_commands=commands,
-        )
+        return session
 
     async def fork_session(self, params: v2.ForkSessionRequest) -> v2.ForkSessionResponse:
         """Fork an existing session."""
@@ -690,20 +736,32 @@ class AgentPoolACPAgent(V2Agent):
         return forked.session_id
 
     async def close_session(self, params: v2.CloseSessionRequest) -> v2.CloseSessionResponse:
-        """Close an active session (attached here or to no connection): stop its work."""
-        self._refuse_child(params.session_id, "session/close")
-        if (session := self.session_manager.get_session(params.session_id)) is not None:
-            self._refuse_taken(session)
-        logger.info("Stopping session", session_id=params.session_id)
-        await self.session_manager.close_session(params.session_id)
-        logger.info("Session stopped", session_id=params.session_id)
+        """Close a session on this connection; the last one to close it stops its work.
+
+        While other connections are attached this one only leaves: closing ends a session
+        on the connection, and its work goes on for the others. The requests for the user
+        are withdrawn here, prompts of this connection not inserted yet are cancelled.
+        """
+        session_id = params.session_id
+        self._refuse_child(session_id, "session/close")
+        session = self.session_manager.get_session(session_id)
+        if session is not None:
+            self._refuse_elsewhere(session)
+            if len(session.connections) > 1:
+                prompts = self._pending_prompts.pop(session_id, set())
+                await self.session_manager.leave(session, self, prompts.copy())
+                logger.info("Left session", session_id=session_id)
+                return v2.CloseSessionResponse()
+        logger.info("Stopping session", session_id=session_id)
+        await self.session_manager.close_session(session_id)
+        logger.info("Session stopped", session_id=session_id)
         return v2.CloseSessionResponse()
 
     async def delete_session(self, params: v2.DeleteSessionRequest) -> v2.DeleteSessionResponse:
-        """Delete a session, closing it first if it is active."""
+        """Delete a session, closing it first if it is active (on every connection)."""
         self._refuse_child(params.session_id, "session/delete")
         if (session := self.session_manager.get_session(params.session_id)) is not None:
-            self._refuse_taken(session)
+            self._refuse_elsewhere(session)
         logger.info("Deleting session", session_id=params.session_id)
         await self.session_manager.close_session(params.session_id, delete=True)
         return v2.DeleteSessionResponse()
@@ -835,7 +893,6 @@ class AgentPoolACPAgent(V2Agent):
             cwd=stored.cwd or ".",
             acp_agent=self,
             session_id=session_id,
-            client_capabilities=self.client_capabilities,
             client_info=self.client_info,
         )
         self._schedule_session_setup(session)
@@ -844,23 +901,21 @@ class AgentPoolACPAgent(V2Agent):
     async def session_for_prompt(self, session_id: str) -> ACPSession:
         """The active session, or the stored one recreated (e.g. after a pool swap).
 
-        An active session without a connection is attached to this one.
+        An active session this connection is not attached to is attached (without replay).
 
         Raises:
-            RequestError: The session exists neither in memory nor in storage, or another
-                connection holds it.
+            RequestError: The session exists neither in memory nor in storage.
         """
-        if session := self.session_manager.get_session(session_id):
-            self._refuse_taken(session)
-            if session.acp_agent is not None:
-                return session
+        async with self.session_manager.opening(session_id):
+            session = self.session_manager.get_session(session_id)
+            if session is None:
+                return await self._recreate_session(session_id)
+        if not session.is_attached(self):
             try:
                 await self.session_manager.attach(session, self)
             except SessionClosedError:  # Its idle timeout closed it meanwhile
-                pass
-            else:
-                return session
-        return await self._recreate_session(session_id)
+                return await self.session_for_prompt(session_id)
+        return session
 
     async def prompt(self, params: v2.PromptRequest) -> v2.PromptResponse:
         """Accept the prompt and run, steer, or queue it per ACP v2 prompt delivery rules.
@@ -881,6 +936,10 @@ class AgentPoolACPAgent(V2Agent):
         """
         self._require_initialized()
         self._refuse_child(params.session_id, "session/prompt")
+        with self._joining(params.session_id):
+            return await self._prompt(params)
+
+    async def _prompt(self, params: v2.PromptRequest) -> v2.PromptResponse:
         session = await self.session_for_prompt(params.session_id)
         delivery: v2.PromptDelivery = (
             params.delivery
@@ -897,6 +956,8 @@ class AgentPoolACPAgent(V2Agent):
         async with store.claim(params.session_id, params.idempotency_key) as claim:
             if claim.message_id is not None:  # A retry: the message is already in
                 return v2.PromptResponse(message_id=claim.message_id)
+            if session.closed or not (session.is_attached(self) or self._connection_gone()):
+                raise asyncio.CancelledError  # Its client closed the session meanwhile
             contents = session.convert_prompt(params.prompt)
             message_id = str(uuid.uuid4())
             if (waiting := queue.pending_with_key(key)) is not None:
@@ -910,12 +971,13 @@ class AgentPoolACPAgent(V2Agent):
                     record_claim=claim.record,
                     idempotency_key=key,
                 )
-                await queue.enqueue_busy(
-                    session,
-                    waiting,
-                    requires_action=session.requires_action,
-                    send_update=session.send_update,
-                )
+                with self._withdrawable(session, waiting):
+                    await queue.enqueue_busy(
+                        session,
+                        waiting,
+                        requires_action=session.requires_action,
+                        send_update=session.send_update,
+                    )
                 session.start_waiting_turns()  # The turn may have ended meanwhile
             else:
                 session.begin_turn()  # Idle session: claim the turn slot before any await
@@ -928,11 +990,24 @@ class AgentPoolACPAgent(V2Agent):
                     session.abandon_turn()
                     raise
         if waiting is not None:
-            message_id = await queue.wait_or_withdraw(waiting, keep_on_cancel=self._connection_gone)
+            with self._withdrawable(session, waiting):
+                message_id = await queue.wait_or_withdraw(
+                    waiting, keep_on_cancel=self._connection_gone
+                )
         else:
             session.start_turns(contents, user_message_id=message_id)
         await session.flushed(self)  # Its user_message comes first
         return v2.PromptResponse(message_id=message_id)
+
+    @contextlib.contextmanager
+    def _withdrawable(self, session: ACPSession, pending: PendingPrompt) -> Generator[None]:
+        """``pending`` is this connection's: closing the session here withdraws it."""
+        prompts = self._pending_prompts.setdefault(session.session_id, set())
+        prompts.add(pending)
+        try:
+            yield
+        finally:
+            prompts.discard(pending)
 
     async def cancel_tool_call(self, params: v2.CancelToolCallRequest) -> v2.CancelToolCallResponse:
         """Cancel a tool call that offers it: stop the task it started.
@@ -946,7 +1021,7 @@ class AgentPoolACPAgent(V2Agent):
         session = self.session_manager.get_session(params.session_id)
         if session is None:
             raise RequestError.invalid_params({"details": f"No session {params.session_id!r}"})
-        self._refuse_taken(session)
+        self._refuse_elsewhere(session)
         if (task_id := session.output.cancellable.task_of(params.tool_call_id)) is None:
             msg = f"Tool call {params.tool_call_id!r} can't be cancelled"
             raise RequestError.invalid_params({"details": msg})
@@ -964,8 +1039,8 @@ class AgentPoolACPAgent(V2Agent):
         logger.info("Cancelling session", session_id=params.session_id)
         try:
             session = self.session_manager.get_session(params.session_id)
-            if session is not None and session.acp_agent not in (None, self):
-                logger.warning("Not cancelling a session of another connection")
+            if session is not None and session.connections and not session.is_attached(self):
+                logger.warning("Not cancelling a session of other connections")
             elif session is not None:
                 await session.cancel()
                 logger.info("Cancelled operations", session_id=params.session_id)

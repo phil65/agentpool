@@ -161,14 +161,32 @@ turn goes on:
   `--detached-request-timeout` (default 86400 s).
 - A session with no connection is closed once it has been idle for
   `--detached-session-timeout` (default 1800 s); it stays in storage, resumable.
-- A resume from a second connection takes the session over: the first gets nothing further
-  for it.
 - A client that stops reading is detached after 60 s of a stalled write, so it never holds up
   the turn.
 
 Over stdio the server process ends with its client, so this matters for `--transport
 websocket` and `--transport http`. Running it on another machine as a worker you start and
 come back to: [Remote Worker](remote-worker.md).
+
+## Several Clients on One Session
+
+Clients connected to the same server can share a session: start it in an editor, join it
+from a phone or a dashboard, answer a permission request from either.
+
+- A client finds the session with `session/list` and joins with `session/resume` (with
+  `replayFrom` it gets the conversation so far, a running turn included). The clients already
+  there stay.
+- Every client gets every update, also the prompts of the others, and can prompt, cancel or
+  change options. There is no read-only role.
+- Permission requests and elicitations go to every client, also to one that joins while they
+  wait. The first answer counts, dismissing the prompt included; the server withdraws the
+  request from the others with `$/cancel_request`. A client that answers with an error (it
+  doesn't support the request) doesn't decide for the others.
+- `session/close` only leaves the session while others are in it; the last one ends it.
+  `session/delete` ends it for all.
+
+ACP v2 clients see all of this. A v1 client joins with `session/load`; it gets the answers and
+permission requests, but not the prompts other clients send while it is connected.
 
 ## External ACP Agents
 

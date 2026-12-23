@@ -2,7 +2,6 @@
 
 import tempfile
 
-from aclientp.schema import v2
 import pytest
 
 from agentpool import Agent
@@ -52,7 +51,6 @@ async def test_agent_switching_workflow(agent_pool: AgentPool, mock_acp_agent):
         agent=agent1,
         cwd=tempfile.gettempdir(),
         acp_agent=mock_acp_agent,
-        client_capabilities=v2.ClientCapabilities(),
     )
 
     assert session.agent.name == "agent1"

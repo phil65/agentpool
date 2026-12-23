@@ -143,7 +143,7 @@ class _Server:
     async def detached(self, session_id: str) -> ACPSession:
         """The session, once its connection's disconnect has been noticed."""
         session = self.session(session_id)
-        await _until(lambda: session.acp_agent is None)
+        await _until(lambda: not session.connections)
         return session
 
 
@@ -338,6 +338,11 @@ async def test_resume_mid_turn_without_replay_gets_state_and_live_updates(
     assert client.text() == "second part."
 
 
+def _last(updates: Sequence[v2.SessionUpdate]) -> v2.SessionUpdate:
+    """The last update but for the commands, which a new session sends a moment later."""
+    return [u for u in updates if not isinstance(u, v2.AvailableCommandsUpdate)][-1]
+
+
 class _SlowHandler:
     """A connection whose first update (the history replay's) waits until released."""
 
@@ -391,7 +396,7 @@ async def test_a_turn_ending_during_a_slow_replay_is_replayed_once(tmp_path: Any
         _user_text(u) for u in handler.sent if isinstance(u, v2.UserMessage | v2.UserMessageChunk)
     ]
     assert users == ["one", "two"]
-    assert isinstance(handler.sent[-1], v2.IdleStateSessionUpdate | v2.RunningStateSessionUpdate)
+    assert isinstance(_last(handler.sent), v2.IdleStateSessionUpdate | v2.RunningStateSessionUpdate)
 
 
 # --- Idle timeout ----------------------------------------------------------------------
@@ -427,31 +432,6 @@ async def test_an_attached_session_does_not_time_out(tmp_path: Any) -> None:
             await asyncio.sleep(0.2)
             assert server.manager.get_session(sid) is not None
         await _until(lambda: server.manager.get_session(sid) is None)
-
-
-# --- Takeover --------------------------------------------------------------------------
-
-
-async def test_resume_from_a_second_connection_takes_the_session_over(tmp_path: Any) -> None:
-    model = _Gated(turns_before=1)
-    async with (
-        _server(FunctionModel(stream_function=model)) as server,
-        server.connect() as (first_conn, first),
-    ):
-        sid = (await first_conn.new_session(v2.NewSessionRequest(cwd=str(tmp_path)))).session_id
-        async with server.connect() as (conn, client):
-            await conn.resume_session(_resume(sid, str(tmp_path)))
-            seen_by_first = len(first.log)
-            await conn.prompt(_prompt(sid, "one"))
-            await client.wait_for(lambda c: len(c.of(v2.IdleStateSessionUpdate)) == 2)
-            assert client.text() == "reply 1"
-            assert len(first.log) == seen_by_first  # Gets nothing further
-            with pytest.raises(RequestError) as refused:
-                await first_conn.prompt(_prompt(sid, "mine?"))
-            assert refused.value.code == INVALID_REQUEST
-            assert server.session(sid).acp_agent is not None
-        # The new holder went away: the session is detached, not the first connection's
-        await server.detached(sid)
 
 
 # --- Requests waiting for the user -----------------------------------------------------
@@ -715,7 +695,7 @@ async def _idle_detached(server: _Server, cwd: str) -> ACPSession:
     return await server.detached(sid)
 
 
-async def test_a_stalled_client_blocks_neither_the_turn_nor_a_takeover(
+async def test_a_stalled_client_blocks_neither_the_turn_nor_another_client(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(client_link, "SEND_TIMEOUT", 5.0)
@@ -723,12 +703,13 @@ async def test_a_stalled_client_blocks_neither_the_turn_nor_a_takeover(
         session = await _idle_detached(server, str(tmp_path))
         stalled, good = _Handler(stall=True), _Handler()
         attaching = asyncio.create_task(server.manager.attach(session, stalled))  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
-        await _until(lambda: session.acp_agent is stalled)
+        await _until(lambda: session.is_attached(stalled))
         chunk = v2.AgentMessageChunk(message_id="m", content=v2.TextContent(text="live"))
         await asyncio.wait_for(session.send_update(chunk), 0.1)  # Doesn't wait for it
         await asyncio.wait_for(server.manager.attach(session, good), 1)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
-        assert session.acp_agent is good
-        assert isinstance(good.sent[-1], v2.IdleStateSessionUpdate)
+        assert session.connections == (stalled, good)
+        assert isinstance(_last(good.sent), v2.IdleStateSessionUpdate)
+        session.detach(stalled)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
         await asyncio.wait_for(attaching, 1)  # Its writes were dropped with it
         assert stalled.sent == []
 
@@ -741,7 +722,7 @@ async def test_a_client_that_stalls_too_long_is_detached(
         session = await _idle_detached(server, str(tmp_path))
         stalled = _Handler(stall=True)
         await asyncio.wait_for(server.manager.attach(session, stalled), 1)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
-        assert session.acp_agent is None  # Its disconnect may never come
+        assert not session.connections  # Its disconnect may never come
         assert session.session_id in server.manager._idle_timers
 
 
@@ -805,7 +786,7 @@ async def test_attach_to_a_session_closed_meanwhile_fails(
         release.set()
         with pytest.raises(SessionClosedError):
             await attaching
-        assert session.acp_agent is None
+        assert not session.connections
         assert handler.sent == []
 
 
@@ -852,7 +833,7 @@ async def test_a_request_whose_write_fails_detaches_and_times_out(tmp_path: Any)
             session.request_permission(_permission(session.session_id)), TIMEOUT
         )
         assert _denied(response)
-        assert session.acp_agent is None
+        assert not session.connections
 
 
 async def test_reopening_waits_for_a_close_in_progress(
@@ -886,7 +867,7 @@ async def test_reopening_waits_for_a_close_in_progress(
             assert pool.sessions.get(sid) is not None
 
 
-async def test_a_retry_after_takeover_can_withdraw_the_waiting_prompt(tmp_path: Any) -> None:
+async def test_a_retry_on_another_connection_can_withdraw_the_waiting_prompt(tmp_path: Any) -> None:
     from tests.servers.acp_server.test_v2_delivery import _send_prompt_with_id
 
     model = _Gated()
@@ -931,14 +912,14 @@ async def test_a_closed_connection_does_not_attach(tmp_path: Any) -> None:
         gone.closed = True  # Its disconnect ran while it was attaching
         with pytest.raises(ConnectionError):
             await server.manager.attach(session, gone)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
-        assert session.acp_agent is None
+        assert not session.connections
         assert session.session_id in server.manager._idle_timers
         created = await server.manager.create_session(
             agent=server.agent,
             cwd=str(tmp_path),
             acp_agent=gone,  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
         )
-        assert created.acp_agent is None
+        assert not created.connections
 
 
 async def test_prompts_queued_while_a_turn_was_claimed_run_if_it_does_not_start(
@@ -974,14 +955,3 @@ async def test_an_abandoned_turn_lets_a_detached_session_time_out(tmp_path: Any)
         server.manager._stop_idle_timer(session.session_id)
         session.abandon_turn()
         assert session.session_id in server.manager._idle_timers
-
-
-async def test_attach_takes_the_capabilities_of_the_attaching_client(tmp_path: Any) -> None:
-    elicitation = v2.ElicitationCapabilities(form=v2.ElicitationFormCapabilities())
-    async with _server(FunctionModel(stream_function=_Gated())) as server:
-        session = await _idle_detached(server, str(tmp_path))
-        assert not v2.is_set(session.client_capabilities.elicitation)
-        caps = v2.ClientCapabilities(elicitation=elicitation)
-        async with server.connect(capabilities=caps) as (conn, _):
-            await conn.resume_session(_resume(session.session_id, str(tmp_path), replay=False))
-            assert session.client_capabilities.elicitation == elicitation

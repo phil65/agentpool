@@ -39,6 +39,7 @@ def _session(
                 sent_texts.append(text)
 
     mock_acp_agent = AsyncMock()
+    mock_acp_agent.client_capabilities = v2.ClientCapabilities()
     mock_acp_agent.debug_commands = False
     mock_acp_agent.send_update = AsyncMock(side_effect=capture_update)
 
@@ -47,7 +48,6 @@ def _session(
         agent=agents[agent_names[0]],
         cwd="/tmp",
         acp_agent=mock_acp_agent,
-        client_capabilities=v2.ClientCapabilities(),
     )
     return session, agents, sent_commands, sent_texts
 
@@ -81,7 +81,7 @@ async def test_agent_command_runs_through_the_agent() -> None:
     )
     assert (commands, rest) == (["/deploy now"], [])
     await session.execute_slash_command("/deploy now")
-    await session.flushed(session.acp_agent)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+    await session.flushed(session.connections[0])
     assert "deployed" in "".join(output)
 
 
@@ -120,14 +120,14 @@ async def test_a_change_while_an_update_is_sent_is_sent_too() -> None:
     store = agents["main"].command_store
     sending = asyncio.Event()
     release = asyncio.Event()
-    send = session.acp_agent.send_update.side_effect
+    send = session.connections[0].send_update.side_effect
 
     async def slow_send(session_id: str, update: v2.SessionUpdate) -> None:
         sending.set()
         await release.wait()
         await send(session_id, update)
 
-    session.acp_agent.send_update.side_effect = slow_send
+    session.connections[0].send_update.side_effect = slow_send
     store.register_command(_command("first", "x"))
     await sending.wait()  # The first update is on its way
     store.register_command(_command("second", "x"))

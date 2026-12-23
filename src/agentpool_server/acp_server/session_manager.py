@@ -1,14 +1,15 @@
 """The ACP sessions of a server: they belong to it, connections attach to them.
 
-A session outlives the connection that opened it (``DETACHED_SESSIONS.md``): a connection
-that goes away detaches from its sessions, whose running turns go on. A session without a
-connection is closed (it stays in storage, resumable) once it has been idle for
-``idle_timeout`` seconds.
+Several connections can be attached to a session (``MULTI_CLIENT.md``), and it outlives
+them (``DETACHED_SESSIONS.md``): a connection that goes away detaches from its sessions,
+whose running turns go on. A session without a connection is closed (it stays in storage,
+resumable) once it has been idle for ``idle_timeout`` seconds.
 """
 
 import asyncio
 import contextlib
 from typing import TYPE_CHECKING, Any, Self
+from weakref import WeakValueDictionary
 
 from aclientp.schema import v2
 
@@ -22,12 +23,13 @@ from agentpool_server.acp_server.v2_subagents import SubagentSessions
 
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
 
     from agentpool import AgentPool
     from agentpool.agents.base_agent import BaseAgent
     from agentpool.storage.manager import SessionMetadataGeneratedEvent, StorageManager
     from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
+    from agentpool_server.acp_server.delivery import PendingPrompt
 
 
 logger = get_logger(__name__)
@@ -76,6 +78,7 @@ class ACPSessionManager:
         self._idle_timers: dict[str, asyncio.TimerHandle] = {}
         self._closing: dict[str, asyncio.Future[None]] = {}
         """Idle sessions being closed: reopening one waits until it is."""
+        self._opening: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         pool.storage.metadata_generated.connect(self._on_metadata_generated)
         logger.info("Initialized ACP session manager")
 
@@ -98,6 +101,16 @@ class ACPSessionManager:
             return
         await session.send_update(v2.SessionInfoUpdate(title=event.metadata.title))
         logger.info("Sent session title", session_id=event.session_id, title=event.metadata.title)
+
+    def opening(self, session_id: str) -> asyncio.Lock:
+        """Held while a stored session is restored: who else opens it waits, then attaches.
+
+        A session is active before its history is restored and replayed; a connection
+        attaching in between would get a part of both.
+        """
+        if (lock := self._opening.get(session_id)) is None:
+            lock = self._opening[session_id] = asyncio.Lock()
+        return lock
 
     # --- Connections ------------------------------------------------------------------
 
@@ -129,12 +142,24 @@ class ACPSessionManager:
         session.detach(handler)
         self.session_idle(session)
 
+    async def leave(
+        self,
+        session: ACPSession,
+        handler: AgentPoolACPAgent,
+        prompts: Collection[PendingPrompt] = (),
+    ) -> None:
+        """``handler``'s client closed the session on its connection (see ``ACPSession.leave``)."""
+        try:
+            await session.leave(handler, prompts)
+        finally:
+            self.session_idle(session)
+
     def session_idle(self, session: ACPSession) -> None:
         """Start the idle timeout if ``session`` is idle and has no connection."""
         session_id = session.session_id
         if (
             self._active.get(session_id) is not session
-            or session.acp_agent is not None
+            or session.connections
             or session.delivery.turn_running
             or session_id in self._idle_timers
         ):
@@ -149,7 +174,7 @@ class ACPSessionManager:
         self._idle_timers.pop(session_id, None)
         if (
             self._active.get(session_id) is not session
-            or session.acp_agent is not None
+            or session.connections
             or session.delivery.turn_running
         ):
             return
@@ -201,7 +226,6 @@ class ACPSessionManager:
         acp_agent: AgentPoolACPAgent,
         mcp_servers: Sequence[v2.McpServer] | None = None,
         session_id: str | None = None,
-        client_capabilities: v2.ClientCapabilities | None = None,
         client_info: v2.Implementation | None = None,
         additional_directories: Sequence[str] = (),
         system_prompt: str | None = None,
@@ -214,7 +238,6 @@ class ACPSessionManager:
             acp_agent: ACP agent handler
             mcp_servers: Optional MCP server configurations
             session_id: Optional specific session ID (generated if None)
-            client_capabilities: Client capabilities from ``initialize``
             client_info: Client implementation info (name, version)
             additional_directories: Additional workspace roots
             system_prompt: Client-provided system instructions
@@ -256,15 +279,18 @@ class ACPSessionManager:
                 additional_directories=additional_directories,
                 system_prompt=system_prompt,
                 acp_agent=acp_agent,
-                client_capabilities=client_capabilities or v2.ClientCapabilities(),
                 client_info=client_info,
                 manager=self,
                 subagents=self.subagents,
                 request_timeout=self.request_timeout,
             )
             session.register_update_callback(self._on_commands_updated)
-            await session.initialize()
-            await session.initialize_mcp_servers()
+            try:
+                await session.initialize()
+                await session.initialize_mcp_servers()
+            except BaseException:
+                await self._close(session)
+                raise
             self._active[session_id] = session
             if acp_agent.closed is True:  # Its disconnect detached the others already
                 self.detach(session, acp_agent)
@@ -274,56 +300,6 @@ class ACPSessionManager:
     def get_session(self, session_id: str) -> ACPSession | None:
         """Get an active session by ID."""
         return self._active.get(session_id)
-
-    async def resume_session(
-        self,
-        session_id: str,
-        acp_agent: AgentPoolACPAgent,
-        client_capabilities: v2.ClientCapabilities | None = None,
-        client_info: v2.Implementation | None = None,
-    ) -> ACPSession | None:
-        """Resume a session from storage.
-
-        Args:
-            session_id: Session identifier
-            acp_agent: ACP agent handler
-            client_capabilities: Client capabilities
-            client_info: Client implementation info (name, version)
-
-        Returns:
-            Resumed ACPSession if found, None otherwise
-        """
-        await self._closed(session_id)
-        async with self._lock:
-            if session_id in self._active:
-                return self._active[session_id]
-            data = await self.storage.load_session(session_id)
-            if data is None:
-                logger.warning("Session not found in store", session_id=session_id)
-                return None
-
-            if data.agent_name not in self._pool.all_agents:
-                msg = "Session agent no longer exists"
-                logger.warning(msg, session_id=session_id, agent=data.agent_name)
-                return None
-            agent = self._pool.all_agents[data.agent_name]
-            session = ACPSession(
-                session_id=session_id,
-                agent=agent,
-                cwd=data.cwd or "",
-                mcp_servers=None,
-                acp_agent=acp_agent,
-                client_capabilities=client_capabilities or v2.ClientCapabilities(),
-                client_info=client_info,
-                manager=self,
-                subagents=self.subagents,
-                request_timeout=self.request_timeout,
-            )
-            session.register_update_callback(self._on_commands_updated)
-            await session.initialize()
-            self._active[session_id] = session
-            logger.info("Resumed ACP session", session_id=session_id)
-            return session
 
     async def close_session(self, session_id: str, *, delete: bool = False) -> None:
         """Close and optionally delete a session.

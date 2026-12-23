@@ -28,6 +28,7 @@ def _make_session() -> tuple[ACPSession, list[tuple[v2.SessionUpdate, float]]]:
         captured.append((update, time.perf_counter() - start_time))
 
     mock_acp_agent = AsyncMock()
+    mock_acp_agent.client_capabilities = v2.ClientCapabilities()
     mock_acp_agent.debug_commands = False
     mock_acp_agent.send_update = AsyncMock(side_effect=capture_update)
 
@@ -36,7 +37,6 @@ def _make_session() -> tuple[ACPSession, list[tuple[v2.SessionUpdate, float]]]:
         agent=agent,
         cwd="/tmp",
         acp_agent=mock_acp_agent,
-        client_capabilities=v2.ClientCapabilities(),
     )
     return session, captured
 
@@ -45,7 +45,7 @@ async def test_session_command_immediate_execution() -> None:
     """Test that command execution sends updates immediately."""
     session, captured = _make_session()
     await session.execute_slash_command("/help")
-    await session.flushed(session.acp_agent)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+    await session.flushed(session.connections[0])
     texts = [
         u.content.text
         for u, _ in captured
@@ -71,7 +71,7 @@ async def test_immediate_send_with_slow_command() -> None:
     session.command_store.register_command(slow_cmd)
 
     await session.execute_slash_command("/slow")
-    await session.flushed(session.acp_agent)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+    await session.flushed(session.connections[0])
 
     messages_with_time = [
         (u.content.text, t)
@@ -102,7 +102,7 @@ async def test_immediate_send_error_handling(caplog: pytest.LogCaptureFixture) -
     session.command_store.register_command(fail_cmd)
 
     await session.execute_slash_command("/fail")
-    await session.flushed(session.acp_agent)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+    await session.flushed(session.connections[0])
 
     texts = [
         u.content.text

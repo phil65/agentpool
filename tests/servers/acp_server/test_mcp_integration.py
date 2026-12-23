@@ -46,7 +46,6 @@ async def test_mcp_server_conversion():
 @pytest.mark.skipif(sys.platform == "darwin", reason="macOS subprocess handling differs")
 async def test_session_with_mcp_servers(
     acp_agent: AgentPoolACPAgent,
-    client_capabilities: v2.ClientCapabilities,
 ):
     """Test creating an ACP session with MCP servers."""
     agent_pool = AgentPool()
@@ -78,7 +77,6 @@ async def test_session_with_mcp_servers(
         cwd=tempfile.gettempdir(),
         mcp_servers=mcp_servers,
         acp_agent=acp_agent,
-        client_capabilities=client_capabilities,
     )
 
     assert session.session_id == "test_session"
@@ -93,7 +91,6 @@ async def test_session_with_mcp_servers(
 @pytest.mark.skipif(sys.platform == "darwin", reason="macOS subprocess handling differs")
 async def test_session_manager_with_mcp(
     acp_agent: AgentPoolACPAgent,
-    client_capabilities: v2.ClientCapabilities,
 ):
     """Test session manager creating sessions with MCP servers."""
     agent_pool = AgentPool()
@@ -112,7 +109,6 @@ async def test_session_manager_with_mcp(
                 cwd=tempfile.gettempdir(),
                 mcp_servers=mcp_servers,
                 acp_agent=acp_agent,
-                client_capabilities=client_capabilities,
             )
 
             session = session_manager.get_session(created.session_id)

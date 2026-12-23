@@ -94,7 +94,11 @@ agentpool 2.42.0 (2026-12-23).
     `auth_status` is implemented) and deciding whether v1 failed turns should return a
     JSON-RPC error instead of `end_turn` + notice.
   - Detached sessions follow-ups (`src/agentpool_server/acp_server/DETACHED_SESSIONS.md`):
-    `_seq` replay cursor for delta-only resume, and multiple viewers on one session.
+    `_seq` replay cursor for delta-only resume.
+  - Several clients on one session (`src/agentpool_server/acp_server/MULTI_CLIENT.md`):
+    v1 clients don't see other clients' prompts (dropped by `aclientp.v1_adapter`);
+    `configOptions` in a `session/resume` of an active session are ignored; say who answered
+    a request once ACP has an update for it (upstream PR #533, `permission_resolved`).
 - **T3 Code**:
   - `t3_agent` attachments (prompts are text-only) and passing agentpool toolsets to T3
     threads.
