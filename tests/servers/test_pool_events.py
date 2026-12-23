@@ -1,7 +1,6 @@
 """Custom events (``pool.event``): published by agents and by event sources, served over MCP."""
 
 import asyncio
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from fastmcp import Client
@@ -19,6 +18,8 @@ from agentpool_toolsets.builtin.events import MAX_DATA_BYTES, EventsTools, publi
 
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from agentpool.sessions.activity import ActivityFeed
 
 
@@ -118,8 +119,12 @@ async def test_published_sources_fire_while_the_server_runs(tmp_path: Path) -> N
 
 
 def test_published_payload_is_the_events_own_data() -> None:
-    event = FunctionEventData(source="f", data={"at": Path("/x"), "n": 1}, prompt_template="p")
-    assert published_payload(event) == {"data": {"at": "/x", "n": 1}}
+    class Custom:
+        def __str__(self) -> str:
+            return "custom"
+
+    event = FunctionEventData(source="f", data={"x": Custom(), "n": 1}, prompt_template="p")
+    assert published_payload(event) == {"data": {"x": "custom", "n": 1}}
 
 
 def test_publish_sources_need_serve_events_and_distinct_names() -> None:
