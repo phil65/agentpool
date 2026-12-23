@@ -7,13 +7,17 @@ from typing import TYPE_CHECKING, Any
 from codexed.exceptions import TransportClosedError, TurnFailedError
 from codexed.models import ThreadItemSubAgentActivity
 from codexed.models.events import codex_event_adapter
+from exxec import LocalExecutionEnvironment
 from pydantic import BaseModel
 import pytest
 
 from agentpool.agents.codex_agent import CodexAgent
 from agentpool.agents.events import NoticeEvent, RunErrorEvent, StreamCompleteEvent
 from agentpool.agents.exceptions import UnsupportedOperationError
+from agentpool.resource_providers import StaticResourceProvider
 from agentpool.sessions import Session
+from agentpool.sessions.environment import SessionEnvironment, use_session_environment
+from agentpool.tools.base import FunctionTool
 from agentpool_config.mcp_server import StdioMCPServerConfig
 
 
@@ -253,6 +257,36 @@ async def test_mcp_servers_follow_a_changed_approval_policy(
     await agent.run("go")
     assert client.modes == ["approve", None, "approve"]
     agent._client = None
+
+
+async def test_changed_session_tools_reconnect_the_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Codex lists the bridge's tools once per connection, whatever we notify it of."""
+
+    async def first() -> str:
+        """First."""
+        return "1"
+
+    async def second() -> str:
+        """Second."""
+        return "2"
+
+    def environment(*functions: Any) -> SessionEnvironment:
+        tools = [FunctionTool.from_callable(function) for function in functions]
+        provider = StaticResourceProvider(name="session", tools=tools)
+        return SessionEnvironment(env=LocalExecutionEnvironment(), providers=(provider,))
+
+    client = _PolicyClient(ephemeral=False)
+    agent = _policy_agent(client, monkeypatch)
+    opened = []
+    try:
+        for functions in [(), (first,), (first,), (second,), ()]:
+            with use_session_environment(environment(*functions)):
+                await agent.run("go")
+            opened.append(len(client.threads))
+    finally:
+        await agent._tool_bridge.stop()
+        agent._client = None
+    assert opened == [1, 2, 2, 3, 4]
 
 
 async def test_an_ephemeral_thread_refuses_a_stricter_policy(
