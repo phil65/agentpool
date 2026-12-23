@@ -6,6 +6,7 @@ format emitted through ``aclientp.v1_adapter``.
 """
 
 from dataclasses import dataclass, field
+import re
 import tempfile
 from typing import TYPE_CHECKING, Any
 
@@ -75,6 +76,9 @@ class RecordingACPClient(HeadlessACPClient):
         """Capture wire format before delegating to parent."""
         dumped = params.model_dump(by_alias=True, exclude_none=True)
         update = dumped.get("update", {})
+        if isinstance(output := update.get("rawOutput"), str):  # Measured, varies with the load
+            output = re.sub(r"Execution time: [\d.]+s", "Execution time: Xs", output)
+            update["rawOutput"] = output
         update_type = update.get("sessionUpdate", "unknown")
         self.wire_messages.append({"type": update_type, "payload": update})
         await super().session_update(params)
