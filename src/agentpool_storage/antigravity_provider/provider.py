@@ -244,7 +244,7 @@ class AntigravityStorageProvider(StorageProvider):
             conversations = self._listed()
         conversations = [c for c in conversations if c.messages_path is not None]
         cutoff = query.get_time_cutoff()
-        until = _aware(datetime.fromisoformat(query.until)) if query.until else None
+        until = _aware(query.get_time_limit())
         conversations = self._in_time_range(conversations, cutoff, until)
         if query.contains:
             conversations = self._candidates(conversations, query.contains)

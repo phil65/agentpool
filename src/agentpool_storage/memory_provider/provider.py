@@ -1,6 +1,5 @@
 """In-memory storage provider for testing."""
 
-from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from pydantic_ai import RunUsage
@@ -13,6 +12,7 @@ from agentpool_storage.models import ConversationData
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from datetime import datetime
 
     from agentpool.common_types import JsonValue
     from agentpool.messaging import ChatMessage
@@ -58,11 +58,7 @@ class MemoryStorageProvider(StorageProvider):
                     continue
 
             # Skip if after until time
-            if (
-                query.until
-                and msg.timestamp
-                and msg.timestamp > datetime.fromisoformat(query.until)
-            ):
+            if (until := query.get_time_limit()) and msg.timestamp and msg.timestamp > until:
                 continue
 
             # Skip if content doesn't match search

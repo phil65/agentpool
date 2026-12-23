@@ -1,6 +1,5 @@
 """Utilities for database storage."""
 
-from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -163,8 +162,8 @@ def build_message_query(query: SessionQuery) -> SelectOfScalar[Any]:
         conditions.append(Column("name").in_(query.agents))
     if query.since and (cutoff := query.get_time_cutoff()):
         conditions.append(Message.timestamp >= cutoff)
-    if query.until:
-        conditions.append(Message.timestamp <= datetime.fromisoformat(query.until))
+    if until := query.get_time_limit():
+        conditions.append(Message.timestamp <= until)
     if query.contains:
         conditions.append(Message.content.contains(query.contains))  # type: ignore
     if query.roles:
