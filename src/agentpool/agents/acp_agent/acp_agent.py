@@ -1011,12 +1011,13 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         # The session's ACP session: new, or resumed in this connection (after a restart)
         if self._sdk_session_id is None:
             await self._create_session()
-        elif self._sdk_session_id not in self._states or (
-            has_session_tools
-            and not self._states[self._sdk_session_id].has_bridge
-            and self._reopens_sessions
-        ):
+        elif self._sdk_session_id not in self._states:
             await self._load_acp_session(self._sdk_session_id, replay=False)
+        elif has_session_tools and not self._states[self._sdk_session_id].has_bridge:
+            if self._reopens_sessions:
+                await self._load_acp_session(self._sdk_session_id, replay=False)
+            else:
+                self.log.warning("The agent can't reopen its session: its tools aren't offered")
         state = self._state
         assert state is not None
         state.last_used = time.monotonic()

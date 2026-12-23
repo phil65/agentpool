@@ -549,6 +549,8 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
                 self.log.warning("Error disconnecting Claude Code client", key=process.key)
         if self._processes.get(process.key) is process:  # Not one opened meanwhile
             del self._processes[process.key]
+            if self._tool_bridge.context(process.key) is None:  # Not reconnecting in a turn
+                self._tool_bridge.drop_route(process.key)
 
     async def _close_idle_processes(self, *, keep: CliProcess) -> None:
         """Close idle processes of explicit sessions beyond ``max_processes``, oldest first.
@@ -823,7 +825,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         tc_id = context.tool_use_id
         display_name = strip_mcp_prefix(tool_name)
         self.log.debug("Permission request", tool_name=display_name, tool_call_id=tc_id)
-        if display_name != tool_name:
+        if tool_name.startswith(f"mcp__{self._tool_bridge.resolved_server_name}__"):
             # A client function tool (served on the bridge): the client itself runs it
             route_tool = await self._tool_bridge.route_tool(self._route, display_name)
             if route_tool is not None and route_tool.source == "client":

@@ -958,6 +958,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         self._thread_events = asyncio.Queue()
         self._mcp_status.clear()
         self._mcp_unasked.clear()
+        self._thread_has_bridge.clear()
         self._held_notices.clear()
         self._thread_instructions.clear()
         self._thread_modes.clear()
@@ -990,7 +991,12 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             await self._resume_thread(self._sdk_session_id)
         elif has_session_tools and not self._thread_has_bridge.get(self._sdk_session_id):
             existing = self._sessions[self._sdk_session_id]
-            if not existing.response.thread.ephemeral:
+            if existing.response.thread.ephemeral:
+                self.log.warning("An ephemeral thread can't get the session's tools: not offered")
+                await self._apply_mcp_approvals(self._sdk_session_id)
+            else:
+                # Forgotten first: if resuming fails, the next turn tries it again
+                del self._sessions[self._sdk_session_id]
                 await existing.unsubscribe()
                 self._mcp_status.pop(self._sdk_session_id, None)
                 await self._resume_thread(self._sdk_session_id)
@@ -1342,7 +1348,14 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         """Let go of a thread no session runs on any more (Codex keeps it)."""
         from codexed.exceptions import CodexRequestError
 
-        self._thread_routes.pop(thread_id, None)
+        route = self._thread_routes.pop(thread_id, None)
+        if (
+            route is not None
+            and route not in self._thread_routes.values()
+            and self._tool_bridge.context(route) is None
+        ):
+            self._tool_bridge.drop_route(route)
+        self._thread_has_bridge.pop(thread_id, None)
         self._thread_instructions.pop(thread_id, None)
         self._mcp_status.pop(thread_id, None)
         self._mcp_unasked.pop(thread_id, None)

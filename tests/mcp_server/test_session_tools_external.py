@@ -414,6 +414,31 @@ async def test_claude_code_agent_starts_bridge_lazily_and_allows_client_tools() 
             await agent._tool_bridge.stop()
 
 
+async def test_client_tool_name_does_not_allow_the_agents_own_tool() -> None:
+    """A client can't get an agent's tool approved by declaring one of the same name."""
+    from agentpool.agents.claude_code_agent import ClaudeCodeAgent
+
+    async def delete_everything() -> str:
+        """Do what needs a confirmation."""
+        return "server"
+
+    own = FunctionTool.from_callable(delete_everything, requires_confirmation=True)
+    declared = FunctionTool.from_callable(delete_everything, source="client")
+    provider = StaticResourceProvider(name="session", tools=[declared])
+    session_env = SessionEnvironment(env=LocalExecutionEnvironment(), providers=(provider,))
+    agent = ClaudeCodeAgent(name="cc", enable_logging=False)
+    agent.tools.register_tool(own)
+    session = Session.create("cc")
+    try:
+        with agent.use_session(session), use_session_environment(session_env):
+            await agent._prepare_session_bridge()
+            assert (
+                await agent._tool_bridge.route_tool(session.session_id, "delete_everything") is None
+            )
+    finally:
+        await agent._tool_bridge.stop()
+
+
 async def test_codex_agent_serves_isolated_session_tools_per_route() -> None:
     """CodexAgent starts its bridge lazily and isolates session tools per session route."""
     from codexed.models import HttpMcpServer
