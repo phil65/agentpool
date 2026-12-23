@@ -72,9 +72,14 @@ class ToolResult:
     """Structured JSON data for programmatic access (optional)"""
 
     def to_pydantic_ai(self) -> ToolReturn:
-        """Convert this ToolResult to a pydantic-ai ToolReturn."""
-        val = self.structured_content or self.content
-        return ToolReturn(return_value=val, content=self.content)
+        """Convert this ToolResult to a pydantic-ai ToolReturn.
+
+        The content is the tool's result. Structured data takes its place, then the content
+        follows as extra content (pydantic-ai sends that as a separate user prompt).
+        """
+        if self.structured_content:
+            return ToolReturn(return_value=self.structured_content, content=self.content)
+        return ToolReturn(return_value=self.content)
 
 
 @dataclass
