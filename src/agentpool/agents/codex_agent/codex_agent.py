@@ -279,8 +279,8 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         """How far each thread's MCP servers are, as Codex reports it."""
         self._mcp_unasked: dict[str, bool] = {}
         """Whether each open thread runs the configured servers' tools without asking."""
-        self._thread_has_bridge: dict[str, bool] = {}
-        """Whether each open thread was started/resumed with the tool bridge attached."""
+        self._thread_tools: dict[str, tuple[tuple[str, str, str], ...]] = {}
+        """The session tools on the bridge when each open thread connected to it."""
         self._thread_modes: dict[str, ModeKind] = {}
         """The collaboration mode each thread was told (it keeps it), or may be in."""
         self._commands: dict[str, CodexCommand] = {}
@@ -409,7 +409,8 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
     def _open_thread(self, session: Session, mcp_servers: Mapping[str, McpServerConfig]) -> None:
         """Make ``session`` (a started or resumed thread) the thread of the session acting."""
         bridge = self._tool_bridge.resolved_server_name
-        self._thread_has_bridge[session.thread_id] = bridge in mcp_servers
+        tools = self._tool_bridge.route(self._route).last_tool_signature
+        self._thread_tools[session.thread_id] = (tools or ()) if bridge in mcp_servers else ()
         self._mcp_unasked[session.thread_id] = any(
             server.default_tools_approval_mode == "approve"
             for name, server in mcp_servers.items()
@@ -958,7 +959,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         self._thread_events = asyncio.Queue()
         self._mcp_status.clear()
         self._mcp_unasked.clear()
-        self._thread_has_bridge.clear()
+        self._thread_tools.clear()
         self._held_notices.clear()
         self._thread_instructions.clear()
         self._thread_modes.clear()
@@ -983,16 +984,18 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
 
         if not self._client:
             raise AgentNotInitializedError
-        has_session_tools = await self._prepare_session_bridge()
+        await self._prepare_session_bridge()
+        session_tools = self._tool_bridge.route(self._route).last_tool_signature or ()
         # The session's thread: new, or resumed in this client (e.g. after a restart)
         if self._sdk_session_id is None:
             await self._start_thread()
         elif self._sdk_session_id not in self._sessions:
             await self._resume_thread(self._sdk_session_id)
-        elif has_session_tools and not self._thread_has_bridge.get(self._sdk_session_id):
+        elif session_tools != self._thread_tools.get(self._sdk_session_id, ()):
+            # Codex lists a server's tools when it connects, and ignores that they changed
             existing = self._sessions[self._sdk_session_id]
             if existing.response.thread.ephemeral:
-                self.log.warning("An ephemeral thread can't get the session's tools: not offered")
+                self.log.warning("An ephemeral thread keeps the tools it started with")
                 await self._apply_mcp_approvals(self._sdk_session_id)
             else:
                 # Forgotten first: if resuming fails, the next turn tries it again
@@ -1355,7 +1358,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             and self._tool_bridge.context(route) is None
         ):
             self._tool_bridge.drop_route(route)
-        self._thread_has_bridge.pop(thread_id, None)
+        self._thread_tools.pop(thread_id, None)
         self._thread_instructions.pop(thread_id, None)
         self._mcp_status.pop(thread_id, None)
         self._mcp_unasked.pop(thread_id, None)
