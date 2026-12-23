@@ -149,6 +149,7 @@ class BridgeRoute:
                 may announce them differently from how it sends them)
         """
         calls = [call for call in self._started_calls if _names_tool(call.tool_name, tool_name)]
+        calls.sort(key=lambda call: call.tool_name != tool_name)  # Its plain name first
         matching = [call for call in calls if call.raw_input == args]
         matching = matching or [call for call in calls if any_args or not call.raw_input]
         if not matching:
@@ -187,7 +188,7 @@ class BridgeRoute:
         """Remember the MCP connection serving this route for list-changed pushes."""
         if mcp_context is None:
             return
-        with suppress(LookupError, RuntimeError):
+        with suppress(LookupError, RuntimeError, AttributeError):
             # Its ``ServerSession`` is made anew for each request, only this one stays
             self.connections.add(mcp_context.session._connection)
 
@@ -824,8 +825,8 @@ class ToolManagerBridge:
         bridge_route.prompt = prompt
         bridge_route.tracks_tool_starts = track_tool_starts
         bridge_route._started_calls.clear()
-        await self.set_route_environment(route, current_session_environment())
         try:
+            await self.set_route_environment(route, current_session_environment())
             yield bridge_route
         finally:
             if bridge_route.context is context:  # Not taken over by a later turn
