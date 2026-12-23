@@ -1000,8 +1000,8 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             else:
                 # Forgotten first: if resuming fails, the next turn tries it again
                 del self._sessions[self._sdk_session_id]
+                self._mcp_status.pop(self._sdk_session_id, None)  # They start anew
                 await existing.unsubscribe()
-                self._mcp_status.pop(self._sdk_session_id, None)
                 await self._resume_thread(self._sdk_session_id)
         else:
             await self._apply_mcp_approvals(self._sdk_session_id)

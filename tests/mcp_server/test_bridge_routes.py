@@ -7,6 +7,7 @@ from typing import Any
 
 from fastmcp import Client
 from pydantic_ai.models.test import TestModel
+import pytest
 
 from agentpool import Agent, AgentContext
 from agentpool.mcp_server.tool_bridge import BridgeRoute, ToolManagerBridge
@@ -106,7 +107,6 @@ async def test_route_exposes_session_environment_providers_only_on_its_route() -
     """Session-scoped providers appear on their own route's tools/list and tools/call only."""
     from exxec import LocalExecutionEnvironment
     from fastmcp.exceptions import ToolError
-    import pytest
 
     from agentpool.resource_providers import StaticResourceProvider
     from agentpool.sessions.environment import SessionEnvironment, use_session_environment
@@ -385,3 +385,22 @@ async def test_a_lazily_started_bridge_keeps_nothing_of_the_session_starting_it(
         finally:
             await bridge.stop()
     assert ran_in != "/srv/first"
+
+
+async def test_a_turn_failing_to_start_leaves_its_route() -> None:
+    from exxec import LocalExecutionEnvironment
+
+    from agentpool.resource_providers import ResourceProvider
+    from agentpool.sessions.environment import SessionEnvironment, use_session_environment
+
+    class Broken(ResourceProvider):
+        async def get_tools(self) -> Any:
+            raise RuntimeError("no tools")
+
+    env = SessionEnvironment(env=LocalExecutionEnvironment(), providers=(Broken(name="broken"),))
+    agent = Agent(name="bridged", model=TestModel())
+    async with agent, ToolManagerBridge(node=agent) as bridge:
+        with use_session_environment(env), pytest.raises(RuntimeError, match="no tools"):
+            async with bridge.set_run_context(agent.get_context(), route="s"):
+                pass
+        assert bridge.context("s") is None
