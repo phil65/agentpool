@@ -3,6 +3,7 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 import os
+from pathlib import Path
 import sys
 import time
 from typing import TYPE_CHECKING, Any, override
@@ -12,7 +13,7 @@ from pydantic import TypeAdapter, ValidationError
 import pytest
 
 from agentpool.talk import event_sources
-from agentpool.talk.event_sources import EventSource
+from agentpool.talk.event_sources import EventSource, FileEventData
 from agentpool.utils.cron import SystemTimezone, next_cron_run
 from agentpool_config.events import (
     EventConfig,
@@ -26,7 +27,6 @@ from agentpool_config.events import (
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterator
     from datetime import tzinfo
-    from pathlib import Path
 
     from agentpool.talk.event_sources import EventData
     from agentpool_config.events import LocalSourceConfig
@@ -202,13 +202,24 @@ async def test_ignored_paths_below_a_symlink(tmp_path: Path) -> None:
     config = FileWatchTriggerConfig(
         name="w", paths=[str(current)], ignore_paths=ignored, debounce=50
     )
-    task = asyncio.create_task(_take(config, 1))
+    changed: list[str] = []
+
+    async def watch() -> None:
+        async with EventSource.from_config(config) as source:
+            async for event in source.events():
+                assert isinstance(event, FileEventData)
+                changed.append(Path(event.path).name)
+                if changed[-1] == "general.py":
+                    return
+
+    task = asyncio.create_task(watch())
     await asyncio.sleep(0.5)  # The watch is set up
     (current / "gen" / "a.py").write_text("x")
     await asyncio.sleep(0.3)
     (current / "general.py").write_text("x")
-    [event] = await task
-    assert event.to_prompt().endswith("general.py")
+    await asyncio.wait_for(task, 20)
+    # macOS also reports what happened shortly before: the watched directory was created
+    assert set(changed) - {"v2"} == {"general.py"}
 
 
 async def test_a_missing_path_fails_at_the_start(tmp_path: Path) -> None:
