@@ -145,6 +145,29 @@ async def test_list_directory_skips_hidden_and_ignored(project: Path, agent_ctx:
         assert name not in listing
 
 
+@pytest.mark.parametrize("root", ["/mem", "mem", "memory://mem"])
+async def test_recursive_list_directory_shows_paths_below_the_root(
+    agent_ctx: AgentContext, root: str
+):
+    fs = MemoryFileSystem(skip_instance_cache=True)
+    fs.store = {}
+    fs.pseudo_dirs = [""]
+    for rel in ["__init__.py", "api/__init__.py", "api/v1/__init__.py", "tests/__init__.py"]:
+        fs.pipe(f"/mem/{rel}", b"x")
+    tools = {t.name: t for t in await FSSpecTools(fs).get_tools()}
+    listing = str(
+        await tools["list_directory"].execute_and_unwrap(
+            ctx=agent_ctx, path=root, pattern="**/*.py", max_depth=5, exclude=["tests/*"]
+        )
+    )
+    rows = [line.split(" | ")[0].removeprefix("| ") for line in listing.splitlines()]
+    assert [row for row in rows if row.endswith(".py")] == [
+        "__init__.py",
+        "api/__init__.py",
+        "api/v1/__init__.py",
+    ]
+
+
 async def test_grep_fsspec_skips_hidden_and_ignored(project: Path):
     result = await grep_with_fsspec(_fs(), "needle", str(project))
     matches = result["matches"]
