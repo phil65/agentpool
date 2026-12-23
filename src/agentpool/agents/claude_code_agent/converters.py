@@ -635,7 +635,7 @@ def build_sdk_hooks_from_agent_hooks(
                 output["hookSpecificOutput"] = specific
             return output
 
-        result["PreToolUse"] = [HookMatcher(matcher="*", hooks=[on_pre_tool_use])]  # pyright: ignore[reportArgumentType]
+        result["PreToolUse"] = [HookMatcher(matcher="*", hooks=[on_pre_tool_use])]
 
     if hooks.post_tool_use:
 
@@ -658,7 +658,7 @@ def build_sdk_hooks_from_agent_hooks(
             # Post hooks are observation-only in SDK, can add context
             return {}
 
-        result["PostToolUse"] = [HookMatcher(matcher="*", hooks=[on_post_tool_use])]  # pyright: ignore[reportArgumentType]
+        result["PostToolUse"] = [HookMatcher(matcher="*", hooks=[on_post_tool_use])]
 
     return result
 

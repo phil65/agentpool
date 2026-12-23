@@ -43,7 +43,7 @@ with contextlib.suppress(Exception):
     datas += collect_data_files("zoneinfo")
 
 
-a = Analysis(  # noqa: F821  # pyright: ignore[reportUndefinedVariable]  # ty:ignore[unresolved-reference]
+a = Analysis(  # noqa: F821  # ty:ignore[unresolved-reference]
     ["src/agentpool/__main__.py"],
     pathex=[],
     binaries=[],
@@ -67,9 +67,9 @@ a = Analysis(  # noqa: F821  # pyright: ignore[reportUndefinedVariable]  # ty:ig
     noarchive=False,
     optimize=0,
 )
-pyz = PYZ(a.pure)  # noqa: F821  # pyright: ignore[reportUndefinedVariable]  # ty:ignore[unresolved-reference]
+pyz = PYZ(a.pure)  # noqa: F821  # ty:ignore[unresolved-reference]
 
-exe = EXE(  # noqa: F821  # pyright: ignore[reportUndefinedVariable]  # ty:ignore[unresolved-reference]
+exe = EXE(  # noqa: F821  # ty:ignore[unresolved-reference]
     pyz,
     a.scripts,
     a.binaries,

@@ -75,7 +75,7 @@ async def run_single(mode: TTSMode, provider: TTSProvider = "openai") -> float:
         ctx = agent.get_context()
         async for event in agent.run_stream(prompt):
             await print_handler(ctx, event)
-            await handler(ctx, event)  # pyright: ignore[reportArgumentType]
+            await handler(ctx, event)
 
     stream_time = time.perf_counter() - start_time
     print(f"\n\nStream completed in: {stream_time:.2f}s")
@@ -113,7 +113,7 @@ async def run_sequential(mode: TTSMode, provider: TTSProvider = "openai") -> Non
             async for event in agent.run_stream(prompt):
                 ctx = agent.get_context()
                 await print_handler(ctx, event)
-                await handler(ctx, event)  # pyright: ignore[reportArgumentType]
+                await handler(ctx, event)
 
             stream_time = time.perf_counter() - start_time
             print(f"\n\nStream completed in: {stream_time:.2f}s")

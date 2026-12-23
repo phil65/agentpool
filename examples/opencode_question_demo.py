@@ -51,7 +51,7 @@ async def demo_single_select():
     provider.resolve_question(question_id, [["PostgreSQL"]])
     result = await task
     print(f"\nResult: {result}")
-    print(f"Content: {result.content}")  # pyright: ignore[reportAttributeAccessIssue]
+    print(f"Content: {result.content}")
 
 
 async def demo_multi_select():
