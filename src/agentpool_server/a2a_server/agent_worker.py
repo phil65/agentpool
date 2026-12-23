@@ -130,6 +130,8 @@ class AgentWorker[WorkerOutputT, AgentDepsT](Worker[Session]):  # type: ignore[m
         default_factory=dict, init=False, repr=False
     )
     """The agent runs of the tasks running now, by task id."""
+    _active: set[str] = field(default_factory=set, init=False, repr=False)
+    """Tasks being worked on, also before their agent run starts and after it ended."""
     _canceled: set[str] = field(default_factory=set, init=False, repr=False)
     """Running tasks a cancel was asked for (an agent may end a canceled run with a result)."""
     _context_locks: dict[str, asyncio.Lock] = field(default_factory=dict, init=False, repr=False)
@@ -158,8 +160,11 @@ class AgentWorker[WorkerOutputT, AgentDepsT](Worker[Session]):  # type: ignore[m
         self._context_waiters[context_id] = self._context_waiters.get(context_id, 0) + 1
         try:
             async with lock:
+                self._active.add(params["id"])
                 await self._run_task(params, context_id)
         finally:
+            self._active.discard(params["id"])
+            self._canceled.discard(params["id"])
             remaining = self._context_waiters[context_id] - 1
             if remaining <= 0:
                 self._context_waiters.pop(context_id, None)
@@ -224,6 +229,9 @@ class AgentWorker[WorkerOutputT, AgentDepsT](Worker[Session]):  # type: ignore[m
             for part in _request_parts_from_a2a(params["message"]["parts"])
             for content in _prompt_contents(part)
         ]
+        if task_id in self._canceled:  # Canceled since it was loaded, before there was a run
+            await self.storage.update_task(task_id, state="canceled")
+            return
         artifact_id = str(uuid.uuid4())
         run = asyncio.create_task(
             self._execute_stream(prompts, session, task_id, context_id, artifact_id),
@@ -239,7 +247,6 @@ class AgentWorker[WorkerOutputT, AgentDepsT](Worker[Session]):  # type: ignore[m
         finally:
             del self._runs[task_id]
         if run.cancelled() or task_id in self._canceled:
-            self._canceled.discard(task_id)
             logger.info("A2A task canceled", task_id=task_id)
             await self.storage.update_task(task_id, state="canceled")
             return
@@ -287,9 +294,10 @@ class AgentWorker[WorkerOutputT, AgentDepsT](Worker[Session]):  # type: ignore[m
         A task that already ended keeps its state.
         """
         task_id = params["id"]
-        if (run := self._runs.get(task_id)) is not None:
+        if task_id in self._active:  # Its ``run_task`` marks it canceled
             self._canceled.add(task_id)
-            run.cancel()  # Its ``run_task`` marks it canceled
+            if (run := self._runs.get(task_id)) is not None:
+                run.cancel()
             return
         task = await self.storage.load_task(task_id)
         if task is not None and task["status"]["state"] not in FINAL_STATES:

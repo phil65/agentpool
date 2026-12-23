@@ -1,6 +1,7 @@
 """Unit tests for A2AServer."""
 
 import asyncio
+import sys
 from typing import TYPE_CHECKING, Any
 
 from pydantic_ai import ModelRequest, UserPromptPart
@@ -260,6 +261,49 @@ async def test_a2a_cancel_stops_the_running_task():
                 task = await _wait_done(client, task_id)
                 assert task["status"]["state"] == "canceled"
                 await asyncio.wait_for(stopped.wait(), 5)  # The agent run was interrupted
+
+
+async def test_a2a_cancel_before_the_run_starts(monkeypatch: pytest.MonkeyPatch):
+    """A cancel that comes while "working" is published keeps the agent from running."""
+    from fasta2a.client import A2AClient
+    import httpx
+
+    from agentpool_server.a2a_server.agent_worker import AgentWorker
+
+    calls: list[str] = []
+
+    def answer(message: str) -> str:
+        calls.append(message)
+        return "done"
+
+    async def cancel_meanwhile(self: Any, task_id: str, *args: Any, **kwargs: Any) -> None:
+        await publish(self, task_id, *args, **kwargs)
+        if args[1] == "working":
+            await self.cancel_task({"id": task_id})
+
+    publish = AgentWorker.publish_status
+    monkeypatch.setattr(AgentWorker, "publish_status", cancel_meanwhile)
+    async with AgentPool() as pool:
+        await pool.add_agent(Agent.from_callback(name="cb", callback=answer))
+        server = A2AServer(pool, port=TEST_PORT_BASE + 17)
+        app = await server.create_app()
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+                client = A2AClient("http://test/cb", http_client=http)
+                message = {"role": "user", "parts": [{"text": "hi"}], "message_id": "m1"}
+                events = [e["result"] async for e in client.stream_message(message)]  # type: ignore[arg-type]
+                task = (await client.get_task(events[0]["task"]["id"]))["result"]
+                assert task["status"]["state"] == "canceled"
+                assert not calls
+                assert not server.workers["cb"]._canceled
+
+
+async def test_a2a_server_module_does_not_need_the_extra():
+    """`agentpool_server` imports the module for every server, `fasta2a` is optional."""
+    code = "import sys; sys.modules['fasta2a'] = None; from agentpool_server import AGUIServer"
+    process = await asyncio.create_subprocess_exec(sys.executable, "-c", code)
+    assert await process.wait() == 0
 
 
 async def test_a2a_streaming_chunks_over_asgi():

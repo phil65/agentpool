@@ -224,7 +224,8 @@ async def test_a_conversation_from_elsewhere_is_taken_over() -> None:
     assert said[3].startswith("tool: ")  # The call without a result is closed out
     assert said[4] == "user: Who am I?"
     assert said[5].startswith("user: Binary")
-    assert len(said) == 6
+    # pydantic-ai >= 2.84 tells the model that it doesn't have the tool the history used
+    assert ["no longer available: `f`" in line for line in said[6:]] == [True]
     for told in ("Be brief.", "Page:\ncheckout", '{"n": 7}'):
         assert told in model.instructions[0]
     assert "checkout" not in model.instructions[1]  # The next request had no context
