@@ -112,3 +112,15 @@ def test_serve_agui_refuses_non_loopback_without_token(monkeypatch: pytest.Monke
     assert result.exit_code == 2
     # Rich colours the message on CI (GITHUB_ACTIONS forces colour): compare the plain text
     assert "requires --token" in click.unstyle(result.output)
+
+
+def test_serve_a2a_refuses_non_loopback_without_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    import click
+    from typer.testing import CliRunner
+
+    from agentpool_cli.__main__ import cli
+
+    monkeypatch.delenv("AGENTPOOL_A2A_TOKEN", raising=False)
+    result = CliRunner().invoke(cli, ["serve-a2a", "--host", "0.0.0.0"])
+    assert result.exit_code == 2
+    assert "requires --token" in click.unstyle(result.output)

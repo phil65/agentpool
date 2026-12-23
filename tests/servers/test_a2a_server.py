@@ -116,23 +116,14 @@ async def test_a2a_server_app_creation(simple_agent_pool: AgentPool):
         assert len(routes) == EXPECTED_ROUTES
 
 
-@pytest.mark.skip(reason="Requires specific YAML schema - integration test")
 async def test_a2a_server_from_config(tmp_path):
     """Test A2AServer creation from config file."""
     pytest.importorskip("starlette")
 
-    # Create a minimal config file
     config_content = """
-    environments:
-      test:
-        type: inline
-        module_path: agentpool
-        class_name: Agent
-
     agents:
       test_agent:
-        name: test_agent
-        environment: test
+        type: native
         model: test
         system_prompt: You are a test agent
     """
@@ -269,6 +260,165 @@ async def test_a2a_cancel_stops_the_running_task():
                 task = await _wait_done(client, task_id)
                 assert task["status"]["state"] == "canceled"
                 await asyncio.wait_for(stopped.wait(), 5)  # The agent run was interrupted
+
+
+async def test_a2a_streaming_chunks_over_asgi():
+    """message/stream emits working status, incremental artifact chunks, and completed status."""
+    from fasta2a.client import A2AClient
+    import httpx
+
+    async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        yield "hel"
+        yield "lo "
+        yield "world"
+
+    async with AgentPool() as pool:
+        await pool.add_agent(Agent(name="bot", model=FunctionModel(stream_function=stream)))
+        server = A2AServer(pool, port=TEST_PORT_BASE + 11)
+        app = await server.create_app()
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+                client = A2AClient("http://test/bot", http_client=http)
+                message = {"role": "user", "parts": [{"text": "hi"}], "message_id": "m1"}
+                events = [e["result"] async for e in client.stream_message(message)]  # type: ignore[arg-type]
+
+                assert "task" in events[0]
+                task_id = events[0]["task"]["id"]
+                assert events[0]["task"]["status"]["state"] == "submitted"
+
+                statuses = [
+                    e["status_update"]["status"]["state"] for e in events if "status_update" in e
+                ]
+                assert statuses == ["working", "completed"]
+
+                artifact_events = [e["artifact_update"] for e in events if "artifact_update" in e]
+                assert len(artifact_events) >= 2
+                artifact_ids = {ev["artifact"]["artifact_id"] for ev in artifact_events}
+                assert len(artifact_ids) == 1
+                assert artifact_events[0].get("append") is False
+                assert artifact_events[-1].get("last_chunk") is True
+                joined = "".join(
+                    p.get("text", "") for ev in artifact_events for p in ev["artifact"]["parts"]
+                )
+                assert joined == "hello world"
+
+                # Stored task has the same artifact_id and complete text
+                stored = (await client.get_task(task_id))["result"]
+                assert stored["status"]["state"] == "completed"
+                assert stored["artifacts"][0]["artifact_id"] == next(iter(artifact_ids))
+                assert stored["artifacts"][0]["parts"][0]["text"] == "hello world"
+                # Context lock was evicted once idle
+                assert not server.workers["bot"]._context_locks
+                assert not server.workers["bot"]._context_waiters
+
+
+async def test_a2a_streaming_callback_agent():
+    """Callback agents emit their artifact and close the stream on message/stream."""
+    from fasta2a.client import A2AClient
+    import httpx
+
+    async with AgentPool() as pool:
+        await pool.add_agent(Agent.from_callback(name="cb", callback=lambda m: f"echo:{m}"))
+        server = A2AServer(pool, port=TEST_PORT_BASE + 12)
+        app = await server.create_app()
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+                client = A2AClient("http://test/cb", http_client=http)
+                message = {"role": "user", "parts": [{"text": "ping"}], "message_id": "m1"}
+                events = [e["result"] async for e in client.stream_message(message)]  # type: ignore[arg-type]
+
+                artifact_events = [e["artifact_update"] for e in events if "artifact_update" in e]
+                assert artifact_events
+                assert artifact_events[-1]["last_chunk"] is True
+                joined = "".join(
+                    p.get("text", "") for ev in artifact_events for p in ev["artifact"]["parts"]
+                )
+                assert joined == "echo:ping"
+
+
+async def test_a2a_streaming_structured_output():
+    """Structured-output agents emit their Data artifact on message/stream."""
+    from fasta2a.client import A2AClient
+    import httpx
+    from pydantic import BaseModel
+    from pydantic_ai.models.test import TestModel
+
+    class Answer(BaseModel):
+        value: int
+
+    async with AgentPool() as pool:
+        await pool.add_agent(Agent(name="struct", model=TestModel(), output_type=Answer))
+        server = A2AServer(pool, port=TEST_PORT_BASE + 15)
+        app = await server.create_app()
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+                client = A2AClient("http://test/struct", http_client=http)
+                message = {"role": "user", "parts": [{"text": "go"}], "message_id": "m1"}
+                events = [e["result"] async for e in client.stream_message(message)]  # type: ignore[arg-type]
+
+                artifact_events = [e["artifact_update"] for e in events if "artifact_update" in e]
+                assert len(artifact_events) == 1
+                assert artifact_events[0]["last_chunk"] is True
+                part = artifact_events[0]["artifact"]["parts"][0]
+                assert part["data"] == {"result": {"value": 0}}
+                assert "json_schema" in part["metadata"]
+
+
+async def test_a2a_data_part_input():
+    """Structured DataPart inputs are serialized to JSON for the agent."""
+    from fasta2a.client import A2AClient
+    import httpx
+
+    async with AgentPool() as pool:
+        await pool.add_agent(Agent(name="bot", model=_echo_model()))
+        server = A2AServer(pool, port=TEST_PORT_BASE + 13)
+        app = await server.create_app()
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+                client = A2AClient("http://test/bot", http_client=http)
+                message = {"role": "user", "parts": [{"data": {"x": 42}}], "message_id": "m1"}
+                sent = await client.send_message(message)  # type: ignore[arg-type]
+                task = await _wait_done(client, sent["result"]["task"]["id"])
+                assert task["status"]["state"] == "completed"
+                assert task["artifacts"][0]["parts"][0]["text"] == '{"x": 42}'
+
+
+async def test_a2a_public_url_skills_and_security_schemes():
+    """public_url, skills, and bearer securitySchemes are reflected in the Agent Card."""
+    import httpx
+
+    async with AgentPool() as pool:
+        await pool.add_agent(
+            Agent(name="bot", description="Answers questions", model=_echo_model())
+        )
+        server = A2AServer(
+            pool,
+            host="0.0.0.0",
+            port=TEST_PORT_BASE + 14,
+            public_url="https://agents.example.com/",
+            token="secret",
+        )
+        assert server.get_agent_url("bot") == "https://agents.example.com/bot"
+        assert (
+            server.get_agent_card_url("bot")
+            == "https://agents.example.com/bot/.well-known/agent-card.json"
+        )
+        app = await server.create_app()
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+                headers = {"Authorization": "Bearer secret"}
+                card = (await http.get("/bot/.well-known/agent-card.json", headers=headers)).json()
+                assert card["supportedInterfaces"][0]["url"] == "https://agents.example.com/bot"
+                assert card["skills"][0]["id"] == "bot"
+                assert card["skills"][0]["description"] == "Answers questions"
+                scheme = card["securitySchemes"]["bearer"]["httpAuthSecurityScheme"]["scheme"]
+                assert scheme == "bearer"
+                assert card["securityRequirements"] == [{"schemes": {"bearer": []}}]
 
 
 if __name__ == "__main__":

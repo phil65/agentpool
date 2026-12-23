@@ -10,6 +10,7 @@ from agentpool_cli.cli_types import LogLevel  # noqa: TC001
 from agentpool_cli.config_info import config_cli
 from agentpool_cli.history import history_cli
 from agentpool_cli.run import run_command
+from agentpool_cli.serve_a2a import a2a_command
 from agentpool_cli.serve_acp import acp_command
 from agentpool_cli.serve_agui import agui_command
 from agentpool_cli.serve_api import api_command
@@ -79,6 +80,7 @@ cli.command(name="list-agents")(list_agents)
 cli.command(name="list-configs")(list_configs)
 cli.command(name="set")(set_active_file)
 cli.command(name="watch")(watch_command)
+cli.command(name="serve-a2a")(a2a_command)
 cli.command(name="serve-acp")(acp_command)
 cli.command(name="serve-agui")(agui_command)
 cli.command(name="serve-mcp")(serve_command)

@@ -3,6 +3,7 @@ import base64
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from functools import partial
+import json
 from typing import TYPE_CHECKING, Any
 import uuid
 
@@ -21,13 +22,17 @@ from pydantic_ai import (
     ModelMessage,
     ModelRequest,
     ModelResponse,
+    PartDeltaEvent,
+    PartStartEvent,
     TextPart,
+    TextPartDelta,
     ThinkingPart,
     ToolCallPart,
     UserPromptPart,
     VideoUrl,
 )
 
+from agentpool.agents.events import StreamCompleteEvent
 from agentpool.log import get_logger
 from agentpool.sessions.session import Session
 
@@ -100,7 +105,7 @@ def agent_to_a2a(
         name=name or agent.name,
         url=url,
         version=version,
-        description=description,
+        description=description or agent.description,
         provider=provider,
         skills=skills,
         debug=debug,
@@ -121,14 +126,16 @@ class AgentWorker[WorkerOutputT, AgentDepsT](Worker[Session]):  # type: ignore[m
     """
 
     agent: BaseAgent[AgentDepsT, WorkerOutputT]
-    _runs: dict[str, asyncio.Task[ChatMessage[WorkerOutputT]]] = field(
+    _runs: dict[str, asyncio.Task[tuple[ChatMessage[WorkerOutputT], str, int]]] = field(
         default_factory=dict, init=False, repr=False
     )
     """The agent runs of the tasks running now, by task id."""
     _canceled: set[str] = field(default_factory=set, init=False, repr=False)
     """Running tasks a cancel was asked for (an agent may end a canceled run with a result)."""
     _context_locks: dict[str, asyncio.Lock] = field(default_factory=dict, init=False, repr=False)
-    """One lock per context: its tasks are turns of one session, run one after another."""
+    """One lock per active context: its tasks are turns of one session, run one after another."""
+    _context_waiters: dict[str, int] = field(default_factory=dict, init=False, repr=False)
+    """Active/queued task counts per context, used to evict idle locks."""
 
     async def _loop(self) -> None:
         """Handle task operations as they come: a cancel reaches a task while it runs.
@@ -148,10 +155,57 @@ class AgentWorker[WorkerOutputT, AgentDepsT](Worker[Session]):  # type: ignore[m
             raise ValueError(f"Task {params['id']} not found")  # pragma: no cover
         context_id = task["context_id"]
         lock = self._context_locks.setdefault(context_id, asyncio.Lock())
-        async with lock:
-            await self._run_task(params["id"], context_id)
+        self._context_waiters[context_id] = self._context_waiters.get(context_id, 0) + 1
+        try:
+            async with lock:
+                await self._run_task(params, context_id)
+        finally:
+            remaining = self._context_waiters[context_id] - 1
+            if remaining <= 0:
+                self._context_waiters.pop(context_id, None)
+                self._context_locks.pop(context_id, None)
+            else:
+                self._context_waiters[context_id] = remaining
 
-    async def _run_task(self, task_id: str, context_id: str) -> None:
+    async def _execute_stream(
+        self,
+        prompts: list[UserContent],
+        session: Session,
+        task_id: str,
+        context_id: str,
+    ) -> tuple[ChatMessage[WorkerOutputT], str, int]:
+        """Run the agent stream, publishing text chunks as A2A artifact updates."""
+        artifact_id = str(uuid.uuid4())
+        streamed_chunks = 0
+        final_message: ChatMessage[WorkerOutputT] | None = None
+        async for event in self.agent.run_stream(*prompts, session=session):
+            match event:
+                case PartStartEvent(part=TextPart(content=delta)) if delta:
+                    await self.publish_artifact(
+                        task_id,
+                        context_id,
+                        Artifact(artifact_id=artifact_id, name="result", parts=[Part(text=delta)]),
+                        append=streamed_chunks > 0,
+                        last_chunk=False,
+                    )
+                    streamed_chunks += 1
+                case PartDeltaEvent(delta=TextPartDelta(content_delta=delta)) if delta:
+                    await self.publish_artifact(
+                        task_id,
+                        context_id,
+                        Artifact(artifact_id=artifact_id, name="result", parts=[Part(text=delta)]),
+                        append=streamed_chunks > 0,
+                        last_chunk=False,
+                    )
+                    streamed_chunks += 1
+                case StreamCompleteEvent(message=message):
+                    final_message = message
+        if final_message is None:
+            raise RuntimeError("No final message received from stream")
+        return final_message, artifact_id, streamed_chunks
+
+    async def _run_task(self, params: TaskSendParams, context_id: str) -> None:
+        task_id = params["id"]
         task = await self.storage.load_task(task_id)
         if task is None:
             raise ValueError(f"Task {task_id} not found")  # pragma: no cover
@@ -164,18 +218,20 @@ class AgentWorker[WorkerOutputT, AgentDepsT](Worker[Session]):  # type: ignore[m
                 raise ValueError(f"Task {task_id} has already been processed (state: {state})")
 
         await self.storage.update_task(task_id, state="working")
+        await self.publish_status(task_id, context_id, "working")
         session = await self.storage.load_context(context_id)
         if session is None:
             session = self._create_session(context_id)
             await self.storage.update_context(context_id, session)
         prompts = [
             content
-            for message in task.get("history", [])
-            if message["role"] == "user"
-            for part in _request_parts_from_a2a(message["parts"])
+            for part in _request_parts_from_a2a(params["message"]["parts"])
             for content in _prompt_contents(part)
         ]
-        run = asyncio.create_task(self.agent.run(*prompts, session=session), name=f"a2a-{task_id}")
+        run = asyncio.create_task(
+            self._execute_stream(prompts, session, task_id, context_id),
+            name=f"a2a-{task_id}",
+        )
         self._runs[task_id] = run
         try:
             # ``wait`` doesn't raise when ``run`` is cancelled, only when this task is
@@ -191,32 +247,46 @@ class AgentWorker[WorkerOutputT, AgentDepsT](Worker[Session]):  # type: ignore[m
             await self.storage.update_task(task_id, state="canceled")
             return
         try:
-            result = run.result()
-            # Convert new messages to A2A format for task history
-            a2a_messages: list[Message] = []
-            for message in result.messages:
-                if isinstance(message, ModelRequest):
-                    # Skip user prompts - they're already in task history
-                    continue
-                # Convert response parts to A2A format
-                a2a_parts = _response_parts_to_a2a(message.parts)
-                if a2a_parts:  # Add if there are visible parts (text/thinking)
-                    id_ = str(uuid.uuid4())
-                    msg = Message(role="agent", parts=a2a_parts, message_id=id_)
-                    a2a_messages.append(msg)
-            if not a2a_messages and isinstance(result.content, str):
-                # Backends without pydantic-ai messages (callbacks, external agents)
-                msg = Message(
-                    role="agent", parts=[Part(text=result.content)], message_id=str(uuid.uuid4())
-                )
-                a2a_messages.append(msg)
-            artifacts = self.build_artifacts(result.content)
+            result, artifact_id, streamed_chunks = run.result()
+            a2a_messages = _collect_response_messages(result)
+            reuse_id = (
+                artifact_id if streamed_chunks > 0 and isinstance(result.content, str) else None
+            )
+            artifacts = self.build_artifacts(result.content, artifact_id=reuse_id)
+            await self._publish_final_artifacts(
+                task_id, context_id, artifact_id, streamed_chunks, result.content, artifacts
+            )
         except Exception:
             await self.storage.update_task(task_id, state="failed")
             raise
         else:
             await self.storage.update_task(
                 task_id, state="completed", new_artifacts=artifacts, new_messages=a2a_messages
+            )
+
+    async def _publish_final_artifacts(
+        self,
+        task_id: str,
+        context_id: str,
+        artifact_id: str,
+        streamed_chunks: int,
+        content: WorkerOutputT,
+        artifacts: list[Artifact],
+    ) -> None:
+        """Close any streamed text artifact and publish non-streamed artifacts."""
+        if streamed_chunks > 0:
+            await self.publish_artifact(
+                task_id,
+                context_id,
+                Artifact(artifact_id=artifact_id, name="result", parts=[Part(text="")]),
+                append=True,
+                last_chunk=True,
+            )
+            if isinstance(content, str):
+                return
+        for artifact in artifacts:
+            await self.publish_artifact(
+                task_id, context_id, artifact, append=False, last_chunk=True
             )
 
     def _create_session(self, context_id: str) -> Session:
@@ -238,14 +308,16 @@ class AgentWorker[WorkerOutputT, AgentDepsT](Worker[Session]):  # type: ignore[m
         if task is not None and task["status"]["state"] not in FINAL_STATES:
             await self.storage.update_task(task_id, state="canceled")
 
-    def build_artifacts(self, result: WorkerOutputT) -> list[Artifact]:
+    def build_artifacts(
+        self, result: WorkerOutputT, *, artifact_id: str | None = None
+    ) -> list[Artifact]:
         """Build artifacts from agent result.
 
         All agent outputs become artifacts to mark them as durable task outputs.
         For string results, we use a text part. For structured data, we use a data part.
         Metadata is included to preserve type information.
         """
-        artifact_id = str(uuid.uuid4())
+        artifact_id = artifact_id or str(uuid.uuid4())
         part = self._convert_result_to_part(result)
         return [Artifact(artifact_id=artifact_id, name="result", parts=[part])]
 
@@ -273,6 +345,23 @@ class AgentWorker[WorkerOutputT, AgentDepsT](Worker[Session]):  # type: ignore[m
                     ModelResponse(parts=_response_parts_from_a2a(message["parts"]))
                 )
         return model_messages
+
+
+def _collect_response_messages(result: ChatMessage[Any]) -> list[Message]:
+    """Convert an agent's final response messages into A2A history messages."""
+    a2a_messages: list[Message] = []
+    for message in result.messages:
+        if isinstance(message, ModelRequest):
+            continue
+        a2a_parts = _response_parts_to_a2a(message.parts)
+        if a2a_parts:
+            msg = Message(role="agent", parts=a2a_parts, message_id=str(uuid.uuid4()))
+            a2a_messages.append(msg)
+    if not a2a_messages and isinstance(result.content, str):
+        # Backends without pydantic-ai messages (callbacks, external agents)
+        msg = Message(role="agent", parts=[Part(text=result.content)], message_id=str(uuid.uuid4()))
+        a2a_messages.append(msg)
+    return a2a_messages
 
 
 def _request_parts_from_a2a(parts: list[Part]) -> list[ModelRequestPart]:
@@ -310,7 +399,7 @@ def _request_parts_from_a2a(parts: list[Part]) -> list[ModelRequestPart]:
                 raise ValueError(f"Unsupported file type: {url}")  # pragma: no cover
             model_parts.append(UserPromptPart(content=[content]))
         elif "data" in part:
-            raise NotImplementedError("Data parts are not supported yet.")
+            model_parts.append(UserPromptPart(content=json.dumps(part["data"])))
         else:  # pragma: no cover
             raise ValueError(f"Unsupported part: {part}")
     return model_parts
@@ -344,8 +433,8 @@ def _response_parts_from_a2a(parts: list[Part]) -> list[ModelResponsePart]:
             model_parts.append(TextPart(content=part["text"]))
         elif "raw" in part or "url" in part:  # pragma: no cover
             raise NotImplementedError("File parts are not supported yet.")
-        elif "data" in part:  # pragma: no cover
-            raise NotImplementedError("Data parts are not supported yet.")
+        elif "data" in part:
+            model_parts.append(TextPart(content=json.dumps(part["data"])))
         else:  # pragma: no cover
             raise ValueError(f"Unsupported part: {part}")
     return model_parts

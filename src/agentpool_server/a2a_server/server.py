@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from starlette.types import ASGIApp, Receive, Scope, Send
 
     from agentpool import AgentPool
+    from agentpool_server.a2a_server.agent_worker import AgentWorker
 
 
 logger = get_logger(__name__)
@@ -74,6 +75,7 @@ class A2AServer(HTTPServer):
         name: str | None = None,
         host: str = "localhost",
         port: int = DEFAULT_PORT,
+        public_url: str | None = None,
         raise_exceptions: bool = False,
         token: str | None = None,
     ) -> None:
@@ -84,6 +86,9 @@ class A2AServer(HTTPServer):
             name: Optional server name (auto-generated if None)
             host: Host to bind server to. A non-loopback host requires ``token``.
             port: Port to bind server to
+            public_url: Base URL advertised in agent cards (e.g. ``https://agents.example.com``);
+                defaults to ``http://{host}:{port}``. Useful when binding ``0.0.0.0`` or behind
+                a reverse proxy.
             raise_exceptions: Whether to raise exceptions during server start
             token: Token clients must send as ``Authorization: Bearer <token>``. None:
                 no authentication (only allowed on a loopback host).
@@ -99,12 +104,25 @@ class A2AServer(HTTPServer):
             raise_exceptions=raise_exceptions,
             token=token,
         )
+        self.public_url = public_url.rstrip("/") if public_url else None
         self.apps: dict[str, FastA2A] = {}
         """One FastA2A app per agent (task storage, broker and worker live for the server)."""
+        self.workers: dict[str, AgentWorker[Any, Any]] = {}
+        """One worker per agent, keyed by agent name."""
+
+    @property
+    def _advertised_base_url(self) -> str:
+        return self.public_url or self.base_url
 
     def _create_agent_app(self, agent_name: str) -> FastA2A:
         from fasta2a import FastA2A  # type: ignore[import-untyped]
         from fasta2a.broker import InMemoryBroker  # type: ignore[import-untyped]
+        from fasta2a.schema import (  # type: ignore[import-untyped]
+            HttpSecurityScheme,
+            SecurityRequirement,
+            SecurityScheme,
+            Skill,
+        )
         from fasta2a.storage import InMemoryStorage  # type: ignore[import-untyped]
 
         from agentpool_server.a2a_server.agent_worker import AgentWorker, worker_lifespan
@@ -112,15 +130,38 @@ class A2AServer(HTTPServer):
         agent = self.pool.all_agents[agent_name]
         storage: InMemoryStorage[Any] = InMemoryStorage()
         broker = InMemoryBroker()
-        worker = AgentWorker(agent=agent, broker=broker, storage=storage)
+        worker: AgentWorker[Any, Any] = AgentWorker(agent=agent, broker=broker, storage=storage)
+        self.workers[agent_name] = worker
         # The pool owns the agent's lifecycle: the app runs only its task manager + worker.
         lifespan = partial(worker_lifespan, worker=worker, agent=None)
+        security_schemes: dict[str, SecurityScheme] | None = None
+        security_requirements: list[SecurityRequirement] | None = None
+        if self.token is not None:
+            security_schemes = {
+                "bearer": SecurityScheme(
+                    http_auth_security_scheme=HttpSecurityScheme(scheme="bearer")
+                )
+            }
+            security_requirements = [SecurityRequirement(schemes={"bearer": []})]
+        skills = [
+            Skill(
+                id=agent.name,
+                name=agent.name,
+                description=agent.description or f"Run the {agent.name} agent",
+                tags=[],
+                input_modes=["application/json", "text/plain"],
+                output_modes=["application/json", "text/plain"],
+            )
+        ]
         return FastA2A(
             storage=storage,
             broker=broker,
             name=agent.name,
             description=agent.description,
             url=self.get_agent_url(agent_name),
+            skills=skills,
+            security_schemes=security_schemes,
+            security_requirements=security_requirements,
             lifespan=lifespan,
         )
 
@@ -137,6 +178,7 @@ class A2AServer(HTTPServer):
         from starlette.routing import Mount, Route
 
         routes: list[BaseRoute] = []
+        self.workers = {}
         self.apps = {name: self._create_agent_app(name) for name in self.pool.all_agents}
         for agent_name, app in self.apps.items():
             prefix = f"/{agent_name}"
@@ -184,7 +226,7 @@ class A2AServer(HTTPServer):
         Returns:
             Full URL for the agent's A2A endpoint
         """
-        return f"{self.base_url}/{agent_name}"
+        return f"{self._advertised_base_url}/{agent_name}"
 
     def get_agent_card_url(self, agent_name: str) -> str:
         """Get the agent card URL for a specific agent.
@@ -195,7 +237,7 @@ class A2AServer(HTTPServer):
         Returns:
             Full URL for the agent's A2A card endpoint
         """
-        return f"{self.base_url}/{agent_name}/.well-known/agent-card.json"
+        return f"{self._advertised_base_url}/{agent_name}/.well-known/agent-card.json"
 
     def list_agent_routes(self) -> dict[str, dict[str, str]]:
         """List all agent routes.
@@ -207,7 +249,7 @@ class A2AServer(HTTPServer):
             name: {
                 "endpoint": self.get_agent_url(name),
                 "agent_card": self.get_agent_card_url(name),
-                "docs": f"{self.base_url}/{name}/docs",
+                "docs": f"{self._advertised_base_url}/{name}/docs",
             }
             for name in self.pool.all_agents
         }
