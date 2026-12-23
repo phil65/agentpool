@@ -171,13 +171,18 @@ def replace_match(content: str, match: MatchRange, old_text: str, new_text: str)
     ``old_text`` stays.
     """
     start, end = _match_span(content, match)
-    old, new = old_text.strip("\n"), new_text.strip("\n")
     newline = "\r\n" if "\r\n" in content[start : end + 2] else "\n"
-    old, new = old.replace("\n", newline), new.replace("\n", newline)
-    if (index := content.find(old, start, end)) >= 0:
+    old = old_text.removesuffix("\n").replace("\n", newline)
+    new = new_text.removesuffix("\n").replace("\n", newline)
+    core = old.strip("\r\n")
+    # The match may leave out blank lines at the edges of old_text
+    margin = len(old) - len(core) + len(newline)
+    if (index := content.find(old, max(start - margin, 0), end + margin)) >= 0:
         start, end = index, index + len(old)
-    else:  # Fuzzy match: replaced as a whole
-        new = new_text.removesuffix("\n").replace("\n", newline)
+    elif (index := content.find(core, start, end)) >= 0:
+        start, end = index, index + len(core)
+        new = new.strip("\r\n")
+    # else a fuzzy match: replaced as a whole
     if not new_text and content.startswith(newline, end):
         end += len(newline)  # Removed lines leave no empty line behind
     return content[:start] + new + content[end:]

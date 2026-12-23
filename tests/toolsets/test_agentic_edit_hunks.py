@@ -56,6 +56,21 @@ CASES = [
         SOURCE.replace("import os\nimport sys", "import sys\nfrom os import path"),
         id="replaces several lines",
     ),
+    pytest.param(
+        "<diff>\n import sys\n+import json\n \n \n</diff>",
+        SOURCE.replace("import sys\n", "import sys\nimport json\n"),
+        id="ends with blank context lines",
+    ),
+    pytest.param(
+        "<diff>\n-\n-\n+\n def main():\n</diff>",
+        SOURCE.replace("\n\n\ndef main", "\n\ndef main"),
+        id="removes a blank line at the start",
+    ),
+    pytest.param(
+        "<diff>\n     unused = 1\n+\n+    return\n+\n</diff>",
+        SOURCE.replace("unused = 1\n", "unused = 1\n\n    return\n\n"),
+        id="adds blank lines",
+    ),
 ]
 
 
