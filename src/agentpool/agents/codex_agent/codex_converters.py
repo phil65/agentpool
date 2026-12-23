@@ -682,6 +682,7 @@ def _turn_to_chat_messages(  # noqa: PLR0915
         ThreadItemUserMessage,
         ThreadItemWebSearch,
     )
+    from codexed.models.v2_protocol import InputTextFunctionCallOutputContentItem
 
     user_content: list[UserContent] = []
     assistant_responses: list[ModelRequest | ModelResponse] = []  # One per ThreadItem
@@ -691,6 +692,17 @@ def _turn_to_chat_messages(  # noqa: PLR0915
         match item:
             case ThreadItemUserMessage(content=msg_content):
                 user_content.extend(_user_input_to_content(i) for i in msg_content)
+            case ThreadItemFunctionCallOutput(
+                kind="delegation" | "automation", output=output_body
+            ):  # Sent instead of a user message: by another thread or a schedule
+                if isinstance(output_body, str):
+                    user_content.append(output_body)
+                else:
+                    user_content.extend(
+                        part.text
+                        for part in output_body
+                        if isinstance(part, InputTextFunctionCallOutputContentItem)
+                    )
             case ThreadItemAgentMessage(text=text) | ThreadItemPlan(text=text):
                 assistant_responses.append(ModelResponse(parts=[TextPart(content=text)]))
                 last_text = text

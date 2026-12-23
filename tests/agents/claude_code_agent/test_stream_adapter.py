@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any
 
 from clawd_code_sdk.models import PromptSuggestionMessage, StatusSystemMessage, message_adapter
 from pydantic_ai import TextPart
+import pytest
 
 from agentpool.agents.claude_code_agent.server_blocks import REDACTED_THINKING
 from agentpool.agents.claude_code_agent.stream_adapter import ClaudeCodeStreamedResponse
@@ -320,6 +321,33 @@ async def test_api_retry() -> None:
             attempt=2, max_retries=10, delay_ms=1500.0, error="server error", status_code=529
         )
     ]
+
+
+@pytest.mark.parametrize(
+    ("limit", "reason"),
+    [
+        (
+            {"rate_limit_type": "five_hour", "resets_at": 1766505600},
+            "five hour usage limit reached, resets 2025-12-23 16:00 UTC",
+        ),
+        ({"resets_at": 1766505600}, "usage limit reached, resets 2025-12-23 16:00 UTC"),
+    ],
+)
+async def test_api_retry_waits_for_a_usage_limit(limit: dict[str, Any], reason: str) -> None:
+    [event] = await _stream(
+        _system(
+            "api_retry",
+            attempt=1,
+            max_retries=10,
+            retry_delay_ms=7_200_000.0,
+            error_status=429,
+            error="rate_limit",
+            usage_limit=limit,
+        )
+    )
+    assert isinstance(event, RetryEvent)
+    assert event.error == reason
+    assert event.format() == f"Retrying in 120 min, attempt 1/10: {reason} (HTTP 429)"
 
 
 async def test_tool_result_without_tool_call_is_skipped() -> None:

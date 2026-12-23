@@ -863,7 +863,9 @@ class RetryEvent:
         limit = f"/{self.max_retries}" if self.max_retries else ""
         status = f" (HTTP {self.status_code})" if self.status_code else ""
         seconds = self.delay_ms / 1000
-        return f"Retrying in {seconds:.1f}s, attempt {self.attempt}{limit}: {self.error}{status}"
+        # Claude Code can wait hours for a usage limit to reset
+        delay = f"{seconds:.1f}s" if seconds < 120 else f"{seconds / 60:.0f} min"  # noqa: PLR2004
+        return f"Retrying in {delay}, attempt {self.attempt}{limit}: {self.error}{status}"
 
 
 @dataclass(kw_only=True)

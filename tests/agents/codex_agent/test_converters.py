@@ -1,11 +1,15 @@
 """What goes to Codex: prompts and MCP servers; and how its items are shown."""
 
 import base64
+from typing import Any
 
 from codexed.models import (
+    ThreadItemAgentMessage,
     ThreadItemCollabAgentToolCall,
     ThreadItemCommandExecution,
+    ThreadItemFunctionCallOutput,
     ThreadItemImageGeneration,
+    Turn,
 )
 from pydantic import HttpUrl
 from pydantic_ai import AudioUrl, BinaryContent, DocumentUrl, ImageUrl
@@ -16,6 +20,7 @@ from agentpool.agents.codex_agent.codex_converters import (
     _format_tool_result,
     mcp_config_to_codex,
     tool_start,
+    turns_to_chat_messages,
     user_content_to_codex,
 )
 from agentpool_config.mcp_server import SSEMCPServerConfig, StdioMCPServerConfig
@@ -118,3 +123,22 @@ async def test_a_commands_output_is_its_result(output: str | None, shown: str) -
     )
     item.aggregated_output = output
     assert await _format_tool_result(item) == shown
+
+
+@pytest.mark.parametrize("kind", ["delegation", "automation"])
+@pytest.mark.parametrize(
+    "output", ["Check the build", [{"type": "input_text", "text": "Check the build"}]]
+)
+def test_a_turn_started_without_a_user_message_is_loaded(kind: Any, output: Any) -> None:
+    prompt = ThreadItemFunctionCallOutput(id="1", name="job", output=output, kind=kind)
+    answer = ThreadItemAgentMessage(id="2", text="It passes")
+    turn = Turn(id="t", status="completed", items=[prompt, answer])
+    asked, answered = turns_to_chat_messages([turn], "thread")
+    assert (asked.role, asked.content) == ("user", ["Check the build"])
+    assert (answered.role, answered.content) == ("assistant", "It passes")
+
+
+def test_a_tool_result_is_no_prompt() -> None:
+    result = ThreadItemFunctionCallOutput(id="1", name="job", output="ok", kind="toolResult")
+    turn = Turn(id="t", status="completed", items=[result])
+    assert turns_to_chat_messages([turn], "thread") == []

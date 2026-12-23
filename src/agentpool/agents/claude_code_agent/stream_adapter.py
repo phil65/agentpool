@@ -84,7 +84,11 @@ from agentpool.agents.claude_code_agent.converters import (
     to_bash_display,
     tool_result_events,
 )
-from agentpool.agents.claude_code_agent.notices import RateLimitNotices, message_notice
+from agentpool.agents.claude_code_agent.notices import (
+    RateLimitNotices,
+    message_notice,
+    retry_reason,
+)
 from agentpool.agents.claude_code_agent.server_blocks import (
     REDACTED_THINKING,
     server_block_events,
@@ -524,7 +528,7 @@ class ClaudeCodeStreamedResponse(StreamedResponse):
                         attempt=attempt,
                         max_retries=message.max_retries,
                         delay_ms=message.retry_delay_ms,
-                        error="no response" if message.no_response else error.replace("_", " "),
+                        error=retry_reason(message, error),
                         status_code=message.error_status,
                     )
 

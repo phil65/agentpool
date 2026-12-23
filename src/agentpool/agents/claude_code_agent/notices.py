@@ -1,6 +1,7 @@
 """Claude Code warnings and errors that are shown to the user as ``NoticeEvent``."""
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, assert_never
 
 from clawd_code_sdk.models import (
@@ -19,7 +20,7 @@ from agentpool.agents.events import NoticeEvent
 
 
 if TYPE_CHECKING:
-    from clawd_code_sdk.models import RateLimitInfo
+    from clawd_code_sdk.models import APIRetrySystemMessage, RateLimitInfo
 
     from agentpool.agents.events.events import NoticeSeverity
 
@@ -91,6 +92,15 @@ def message_notice(message: NoticeMessage) -> NoticeEvent | None:  # noqa: PLR09
             return rate_limit_notice(info)
         case _ as unreachable:
             assert_never(unreachable)
+
+
+def retry_reason(message: APIRetrySystemMessage, error: str) -> str:
+    """Why the CLI retries a request, with the reset time while it waits for a usage limit."""
+    if (limit := message.usage_limit) is not None:
+        name = limit.get("rate_limit_type", "").replace("_", " ")
+        resets = datetime.fromtimestamp(limit["resets_at"], UTC)
+        return f"{name} usage limit reached, resets {resets:%Y-%m-%d %H:%M} UTC".lstrip()
+    return "no response" if message.no_response else error.replace("_", " ")
 
 
 def rate_limit_notice(info: RateLimitInfo) -> NoticeEvent | None:
