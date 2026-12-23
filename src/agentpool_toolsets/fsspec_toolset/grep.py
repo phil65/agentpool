@@ -105,7 +105,7 @@ def _is_path_inside_ignored_dir(path: str) -> bool:
     for ignored in ignored_dirs:
         if (
             path.startswith((f"{ignored}/", f"./{ignored}/"))
-            or f"/{ignored}/" in path
+            or f"/{ignored}/" in f"{path}/"  # Also the directory itself
             or path == ignored
         ):
             return True
@@ -133,7 +133,7 @@ def _filter_exclude_patterns(path: str, exclude_patterns: list[str]) -> list[str
         # e.g., path=".venv/lib/python" should not exclude ".venv/"
         if not (
             path.startswith((pattern_normalized, f"./{pattern_normalized}"))
-            or f"/{pattern_normalized}/" in path
+            or f"/{pattern_normalized}/" in f"{path}/"  # Also the directory itself
         ):
             filtered.append(pattern)
     return filtered
@@ -313,6 +313,7 @@ def _build_gnu_grep_command(
         "grep",
         "-r",
         "-n",
+        "-H",  # File name also when the path is a single file
         "--null",  # NUL after the file name: separates it from `:` (match) / `-` (context)
         "-I",  # Skip binary files
         "-E",  # Extended regex
@@ -457,7 +458,7 @@ def _format_matches(matches: list[dict[str, Any]], was_truncated: bool) -> dict[
     }
 
 
-async def grep_with_fsspec(
+async def grep_with_fsspec(  # noqa: PLR0915
     fs: AsyncFileSystem,
     pattern: str,
     path: str,
@@ -473,8 +474,8 @@ async def grep_with_fsspec(
     Args:
         fs: FSSpec filesystem instance
         pattern: Regex pattern to search for
-        path: Base directory to search in
-        file_pattern: Glob pattern to filter files
+        path: Directory or file path to search
+        file_pattern: Glob pattern to filter files (below a directory)
         case_sensitive: Whether search is case-sensitive
         max_matches: Maximum total matches across all files
         max_output_bytes: Maximum total output bytes
@@ -489,14 +490,17 @@ async def grep_with_fsspec(
     except re.error as e:
         return {"error": f"Invalid regex pattern: {e}"}
 
-    # The base is a path, not a pattern ([id] directories of web routes)
-    glob_path = f"{glob.escape(path.rstrip('/'))}/{file_pattern}"
     matches: list[dict[str, Any]] = []
     match_count = 0
     total_bytes = 0
     was_truncated = False
     try:
-        file_paths = await filter_listing(fs, path, await fs._glob(glob_path))
+        if await fs._isfile(path):
+            file_paths = [path]
+        else:
+            # The base is a path, not a pattern ([id] directories of web routes)
+            glob_path = f"{glob.escape(path.rstrip('/'))}/{file_pattern}"
+            file_paths = await filter_listing(fs, path, await fs._glob(glob_path))
         for file_path in file_paths:
             if was_truncated or total_bytes >= max_output_bytes:
                 was_truncated = True
