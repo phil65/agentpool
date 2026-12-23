@@ -86,14 +86,14 @@ def mcp_config_to_antigravity(config: MCPServerConfig) -> McpServerConfig | None
                 env=dict(env) if env else None,
                 timeout_seconds=int(config.timeout) if config.timeout else None,
             )
-        case StreamableHTTPMCPServerConfig(url=url, headers=headers):
+        case StreamableHTTPMCPServerConfig(url=url, resolved_headers=headers):
             return McpStreamableHttpServer(
                 name=server_name,
                 url=str(url),
                 headers=dict(headers) if headers else None,
                 timeout=float(config.timeout) if config.timeout else 30.0,
             )
-        case SSEMCPServerConfig(url=url, headers=headers):
+        case SSEMCPServerConfig(url=url, resolved_headers=headers):
             return McpStreamableHttpServer(
                 name=server_name,
                 url=str(url),

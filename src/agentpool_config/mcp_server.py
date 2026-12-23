@@ -327,14 +327,28 @@ class SSEMCPServerConfig(BaseMCPServerConfig):
     )
     """URL of the SSE server endpoint."""
 
-    headers: dict[str, str] | None = Field(default=None, title="HTTP headers")
-    """Headers to send with the SSE request."""
+    headers: dict[str, str] | None = Field(
+        default=None,
+        examples=[{"Authorization": "Bearer ${MY_TOKEN}"}],
+        title="HTTP headers",
+    )
+    """Headers to send with the SSE request.
+
+    ``${VAR}`` is an environment variable (``$$`` a ``$``).
+    """
 
     auth: MCPServerAuthSettings = Field(
         default_factory=MCPServerAuthSettings,
         title="Authentication settings",
     )
     """OAuth settings for the SSE server."""
+
+    @property
+    def resolved_headers(self) -> dict[str, str] | None:
+        """``headers`` with their ``${VAR}`` references to environment variables expanded."""
+        from agentpool.utils.env_refs import expand_env_refs
+
+        return expand_env_refs(self.headers) if self.headers else None
 
     @property
     def client_id(self) -> str:
@@ -370,7 +384,7 @@ class SSEMCPServerConfig(BaseMCPServerConfig):
         from pydantic_ai.mcp import MCPToolset
 
         auth = self.auth.to_fastmcp_auth() if self.auth.oauth else None
-        transport = SSETransport(url=str(self.url), headers=self.headers, auth=auth)
+        transport = SSETransport(url=str(self.url), headers=self.resolved_headers, auth=auth)
         return MCPToolset(transport, id=self.name, init_timeout=self.init_timeout)
 
 
@@ -391,14 +405,28 @@ class StreamableHTTPMCPServerConfig(BaseMCPServerConfig):
     )
     """URL of the HTTP server endpoint."""
 
-    headers: dict[str, str] | None = Field(default=None, title="HTTP headers")
-    """Headers to send with the HTTP request."""
+    headers: dict[str, str] | None = Field(
+        default=None,
+        examples=[{"Authorization": "Bearer ${MY_TOKEN}"}],
+        title="HTTP headers",
+    )
+    """Headers to send with the HTTP request.
+
+    ``${VAR}`` is an environment variable (``$$`` a ``$``).
+    """
 
     auth: MCPServerAuthSettings = Field(
         default_factory=MCPServerAuthSettings,
         title="Authentication settings",
     )
     """OAuth settings for the HTTP server."""
+
+    @property
+    def resolved_headers(self) -> dict[str, str] | None:
+        """``headers`` with their ``${VAR}`` references to environment variables expanded."""
+        from agentpool.utils.env_refs import expand_env_refs
+
+        return expand_env_refs(self.headers) if self.headers else None
 
     @property
     def client_id(self) -> str:
@@ -434,7 +462,9 @@ class StreamableHTTPMCPServerConfig(BaseMCPServerConfig):
         from pydantic_ai.mcp import MCPToolset
 
         auth = self.auth.to_fastmcp_auth() if self.auth.oauth else None
-        transport = StreamableHttpTransport(url=str(self.url), headers=self.headers, auth=auth)
+        transport = StreamableHttpTransport(
+            url=str(self.url), headers=self.resolved_headers, auth=auth
+        )
         return MCPToolset(transport, id=self.name, init_timeout=self.init_timeout)
 
 

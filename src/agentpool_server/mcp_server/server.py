@@ -474,14 +474,16 @@ def auth_provider(config: MCPAuthConfig) -> AuthProvider:
     from fastmcp.server.auth.providers.jwt import JWTVerifier, StaticTokenVerifier
     from pydantic import AnyHttpUrl
 
+    from agentpool.utils.env_refs import expand_env_refs
     from agentpool_config.pool_server import MCPJWTAuthConfig, MCPTokenAuthConfig
 
     match config:
         case MCPTokenAuthConfig(tokens=tokens):
-            known = {
-                token.get_secret_value(): {"client_id": name, "scopes": []}
-                for name, token in tokens.items()
-            }
+            values = {name: token.get_secret_value() for name, token in tokens.items()}
+            resolved = expand_env_refs(values)
+            if empty := [name for name, token in resolved.items() if not token]:
+                raise ValueError(f"Empty token for {', '.join(empty)}")
+            known = {token: {"client_id": name, "scopes": []} for name, token in resolved.items()}
             return StaticTokenVerifier(tokens=known)
         case MCPJWTAuthConfig() as jwt:
             verifier = JWTVerifier(

@@ -42,7 +42,10 @@ class MCPTokenAuthConfig(Schema):
         title="Client tokens",
         examples=[{"zed": "${ZED_MCP_TOKEN}", "ci": "${CI_MCP_TOKEN}"}],
     )
-    """Token of each client, by the client's name (shown as its client ID)."""
+    """Token of each client, by the client's name (shown as its client ID).
+
+    ``${VAR}`` is an environment variable (``$$`` a ``$``).
+    """
 
     model_config = ConfigDict(frozen=True)
 

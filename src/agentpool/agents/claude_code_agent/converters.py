@@ -328,12 +328,12 @@ def convert_mcp_servers_to_sdk_format(
                     config.env = server.get_env_vars()
             case SSEMCPServerConfig(url=url):
                 config = McpSSEServerConfig(url=str(url), alwaysLoad=always_load)
-                if server.headers:
-                    config.headers = server.headers
+                if headers := server.resolved_headers:
+                    config.headers = headers
             case StreamableHTTPMCPServerConfig(url=url):
                 config = McpHttpServerConfig(url=str(url), alwaysLoad=always_load)
-                if server.headers:
-                    config.headers = server.headers
+                if headers := server.resolved_headers:
+                    config.headers = headers
             case _ as unreachable:
                 assert_never(unreachable)
 

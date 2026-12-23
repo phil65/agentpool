@@ -289,9 +289,9 @@ def mcp_config_to_codex(config: MCPServerConfig) -> tuple[str, McpServerConfig]:
         case StdioMCPServerConfig(command=command, args=args, env=env):
             server = StdioMcpServer(command=command, args=args, env=env)
         # Codex uses its HTTP transport for SSE too
-        case SSEMCPServerConfig(url=url, headers=headers):
+        case SSEMCPServerConfig(url=url, resolved_headers=headers):
             server = HttpMcpServer(url=str(url), http_headers=headers)
-        case StreamableHTTPMCPServerConfig(url=url, headers=headers):
+        case StreamableHTTPMCPServerConfig(url=url, resolved_headers=headers):
             server = HttpMcpServer(url=str(url), http_headers=headers)
         case _ as unreachable:
             assert_never(unreachable)

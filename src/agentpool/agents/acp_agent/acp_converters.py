@@ -881,7 +881,7 @@ def mcp_config_to_acp(config: MCPServerConfig) -> McpServer | None:
                 env=envs,
             )
 
-        case StreamableHTTPMCPServerConfig(url=url, headers=raw_headers):
+        case StreamableHTTPMCPServerConfig(url=url, resolved_headers=raw_headers):
             headers = [HttpHeader(name=k, value=v) for k, v in (raw_headers or {}).items()]
             return McpServerHttp(
                 name=config.name or str(url),

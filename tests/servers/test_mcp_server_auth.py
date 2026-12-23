@@ -66,6 +66,27 @@ async def test_clients_need_one_of_the_tokens(token: str | None, allowed: bool) 
     assert (response.status_code != 401) is allowed
 
 
+@pytest.mark.parametrize(("token", "allowed"), [("s3cret", True), ("${ZED_TOKEN}", False)])
+async def test_a_token_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch, token: str, allowed: bool
+) -> None:
+    """The reference itself was the token once: known to everyone who read the docs."""
+    monkeypatch.setenv("ZED_TOKEN", "s3cret")
+    auth = MCPTokenAuthConfig(tokens={"zed": SecretStr("${ZED_TOKEN}")})
+    response = await _initialize(auth, token)
+    assert (response.status_code != 401) is allowed
+
+
+async def test_no_server_without_the_tokens_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    auth = MCPTokenAuthConfig(tokens={"zed": SecretStr("${ZED_TOKEN}")})
+    monkeypatch.delenv("ZED_TOKEN", raising=False)
+    with pytest.raises(ValueError, match="ZED_TOKEN"):
+        await _initialize(auth, None)
+    monkeypatch.setenv("ZED_TOKEN", "")
+    with pytest.raises(ValueError, match="Empty token for zed"):
+        await _initialize(auth, None)
+
+
 def _jwt(keys: RSAKeyPair, **overrides: Any) -> MCPJWTAuthConfig:
     settings: dict[str, Any] = {
         "public_key": keys.public_key,

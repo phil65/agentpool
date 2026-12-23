@@ -415,11 +415,11 @@ class MCPClient:
                 if force_oauth:
                     raise ValueError("OAuth is not supported for StdioMCPServerConfig")
 
-            case SSEMCPServerConfig(url=url, headers=headers, auth=auth):
+            case SSEMCPServerConfig(url=url, resolved_headers=headers, auth=auth):
                 transport = SSETransport(url=url, headers=headers)
                 auth_settings = auth if (force_oauth or auth.oauth) else None
 
-            case StreamableHTTPMCPServerConfig(url=url, headers=headers, auth=auth):
+            case StreamableHTTPMCPServerConfig(url=url, resolved_headers=headers, auth=auth):
                 transport = StreamableHttpTransport(url=url, headers=headers)
                 auth_settings = auth if (force_oauth or auth.oauth) else None
 

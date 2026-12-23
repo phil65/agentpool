@@ -301,7 +301,7 @@ def mcp_config_to_v2(
                     environment=dict(env) if env else None,
                 ),
             )
-        case StreamableHTTPMCPServerConfig(url=url, headers=headers):
+        case StreamableHTTPMCPServerConfig(url=url, resolved_headers=headers):
             return (
                 name,
                 McpRemoteConfigEncoded(
@@ -310,7 +310,7 @@ def mcp_config_to_v2(
                     oauth=False,
                 ),
             )
-        case SSEMCPServerConfig(url=url, headers=headers):
+        case SSEMCPServerConfig(url=url, resolved_headers=headers):
             return (
                 name,
                 McpRemoteConfigEncoded(

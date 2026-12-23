@@ -66,7 +66,7 @@
                 "schedule": "0 9 * * *",
                 "session": "target",
                 "skip_missed": false,
-                "template": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "timezone": null,
                 "type": "time"
               }
@@ -87,7 +87,7 @@
                 ],
                 "recursive": true,
                 "session": "target",
-                "template": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "type": "file"
               }
             ]
@@ -1018,7 +1018,7 @@
                 "schedule": "0 9 * * *",
                 "session": "target",
                 "skip_missed": false,
-                "template": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "timezone": null,
                 "type": "time"
               }
@@ -1039,7 +1039,7 @@
                 ],
                 "recursive": true,
                 "session": "target",
-                "template": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "type": "file"
               }
             ]
@@ -3137,7 +3137,7 @@
                 "schedule": "0 9 * * *",
                 "session": "target",
                 "skip_missed": false,
-                "template": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "timezone": null,
                 "type": "time"
               }
@@ -3158,7 +3158,7 @@
                 ],
                 "recursive": true,
                 "session": "target",
-                "template": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "type": "file"
               }
             ]
@@ -6365,7 +6365,7 @@
                 "schedule": "0 9 * * *",
                 "session": "target",
                 "skip_missed": false,
-                "template": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "timezone": null,
                 "type": "time"
               }
@@ -6386,7 +6386,7 @@
                 ],
                 "recursive": true,
                 "session": "target",
-                "template": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "type": "file"
               }
             ]
@@ -7990,7 +7990,7 @@
                 "schedule": "0 9 * * *",
                 "session": "target",
                 "skip_missed": false,
-                "template": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "timezone": null,
                 "type": "time"
               }
@@ -8011,7 +8011,7 @@
                 ],
                 "recursive": true,
                 "session": "target",
-                "template": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "type": "file"
               }
             ]
@@ -9374,10 +9374,10 @@
           "type": "boolean"
         },
         "template": {
-          "default": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+          "default": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
           "description": "Jinja2 template for formatting events.",
           "examples": [
-            "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+            "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
             "New event: {{ content }}",
             "{{ timestamp }}: {{ source }}"
           ],
@@ -11971,10 +11971,10 @@
           "type": "boolean"
         },
         "template": {
-          "default": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+          "default": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
           "description": "Jinja2 template for formatting events.",
           "examples": [
-            "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+            "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
             "New event: {{ content }}",
             "{{ timestamp }}: {{ source }}"
           ],
@@ -12144,10 +12144,10 @@
           "type": "boolean"
         },
         "template": {
-          "default": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+          "default": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
           "description": "Jinja2 template for formatting events.",
           "examples": [
-            "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+            "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
             "New event: {{ content }}",
             "{{ timestamp }}: {{ source }}"
           ],
@@ -16738,10 +16738,10 @@
           "type": "boolean"
         },
         "template": {
-          "default": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+          "default": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
           "description": "Jinja2 template for formatting events.",
           "examples": [
-            "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+            "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
             "New event: {{ content }}",
             "{{ timestamp }}: {{ source }}"
           ],
@@ -16761,7 +16761,7 @@
           "type": "boolean"
         },
         "paths": {
-          "description": "Paths or patterns to watch for changes.",
+          "description": "Files or directories to watch for changes (no glob patterns).",
           "examples": [
             [
               "./src",
@@ -16771,8 +16771,7 @@
               "/home/user/projects"
             ],
             [
-              "*.py",
-              "config/*.yaml"
+              "config/settings.yaml"
             ]
           ],
           "items": {
@@ -16825,20 +16824,17 @@
             }
           ],
           "default": null,
-          "description": "Paths or patterns to ignore.",
+          "description": "Paths to ignore: a change is skipped when its path starts with one of them.\n\nChanges are reported with absolute paths, so give absolute ones (no glob patterns).",
           "examples": [
             [
-              "__pycache__",
-              ".git"
+              "/home/user/projects/build"
             ],
             [
-              "node_modules"
-            ],
-            [
-              "*.tmp"
+              "/srv/app/node_modules",
+              "/srv/app/.cache"
             ]
           ],
-          "title": "Ignore patterns"
+          "title": "Ignore paths"
         },
         "recursive": {
           "default": true,
@@ -16911,10 +16907,10 @@
           "type": "boolean"
         },
         "template": {
-          "default": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+          "default": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
           "description": "Jinja2 template for formatting events.",
           "examples": [
-            "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+            "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
             "New event: {{ content }}",
             "{{ timestamp }}: {{ source }}"
           ],
@@ -16934,7 +16930,7 @@
           "type": "boolean"
         },
         "paths": {
-          "description": "Paths or patterns to watch for changes.",
+          "description": "Files or directories to watch for changes (no glob patterns).",
           "examples": [
             [
               "./src",
@@ -16944,8 +16940,7 @@
               "/home/user/projects"
             ],
             [
-              "*.py",
-              "config/*.yaml"
+              "config/settings.yaml"
             ]
           ],
           "items": {
@@ -16998,20 +16993,17 @@
             }
           ],
           "default": null,
-          "description": "Paths or patterns to ignore.",
+          "description": "Paths to ignore: a change is skipped when its path starts with one of them.\n\nChanges are reported with absolute paths, so give absolute ones (no glob patterns).",
           "examples": [
             [
-              "__pycache__",
-              ".git"
+              "/home/user/projects/build"
             ],
             [
-              "node_modules"
-            ],
-            [
-              "*.tmp"
+              "/srv/app/node_modules",
+              "/srv/app/.cache"
             ]
           ],
-          "title": "Ignore patterns"
+          "title": "Ignore paths"
         },
         "recursive": {
           "default": true,
@@ -21775,10 +21767,10 @@
           "type": "boolean"
         },
         "template": {
-          "default": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+          "default": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
           "description": "Jinja2 template for formatting events.",
           "examples": [
-            "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+            "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
             "New event: {{ content }}",
             "{{ timestamp }}: {{ source }}"
           ],
@@ -22454,7 +22446,7 @@
             "type": "string",
             "writeOnly": true
           },
-          "description": "Token of each client, by the client's name (shown as its client ID).",
+          "description": "Token of each client, by the client's name (shown as its client ID).\n\n``${VAR}`` is an environment variable (``$$`` a ``$``).",
           "examples": [
             {
               "ci": "${CI_MCP_TOKEN}",
@@ -23999,7 +23991,7 @@
                 "schedule": "0 9 * * *",
                 "session": "target",
                 "skip_missed": false,
-                "template": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "timezone": null,
                 "type": "time"
               }
@@ -24020,7 +24012,7 @@
                 ],
                 "recursive": true,
                 "session": "target",
-                "template": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "type": "file"
               }
             ]
@@ -28791,7 +28783,7 @@
                 "schedule": "0 9 * * *",
                 "session": "target",
                 "skip_missed": false,
-                "template": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "timezone": null,
                 "type": "time"
               }
@@ -28812,7 +28804,7 @@
                 ],
                 "recursive": true,
                 "session": "target",
-                "template": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "type": "file"
               }
             ]
@@ -31825,7 +31817,7 @@
                 "schedule": "0 9 * * *",
                 "session": "target",
                 "skip_missed": false,
-                "template": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "timezone": null,
                 "type": "time"
               }
@@ -31846,7 +31838,7 @@
                 ],
                 "recursive": true,
                 "session": "target",
-                "template": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "type": "file"
               }
             ]
@@ -32626,7 +32618,7 @@
                 "schedule": "0 9 * * *",
                 "session": "target",
                 "skip_missed": false,
-                "template": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "timezone": null,
                 "type": "time"
               }
@@ -32647,7 +32639,7 @@
                 ],
                 "recursive": true,
                 "session": "target",
-                "template": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "type": "file"
               }
             ]
@@ -34583,7 +34575,12 @@
             }
           ],
           "default": null,
-          "description": "Headers to send with the SSE request.",
+          "description": "Headers to send with the SSE request.\n\n``${VAR}`` is an environment variable (``$$`` a ``$``).",
+          "examples": [
+            {
+              "Authorization": "Bearer ${MY_TOKEN}"
+            }
+          ],
           "title": "HTTP headers"
         },
         "auth": {
@@ -38270,7 +38267,12 @@
             }
           ],
           "default": null,
-          "description": "Headers to send with the HTTP request.",
+          "description": "Headers to send with the HTTP request.\n\n``${VAR}`` is an environment variable (``$$`` a ``$``).",
+          "examples": [
+            {
+              "Authorization": "Bearer ${MY_TOKEN}"
+            }
+          ],
           "title": "HTTP headers"
         },
         "auth": {
@@ -40350,7 +40352,7 @@
                 "schedule": "0 9 * * *",
                 "session": "target",
                 "skip_missed": false,
-                "template": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "timezone": null,
                 "type": "time"
               }
@@ -40371,7 +40373,7 @@
                 ],
                 "recursive": true,
                 "session": "target",
-                "template": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "type": "file"
               }
             ]
@@ -41357,7 +41359,7 @@
                 "schedule": "0 9 * * *",
                 "session": "target",
                 "skip_missed": false,
-                "template": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "timezone": null,
                 "type": "time"
               }
@@ -41378,7 +41380,7 @@
                 ],
                 "recursive": true,
                 "session": "target",
-                "template": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "type": "file"
               }
             ]
@@ -41961,10 +41963,10 @@
           "type": "boolean"
         },
         "template": {
-          "default": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+          "default": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
           "description": "Jinja2 template for formatting events.",
           "examples": [
-            "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+            "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
             "New event: {{ content }}",
             "{{ timestamp }}: {{ source }}"
           ],
@@ -42077,10 +42079,10 @@
           "type": "boolean"
         },
         "template": {
-          "default": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+          "default": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
           "description": "Jinja2 template for formatting events.",
           "examples": [
-            "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+            "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
             "New event: {{ content }}",
             "{{ timestamp }}: {{ source }}"
           ],
@@ -43771,10 +43773,10 @@
           "type": "boolean"
         },
         "template": {
-          "default": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+          "default": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
           "description": "Jinja2 template for formatting events.",
           "examples": [
-            "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+            "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
             "New event: {{ content }}",
             "{{ timestamp }}: {{ source }}"
           ],
@@ -43898,10 +43900,10 @@
           "type": "boolean"
         },
         "template": {
-          "default": "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+          "default": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
           "description": "Jinja2 template for formatting events.",
           "examples": [
-            "\n{%- if include_timestamp %}at {{ timestamp }}{% endif %}\nEvent from {{ source }}:\n{%- if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
+            "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
             "New event: {{ content }}",
             "{{ timestamp }}: {{ source }}"
           ],

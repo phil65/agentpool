@@ -172,7 +172,9 @@ def convert_acp_mcp_server_to_config(acp_server: McpServer) -> AnyMCPServerConfi
             return StdioMCPServerConfig(name=name, command=cmd, args=args, env=env)
         case McpServerHttp(name=name, url=url, headers=raw_headers):
             headers = {h.name: h.value for h in raw_headers} if is_set(raw_headers) else {}
-            return StreamableHTTPMCPServerConfig(name=name, url=HttpUrl(url), headers=headers)
+            # The client's values are literal: it must not read our environment through them
+            literal = {key: value.replace("$", "$$") for key, value in headers.items()}
+            return StreamableHTTPMCPServerConfig(name=name, url=HttpUrl(url), headers=literal)
         case McpServerAcp(name=name, server_id=server_id):
             # Reached over the session's ACP connection (see `mcp_over_acp`)
             return AcpMCPServerConfig(name=name, server_id=server_id)
