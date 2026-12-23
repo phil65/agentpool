@@ -1,8 +1,9 @@
 """Tests for message compaction pipeline."""
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pydantic_ai import (
+    BinaryContent,
     ModelRequest,
     ModelResponse,
     TextPart,
@@ -15,6 +16,7 @@ import pytest
 
 from agentpool.messaging.compaction import (
     CompactionPipeline,
+    FilterBinaryContent,
     FilterEmptyMessages,
     FilterRetryPrompts,
     FilterThinking,
@@ -156,6 +158,39 @@ async def test_filter_tool_calls_include_only(messages_with_tools):
     for msg in result:
         if isinstance(msg, ModelResponse):
             assert not any(isinstance(p, ToolCallPart) for p in msg.parts)
+
+
+PNG = BinaryContent(b"image", media_type="image/png")
+
+
+@pytest.mark.parametrize(
+    ("content", "removed", "referenced"),
+    [
+        (["1280x800", PNG], "1280x800", ["1280x800", "[Binary: image/png]"]),
+        (("a", PNG, "b"), ["a", "b"], ["a", "[Binary: image/png]", "b"]),
+        # Its call needs a result: the placeholder stays
+        (PNG, "[Binary: image/png]", "[Binary: image/png]"),
+        ([PNG], "[Binary: image/png]", "[Binary: image/png]"),
+        # Nothing to remove
+        ("text", "text", "text"),
+        (["text"], ["text"], ["text"]),
+        ((1, 2), (1, 2), (1, 2)),
+        ({"a": 1}, {"a": 1}, {"a": 1}),
+    ],
+)
+async def test_filter_binary_content_of_tool_results(
+    content: Any, removed: Any, referenced: Any
+) -> None:
+    result = ToolReturnPart(tool_name="screenshot", content=content, tool_call_id="1")
+    messages = [ModelRequest(parts=[result])]
+    for keep_references, expected in ((False, removed), (True, referenced)):
+        step = FilterBinaryContent(keep_references=keep_references)
+        [message] = await step.apply(messages)
+        [part] = message.parts
+        assert isinstance(part, ToolReturnPart)
+        assert part.content == expected
+        assert part.tool_call_id == "1"
+    assert result.content is content  # The history's own part is as it was
 
 
 async def test_filter_empty_messages():

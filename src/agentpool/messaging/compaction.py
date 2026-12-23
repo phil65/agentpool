@@ -231,6 +231,8 @@ class FilterBinaryContent(CompactionStep):
                                     new_content.append(item)
                             if new_content:
                                 filtered_parts.append(replace(part, content=new_content))
+                        elif isinstance(part, ToolReturnPart):
+                            filtered_parts.append(self._filter_tool_return(part))
                         else:
                             filtered_parts.append(part)
                     if filtered_parts:
@@ -238,6 +240,24 @@ class FilterBinaryContent(CompactionStep):
                 case _:
                     result.append(msg)
         return result
+
+    def _filter_tool_return(self, part: ToolReturnPart[Any]) -> ToolReturnPart[Any]:
+        """A tool result without its binary items.
+
+        The part stays, since its call needs a result: one with nothing but binary content
+        gets the placeholder text, also without ``keep_references``.
+        """
+        items = part.content if isinstance(part.content, list | tuple) else [part.content]
+        kept = [item for item in items if not isinstance(item, BinaryContent)]
+        if len(kept) == len(items):
+            return part
+        if self.keep_references or not kept:
+            kept = [
+                f"[Binary: {item.media_type}]" if isinstance(item, BinaryContent) else item
+                for item in items
+            ]
+        # A single item as the content itself: the model saw its text, not a list
+        return replace(part, content=kept[0] if len(kept) == 1 else kept)
 
 
 @dataclass
