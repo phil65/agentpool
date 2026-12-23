@@ -37,6 +37,7 @@ from agentpool_toolsets.fsspec_toolset.diagnostics import (
     DiagnosticsManager,
     format_diagnostics_table,
 )
+from agentpool_toolsets.fsspec_toolset.helpers import replace_match
 from agentpool_toolsets.fsspec_toolset.streaming_diff_parser import (
     NewTextChunk,
     OldTextChunk,
@@ -804,7 +805,7 @@ class FSSpecTools(ResourceProvider):
         else:
             return success_msg
 
-    async def _stream_edit_with_matcher(  # noqa: PLR0915
+    async def _stream_edit_with_matcher(
         self,
         agent: BaseAgent,
         prompt: str,
@@ -852,43 +853,16 @@ class FSSpecTools(ResourceProvider):
                                 # Old text done - finalize location
                                 if matches := matcher.finish():
                                     current_match_range = matches[0]
-                                # Reset matcher for next hunk
-                                matcher = StreamingFuzzyMatcher(edited_content)
                             case NewTextChunk(chunk=chunk) if not event.done:
                                 pending_new_text.append(chunk)
                             case NewTextChunk():
                                 # New text done - apply the edit if we have a location
-                                if current_match_range and pending_new_text:
-                                    new_text = "".join(pending_new_text)
-                                    old_text = "".join(pending_old_text)
-
-                                    # The matcher may find a larger range than our old_text
-                                    # We need to preserve any prefix/suffix not in old_text
-                                    matched_text = edited_content[
-                                        current_match_range.start : current_match_range.end
-                                    ]
-
-                                    # Find where old_text appears in matched_text
-                                    old_text_stripped = old_text.strip("\n")
-                                    match_idx = matched_text.find(old_text_stripped)
-
-                                    if match_idx >= 0:
-                                        # Preserve prefix (e.g., blank lines before)
-                                        prefix = matched_text[:match_idx]
-                                        # Preserve suffix after old_text
-                                        suffix_start = match_idx + len(old_text_stripped)
-                                        suffix = matched_text[suffix_start:]
-                                        # Build replacement with preserved prefix/suffix
-                                        replacement = prefix + new_text.strip("\n") + suffix
-                                    else:
-                                        # Fallback: direct replacement
-                                        replacement = new_text
-
-                                    # Apply edit to content
-                                    edited_content = (
-                                        edited_content[: current_match_range.start]
-                                        + replacement
-                                        + edited_content[current_match_range.end :]
+                                if current_match_range:
+                                    edited_content = replace_match(
+                                        edited_content,
+                                        current_match_range,
+                                        "".join(pending_old_text),
+                                        "".join(pending_new_text),
                                     )
                                     # Emit progress update
                                     await agent_ctx.events.file_edit_progress(
@@ -902,6 +876,8 @@ class FSSpecTools(ResourceProvider):
                                 pending_old_text = []
                                 pending_new_text = []
                                 current_match_range = None
+                                # The next hunk is located in the edited content
+                                matcher = StreamingFuzzyMatcher(edited_content)
 
         # Process any remaining content
         for event in parser.finish():
@@ -913,25 +889,12 @@ class FSSpecTools(ResourceProvider):
                     current_match_range = matches[0]
                 case NewTextChunk(chunk=chunk) if not event.done:
                     pending_new_text.append(chunk)
-                case NewTextChunk() if current_match_range and pending_new_text:
-                    new_text = "".join(pending_new_text)
-                    old_text = "".join(pending_old_text)
-                    matched_text = edited_content[
-                        current_match_range.start : current_match_range.end
-                    ]
-                    old_text_stripped = old_text.strip("\n")
-                    match_idx = matched_text.find(old_text_stripped)
-                    if match_idx >= 0:
-                        prefix = matched_text[:match_idx]
-                        suffix_start = match_idx + len(old_text_stripped)
-                        suffix = matched_text[suffix_start:]
-                        replacement = prefix + new_text.strip("\n") + suffix
-                    else:
-                        replacement = new_text
-                    edited_content = (
-                        edited_content[: current_match_range.start]
-                        + replacement
-                        + edited_content[current_match_range.end :]
+                case NewTextChunk() if current_match_range:
+                    edited_content = replace_match(
+                        edited_content,
+                        current_match_range,
+                        "".join(pending_old_text),
+                        "".join(pending_new_text),
                     )
 
         return edited_content
@@ -975,7 +938,7 @@ class FSSpecTools(ResourceProvider):
                             # When old_text is done, we just wait for new_text
                             case NewTextChunk(chunk=chunk) if not event.done:
                                 pending_new_text.append(chunk)
-                            case NewTextChunk() if pending_old_text and pending_new_text:
+                            case NewTextChunk() if pending_old_text:
                                 # Hunk complete - apply using replace_content
                                 old_text = "".join(pending_old_text)
                                 new_text = "".join(pending_new_text)
@@ -1015,7 +978,7 @@ class FSSpecTools(ResourceProvider):
             elif isinstance(event, NewTextChunk):
                 if not event.done:
                     pending_new_text.append(event.chunk)
-                elif pending_old_text and pending_new_text:
+                elif pending_old_text:
                     old_text = "".join(pending_old_text)
                     new_text = "".join(pending_new_text)
                     with contextlib.suppress(ValueError):
