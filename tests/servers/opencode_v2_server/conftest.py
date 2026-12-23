@@ -99,8 +99,11 @@ async def messages(client: AsyncClient, session_id: str) -> list[dict[str, Any]]
     return data
 
 
-async def wait_for(predicate: Any, timeout: float = 5.0) -> None:
-    """Poll an async predicate until it returns truthy."""
+async def wait_for(predicate: Any, timeout: float = 30.0) -> None:
+    """Poll an async predicate until it returns truthy.
+
+    The first turn of a process imports the SDKs of all model providers (5 to 7 s).
+    """
     async with asyncio.timeout(timeout):
         while not await predicate():
             await asyncio.sleep(0.02)
