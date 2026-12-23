@@ -16,6 +16,7 @@ AgentPool can expose agents through multiple server protocols, enabling integrat
 | [OpenCode Server](opencode-server.md) | OpenCode REST + SSE | OpenCode TUI/Desktop | `agentpool serve-opencode` |
 | [MCP Server](mcp-server.md) | Model Context Protocol | Expose tools to other agents | `agentpool serve-mcp` |
 | [AG-UI Server](agui-server.md) | AG-UI Protocol | AG-UI compatible clients | `agentpool serve-agui` |
+| [A2A Server](a2a-server.md) | Agent2Agent Protocol | Agents of other frameworks | `agentpool serve-a2a` |
 | [OpenAI API Server](openai-api-server.md) | OpenAI API | Drop-in OpenAI replacement | `agentpool serve-api` |
 | [Chat Server](chat-server.md) | Telegram, Slack, Discord, email | Agents in people's chats | `agentpool serve-chat` |
 | Vercel AI Server | Vercel AI Data Stream Protocol | Vercel AI SDK frontends (`POST /chat`) | [`agentpool serve-vercel`](../cli/serve-vercel.md) |
@@ -105,6 +106,13 @@ Best for:
 - **AG-UI protocol** - Standard agent interface protocol
 - **Custom frontends** - Building your own agent UIs
 - **Multi-agent routing** - Each agent at its own endpoint
+
+### A2A Server
+
+Best for:
+
+- **Agent-to-agent calls** - Other frameworks discover and call your agents
+- **Long tasks** - Task status, streaming and cancellation
 
 ### OpenAI API Server
 

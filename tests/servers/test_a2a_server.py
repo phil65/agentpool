@@ -313,6 +313,52 @@ async def test_a2a_streaming_chunks_over_asgi():
                 assert not server.workers["bot"]._context_waiters
 
 
+async def test_a2a_stream_ends_with_the_stored_artifact():
+    """Text before a tool call is streamed too: the result replaces it at the end."""
+    from fasta2a.client import A2AClient
+    import httpx
+    from pydantic_ai import ToolReturnPart
+    from pydantic_ai.models.function import DeltaToolCall
+
+    async def stream(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
+        if any(isinstance(p, ToolReturnPart) for m in messages for p in m.parts):
+            yield "it is "
+            yield "noon"
+        else:
+            yield "let me check"
+            yield {0: DeltaToolCall(name="clock", json_args="{}", tool_call_id="c1")}
+
+    def clock() -> str:
+        """Tell the time."""
+        return "12:00"
+
+    async with AgentPool() as pool:
+        model = FunctionModel(stream_function=stream)
+        await pool.add_agent(Agent(name="bot", model=model, tools=[clock]))
+        server = A2AServer(pool, port=TEST_PORT_BASE + 16)
+        app = await server.create_app()
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+                client = A2AClient("http://test/bot", http_client=http)
+                message = {"role": "user", "parts": [{"text": "time?"}], "message_id": "m1"}
+                events = [e["result"] async for e in client.stream_message(message)]  # type: ignore[arg-type]
+                artifacts: dict[str, str] = {}
+                for update in (e["artifact_update"] for e in events if "artifact_update" in e):
+                    artifact = update["artifact"]
+                    text = "".join(p.get("text", "") for p in artifact["parts"])
+                    before = artifacts.get(artifact["artifact_id"], "")
+                    artifacts[artifact["artifact_id"]] = (
+                        before + text if update.get("append") else text
+                    )
+                task = (await client.get_task(events[0]["task"]["id"]))["result"]
+                stored = {a["artifact_id"]: a["parts"][0]["text"] for a in task["artifacts"]}
+                assert artifacts == stored
+                assert "noon" in next(iter(stored.values()))
+
+
 async def test_a2a_streaming_callback_agent():
     """Callback agents emit their artifact and close the stream on message/stream."""
     from fasta2a.client import A2AClient

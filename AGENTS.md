@@ -89,6 +89,9 @@ agentpool serve-mcp config.yml
 # Start AG-UI server
 agentpool serve-agui config.yml
 
+# Start A2A server
+agentpool serve-a2a config.yml
+
 # Start OpenAI-compatible API server
 agentpool serve-api config.yml
 

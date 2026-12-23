@@ -109,6 +109,9 @@ agentpool serve-mcp config.yml --transport streamable-http --port 3001
 # AG-UI server
 agentpool serve-agui config.yml --port 8002
 
+# A2A server
+agentpool serve-a2a config.yml --port 8001
+
 # OpenAI-compatible API server
 agentpool serve-api config.yml --port 8000
 

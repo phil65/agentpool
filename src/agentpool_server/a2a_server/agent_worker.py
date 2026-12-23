@@ -126,7 +126,7 @@ class AgentWorker[WorkerOutputT, AgentDepsT](Worker[Session]):  # type: ignore[m
     """
 
     agent: BaseAgent[AgentDepsT, WorkerOutputT]
-    _runs: dict[str, asyncio.Task[tuple[ChatMessage[WorkerOutputT], str, int]]] = field(
+    _runs: dict[str, asyncio.Task[tuple[ChatMessage[WorkerOutputT], str]]] = field(
         default_factory=dict, init=False, repr=False
     )
     """The agent runs of the tasks running now, by task id."""
@@ -173,36 +173,32 @@ class AgentWorker[WorkerOutputT, AgentDepsT](Worker[Session]):  # type: ignore[m
         session: Session,
         task_id: str,
         context_id: str,
-    ) -> tuple[ChatMessage[WorkerOutputT], str, int]:
-        """Run the agent stream, publishing text chunks as A2A artifact updates."""
-        artifact_id = str(uuid.uuid4())
-        streamed_chunks = 0
+        artifact_id: str,
+    ) -> tuple[ChatMessage[WorkerOutputT], str]:
+        """Run the agent, publishing its text as chunks of the artifact as it comes.
+
+        Returns the final message and the text that was streamed.
+        """
+        streamed = ""
         final_message: ChatMessage[WorkerOutputT] | None = None
         async for event in self.agent.run_stream(*prompts, session=session):
             match event:
-                case PartStartEvent(part=TextPart(content=delta)) if delta:
-                    await self.publish_artifact(
-                        task_id,
-                        context_id,
-                        Artifact(artifact_id=artifact_id, name="result", parts=[Part(text=delta)]),
-                        append=streamed_chunks > 0,
-                        last_chunk=False,
+                case (
+                    PartStartEvent(part=TextPart(content=text))
+                    | PartDeltaEvent(delta=TextPartDelta(content_delta=text))
+                ) if text:
+                    chunk = Artifact(
+                        artifact_id=artifact_id, name="result", parts=[Part(text=text)]
                     )
-                    streamed_chunks += 1
-                case PartDeltaEvent(delta=TextPartDelta(content_delta=delta)) if delta:
                     await self.publish_artifact(
-                        task_id,
-                        context_id,
-                        Artifact(artifact_id=artifact_id, name="result", parts=[Part(text=delta)]),
-                        append=streamed_chunks > 0,
-                        last_chunk=False,
+                        task_id, context_id, chunk, append=bool(streamed), last_chunk=False
                     )
-                    streamed_chunks += 1
+                    streamed += text
                 case StreamCompleteEvent(message=message):
                     final_message = message
         if final_message is None:
             raise RuntimeError("No final message received from stream")
-        return final_message, artifact_id, streamed_chunks
+        return final_message, streamed
 
     async def _run_task(self, params: TaskSendParams, context_id: str) -> None:
         task_id = params["id"]
@@ -228,8 +224,9 @@ class AgentWorker[WorkerOutputT, AgentDepsT](Worker[Session]):  # type: ignore[m
             for part in _request_parts_from_a2a(params["message"]["parts"])
             for content in _prompt_contents(part)
         ]
+        artifact_id = str(uuid.uuid4())
         run = asyncio.create_task(
-            self._execute_stream(prompts, session, task_id, context_id),
+            self._execute_stream(prompts, session, task_id, context_id, artifact_id),
             name=f"a2a-{task_id}",
         )
         self._runs[task_id] = run
@@ -247,15 +244,10 @@ class AgentWorker[WorkerOutputT, AgentDepsT](Worker[Session]):  # type: ignore[m
             await self.storage.update_task(task_id, state="canceled")
             return
         try:
-            result, artifact_id, streamed_chunks = run.result()
+            result, streamed = run.result()
             a2a_messages = _collect_response_messages(result)
-            reuse_id = (
-                artifact_id if streamed_chunks > 0 and isinstance(result.content, str) else None
-            )
-            artifacts = self.build_artifacts(result.content, artifact_id=reuse_id)
-            await self._publish_final_artifacts(
-                task_id, context_id, artifact_id, streamed_chunks, result.content, artifacts
-            )
+            artifacts = self.build_artifacts(result.content, artifact_id=artifact_id)
+            await self._publish_result(task_id, context_id, artifacts[0], result.content, streamed)
         except Exception:
             await self.storage.update_task(task_id, state="failed")
             raise
@@ -264,30 +256,25 @@ class AgentWorker[WorkerOutputT, AgentDepsT](Worker[Session]):  # type: ignore[m
                 task_id, state="completed", new_artifacts=artifacts, new_messages=a2a_messages
             )
 
-    async def _publish_final_artifacts(
+    async def _publish_result(
         self,
         task_id: str,
         context_id: str,
-        artifact_id: str,
-        streamed_chunks: int,
+        artifact: Artifact,
         content: WorkerOutputT,
-        artifacts: list[Artifact],
+        streamed: str,
     ) -> None:
-        """Close any streamed text artifact and publish non-streamed artifacts."""
-        if streamed_chunks > 0:
-            await self.publish_artifact(
-                task_id,
-                context_id,
-                Artifact(artifact_id=artifact_id, name="result", parts=[Part(text="")]),
-                append=True,
-                last_chunk=True,
+        """End the streamed artifact so that a client ends up with the stored one.
+
+        If the streamed text is the result, an empty last chunk closes it. Otherwise (text
+        before a tool call, structured output, nothing streamed) the result replaces it:
+        without ``append``, an artifact takes the place of the one with the same id.
+        """
+        if complete := bool(streamed) and streamed == content:
+            artifact = Artifact(
+                artifact_id=artifact["artifact_id"], name="result", parts=[Part(text="")]
             )
-            if isinstance(content, str):
-                return
-        for artifact in artifacts:
-            await self.publish_artifact(
-                task_id, context_id, artifact, append=False, last_chunk=True
-            )
+        await self.publish_artifact(task_id, context_id, artifact, append=complete, last_chunk=True)
 
     def _create_session(self, context_id: str) -> Session:
         if (pool := self.agent.agent_pool) is not None:
