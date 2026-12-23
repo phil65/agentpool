@@ -445,8 +445,8 @@ async def instruction_put(
     state: StateDep,
 ) -> Response:
     """Set an instruction entry (shown to the agent with its next turn)."""
-    data, text = instruction_update(session.id, key, body.value)
-    session.emit(SessionInstructionsUpdated, data)
+    data, text, metadata = instruction_update(session.id, key, body.value)
+    session.emit(SessionInstructionsUpdated, data, metadata=metadata)
     state.runner(session).pending_context.append(text)
     return _no_content()
 
@@ -456,7 +456,7 @@ async def instruction_remove(session: SessionDep, key: str, state: StateDep) -> 
     """Remove an instruction entry."""
     if key not in session.projection.instructions:
         return _no_content()
-    data, text = instruction_update(session.id, key, None)
+    data, text, _ = instruction_update(session.id, key, None)
     session.emit(SessionInstructionsUpdated, data)
     state.runner(session).pending_context.append(text)
     return _no_content()

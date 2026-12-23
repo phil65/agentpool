@@ -14,7 +14,12 @@ from agentpool.messaging import ChatMessage
 
 if TYPE_CHECKING:
     from pyt3client import T3Client
-    from pyt3client.models.tools import Thread, Thread1, ThreadReadInput, ThreadReadOutput
+    from pyt3client.models.tools import (
+        ThreadListOutputThreadsItem,
+        ThreadReadInput,
+        ThreadReadOutput,
+        ThreadReadOutputThread,
+    )
 
     from agentpool.agents.t3_agent.items import DatedItem
 
@@ -87,7 +92,7 @@ async def resolve_project(client: T3Client, project: str) -> str:
                 return listed.id
         if page.next_cursor is None:
             break
-        cursor = page.next_cursor.root
+        cursor = page.next_cursor
     msg = f"No T3 project in {project!r} (add it in T3 Code first)"
     raise RuntimeError(msg)
 
@@ -106,10 +111,10 @@ async def project_folders(client: T3Client) -> dict[str, str]:
         folders.update({project.id: project.workspace_root for project in page.projects})
         if page.next_cursor is None:
             return folders
-        cursor = page.next_cursor.root
+        cursor = page.next_cursor
 
 
-async def read_thread(client: T3Client, thread_id: str) -> Thread1:
+async def read_thread(client: T3Client, thread_id: str) -> ThreadReadOutputThread:
     """A thread's details (title, project, times), without its items."""
     from pyt3client.models.tools import THREAD_READ, ThreadReadInput
 
@@ -119,11 +124,11 @@ async def read_thread(client: T3Client, thread_id: str) -> Thread1:
 
 async def list_threads(
     client: T3Client, *, project_id: str | None, limit: int | None = None
-) -> list[Thread]:
+) -> list[ThreadListOutputThreadsItem]:
     """The threads of ``project_id`` (None: of every project), newest first, all pages."""
     from pyt3client.models.tools import THREAD_LIST, ThreadListInput
 
-    threads: list[Thread] = []
+    threads: list[ThreadListOutputThreadsItem] = []
     cursor: int | None = None
     while limit is None or len(threads) < limit:
         page_size = LIST_PAGE_SIZE if limit is None else min(LIST_PAGE_SIZE, limit - len(threads))
@@ -136,7 +141,7 @@ async def list_threads(
         threads.extend(page.threads)
         if page.next_cursor is None or not page.threads:
             break
-        cursor = page.next_cursor.root
+        cursor = page.next_cursor
     return threads
 
 
@@ -170,7 +175,7 @@ async def read_items(
 
     read = await client.call(THREAD_READ, read_input(thread_id, after, view))
     while read.has_more and read.next_position is not None:
-        page = await client.call(THREAD_READ, read_input(thread_id, read.next_position.root, view))
+        page = await client.call(THREAD_READ, read_input(thread_id, read.next_position, view))
         read = page.model_copy(update={"items": [*read.items, *page.items]})
     return read
 

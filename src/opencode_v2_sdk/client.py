@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal, Self, get_args, get_origin
 from urllib.parse import quote
 
 import httpx2
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from opencode_v2_sdk._version import OPENCODE_VERSION
 from opencode_v2_sdk.models import (
@@ -67,7 +67,7 @@ if TYPE_CHECKING:
 
 
 type PublicEvent = Any
-"""Unwrapped event instance yielded from ``GET /api/event`` (``V2Event.root``)."""
+"""Event instance yielded from ``GET /api/event`` (a member of ``V2Event``)."""
 
 type PermissionDecision = Literal["once", "always", "reject"]
 type FormAnswerValue = str | float | bool | list[str]
@@ -133,10 +133,15 @@ class InvalidV2Event:
 
 
 @functools.cache
+def _event_adapter() -> TypeAdapter[Any]:
+    return TypeAdapter(V2Event)
+
+
+@functools.cache
 def _event_members() -> dict[str, str]:
     """Map each event ``type`` to the name of its ``V2Event`` union member."""
     members: dict[str, str] = {}
-    for member in get_args(V2Event.model_fields["root"].annotation):
+    for member in get_args(V2Event.__value__):
         type_field = member.model_fields.get("type")
         if type_field is not None and get_origin(type_field.annotation) is Literal:
             for value in get_args(type_field.annotation):
@@ -580,7 +585,7 @@ class OpenCodeV2Client:
     ) -> AsyncIterator[Any]:
         """Subscribe to the live ``GET /api/event`` SSE stream.
 
-        Yields unwrapped ``V2Event.root`` event instances (e.g. ``V2EventServerConnected``,
+        Yields the event instances of ``V2Event`` (e.g. ``V2EventServerConnected``,
         ``SessionTextDelta``, ``SessionToolCalled``, ``PermissionAsked``, ``FormCreated``).
         An event that fails validation is logged (a warning, the first time per event type;
         execution-ending events every time) and yielded as :class:`InvalidV2Event`.
@@ -620,7 +625,7 @@ class OpenCodeV2Client:
     def _parse_event(self, payload: str) -> Any:
         """Validate one SSE payload; an invalid one is logged and returned as `InvalidV2Event`."""
         try:
-            return V2Event.model_validate_json(payload).root
+            return _event_adapter().validate_json(payload)
         except ValidationError as exc:
             invalid = _invalid_event(payload, exc)
         if invalid.ends_execution or invalid.type not in self._warned_event_types:

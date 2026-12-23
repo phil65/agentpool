@@ -1,8 +1,8 @@
 """Generate Pydantic models for the OpenCode V2 HTTP API.
 
 The OpenCode V2 OpenAPI spec (``packages/protocol/openapi.json`` in the
-``anomalyco/opencode`` repository) is downloaded for a pinned tag, normalized and fed
-into ``datamodel-codegen``. The result is a single module,
+``anomalyco/opencode`` repository) is downloaded for a pinned tag and turned into a
+single module by ``oxmodel``,
 ``src/opencode_v2_sdk/models.py``.
 
 The pinned version lives in ``src/opencode_v2_sdk/_version.py`` (``OPENCODE_VERSION``), which
@@ -64,7 +64,6 @@ def generate(version: str) -> None:
         header=(
             f'"""OpenCode V2 HTTP API models (generated from opencode v{version}, do not edit)."""'
         ),
-        temp_prefix="opencode-v2-",
         transform=use_closed_extra,
     )
     VERSION_FILE.write_text(

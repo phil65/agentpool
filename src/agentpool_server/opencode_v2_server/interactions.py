@@ -54,9 +54,9 @@ from opencode_v2_sdk.models import (
     FormOption,
     FormReplied,
     FormRepliedData,
-    FormStateVariant0,
-    FormStateVariant1,
-    FormStateVariant2,
+    FormStateAnswered,
+    FormStateCancelled,
+    FormStatePending,
     FormStringField,
     PermissionAsked,
     PermissionAskedData,
@@ -65,7 +65,7 @@ from opencode_v2_sdk.models import (
     PermissionRequest,
     PermissionSavedInfo,
     PermissionSavedInfoTime,
-    PermissionSourceTool,
+    PermissionSource,
 )
 
 
@@ -193,7 +193,7 @@ class PermissionRegistry:
         resources: list[str],
         save: list[str] | None = None,
         metadata: dict[str, Any] | None = None,
-        source: PermissionSourceTool | None = None,
+        source: PermissionSource | None = None,
         message: str | None = None,
         request_id: str | None = None,
         agent_rule: bool = False,
@@ -235,7 +235,7 @@ class PermissionRegistry:
         resources: list[str],
         save: list[str] | None = None,
         metadata: dict[str, Any] | None = None,
-        source: PermissionSourceTool | None = None,
+        source: PermissionSource | None = None,
         message: str | None = None,
         request_id: str | None = None,
     ) -> PermissionRequest:
@@ -380,7 +380,7 @@ class FormRegistry:
     pending: dict[str, PendingForm] = field(default_factory=dict)
     settled: dict[str, FormDetail] = field(default_factory=dict)
 
-    def _settle(self, form: FormInfo, state: FormStateVariant1 | FormStateVariant2) -> None:
+    def _settle(self, form: FormInfo, state: FormStateAnswered | FormStateCancelled) -> None:
         detail = FormDetail.model_validate({
             **form.model_dump(by_alias=True, exclude_none=True),
             "state": state.model_dump(),
@@ -396,7 +396,7 @@ class FormRegistry:
                 return None
             return FormDetail.model_validate({
                 **pending.form.model_dump(by_alias=True, exclude_none=True),
-                "state": FormStateVariant0().model_dump(),
+                "state": FormStatePending().model_dump(),
             })
         detail = self.settled.get(form_id)
         return detail if detail is not None and detail.session_id == session_id else None
@@ -468,7 +468,7 @@ class FormRegistry:
             raise InvalidFormAnswerError(problem)
         pending.future.set_result(answer)
         self.pending.pop(form_id, None)
-        self._settle(pending.form, FormStateVariant1(answer=answer))
+        self._settle(pending.form, FormStateAnswered(answer=answer))
         data = FormRepliedData(id=form_id, session_id=session_id, answer=answer)
         self.publish(_event(FormReplied, data, pending.directory), "form.replied")
 
@@ -481,7 +481,7 @@ class FormRegistry:
         pending = self._get(session_id, form_id)
         pending.future.set_exception(InteractionCancelledError(form_id))
         self.pending.pop(form_id, None)
-        self._settle(pending.form, FormStateVariant2())
+        self._settle(pending.form, FormStateCancelled())
         data = FormCancelledData(id=form_id, session_id=session_id)
         self.publish(_event(FormCancelled, data, pending.directory), "form.cancelled")
 
@@ -746,7 +746,7 @@ class SessionInputProvider(InputProvider):
         resource = _permission_resource(args)
         source = None
         if context.tool_call_id and (msg_id := self.tool_message_id(context.tool_call_id)):
-            source = PermissionSourceTool(message_id=msg_id, id=context.tool_call_id)
+            source = PermissionSource(message_id=msg_id, id=context.tool_call_id)
         message = tool_description or f"{tool_name}({preview})"
         metadata = _json_safe(args)
         if (files := await _change_preview(tool_name, args, self.directory)) is not None:

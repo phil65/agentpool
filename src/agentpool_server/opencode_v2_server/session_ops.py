@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 import dataclasses
 from datetime import UTC, datetime
+import hashlib
 import json
 import statistics
 from typing import TYPE_CHECKING, Any, Literal
@@ -18,7 +19,7 @@ from agentpool_server.opencode_v2_server.events import (
     dump_model,
     new_event_id,
 )
-from agentpool_server.opencode_v2_server.projector import SessionProjection
+from agentpool_server.opencode_v2_server.projector import INSTRUCTION_VALUES, SessionProjection
 from opencode_v2_sdk.models import (
     FileDiffInfo,
     SessionAgentSelected,
@@ -95,9 +96,9 @@ from opencode_v2_sdk.models import (
     SessionStatsInfo,
     SessionStatsInfoRange,
     SessionStatsModelUsage,
-    SessionStatsToolsVariant0,
-    SessionStatsToolsVariant1,
-    SessionStatsToolsVariant2,
+    SessionStatsToolsDetail,
+    SessionStatsToolsNone,
+    SessionStatsToolsSummary,
     SessionStatsToolTotals,
     SessionStatsToolUsage,
     SessionStepEnded,
@@ -347,16 +348,23 @@ def revert_operations(changes: Sequence[FileChange]) -> list[tuple[str, str | No
 
 def instruction_update(
     session_id: str, key: str, value: Any | None
-) -> tuple[SessionInstructionsUpdatedData, str]:
-    """Event payload and model-facing text for setting (or removing, value None) an entry."""
+) -> tuple[SessionInstructionsUpdatedData, str, dict[str, Any] | None]:
+    """Event payload, model-facing text and event metadata for setting an entry (None: remove).
+
+    The payload's ``delta`` has only a hash of the new value (or "removed"): the value itself
+    is in the metadata, where the projector finds it.
+    """
     if value is None:
         text = f"Session instruction {key!r} was removed."
         delta: dict[str, str] = {key: "removed"}
+        metadata = None
     else:
         encoded = json.dumps(value)
         text = f"Session instruction {key!r}: {encoded}"
-        delta = {key: encoded}
-    return SessionInstructionsUpdatedData(session_id=session_id, delta=delta, text=text), text
+        delta = {key: hashlib.sha256(encoded.encode()).hexdigest()}
+        metadata = {INSTRUCTION_VALUES: {key: encoded}}
+    data = SessionInstructionsUpdatedData(session_id=session_id, delta=delta, text=text)
+    return data, text, metadata
 
 
 # --- import --------------------------------------------------------------------------------
@@ -834,12 +842,12 @@ def compute_stats(  # noqa: PLR0915
     match tools:
         case "none":
             tool_stats: (
-                SessionStatsToolsVariant0 | SessionStatsToolsVariant1 | SessionStatsToolsVariant2
-            ) = SessionStatsToolsVariant0()
+                SessionStatsToolsNone | SessionStatsToolsSummary | SessionStatsToolsDetail
+            ) = SessionStatsToolsNone()
         case "summary":
-            tool_stats = SessionStatsToolsVariant1(totals=totals)
+            tool_stats = SessionStatsToolsSummary(totals=totals)
         case "detail":
-            tool_stats = SessionStatsToolsVariant2(totals=totals, usage=usage_list)
+            tool_stats = SessionStatsToolsDetail(totals=totals, usage=usage_list)
     dates = sorted(activity)
     return SessionStatsInfo(
         range=SessionStatsInfoRange(from_=lower, to=upper),

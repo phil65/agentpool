@@ -172,7 +172,7 @@ class ResponseBuilder:
                 FunctionTool(
                     name=tool.name,
                     description=tool.description,
-                    parameters=tool.parameters,
+                    parameters=tool.parameters.model_dump() if tool.parameters else None,
                     strict=tool.strict,
                 )
                 for tool in request.tools or []

@@ -349,7 +349,10 @@ def user_content_to_codex(content: Sequence[UserContent]) -> Iterator[UserInput]
     (PDFs, videos) is named, so neither the model nor the user takes it as read.
     """
     from codexed.models import TextUserInput
-    from codexed.models.v2_protocol import UrlUserInput, UrlUserInput1 as AudioUserInput
+    from codexed.models.v2_protocol import (
+        AudioUserInputUrlUserInput as AudioUserInput,
+        UrlUserInput,
+    )
 
     for item in content:
         match item:
@@ -618,11 +621,11 @@ def _user_input_to_content(inp: UserInput) -> UserContent:  # noqa: PLR0911
         TextUserInput,
     )
     from codexed.models.v2_protocol import (
+        AudioUserInputFileIdUserInput,
+        AudioUserInputUrlUserInput,
         FileIdUserInput,
-        FileIdUserInput1,
         LocalAudioUserInput,
         UrlUserInput,
-        UrlUserInput1,
     )
 
     match inp:
@@ -632,13 +635,13 @@ def _user_input_to_content(inp: UserInput) -> UserContent:  # noqa: PLR0911
             return ImageUrl(url=url)
         case LocalImageUserInput(path=path):
             return ImageUrl(url=f"file://{path}")
-        case UrlUserInput1(url=url):
+        case AudioUserInputUrlUserInput(url=url):
             return AudioUrl(url=url)
         case LocalAudioUserInput(path=path):
             return AudioUrl(url=f"file://{path}")
         case FileIdUserInput(file_id=file_id):
             return f"[image file: {file_id}]"
-        case FileIdUserInput1(file_id=file_id):
+        case AudioUserInputFileIdUserInput(file_id=file_id):
             return f"[audio file: {file_id}]"
         case SkillUserInput(name=name):
             return f"[Skill: {name}]"

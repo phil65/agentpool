@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from types import TracebackType
 
     from pyt3client import T3Client
-    from pyt3client.models.tools import Thread, Thread1
+    from pyt3client.models.tools import ThreadListOutputThreadsItem, ThreadReadOutputThread
 
     from agentpool.messaging import ChatMessage
     from agentpool.sessions import SessionData
@@ -124,7 +124,7 @@ class T3StorageProvider(StorageProvider):
                 break
         return result
 
-    def _matches(self, thread: Thread, filters: QueryFilters) -> bool:
+    def _matches(self, thread: ThreadListOutputThreadsItem, filters: QueryFilters) -> bool:
         if filters.since and threads.timestamp(thread.updated_at) < filters.since:
             return False
         if filters.model and filters.model not in thread.model:
@@ -157,7 +157,7 @@ class T3StorageProvider(StorageProvider):
             return []
         return list(messages)
 
-    async def _thread(self, session_id: str) -> Thread1 | None:
+    async def _thread(self, session_id: str) -> ThreadReadOutputThread | None:
         if self._client is None:
             return None
         try:

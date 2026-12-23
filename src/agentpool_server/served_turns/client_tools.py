@@ -14,6 +14,7 @@ import inspect
 import json
 from typing import TYPE_CHECKING, Any, Protocol
 
+from pydantic import BaseModel
 from pydantic_ai import ModelResponse, RunContext, ToolCallPart
 from schemez.functionschema.typedefs import ToolParameters
 
@@ -79,6 +80,8 @@ def _parameters(tool_name: str, schema: Any) -> ToolParameters:
     Raises:
         ClientToolSchemaError: Not an object schema, or a reserved parameter name
     """
+    if isinstance(schema, BaseModel):  # Open Responses: a class that allows anything
+        schema = schema.model_dump()
     if not isinstance(schema, dict) or schema.get("type", "object") != "object":
         msg = f"Tool {tool_name!r}: parameters must be an object schema"
         raise ClientToolSchemaError(msg)

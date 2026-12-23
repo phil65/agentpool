@@ -198,6 +198,7 @@ dev = [
     { name = "check-jsonschema" },
     { name = "devtools" },
     { name = "openapi-spec-validator" },
+    { name = "oxmodel" },
     { name = "pyinstaller" },
     { name = "pyreadline3" },
     { name = "pytest" },
@@ -237,7 +238,7 @@ requires-dist = [
     { name = "bashkit", specifier = ">=0.1.11" },
     { name = "braintrust", marker = "extra == 'braintrust'" },
     { name = "clawd-code-sdk", specifier = ">=1.13.0" },
-    { name = "codexed", specifier = ">=1.14.0" },
+    { name = "codexed", specifier = ">=1.15.0" },
     { name = "composio", marker = "extra == 'composio'" },
     { name = "copykitten", marker = "extra == 'clipboard'" },
     { name = "croniter", marker = "extra == 'bot'", specifier = ">=2.0.0" },
@@ -270,7 +271,7 @@ requires-dist = [
     { name = "pydantic-ai-slim", extras = ["openai", "google", "anthropic", "mistral", "retries"], specifier = ">=2.81.0" },
     { name = "pydantic-monty", specifier = ">=0.0.11" },
     { name = "pydocket", specifier = ">=0.16.1" },
-    { name = "pyt3client", extras = ["native"], specifier = ">=0.9.0" },
+    { name = "pyt3client", extras = ["native"], specifier = ">=0.10.0" },
     { name = "python-dotenv", specifier = ">=1.0.1" },
     { name = "python-telegram-bot", extras = ["socks"], marker = "extra == 'bot'", specifier = ">=22.0" },
     { name = "rich" },
@@ -313,6 +314,7 @@ dev = [
     { name = "check-jsonschema", specifier = ">=0.35.0" },
     { name = "devtools" },
     { name = "openapi-spec-validator" },
+    { name = "oxmodel", specifier = ">=0.3.0" },
     { name = "pyinstaller", specifier = ">=6.17.0" },
     { name = "pyreadline3" },
     { name = "pytest" },
@@ -1083,7 +1085,7 @@ wheels = [
 
 [[package]]
 name = "clawd-code-sdk"
-version = "1.13.0"
+version = "1.15.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anthropic" },
@@ -1095,9 +1097,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "stdiorpc" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/86/01/c9e4c68f3fbc2ea46d5ee3ace32ae2dcb05306ee872ed82845ecac3113b2/clawd_code_sdk-1.13.0.tar.gz", hash = "sha256:7d1fc933a0cff25856f270e8f46c337766764b25259c9687d0c85ff23ec38748", size = 254215, upload-time = "2026-12-23T05:35:48.901Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/fc/68/38a4b950502c805e62c04cadea3b2d91d59cf7fd41abd809195e2b6f1154/clawd_code_sdk-1.15.0.tar.gz", hash = "sha256:79451d38b507b7f809e2568eb24f5d48e4465bea4133b95008cd9784a9082546", size = 254397, upload-time = "2026-12-23T09:39:04.385Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/19/46/ad8a9cd8b85b656b69d6083b7662a400bf685f06e8bfc4c9075f5f96b181/clawd_code_sdk-1.13.0-py3-none-any.whl", hash = "sha256:d0a8f30c6326512ddd2eda7df2fdb0187b5f5dca40af040f15031877454ec361", size = 266400, upload-time = "2026-12-23T05:35:47.43Z" },
+    { url = "https://files.pythonhosted.org/packages/e9/50/aebe6c513ad6a1e236b0adfda3c2fd664da78b22007cf306b5bc4d3f0817/clawd_code_sdk-1.15.0-py3-none-any.whl", hash = "sha256:6e83827d8d246fde55586e754a5e436ff9f276ff8460add85646461135799124", size = 266474, upload-time = "2026-12-23T09:39:02.761Z" },
 ]
 
 [[package]]
@@ -1129,7 +1131,7 @@ wheels = [
 
 [[package]]
 name = "codexed"
-version = "1.14.0"
+version = "1.15.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyenv" },
@@ -1137,9 +1139,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "stdiorpc" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/07/bc/cae2e8c8fd17148c6bf0911093b68ca487b0eed592e7a10aed6f27cc381d/codexed-1.14.0.tar.gz", hash = "sha256:486fc8170e02342cbdd150adc7cb534567daec88a062dfd4e6b519c7d332b3ef", size = 155062, upload-time = "2026-12-23T05:35:20.405Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/76/35/56a6195ceea862b25603abcb6c64ba0f40c3e18340a5546bfff4781d5658/codexed-1.15.0.tar.gz", hash = "sha256:1aada21ce4a748e9acc68d01573a4bd8f9de48e2beae3eecdb73297c1ac33ca1", size = 163010, upload-time = "2026-12-23T09:48:22.571Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f7/5b/adc454b3cdc4f4e3abf5cb6339b12469a62f769623fac090a1e8d8d40c30/codexed-1.14.0-py3-none-any.whl", hash = "sha256:5eeba7741da2e0936c1daf2120d7cdac1f7b093a56228b9283549b66195c7d2a", size = 161524, upload-time = "2026-12-23T05:35:19.063Z" },
+    { url = "https://files.pythonhosted.org/packages/60/06/921522902c51e54a17e3e868e1d3e4012759cb5d6174e56d031b9a3d71b5/codexed-1.15.0-py3-none-any.whl", hash = "sha256:44bb2de2211cfbdbfc4b0036bd5234606b7f988a763d7d07c0e1e44b4354a027", size = 169284, upload-time = "2026-12-23T09:48:21.021Z" },
 ]
 
 [[package]]
@@ -3768,6 +3770,24 @@ wheels = [
 ]
 
 [[package]]
+name = "oxmodel"
+version = "0.3.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/a0/7b/4d6e4afe0fb4dbfcaf6f503ff914469cd23e78bdcd773cb0db78d353b277/oxmodel-0.3.0.tar.gz", hash = "sha256:8aa82394086d03334603708d336919fe09796c9c62e5b194b9f1d13d416f9cc0", size = 76956, upload-time = "2026-12-23T09:27:59.045Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9f/69/7aebdcfb4d782228d5eba058bfe6c19778395ae4fe2b46ed375ab3d966f3/oxmodel-0.3.0-cp314-abi3-macosx_10_12_x86_64.whl", hash = "sha256:e4f16ec6b0500d9e7211be46b807c6905508438cf68095a284c2438fee13ac86", size = 1870613, upload-time = "2026-12-23T09:27:43.555Z" },
+    { url = "https://files.pythonhosted.org/packages/cf/88/d661c12f50ec930c1cdace5f730fc488b8cabcb1bb3a816c27f7647b99e5/oxmodel-0.3.0-cp314-abi3-macosx_11_0_arm64.whl", hash = "sha256:784dd91361628b8ebb804a77d2e5d939f8ac12820e14e3796bcb0201d4917ae1", size = 1769543, upload-time = "2026-12-23T09:27:45.116Z" },
+    { url = "https://files.pythonhosted.org/packages/19/9a/c37e68b23dbbae08b9706bdd7b2152bb57735c57fbc808c2053057afd23b/oxmodel-0.3.0-cp314-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:d1ef87c4fea895ce7bef8ea7fe71ca9ebfb5c3ba614c856afd5db41459e108ad", size = 1885629, upload-time = "2026-12-23T09:27:46.727Z" },
+    { url = "https://files.pythonhosted.org/packages/01/d7/3de827e38fa0ed29601433bc7e89cfb1cb177fdce1aef0bb177141d22b09/oxmodel-0.3.0-cp314-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:44f822c3c6972f5d0073adb94a3fa1557f679a006e3526105fd3e3cd5883c880", size = 1980020, upload-time = "2026-12-23T09:27:48.079Z" },
+    { url = "https://files.pythonhosted.org/packages/d0/d5/16e8f10ae45020e097ea253a835132da10762efc6835b3063b49ce2014c1/oxmodel-0.3.0-cp314-abi3-win_amd64.whl", hash = "sha256:c8aec2687448fe2f57d687feb03ec6ce32cf0099a62a2b6feb77d077654109f0", size = 1833384, upload-time = "2026-12-23T09:27:49.548Z" },
+    { url = "https://files.pythonhosted.org/packages/da/ce/98cd68b5f5e33d8375321b9f2cf4a7536a778a8a2e90de7a57b51d68321c/oxmodel-0.3.0-cp314-cp314t-macosx_10_12_x86_64.whl", hash = "sha256:fa709e5f02a0d9f20b0902c58b6178e99e75cef6eef2a74f4048232cf09ab5ca", size = 1870259, upload-time = "2026-12-23T09:27:51.021Z" },
+    { url = "https://files.pythonhosted.org/packages/c3/59/84eb7fd64cb2be7dbeb5210ecf696799dc15b55fa1ac612ef73a4cdbfa34/oxmodel-0.3.0-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:2883a14a19f1d4d7ed673ede73ced48b62866f5d38ae4eb7b3d988b518abafd9", size = 1769474, upload-time = "2026-12-23T09:27:52.535Z" },
+    { url = "https://files.pythonhosted.org/packages/2b/63/b8d92fd3582d5e390a25236e96d079bb783196789d325fa358b140b4d13d/oxmodel-0.3.0-cp314-cp314t-manylinux_2_28_aarch64.whl", hash = "sha256:e4885fc1077a1e057f573c3c3989068aaabddb47be97aa2c1b98e6b672a904b9", size = 1885517, upload-time = "2026-12-23T09:27:54.033Z" },
+    { url = "https://files.pythonhosted.org/packages/49/11/608faee4c1569184d9dbf2b5fc600c6fbc2df230d5bc3831b85aaee5d458/oxmodel-0.3.0-cp314-cp314t-manylinux_2_28_x86_64.whl", hash = "sha256:20d5ba0adf278af4705530395058305fc2c117deea01560fc80679c73c6ccb95", size = 1980191, upload-time = "2026-12-23T09:27:56.48Z" },
+    { url = "https://files.pythonhosted.org/packages/0a/df/a2a482aa8a3c1ae5e2ca813334208c5d0c2c27dfcf405a2ea75f9c49e7d0/oxmodel-0.3.0-cp314-cp314t-win_amd64.whl", hash = "sha256:b88838fed83a4a9ebd552102dad95a2f4991a738eb6f40d74de6f6dbb55363a5", size = 1834006, upload-time = "2026-12-23T09:27:57.833Z" },
+]
+
+[[package]]
 name = "packaging"
 version = "26.4"
 source = { registry = "https://pypi.org/simple" }
@@ -4653,15 +4673,15 @@ sdist = { url = "https://files.pythonhosted.org/packages/12/a0/d0638470df605ce26
 
 [[package]]
 name = "pyt3client"
-version = "0.9.0"
+version = "0.10.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "httpx2" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d5/1b/261ecc042173779546fb86862cc5b969f72306d589fac0455dbc272199e2/pyt3client-0.9.0.tar.gz", hash = "sha256:71810dcae7262b661ad2a62c43ebf707cb383687be18908897850b17a19d0ca7", size = 88086, upload-time = "2026-12-23T05:14:12.262Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/6b/7c/7f12a698bc734674b970f2e22d0e9f6441e511c6ab12e8f5f68c50ef4858/pyt3client-0.10.0.tar.gz", hash = "sha256:6305d15be21e7baad83427cdc554a1f81657d96ff64f4b6ff7eba6f809751881", size = 87077, upload-time = "2026-12-23T09:49:26.059Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/35/62/69d9e21d57b56cd641b765e8cd0210e3c5e3ea1855ddd99a683047e5d3d7/pyt3client-0.9.0-py3-none-any.whl", hash = "sha256:4c5edc9d0b5b4564e38154e7aee9a4f85d13693eb7b56c2584beea6aa7880b47", size = 94726, upload-time = "2026-12-23T05:14:11.173Z" },
+    { url = "https://files.pythonhosted.org/packages/b8/57/efa5e5b27961a0ed25dd0c5d058a717c444e3d2ca5825af667afe7a536db/pyt3client-0.10.0-py3-none-any.whl", hash = "sha256:bb011939ee24e612dd84dd81cf9bae34154c3c4e67ade4b0389de102c366d5cb", size = 93804, upload-time = "2026-12-23T09:49:24.511Z" },
 ]
 
 [package.optional-dependencies]

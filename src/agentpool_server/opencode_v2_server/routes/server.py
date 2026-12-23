@@ -24,7 +24,7 @@ from opencode_v2_sdk.models import (
     ConfigShellOption,
     ProjectUpdateBody,
     ServerInfo,
-    ServerInfoCapabilitiesVariant0,
+    ServerInfoCapabilities,
     ServerInfoPaths,
     V2EventServerConnected,
     V2EventServerConnectedData,
@@ -53,7 +53,7 @@ async def server_info(state: StateDep) -> Response:
         hostname=socket.gethostname(),
         urls=urls,
         paths=ServerInfoPaths(tmp=tempfile.gettempdir()),
-        capabilities=ServerInfoCapabilitiesVariant0(persistent_pty=False),
+        capabilities=ServerInfoCapabilities(persistent_pty=False),
     )
     return ok(info)
 

@@ -60,6 +60,8 @@ async def test_turns_run_in_their_sessions_directory_with_its_instructions(
     url = "/api/experimental/session/{}/instructions/entries/style"
     response = await client.put(url.format(first), json={"value": "terse"})
     assert response.status_code == 204, response.text
+    entries = await client.get(url.format(first).removesuffix("/style"))
+    assert entries.json()["data"] == [{"key": "style", "value": "terse"}]
 
     await prompt_and_wait(client, first, "hi")
     await prompt_and_wait(client, second, "hi")

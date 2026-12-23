@@ -9,7 +9,7 @@ from opencode_v2_sdk.models import (
     LocationRef,
     SessionMessageAssistant,
     SessionMessageLocationSwitched,
-    SessionMessageLocationSwitchedPreviousVariant0,
+    SessionMessageLocationSwitchedPrevious,
     SessionMoved,
     SessionMovedData,
     SessionRenamed,
@@ -93,7 +93,7 @@ async def test_a_second_move_reports_the_location_it_left(
         m for m in session.projection.messages if isinstance(m, SessionMessageLocationSwitched)
     ]
     previous = moves[1].previous
-    assert isinstance(previous, SessionMessageLocationSwitchedPreviousVariant0)
+    assert isinstance(previous, SessionMessageLocationSwitchedPrevious)
     assert previous.location.directory == "/dir_b"
     assert previous.project_id == "proj_b"
 

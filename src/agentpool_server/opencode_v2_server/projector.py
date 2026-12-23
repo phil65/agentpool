@@ -63,7 +63,7 @@ from opencode_v2_sdk.models import (
     SessionMessageIdle,
     SessionMessageIdleTime,
     SessionMessageLocationSwitched,
-    SessionMessageLocationSwitchedPreviousVariant0,
+    SessionMessageLocationSwitchedPrevious,
     SessionMessageLocationSwitchedTime,
     SessionMessageModelSelected,
     SessionMessageModelSelectedTime,
@@ -137,6 +137,10 @@ type CompactionMessage = (
     | SessionMessageCompactionCompleted
     | SessionMessageCompactionFailed
 )
+
+
+INSTRUCTION_VALUES = "instructionValues"
+"""Metadata of ``session.instructions.updated``: the new values, whose hashes are in ``delta``."""
 
 
 @dataclass
@@ -327,7 +331,7 @@ class SessionProjection:
                 self.model = data.model
             case SessionMoved(data=data):
                 previous = (
-                    SessionMessageLocationSwitchedPreviousVariant0(
+                    SessionMessageLocationSwitchedPrevious(
                         location=self.location,
                         project_id=self.project_id,
                         subpath=self.subpath,
@@ -371,11 +375,12 @@ class SessionProjection:
                 else:
                     self._idle(event, "interrupted")
             case SessionInstructionsUpdated(data=data):
+                values = (event.metadata or {}).get(INSTRUCTION_VALUES, {})
                 for key, value in data.delta.items():
                     if value == "removed":
                         self.instructions.pop(key, None)
-                    else:
-                        self.instructions[key] = value
+                    elif key in values:
+                        self.instructions[key] = values[key]
                 if data.text is not None:
                     sources = list(data.delta)
                     self._append(

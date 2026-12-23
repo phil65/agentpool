@@ -414,7 +414,7 @@ class V2EventTracker:
         return RunErrorEvent(message=message, code=code, agent_name=self.agent_name)
 
     def handle(self, event: Any) -> Iterator[RichAgentStreamEvent[Any]]:
-        """Process one unwrapped ``V2Event.root`` and yield AgentPool stream events."""
+        """Process one ``V2Event`` and yield AgentPool stream events."""
         match event:
             case SessionExecutionStarted(data=data) if data.session_id == self.session_id:
                 pass

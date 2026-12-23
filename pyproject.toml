@@ -36,7 +36,7 @@ dependencies = [
   "bashkit>=0.1.11",
   "clawd-code-sdk>=1.13.0",  # 1.13.0: CLI 2.1.357 (usage limit waits, forks keep all messages, a cancelled close stops the CLI)
   # "clawd-code-sdk@git+https://github.com/phil65/claude-agent-sdk-python.git@efbaa798",
-  "codexed>=1.14.0",  # 1.14.0: Codex 0.180
+  "codexed>=1.15.0",  # 1.15.0: Codex 0.180, models named by oxmodel
   "docler-rs>=0.7.0",  # 0.6.0: pdf_layout converter; 0.7.0: page images
   "docstring-parser>=0.17.0",
   "evented>=1.3.0",
@@ -60,7 +60,7 @@ dependencies = [
   # Only add below (Copier)
   "pydantic-monty>=0.0.11",
   "pydocket>=0.16.1",
-  "pyt3client[native]>=0.9.0",  # type: t3 agents (native: live updates, approvals)
+  "pyt3client[native]>=0.10.0",  # type: t3 agents (native: live updates, approvals)
   "python-dotenv>=1.0.1",
   "rich",
   "ripgrep-rs>=0.5.2",  # lists files given as paths, keeps the sort order
@@ -147,6 +147,7 @@ dev = [
   "check-jsonschema>=0.35.0",
   "devtools",
   "openapi_spec_validator",
+  "oxmodel>=0.3.0",  # scripts/generate_open*_models.py
   "pyinstaller>=6.17.0",
   "pyreadline3",
   "pytest",

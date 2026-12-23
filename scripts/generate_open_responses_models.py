@@ -2,7 +2,7 @@
 
 The Open Responses OpenAPI spec (``public/openapi/<YYYY-MM-DD>/openapi.json`` in the
 ``openresponses/openresponses`` repository) is downloaded for a pinned release date,
-normalized and fed into ``datamodel-codegen``. The result is a single module,
+and turned into a single module by ``oxmodel``,
 ``src/agentpool_server/openai_api_server/open_responses/models.py``.
 
 The pinned release date lives in
@@ -63,8 +63,6 @@ def generate(version: str) -> None:
             f'"""Open Responses API models (generated from the {version} spec release, '
             'do not edit)."""'
         ),
-        temp_prefix="open-responses-",
-        unwrap_metadata_all_of=True,
     )
     VERSION_FILE.write_text(
         '"""Pinned Open Responses spec release date the models were generated from."""\n\n'

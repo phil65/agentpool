@@ -19,6 +19,7 @@ from agentpool_server.opencode_v2_server.errors import (
     invalid_request,
     unavailable,
 )
+from agentpool_server.opencode_v2_server.events import dump_model
 from agentpool_server.opencode_v2_server.location import normalize_directory, public_ref
 from opencode_v2_sdk.models import (
     ExperimentalFsWriteResponse,
@@ -39,7 +40,6 @@ from opencode_v2_sdk.models import (
     WorktreeCreateInput,
     WorktreeDirectory,
     WorktreeInfo,
-    WorktreeList,
     WorktreeRefreshBody,
     WorktreeRemoveInput,
 )
@@ -430,7 +430,7 @@ async def _worktrees(directory: str) -> list[WorktreeDirectory]:
 @router.get("/api/worktree")
 async def worktree_list(directory: DirectoryDep, project_id: str | None = None) -> Response:
     """Git worktrees of the location's repository."""
-    return ok(WorktreeList(await _worktrees(directory)))
+    return V2Response([dump_model(worktree) for worktree in await _worktrees(directory)])
 
 
 @router.post("/api/worktree")

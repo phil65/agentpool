@@ -54,7 +54,15 @@ def test_response_resource_round_trip() -> None:
             }
         ],
         "parallel_tool_calls": True,
-        "reasoning": {},
+        "reasoning": {"effort": None, "summary": None},
+        "incomplete_details": None,
+        "previous_response_id": None,
+        "instructions": None,
+        "error": None,
+        "max_output_tokens": None,
+        "max_tool_calls": None,
+        "safety_identifier": None,
+        "prompt_cache_key": None,
         "store": True,
         "background": False,
         "temperature": 1.0,
@@ -84,7 +92,7 @@ def test_response_resource_round_trip() -> None:
     assert isinstance(part, models.OutputTextContent)
     assert part.text == "Hello from Open Responses!"
 
-    dumped = response.model_dump(mode="json", exclude_none=True)
+    dumped = response.model_dump(mode="json", exclude_unset=True)
     assert dumped == payload
     assert models.ResponseResource.model_validate(dumped) == response
 

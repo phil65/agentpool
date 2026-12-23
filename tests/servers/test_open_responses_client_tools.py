@@ -404,6 +404,7 @@ async def test_client_tools_take_any_parameter_names() -> None:
     finally:
         await pool.__aexit__(None, None, None)
     assert first.status_code == 200, first.text
+    assert first.json()["tools"][0]["parameters"] == tool["parameters"]
     call = next(i for i in first.json()["output"] if i["type"] == "function_call")
     assert json.loads(call["arguments"]) == args
     assert text_of(second.json()) == "ok"

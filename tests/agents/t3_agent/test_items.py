@@ -4,7 +4,7 @@ from typing import Any
 
 from pydantic_ai import PartDeltaEvent, PartStartEvent, TextPart, ThinkingPart
 from pydantic_ai.messages import ThinkingPartDelta
-from pyt3client.models.tools import Item1 as Item
+from pyt3client.models.tools import ThreadReadOutputItemsItem as Item
 
 from agentpool.agents.events import (
     NoticeEvent,

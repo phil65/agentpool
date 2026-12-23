@@ -419,8 +419,8 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
             THREAD_LAUNCH,
             THREAD_SEND,
             ThreadLaunchInput,
+            ThreadLaunchInputWorkspaceStrategy,
             ThreadSendInput,
-            WorkspaceStrategy,
         )
 
         if self._sdk_session_id is not None:
@@ -438,7 +438,9 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
         if (selection := self._model_selection()) is not None:
             launch.model_selection = selection
         if self._worktree is not None:
-            launch.workspace_strategy = WorkspaceStrategy(type="worktree", base_ref=self._worktree)
+            launch.workspace_strategy = ThreadLaunchInputWorkspaceStrategy(
+                type="worktree", base_ref=self._worktree
+            )
         launched = await client.call(THREAD_LAUNCH, launch)
         self._sdk_session_id = launched.thread_id
         self._positions[launched.thread_id] = -1

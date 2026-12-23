@@ -1,9 +1,10 @@
 """Config creation toolset with schema validation."""
 
+import json
 from typing import TYPE_CHECKING, Any, Literal
 
 import anyenv
-from schemez.helpers import json_schema_to_pydantic_code
+from schemez import jsonschema_to_code
 from upathtools import is_directory_sync, to_upath
 from upathtools.filesystems.file_filesystems import JsonSchemaFileSystem
 
@@ -119,7 +120,7 @@ class ConfigCreationTools(StaticResourceProvider):
             Python code representation of the schema
         """
         schema = self._load_schema()
-        return json_schema_to_pydantic_code(schema, class_name="Config")
+        return jsonschema_to_code(json.dumps(schema), class_name="Config")
 
     async def list_schema(self, path: str = "/") -> str:
         """List contents at a path in the JSON schema.

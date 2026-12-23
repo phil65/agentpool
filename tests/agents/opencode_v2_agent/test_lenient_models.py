@@ -10,7 +10,7 @@ import textwrap
 from typing import Any
 
 import httpx2
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 import pytest
 
 from agentpool.agents.events import RunErrorEvent
@@ -56,10 +56,11 @@ STEP_STARTED_EVENT: dict[str, Any] = {
 
 LENIENT_CHECK = textwrap.dedent("""
     import json, sys
+    from pydantic import TypeAdapter
     from opencode_v2_sdk.models import SessionMessagesResponse, V2Event
     messages, event = json.loads(sys.argv[1]), json.loads(sys.argv[2])
     SessionMessagesResponse.model_validate(messages)
-    V2Event.model_validate(event)
+    TypeAdapter(V2Event).validate_python(event)
 """)
 
 
@@ -77,7 +78,7 @@ def test_tests_run_with_strict_models() -> None:
     with pytest.raises(ValidationError, match="futureField"):
         SessionMessagesResponse.model_validate(MESSAGES_PAYLOAD)
     with pytest.raises(ValidationError, match="futureField"):
-        V2Event.model_validate(STEP_STARTED_EVENT)
+        TypeAdapter(V2Event).validate_python(STEP_STARTED_EVENT)
 
 
 def test_models_ignore_unknown_fields_without_the_env_var() -> None:

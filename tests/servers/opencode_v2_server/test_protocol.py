@@ -85,7 +85,7 @@ def test_message_union_validates_by_type() -> None:
 def test_free_form_metadata_is_kept() -> None:
     body = models.SessionCreateBody.model_validate({"metadata": {"source": "test", "n": 1}})
     assert body.metadata == {"source": "test", "n": 1}
-    assert models.SessionCreateBody.model_fields["id"].annotation == str | None
+    assert models.SessionCreateBody.model_fields["id"].annotation == models.SessionID | None
 
 
 def test_pagination_walks_both_directions() -> None:
