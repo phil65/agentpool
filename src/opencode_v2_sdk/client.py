@@ -145,18 +145,18 @@ def _event_members() -> dict[str, str]:
 
 
 def _summarize_validation_error(exc: ValidationError, event_type: str | None) -> str:
-    errors = exc.errors(include_url=False, include_input=False)
+    details = exc.errors(include_url=False, include_input=False)
+    errors = [(err["loc"], err["msg"]) for err in details]
     if event_type is not None:
         member = _event_members().get(event_type)
         if member is None:
             return "unknown event type"
         # The union reports every member's mismatch: keep the member of this type
-        errors = [
-            {**err, "loc": err["loc"][1:]} for err in errors if err["loc"][:1] == (member,)
-        ] or errors
+        own = [(loc[1:], msg) for loc, msg in errors if loc[:1] == (member,)]
+        errors = own or errors
     parts = [
-        f"{'.'.join(str(loc) for loc in err['loc']) or '<root>'}: {err['msg']}"
-        for err in errors[:_MAX_LISTED_ERRORS]
+        f"{'.'.join(str(part) for part in loc) or '<root>'}: {msg}"
+        for loc, msg in errors[:_MAX_LISTED_ERRORS]
     ]
     if (more := len(errors) - _MAX_LISTED_ERRORS) > 0:
         parts.append(f"(+{more} more)")

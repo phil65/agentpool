@@ -119,7 +119,10 @@ def server_tool_output(block: ServerToolResult) -> Any:
         case BetaMCPToolResultBlock(content=str() as text):
             return text
         case BetaMCPToolResultBlock(content=list() as parts):
-            return "\n".join(part.text for part in parts)
+            return "\n".join(
+                part.text if part.type == "text" else f"[image: {part.source.media_type}]"
+                for part in parts
+            )
         case _:
             return to_jsonable_python(block.content)
 

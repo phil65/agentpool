@@ -41,10 +41,7 @@ dependencies = [
   "docstring-parser>=0.17.0",
   "evented>=1.3.0",
   "exxec>=0.13.0",  # 0.13.0: process output streams as raw chunks (bash/execute_code rely on it)
-  # <0.166: FastAPI 0.166 resolves lifespan dependencies at startup without a request, and
-  # logfire's instrument_fastapi (up to 6.2.0) crashes there, so the servers don't start
-  # (pydantic/logfire#3027). Drop the cap once logfire is fixed.
-  "fastapi<0.166",
+  "fastapi",
   "fastmcp[events]>=4.2.6",  # 4.2.6: MCP Events in fastmcp-events (model-based server API)
   "fsspec",
   "genai-prices>=0.3.0",  # What runs cost
@@ -52,7 +49,7 @@ dependencies = [
   "jinjarope>=2.0.0",
   "jsonlscan>=0.1.0",  # Claude storage: session metadata, stats and search in parallel (Rust)
   "keyring>=25.6.0",
-  "logfire[fastapi]",
+  "logfire[fastapi]>=6.3.0",  # 6.3.0: servers start with FastAPI >= 0.166
   "mcp>=2.0.0",
   "pillow>=11.3.0",
   "platformdirs",
@@ -161,7 +158,7 @@ dev = [
   "pytest-timeout>=2.4.0",
   "pytest-xdist",
   "syrupy>=4.0.0",
-  "ty==0.0.110",
+  "ty",
 ]
 benchmark = ["pyinstrument"]
 docs = [
