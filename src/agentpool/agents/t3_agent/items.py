@@ -72,6 +72,16 @@ class Item(Protocol):
     def text(self) -> str | None: ...
 
 
+class DatedItem(Item, Protocol):
+    """An item of ``/mcp``: those say when they last changed.
+
+    Named here because pyt3client's generated name for it changes between releases.
+    """
+
+    @property
+    def updated_at(self) -> str: ...
+
+
 @dataclass
 class _Seen:
     """What was reported for an item so far."""

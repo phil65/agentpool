@@ -35,8 +35,8 @@ Open work, roughly in order. Design documents are linked where one exists.
 
 ## Claude Code and Codex agents
 
-What both SDKs (clawd-code-sdk 1.12, codexed 1.13) offer and agentpool doesn't use yet, as of
-agentpool 2.36.0 (2026-12-14).
+What both SDKs (clawd-code-sdk 1.13, codexed 1.14) offer and agentpool doesn't use yet, as of
+agentpool 2.41.1 (2026-12-23).
 
 - **Plan approval choices.** Approving Claude Code's plan (`ExitPlanMode`) always returns to the
   mode from before planning; the CLI and Zed also offer accept-edits, auto and bypass mode, and

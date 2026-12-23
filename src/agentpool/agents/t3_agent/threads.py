@@ -14,7 +14,9 @@ from agentpool.messaging import ChatMessage
 
 if TYPE_CHECKING:
     from pyt3client import T3Client
-    from pyt3client.models.tools import Item, Thread, Thread1, ThreadReadInput, ThreadReadOutput
+    from pyt3client.models.tools import Thread, Thread1, ThreadReadInput, ThreadReadOutput
+
+    from agentpool.agents.t3_agent.items import DatedItem
 
 
 READ_PAGE_SIZE = 100
@@ -185,7 +187,7 @@ async def read_messages(
     ]
 
 
-def history_message(item: Item, session_id: str, agent_name: str) -> ChatMessage[str]:
+def history_message(item: DatedItem, session_id: str, agent_name: str) -> ChatMessage[str]:
     """A user or assistant message of a thread as a chat message.
 
     It carries its model message: servers replay those to clients that load the session.
