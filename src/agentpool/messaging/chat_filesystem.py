@@ -83,6 +83,7 @@ class ChatMessageFileSystem(BaseAsyncFileSystem[ChatMessagePath, ChatMessageInfo
     protocol = "chatmsg"
     root_marker = "/"
     async_impl = True
+    cachable = False  # fsspec would share one instance between lists with equal content
 
     def __init__(
         self,
