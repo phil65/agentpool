@@ -589,6 +589,10 @@ async def test_filter_messages_reads_only_transcripts_in_the_time_range(
     assert [m.message_id for m in early] == [f"{MAIN}:0", f"{MAIN}:1"]
     assert read == [MAIN]  # The others start later
     read.clear()
+    before = await provider.filter_messages(SessionQuery(until="1h"))
+    assert len(before) == 6
+    assert SDK not in read
+    read.clear()
     assert len(await provider.filter_messages(SessionQuery())) == 8
     assert read == [SDK, OTHER, MAIN]
 

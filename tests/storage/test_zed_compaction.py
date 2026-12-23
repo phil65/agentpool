@@ -1,11 +1,13 @@
 """Zed threads with compactions (``Message::Compaction``, since November 2026)."""
 
 from contextlib import closing
+from datetime import UTC, datetime
 import sqlite3
 from typing import TYPE_CHECKING, Any
 
 from pydantic_ai import ModelRequest, UserPromptPart
 
+from agentpool_config.session import SessionQuery
 from agentpool_config.storage import ZedStorageConfig
 from agentpool_storage.models import QueryFilters
 from agentpool_storage.zed_provider import helpers
@@ -103,3 +105,14 @@ async def test_a_thread_that_fails_to_convert_hides_no_other(
         broken = await provider.get_session_messages("broken")
     assert [s["id"] for s in sessions] == ["good"]
     assert broken == []
+
+
+async def test_filter_messages_until_a_time_period(tmp_path: Path) -> None:
+    db = tmp_path / "threads.db"
+    old = _thread(_user("old", "u1"))
+    now = datetime.now(UTC).isoformat()
+    recent = _thread(_user("recent", "u2")).model_copy(update={"updated_at": now})
+    _database(db, {"old": old, "recent": recent})
+    async with ZedStorageProvider(ZedStorageConfig(path=str(db))) as provider:
+        messages = await provider.filter_messages(SessionQuery(until="1h"))
+    assert [m.content for m in messages] == ["old"]

@@ -78,6 +78,40 @@ async def file_provider(tmp_path: Path) -> AsyncIterator[FileProvider]:
         yield provider
 
 
+# --- Session queries ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["memory", "sql", "file", "claude"])
+async def test_filter_messages_until(name: str, tmp_path: Path) -> None:
+    """``until`` is a time period, as ``since`` is, or a timestamp."""
+    hour = 3600
+    old, recent = _msg("old", "s", "m1", None, -3 * hour), _msg("recent", "s", "m2", "m1", -60)
+    provider: StorageProvider
+    match name:
+        case "memory":
+            provider = MemoryStorageProvider(MemoryStorageConfig())
+        case "sql":
+            url = f"sqlite+aiosqlite:///{tmp_path / 'history.db'}"
+            provider = SQLModelProvider(SQLStorageConfig(url=url))
+        case "file":
+            provider = FileProvider(FileStorageConfig(path=str(tmp_path / "store.json")))
+        case _:
+            provider = ClaudeStorageProvider(ClaudeStorageConfig(path=str(tmp_path)))
+    async with provider:
+        for message in (old, recent):
+            await provider.log_message(message=message)
+        if isinstance(provider, FileProvider):  # It stamps messages when they are logged
+            for data, message in zip(provider._data["messages"], (old, recent), strict=True):
+                data["timestamp"] = message.timestamp.isoformat()
+        an_hour_ago = (get_now() - timedelta(hours=1)).isoformat()
+        for until in ("1h", an_hour_ago):
+            found = await provider.filter_messages(SessionQuery(until=until))
+            assert [m.content for m in found] == ["old"]
+        window = await provider.filter_messages(SessionQuery(since="2h", until="30s"))
+        assert [m.content for m in window] == ["recent"]
+        assert await provider.filter_messages(SessionQuery(since="2h", until="1h")) == []
+
+
 # --- SQL ------------------------------------------------------------------------------
 
 

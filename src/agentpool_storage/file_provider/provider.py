@@ -148,9 +148,7 @@ class FileProvider(StorageProvider):
             timestamp = datetime.fromisoformat(msg["timestamp"])
             if query.since and cutoff and (timestamp < cutoff):
                 continue
-            if query.until and datetime.fromisoformat(msg["timestamp"]) > datetime.fromisoformat(
-                query.until
-            ):
+            if (until := query.get_time_limit()) and timestamp > until:
                 continue
             if query.contains and query.contains not in msg["content"]:
                 continue

@@ -528,7 +528,7 @@ class ClaudeStorageProvider(StorageProvider):
         # Filter messages (fast, sequential)
         messages: list[ChatMessage[str]] = []
         cutoff = query.get_time_cutoff()
-        until_dt = datetime.fromisoformat(query.until) if query.until else None
+        until_dt = query.get_time_limit()
 
         for parsed in parsed_sessions:
             if parsed is None:

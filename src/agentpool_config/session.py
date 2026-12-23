@@ -1,6 +1,7 @@
 """Memory configuration for agent memory and history handling."""
 
-from typing import TYPE_CHECKING, Literal, Self
+from datetime import datetime
+from typing import Literal, Self
 from uuid import UUID
 
 from pydantic import ConfigDict, Field
@@ -8,10 +9,6 @@ from schemez import Schema
 
 
 MessageRole = Literal["user", "assistant"]
-
-
-if TYPE_CHECKING:
-    from datetime import datetime
 
 
 class MemoryConfig(Schema):
@@ -173,3 +170,14 @@ class SessionQuery(Schema):
             return None
         delta = parse_time_period(self.since)
         return get_now() - delta
+
+    def get_time_limit(self) -> datetime | None:
+        """Get datetime from the ``until`` time period (an ISO timestamp works too)."""
+        from agentpool.utils.time_utils import get_now, parse_time_period
+
+        if not self.until:
+            return None
+        try:
+            return datetime.fromisoformat(self.until)
+        except ValueError:
+            return get_now() - parse_time_period(self.until)

@@ -159,10 +159,9 @@ class ZedStorageProvider(StorageProvider):
                 cutoff = query.get_time_cutoff()
                 if query.since and cutoff and msg.timestamp and msg.timestamp < cutoff:
                     continue
-                if query.until and msg.timestamp:
-                    until_dt = datetime.fromisoformat(query.until)
-                    if msg.timestamp > until_dt:
-                        continue
+                until = query.get_time_limit()
+                if until and msg.timestamp and msg.timestamp > until:
+                    continue
                 if query.contains and query.contains not in msg.content:
                     continue
                 if query.roles and msg.role not in query.roles:
