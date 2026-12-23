@@ -118,6 +118,7 @@ class ChatFileError(ValueError):
 
 
 def _inside(path: str, root: str) -> bool:
+    """Whether ``path`` is ``root`` or below it (both normalized, with forward slashes)."""
     return path == root or path.startswith(root.rstrip("/") + "/")
 
 
@@ -150,7 +151,7 @@ class ChatScope(ResourceProvider):
         self.address = address
         self._delivery = delivery
         self._max_file_bytes = max_file_bytes
-        self._host_roots = [str(Path(root).resolve()) for root in host_roots]
+        self._host_roots = [Path(root).resolve().as_posix() for root in host_roots]
 
     async def get_tools(self) -> Sequence[Tool]:
         return [self.create_tool(self.send_message, category="other", open_world=True)]
@@ -206,9 +207,12 @@ class ChatScope(ResourceProvider):
         if cwd is None:
             msg = f"{raw!r}: the agent has no working directory to send files from"
             raise ChatFileError(msg)
-        root = str(Path(cwd).resolve()) if local else posixpath.normpath(cwd)
-        joined = raw if posixpath.isabs(raw) else posixpath.join(cwd, raw)
-        path = str(Path(joined).resolve()) if local else posixpath.normpath(joined)
+        if local:  # Forward slashes on Windows too, like fsspec's local file system
+            root = Path(cwd).resolve().as_posix()
+            path = (Path(cwd) / raw).resolve().as_posix()  # An absolute ``raw`` replaces cwd
+        else:
+            root = posixpath.normpath(cwd)
+            path = posixpath.normpath(posixpath.join(cwd, raw))
         if not _inside(path, root):
             msg = f"{raw!r} is outside the working directory {cwd}"
             raise ChatFileError(msg)
@@ -229,7 +233,7 @@ class ChatScope(ResourceProvider):
         if not Path(raw).is_absolute():
             return None
         path = Path(raw).resolve()
-        return path if any(_inside(str(path), root) for root in self._host_roots) else None
+        return path if any(_inside(path.as_posix(), root) for root in self._host_roots) else None
 
     def _read_host_file(self, path: Path) -> tuple[str, bytes]:
         if not path.is_file():
