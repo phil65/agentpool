@@ -8,19 +8,17 @@ description: Event source configuration for triggering agent actions
 icon: material/bell-alert
 ---
 
-Event sources define external triggers that can start agent tasks or workflows. They allow agents to respond to file changes, webhooks, scheduled events, and connection events.
+Triggers start an agent or team on events. They are listed in a node's `triggers:`; how they
+run (sessions, prompts, restarts) is described in [Events & Triggers](../core-concepts/events.md).
 
 ## Overview
 
-AgentPool supports multiple event source types that enable reactive agent workflows:
-
-- **File Watch**: Trigger on file system changes
-- **Webhook**: HTTP endpoint for external triggers  
-- **Email**: Email-based triggers
-- **Time**: Scheduled/periodic execution
-- **Connection**: Trigger on agent connection events
-
-Event sources are typically used with task configurations to create event-driven agent systems.
+- **File** (`file`): files or directories change
+- **Schedule** (`time`): a cron expression
+- **Function** (`function`): your own Python function reports something
+- **MCP event** (`mcp_event`): an MCP server publishes an event. This is the way in for
+  everything outside: mail, webhooks, code forges, monitoring, ...
+- **Connection** (`connection`): events of the connections between nodes
 
 ## Configuration Reference
 
@@ -38,65 +36,11 @@ Connection events can be filtered using conditions:
 {{ "agentpool_config.events.ConnectionEventConditionType" | union_to_markdown(display_mode="yaml", header_style="pymdownx") }}
 ///
 
-## Usage with Tasks
+## Notes
 
-Event sources are configured with tasks to create reactive workflows:
-
-```yaml
-tasks:
-  monitor_logs:
-    agent: log_analyzer
-    event_source:
-      type: file_watch
-      paths: ["logs/*.log"]
-      recursive: false
-    parameters:
-      analysis_level: "detailed"
-
-  scheduled_backup:
-    agent: backup_agent
-    event_source:
-      type: time
-      schedule: "0 2 * * *"  # 2 AM daily
-```
-
-## Best Practices
-
-### File Watching
-
-- Use specific glob patterns to minimize events
-- Set appropriate `ignore_patterns` to exclude temporary files
-- Consider `recursive: false` for better performance if subdirectories aren't needed
-
-### Webhooks
-
-- Always use authentication for production webhooks
-- Validate webhook payloads in your agent logic
-- Use environment variables for sensitive tokens
-
-### Email Events
-
-- Use dedicated email accounts for automation
-- Configure appropriate filters to avoid processing spam
-- Consider rate limiting for high-volume scenarios
-
-### Time Events
-
-- Use cron syntax for recurring schedules
-- Test schedules with online cron expression validators
-- Consider timezone implications for scheduled tasks
-
-### Connection Events
-
-- Use specific source/target filters to reduce noise
-- Combine with conditions for fine-grained control
-- Monitor event frequency to avoid performance issues
-
-## Configuration Notes
-
-- Event sources can be shared across multiple tasks
-- File watch and webhook events require the system to be running
-- Email events poll at configurable intervals
-- Connection events are processed in real-time
-- Time events use system timezone unless specified
-- All event sources support async operation
+- `paths` of a file trigger are files or directories, not glob patterns; they must exist. Narrow
+  them with `extensions`, `ignore_paths` and `recursive: false`.
+- Schedules use the system's time zone unless `timezone` is set, and follow daylight saving
+  changes.
+- There are no `webhook` and `email` triggers: use an MCP server that publishes these events
+  (one for webhooks is planned: [#110](https://github.com/phil65/agentpool/issues/110)).

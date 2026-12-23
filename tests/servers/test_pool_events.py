@@ -1,9 +1,9 @@
 """Custom events (``pool.event``): published by agents and by event sources, served over MCP."""
 
 import asyncio
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from evented.event_data import EmailEventData
 from fastmcp import Client
 from fastmcp_events import EventsClientExtension, list_events, subscribe_events
 from pydantic import ValidationError
@@ -12,14 +12,13 @@ from pydantic_ai.models.test import TestModel
 import pytest
 
 from agentpool import Agent, AgentPool
+from agentpool.talk.event_sources import FunctionEventData
 from agentpool_config.pool_server import MCPPoolServerConfig
 from agentpool_server.mcp_server.server import MCPServer, published_payload
 from agentpool_toolsets.builtin.events import MAX_DATA_BYTES, EventsTools, publish_event
 
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from agentpool.sessions.activity import ActivityFeed
 
 
@@ -118,9 +117,9 @@ async def test_published_sources_fire_while_the_server_runs(tmp_path: Path) -> N
     assert after == events, "the source stopped with the server"
 
 
-def test_published_payload_leaves_out_content() -> None:
-    mail = EmailEventData(source="mail", subject="Hi", sender="a@b.c", body="secret")
-    assert published_payload(mail) == {"subject": "Hi", "sender": "a@b.c"}
+def test_published_payload_is_the_events_own_data() -> None:
+    event = FunctionEventData(source="f", data={"at": Path("/x"), "n": 1}, prompt_template="p")
+    assert published_payload(event) == {"data": {"at": "/x", "n": 1}}
 
 
 def test_publish_sources_need_serve_events_and_distinct_names() -> None:

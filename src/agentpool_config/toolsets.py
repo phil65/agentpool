@@ -982,8 +982,6 @@ class CronToolsetConfig(BaseToolsetConfig):
     the toolset is configured on (any agent type), each in a standing session of its own
     (``cron/<agent>/<job id>``). A job scheduled from a chat of the chat server sends its
     results to that chat while the chat server runs in the same process.
-
-    Requires the ``bot`` extra (croniter): ``pip install agentpool[bot]``
     """
 
     model_config = ConfigDict(

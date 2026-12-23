@@ -28,7 +28,6 @@ GROUPS: dict[str, list[str]] = {
         "searchly",
         "sublime-search",
         "ripgrep-rs",
-        "evented",
         "anyvoice-rs",
         "githarbor",
     ],

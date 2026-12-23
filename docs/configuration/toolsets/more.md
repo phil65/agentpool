@@ -31,7 +31,7 @@ agents:
 `type: cron` gives the agent `cron_add`, `cron_list` and `cron_remove`: it schedules prompts
 for itself, once (`at`, an ISO 8601 time; without an offset it is read in `tz`, else UTC), at
 an interval (`every_seconds`) or by a cron expression (`cron_expr`, read in `tz`, UTC by
-default). Needs the `bot` extra (croniter).
+default).
 
 - The jobs belong to the agent the toolset is configured on, of any agent type. They start
   with the agent and stop with it. Each agent keeps its own store file

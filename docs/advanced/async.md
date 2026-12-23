@@ -121,7 +121,7 @@ agentpool watch --config agents.yml
 This command:
 
 - Loads all agents from the configuration
-- Sets up their event triggers (file watchers, webhooks, etc.)
+- Sets up their event triggers (file watchers, schedules, etc.)
 - Keeps them running until interrupted (Ctrl+C)
 
 ### Configuration Example
@@ -133,18 +133,17 @@ agents:
     triggers:
       - type: file
         name: watch_docs
-        paths: ["docs/**/*.md"]
+        paths: ["docs"]
         extensions: [".md"]
         enabled: true
 
-  api_handler:
+  reporter:
     model: openai:gpt-5-mini
     triggers:
-      - type: webhook
-        name: api_endpoint
-        port: 8000
-        path: "/webhook"
-        enabled: true
+      - type: time
+        name: daily_report
+        schedule: "0 9 * * *"
+        prompt: "Write the daily report"
 ```
 
 ### Programmatic Usage

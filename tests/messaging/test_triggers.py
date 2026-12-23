@@ -7,6 +7,7 @@ from pydantic_ai.models.test import TestModel
 
 from agentpool import Agent, AgentPool
 from agentpool.models.manifest import AgentsManifest
+from agentpool.talk.event_sources import EventData, EventSource
 from agentpool_config.events import TimeTriggerConfig
 
 
@@ -113,13 +114,10 @@ async def test_stopping_while_a_triggered_run_runs_ends_the_trigger(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A native run swallows the cancel (it returns its partial answer): stop anyway."""
-    from evented.base import EventSource
-    from evented.event_data import EventData
-
     running = asyncio.Event()
 
     class _Tick(EventData):
-        def to_prompt(self) -> str:
+        def describe(self) -> str:
             return "tick"
 
     class EndlessSource(EventSource):
@@ -158,11 +156,9 @@ async def test_stopping_while_a_triggered_run_runs_ends_the_trigger(
 
 async def test_a_removed_trigger_runs_no_more(monkeypatch: pytest.MonkeyPatch) -> None:
     """#76.2: removing a trigger stops its pump, also when its source keeps emitting."""
-    from evented.base import EventSource
-    from evented.event_data import EventData
 
     class Tick(EventData):
-        def to_prompt(self) -> str:
+        def describe(self) -> str:
             return "tick"
 
     class Ticker(EventSource):

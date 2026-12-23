@@ -8,9 +8,9 @@ Events allow agents to respond to external changes and automate actions based on
 AgentPool supports different types of triggers that can activate agents automatically.
 
 - File system changes
-- Webhook calls
-- Incoming emails
-- Time-based triggers
+- Schedules
+- Your own Python functions
+- Events of MCP servers (mail, webhooks, code forges, ...)
 - Events of connections between agents (a message forwarded, a queue filled, ...)
 
 ## Basic Concepts
@@ -35,31 +35,76 @@ agents:
       - type: "file"
         name: "python_watcher"        # Unique identifier
         enabled: true                 # Can be disabled without removal
-        paths: ["src/**/*.py"]        # Glob patterns to watch
+        paths: ["src"]                # Files or directories (no glob patterns)
         extensions: [".py"]           # Optional file type filter
-        ignore_paths:                 # Optional ignore patterns
-          - "**/__pycache__"
-          - "**/.git"
+        ignore_paths: ["src/generated"]  # Optional; .git, __pycache__ etc. never count
         recursive: true               # Watch subdirectories
-        debounce: 1600               # Minimum ms between triggers
+        debounce: 1600                # How long changes are collected (ms)
+        prompt: "Review the change of {{ event.path }}"  # Optional template
 ```
 
-### Webhook Events
-
-Listen for HTTP requests:
+### Schedules
 
 ```yaml
 agents:
-  api_handler:
+  reporter:
     model: openai:gpt-5-mini
     triggers:
-      - type: "webhook"
-        name: "github_webhook"
-        enabled: true
-        port: 8000
-        path: "/github"
-        secret: "${WEBHOOK_SECRET}"   # Optional validation secret
+      - type: time
+        name: weekday_report
+        schedule: "0 9 * * 1-5"
+        timezone: Europe/Berlin       # Default: the system's
+        prompt: "Write the weekday report"
 ```
+
+A run that was due while the machine slept comes after waking up, once; `skip_missed: true`
+leaves it out.
+
+### Functions
+
+Anything you can check in Python, without a server for it:
+
+```yaml
+agents:
+  admin:
+    model: openai:gpt-5-mini
+    triggers:
+      - type: function
+        name: disk
+        function: my_package.checks:disk_almost_full
+        arguments: {threshold: 0.9}
+        interval: 300                 # Seconds (or "PT5M") between calls
+        prompt: "The disk is {{ event.data }} full. Find out what grew."  # Optional
+```
+
+```python
+import shutil
+
+
+def disk_almost_full(threshold: float) -> str | None:
+    usage = shutil.disk_usage("/")
+    used = usage.used / usage.total
+    return f"{used:.0%}" if used > threshold else None  # None or False: nothing happened
+```
+
+The function may be sync (it runs in a thread) or async. An async generator is the other form:
+each item it yields is an event, and it needs no `interval`:
+
+```python
+async def new_orders() -> AsyncIterator[str]:
+    async with connect("wss://shop.example.com/orders") as socket:
+        async for message in socket:
+            yield message
+```
+
+An error is logged, and the function called again after `interval`; a generator without one
+is over then.
+
+### Mail, Webhooks and Everything Else
+
+Events from outside come from MCP servers: see [MCP Event Triggers](#mcp-event-triggers). For
+webhooks a small server of our own is planned
+([#110](https://github.com/phil65/agentpool/issues/110)).
 
 ## Event Configuration
 
@@ -73,9 +118,6 @@ triggers:
     name: "my_trigger"               # Unique identifier
     enabled: true                    # Whether trigger is active
     session: target                  # Session policy (see below)
-    template: "{{ content }}"        # Jinja2 template turning the event into a prompt
-    include_metadata: true
-    include_timestamp: true
     schedule: "0 9 * * 1-5"
     prompt: "Write the weekday report"
 ```
@@ -95,14 +137,8 @@ agents:
       # Watch for code changes
       - type: "file"
         name: "code_watcher"
-        paths: ["src/**/*.py"]
+        paths: ["src"]
         extensions: [".py"]
-
-      # Listen for GitHub webhooks
-      - type: "webhook"
-        name: "github_events"
-        port: 8000
-        path: "/github"
 
       # Daily review
       - type: "time"
@@ -130,7 +166,8 @@ agents:
     triggers:
       - type: "file"
         name: "config_watch"
-        paths: ["config/*.yml"]
+        paths: ["config"]
+        extensions: [".yml"]
 ```
 
 ## Where Triggers Run
@@ -256,30 +293,16 @@ The agents will:
 
 ## Event Data
 
-Each event type provides specific data:
+What a `prompt` template sees as `event`. Every event has `source` (the trigger's name) and
+`timestamp`, and:
 
-### FileEvent
+| Trigger | Fields | Prompt without a template |
+|---|---|---|
+| `file` | `path`, `type` (`added`, `modified`, `deleted`) | `File modified: src/app.py` |
+| `function` | `data`: the function's result | the result as text |
+| `mcp_event` | `name`, `data`, ... as the server sent it | name and data, in an `<event-data>` block |
 
-```python
-@dataclass(frozen=True)
-class FileEventData(EventData):
-    path: str           # Path to affected file
-    type: ChangeType    # "added" | "modified" | "deleted"
-    timestamp: datetime # When event occurred
-    source: str        # Trigger name
-```
-
-### WebhookEvent
-
-```python
-@dataclass(frozen=True)
-class WebhookEventData(EventData):
-    path: str          # Request path
-    method: str        # HTTP method
-    data: dict        # Request data
-    timestamp: datetime
-    source: str
-```
+A schedule's `prompt` is plain text.
 
 ## Common Patterns
 
@@ -292,7 +315,8 @@ agents:
     triggers:
       - type: "file"
         name: "pr_watch"
-        paths: ["src/**/*.py"]
+        paths: ["src"]
+        extensions: [".py"]
     system_prompt: "You review Python code changes and provide feedback."
 ```
 
@@ -305,6 +329,6 @@ agents:
     triggers:
       - type: "file"
         name: "config_watch"
-        paths: ["config/*.yml"]
+        paths: ["config"]
         debounce: 5000  # 5 second delay
 ```

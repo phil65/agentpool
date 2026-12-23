@@ -1,9 +1,11 @@
 """Event triggers of a router's nodes: their sources run here, their events run the nodes."""
 
 import asyncio
+from contextlib import aclosing
 from typing import TYPE_CHECKING, Any, Self
 
 from agentpool.log import get_logger
+from agentpool.talk.event_sources import EventSource
 from agentpool.talk.mcp_events import CursorStore, MCPEventSource
 from agentpool.talk.sessions import check_policy_target, run_in
 from agentpool.utils.inspection import execute
@@ -14,12 +16,10 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Coroutine
     from types import TracebackType
 
-    from evented.base import EventSource
-    from evented.event_data import EventData
-
     from agentpool.messaging import MessageNode
     from agentpool.messaging.events import ConnectionEventData
     from agentpool.sessions import Session
+    from agentpool.talk.event_sources import EventData
     from agentpool.talk.sessions import SessionPicker
     from agentpool_config.events import EventConfig
 
@@ -33,9 +33,10 @@ class Triggers:
     """Runs the event triggers of a router's nodes and delivers each event to its node.
 
     A trigger is bound to the node whose config holds it. Event sources (file watches,
-    webhooks, timers, email) run while the triggers are started: the pool starts them
-    once its nodes are up, a node outside a pool starts its own. Connection triggers have
-    no source: the router's connections report their events here (``connection_event``).
+    schedules, functions, MCP event subscriptions) run while the triggers are started: the
+    pool starts them once its nodes are up, a node outside a pool starts its own. Connection
+    triggers have no source: the router's connections report their events here
+    (``connection_event``).
     """
 
     def __init__(self, sessions: SessionPicker, cursors: CursorStore | None = None) -> None:
@@ -133,8 +134,6 @@ class Triggers:
         return task
 
     async def _start(self, node: MessageNode[Any, Any], config: EventConfig) -> None:
-        from evented.base import EventSource
-
         key = (node, config.name)
         if key in self._sources or isinstance(config, ConnectionTriggerConfig):
             return
@@ -165,14 +164,15 @@ class Triggers:
         self, node: MessageNode[Any, Any], config: EventConfig, source: EventSource
     ) -> None:
         try:
-            async for event in source.events():
-                await self._run(node, config, event)
-                if self._pump_of.get((node, config.name)) is not asyncio.current_task():
-                    return  # The trigger was stopped (by its own run, say)
-                # Stopped during the run, whose node may have swallowed the cancel (a native
-                # agent ends its turn with what it has): stop now, not with the next event
-                if (task := asyncio.current_task()) is not None and task.cancelling():
-                    return
+            async with aclosing(source.events()) as events:
+                async for event in events:
+                    await self._run(node, config, event)
+                    if self._pump_of.get((node, config.name)) is not asyncio.current_task():
+                        return  # The trigger was stopped (by its own run, say)
+                    # Stopped during the run, whose node may have swallowed the cancel (a native
+                    # agent ends its turn with what it has): stop now, not with the next event
+                    if (task := asyncio.current_task()) is not None and task.cancelling():
+                        return
         except asyncio.CancelledError:
             raise
         except Exception:

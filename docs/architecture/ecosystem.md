@@ -29,7 +29,6 @@ graph LR
     searchly[searchly]
     sublime_search[sublime-search]
     ripgrep_rs[ripgrep-rs]
-    evented[evented]
     anyvoice_rs[anyvoice-rs]
   end
   subgraph Prompting["Prompting & UI"]
@@ -52,10 +51,8 @@ graph LR
   aclientp --> upathtools
   clawd_code_sdk --> anyenv
   codexed --> anyenv
-  evented --> anyenv
-  evented --> jinjarope
-  evented --> schemez
   exxec --> anyenv
+  exxec --> epregistry
   exxec --> schemez
   exxec --> upathtools
   jinjarope --> anyenv
@@ -80,15 +77,14 @@ graph LR
 | [searchly](https://github.com/phil65/searchly) | Tools & execution | Unified async clients for web and news search APIs, built for AI agents | agentpool |
 | [sublime-search](https://github.com/phil65/sublime-search) | Tools & execution | Fast Rust-powered fuzzy matching, fuzzy search-and-replace and locationless diff application for Python | agentpool |
 | [ripgrep-rs](https://github.com/phil65/python-ripgrep) | Tools & execution | Fast regex search and .gitignore-aware file listing for Python, built on ripgrep's Rust crates | agentpool, upathtools |
-| [evented](https://github.com/phil65/evented) | Tools & execution | Async event sources (file watching, webhooks, email, cron) with typed pydantic events and an event manager. | agentpool |
 | [anyvoice-rs](https://github.com/phil65/anyvoice-rs) | Tools & execution | Async Rust-backed Text-to-Speech for Python (Edge TTS, OpenAI, ElevenLabs, word timings, disk cache) | agentpool (`tts` extra) |
 | [promptantic](https://github.com/phil65/promptantic) | Prompting & UI | Terminal forms for JSON Schemas and Python types (Textual or prompt-toolkit) | agentpool |
 | [slashed](https://github.com/phil65/slashed) | Prompting & UI | Async slash commands with typed arguments and autocompletion for Textual and prompt_toolkit | agentpool |
-| [jinjarope](https://github.com/phil65/jinjarope) | Prompting & UI | MiniJinja toolkit: enhanced Environment, extra filters / tests, fsspec-based loaders and TOML JinjaFiles. | agentpool, evented |
-| [anyenv](https://github.com/phil65/anyenv) | Foundation | Compatibility layer for some basic operations to allow painless operation in PyOdide and Python pre-releases | aclientp, agentpool, clawd-code-sdk, codexed, evented, exxec, jinjarope, searchly, yamling |
+| [jinjarope](https://github.com/phil65/jinjarope) | Prompting & UI | MiniJinja toolkit: enhanced Environment, extra filters / tests, fsspec-based loaders and TOML JinjaFiles. | agentpool |
+| [anyenv](https://github.com/phil65/anyenv) | Foundation | Compatibility layer for some basic operations to allow painless operation in PyOdide and Python pre-releases | aclientp, agentpool, clawd-code-sdk, codexed, exxec, jinjarope, searchly, yamling |
 | [upathtools](https://github.com/phil65/upathtools) | Foundation | Async helpers, typed base classes and many filesystem implementations for fsspec and universal-pathlib | aclientp, agentpool, exxec, jinjarope, yamling |
-| [schemez](https://github.com/phil65/schemez) | Foundation | Pydantic toolkit for function schemas, JSON Schema to model conversion, tool code generation and config models | agentpool, evented, exxec, promptantic, searchly |
-| [epregistry](https://github.com/phil65/epregistry) | Foundation | Cached, generically typed registries for Python entry points, plus package/distribution name mapping | jinjarope |
+| [schemez](https://github.com/phil65/schemez) | Foundation | Pydantic toolkit for function schemas, JSON Schema to model conversion, tool code generation and config models | agentpool, exxec, promptantic, searchly |
+| [epregistry](https://github.com/phil65/epregistry) | Foundation | Cached, generically typed registries for Python entry points, plus package/distribution name mapping | exxec, jinjarope |
 | [yamling](https://github.com/phil65/yamling) | Foundation | Enhanced YAML loading and dumping. | agentpool |
 
 ## Docs toolchain

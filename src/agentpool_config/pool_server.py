@@ -3,18 +3,13 @@
 from datetime import timedelta
 from typing import Annotated, Literal, assert_never
 
-from evented_config import EmailConfig, FileWatchConfig, TimeEventConfig, WebhookConfig
 from pydantic import ConfigDict, Field, SecretStr, model_validator
 from schemez import Schema
 
+from agentpool_config.events import PublishedSourceConfig
+
 
 TransportType = Literal["stdio", "sse", "streamable-http"]
-
-PublishedSourceConfig = Annotated[
-    FileWatchConfig | WebhookConfig | EmailConfig | TimeEventConfig,
-    Field(discriminator="type"),
-]
-"""An event source whose events ``serve-mcp`` publishes as ``pool.event``."""
 
 
 class BasePoolServerConfig(Schema):
@@ -169,7 +164,7 @@ class MCPPoolServerConfig(BasePoolServerConfig):
         default_factory=list,
         title="Published event sources",
     )
-    """Event sources (file watch, webhook, email, schedule) whose events are published as
+    """Event sources (file watch, schedule, function) whose events are published as
     ``pool.event`` while the server runs, under the topic of the source's ``name``.
 
     Needs ``serve_events``. Payloads stay minimal: an email's body is left out.

@@ -207,9 +207,8 @@ whole answer from the resource `agentpool://sessions/{session_id}/messages/{mess
 
 - **Agents**, with the `events` toolset: `publish_event(topic, data)` (data as a JSON object of
   at most 16 KiB). The event has the agent's name and session.
-- **Event sources** in `publish_sources` (file watch, webhook, email, schedule): each source's
-  `name` is its events' topic; `agent` and `session_id` are empty. Only the source's own fields
-  are published, without an email's body.
+- **Event sources** in `publish_sources` (file watch, schedule, function): each source's
+  `name` is its events' topic; `agent` and `session_id` are empty.
 
 ```yaml
 pool_server:

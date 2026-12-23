@@ -3,9 +3,9 @@
 import asyncio
 from typing import TYPE_CHECKING, Self
 
-from evented.base import EventSource
-from evented.event_data import EventData
 import pytest
+
+from agentpool.talk.event_sources import EventData, EventSource
 
 
 if TYPE_CHECKING:
@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 
 class _Event(EventData):
-    def to_prompt(self) -> str:
+    def describe(self) -> str:
         return f"event from {self.source}"
 
 

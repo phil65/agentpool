@@ -1,6 +1,7 @@
 """MCP protocol server implementation using FastMCP decorators."""
 
 import asyncio
+from contextlib import aclosing
 from typing import TYPE_CHECKING, Annotated, Any, assert_never
 
 import mcp
@@ -17,7 +18,6 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable
     from contextlib import AbstractAsyncContextManager
 
-    from evented.event_data import EventData
     from fastmcp import FastMCP
     from fastmcp.server.auth import AuthProvider
     from fastmcp.tools.base import ToolResult
@@ -28,11 +28,9 @@ if TYPE_CHECKING:
 
     from agentpool import AgentPool, MessageNode
     from agentpool.sessions.activity import ActivityKind
-    from agentpool_config.pool_server import (
-        MCPAuthConfig,
-        MCPPoolServerConfig,
-        PublishedSourceConfig,
-    )
+    from agentpool.talk.event_sources import EventData
+    from agentpool_config.events import PublishedSourceConfig
+    from agentpool_config.pool_server import MCPAuthConfig, MCPPoolServerConfig
 
     LifespanHandler = Callable[
         [FastMCP[LifespanResultT]],
@@ -51,14 +49,14 @@ SESSION_PARAM_DESCRIPTION = (
     "Session ID returned by a previous call to continue that conversation; "
     "omit to start a new session."
 )
-UNPUBLISHED_FIELDS = frozenset({"source", "timestamp", "metadata", "body"})
-"""Event source fields a published event leaves out: the event has its own topic and
-timestamp, and an email's body is content, not triage (SEP-3415 payload minimality)."""
 
 
 def published_payload(event: EventData) -> dict[str, Any]:
-    """The ``data`` of a published source event: its own fields, without the content."""
-    return event.model_dump(mode="json", exclude=set(UNPUBLISHED_FIELDS))
+    """The ``data`` of a published source event: its own fields.
+
+    Without source and timestamp: the published event has a topic and timestamp itself.
+    """
+    return event.model_dump(mode="json", exclude={"source", "timestamp"}, fallback=str)
 
 
 class MCPServer(BaseServer):
@@ -182,11 +180,14 @@ class MCPServer(BaseServer):
 
     async def _publish(self, config: PublishedSourceConfig) -> None:
         """Publish the events of one source as ``pool.event`` (topic: its name)."""
-        from evented.base import EventSource
+        from agentpool.talk.event_sources import EventSource
 
         try:
-            async with EventSource.from_config(config) as source:
-                async for event in source.events():
+            async with (
+                EventSource.from_config(config) as source,
+                aclosing(source.events()) as events,
+            ):
+                async for event in events:
                     self.pool.activity.event(config.name, published_payload(event))
         except asyncio.CancelledError:
             raise

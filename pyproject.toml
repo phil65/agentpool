@@ -37,9 +37,9 @@ dependencies = [
   "clawd-code-sdk>=1.13.0",  # 1.13.0: CLI 2.1.357 (usage limit waits, forks keep all messages, a cancelled close stops the CLI)
   # "clawd-code-sdk@git+https://github.com/phil65/claude-agent-sdk-python.git@efbaa798",
   "codexed>=1.15.0",  # 1.15.0: Codex 0.180, models named by oxmodel
+  "croniter>=8.0.0",  # schedules; before 7 wrong around daylight saving changes
   "docler-rs>=0.7.0",  # 0.6.0: pdf_layout converter; 0.7.0: page images
   "docstring-parser>=0.17.0",
-  "evented>=1.3.0",
   "exxec>=0.13.0",  # 0.13.0: process output streams as raw chunks (bash/execute_code rely on it)
   "fastapi",
   "fastmcp[events]>=4.2.6",  # 4.2.6: MCP Events in fastmcp-events (model-based server API)
@@ -108,11 +108,10 @@ ag-ui = ["ag-ui-protocol>=1.0.0"]  # Ag-UI Agents
 antigravity = ["google-antigravity>=0.1.24"]  # Google Antigravity Agents
 bot = [
   "aiohttp>=3.9",  # slack-sdk's async web client
-  "croniter>=2.0.0",  # cron toolset: cron expressions
   "python-telegram-bot[socks]>=22.0",
   "slack-sdk>=3.26.0",
   "slackify-markdown>=0.2.0",
-]  # serve-chat (Telegram, Slack; Discord and email need nothing extra) and the cron toolset
+]  # serve-chat (Telegram, Slack; Discord and email need nothing extra)
 braintrust = ["braintrust", "autoevals"]  # Braintrust Prompt Hub
 clipboard = ["copykitten"]  # Clipboard functionality
 coding = [
@@ -131,7 +130,6 @@ coding = [
   "tree-sitter-yaml>=0.6.0",
 ]  # Packages to allow coding functionality
 composio = ["composio"]  # Composio toolsets
-events = ["evented[all]"]  # Event triggers for agents
 # git = ["fsspec[git]"]  # Git support (disabled: cffi doesn't support free-threaded 3.13)
 langfuse = ["langfuse"]  # Langfuse Prompt Hub
 mcp-discovery = ["model2vec>=0.11.0"]  # MCP Discovery Toolset with semantic search (local static embeddings)
@@ -440,7 +438,6 @@ override-dependencies = ["centrifuge-python>=0.6"]
 # upathtools = "0 days"
 # promptantic = "0 days"
 # jinjarope = "0 days"
-# evented = "0 days"
 
 [tool.uv.build-backend]
 module-name = [

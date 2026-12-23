@@ -59,14 +59,11 @@
             [
               {
                 "enabled": true,
-                "include_metadata": true,
-                "include_timestamp": true,
                 "name": "daily_check",
                 "prompt": "Daily status update",
                 "schedule": "0 9 * * *",
                 "session": "target",
                 "skip_missed": false,
-                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "timezone": null,
                 "type": "time"
               }
@@ -79,15 +76,13 @@
                   ".py"
                 ],
                 "ignore_paths": null,
-                "include_metadata": true,
-                "include_timestamp": true,
                 "name": "code_watcher",
                 "paths": [
                   "./src"
                 ],
+                "prompt": null,
                 "recursive": true,
                 "session": "target",
-                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "type": "file"
               }
             ]
@@ -96,11 +91,10 @@
             "discriminator": {
               "mapping": {
                 "connection": "#/$defs/ConnectionTriggerConfig",
-                "email": "#/$defs/EmailTriggerConfig",
                 "file": "#/$defs/FileWatchTriggerConfig",
+                "function": "#/$defs/FunctionTriggerConfig",
                 "mcp_event": "#/$defs/MCPEventTriggerConfig",
-                "time": "#/$defs/TimeTriggerConfig",
-                "webhook": "#/$defs/WebhookTriggerConfig"
+                "time": "#/$defs/TimeTriggerConfig"
               },
               "propertyName": "type"
             },
@@ -109,13 +103,10 @@
                 "$ref": "#/$defs/FileWatchTriggerConfig"
               },
               {
-                "$ref": "#/$defs/WebhookTriggerConfig"
-              },
-              {
-                "$ref": "#/$defs/EmailTriggerConfig"
-              },
-              {
                 "$ref": "#/$defs/TimeTriggerConfig"
+              },
+              {
+                "$ref": "#/$defs/FunctionTriggerConfig"
               },
               {
                 "$ref": "#/$defs/ConnectionTriggerConfig"
@@ -1011,14 +1002,11 @@
             [
               {
                 "enabled": true,
-                "include_metadata": true,
-                "include_timestamp": true,
                 "name": "daily_check",
                 "prompt": "Daily status update",
                 "schedule": "0 9 * * *",
                 "session": "target",
                 "skip_missed": false,
-                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "timezone": null,
                 "type": "time"
               }
@@ -1031,15 +1019,13 @@
                   ".py"
                 ],
                 "ignore_paths": null,
-                "include_metadata": true,
-                "include_timestamp": true,
                 "name": "code_watcher",
                 "paths": [
                   "./src"
                 ],
+                "prompt": null,
                 "recursive": true,
                 "session": "target",
-                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "type": "file"
               }
             ]
@@ -1048,11 +1034,10 @@
             "discriminator": {
               "mapping": {
                 "connection": "#/$defs/ConnectionTriggerConfig",
-                "email": "#/$defs/EmailTriggerConfig",
                 "file": "#/$defs/FileWatchTriggerConfig",
+                "function": "#/$defs/FunctionTriggerConfig",
                 "mcp_event": "#/$defs/MCPEventTriggerConfig",
-                "time": "#/$defs/TimeTriggerConfig",
-                "webhook": "#/$defs/WebhookTriggerConfig"
+                "time": "#/$defs/TimeTriggerConfig"
               },
               "propertyName": "type"
             },
@@ -1061,13 +1046,10 @@
                 "$ref": "#/$defs/FileWatchTriggerConfig"
               },
               {
-                "$ref": "#/$defs/WebhookTriggerConfig"
-              },
-              {
-                "$ref": "#/$defs/EmailTriggerConfig"
-              },
-              {
                 "$ref": "#/$defs/TimeTriggerConfig"
+              },
+              {
+                "$ref": "#/$defs/FunctionTriggerConfig"
               },
               {
                 "$ref": "#/$defs/ConnectionTriggerConfig"
@@ -3130,14 +3112,11 @@
             [
               {
                 "enabled": true,
-                "include_metadata": true,
-                "include_timestamp": true,
                 "name": "daily_check",
                 "prompt": "Daily status update",
                 "schedule": "0 9 * * *",
                 "session": "target",
                 "skip_missed": false,
-                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "timezone": null,
                 "type": "time"
               }
@@ -3150,15 +3129,13 @@
                   ".py"
                 ],
                 "ignore_paths": null,
-                "include_metadata": true,
-                "include_timestamp": true,
                 "name": "code_watcher",
                 "paths": [
                   "./src"
                 ],
+                "prompt": null,
                 "recursive": true,
                 "session": "target",
-                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "type": "file"
               }
             ]
@@ -3167,11 +3144,10 @@
             "discriminator": {
               "mapping": {
                 "connection": "#/$defs/ConnectionTriggerConfig",
-                "email": "#/$defs/EmailTriggerConfig",
                 "file": "#/$defs/FileWatchTriggerConfig",
+                "function": "#/$defs/FunctionTriggerConfig",
                 "mcp_event": "#/$defs/MCPEventTriggerConfig",
-                "time": "#/$defs/TimeTriggerConfig",
-                "webhook": "#/$defs/WebhookTriggerConfig"
+                "time": "#/$defs/TimeTriggerConfig"
               },
               "propertyName": "type"
             },
@@ -3180,13 +3156,10 @@
                 "$ref": "#/$defs/FileWatchTriggerConfig"
               },
               {
-                "$ref": "#/$defs/WebhookTriggerConfig"
-              },
-              {
-                "$ref": "#/$defs/EmailTriggerConfig"
-              },
-              {
                 "$ref": "#/$defs/TimeTriggerConfig"
+              },
+              {
+                "$ref": "#/$defs/FunctionTriggerConfig"
               },
               {
                 "$ref": "#/$defs/ConnectionTriggerConfig"
@@ -6358,14 +6331,11 @@
             [
               {
                 "enabled": true,
-                "include_metadata": true,
-                "include_timestamp": true,
                 "name": "daily_check",
                 "prompt": "Daily status update",
                 "schedule": "0 9 * * *",
                 "session": "target",
                 "skip_missed": false,
-                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "timezone": null,
                 "type": "time"
               }
@@ -6378,15 +6348,13 @@
                   ".py"
                 ],
                 "ignore_paths": null,
-                "include_metadata": true,
-                "include_timestamp": true,
                 "name": "code_watcher",
                 "paths": [
                   "./src"
                 ],
+                "prompt": null,
                 "recursive": true,
                 "session": "target",
-                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "type": "file"
               }
             ]
@@ -6395,11 +6363,10 @@
             "discriminator": {
               "mapping": {
                 "connection": "#/$defs/ConnectionTriggerConfig",
-                "email": "#/$defs/EmailTriggerConfig",
                 "file": "#/$defs/FileWatchTriggerConfig",
+                "function": "#/$defs/FunctionTriggerConfig",
                 "mcp_event": "#/$defs/MCPEventTriggerConfig",
-                "time": "#/$defs/TimeTriggerConfig",
-                "webhook": "#/$defs/WebhookTriggerConfig"
+                "time": "#/$defs/TimeTriggerConfig"
               },
               "propertyName": "type"
             },
@@ -6408,13 +6375,10 @@
                 "$ref": "#/$defs/FileWatchTriggerConfig"
               },
               {
-                "$ref": "#/$defs/WebhookTriggerConfig"
-              },
-              {
-                "$ref": "#/$defs/EmailTriggerConfig"
-              },
-              {
                 "$ref": "#/$defs/TimeTriggerConfig"
+              },
+              {
+                "$ref": "#/$defs/FunctionTriggerConfig"
               },
               {
                 "$ref": "#/$defs/ConnectionTriggerConfig"
@@ -7983,14 +7947,11 @@
             [
               {
                 "enabled": true,
-                "include_metadata": true,
-                "include_timestamp": true,
                 "name": "daily_check",
                 "prompt": "Daily status update",
                 "schedule": "0 9 * * *",
                 "session": "target",
                 "skip_missed": false,
-                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "timezone": null,
                 "type": "time"
               }
@@ -8003,15 +7964,13 @@
                   ".py"
                 ],
                 "ignore_paths": null,
-                "include_metadata": true,
-                "include_timestamp": true,
                 "name": "code_watcher",
                 "paths": [
                   "./src"
                 ],
+                "prompt": null,
                 "recursive": true,
                 "session": "target",
-                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "type": "file"
               }
             ]
@@ -8020,11 +7979,10 @@
             "discriminator": {
               "mapping": {
                 "connection": "#/$defs/ConnectionTriggerConfig",
-                "email": "#/$defs/EmailTriggerConfig",
                 "file": "#/$defs/FileWatchTriggerConfig",
+                "function": "#/$defs/FunctionTriggerConfig",
                 "mcp_event": "#/$defs/MCPEventTriggerConfig",
-                "time": "#/$defs/TimeTriggerConfig",
-                "webhook": "#/$defs/WebhookTriggerConfig"
+                "time": "#/$defs/TimeTriggerConfig"
               },
               "propertyName": "type"
             },
@@ -8033,13 +7991,10 @@
                 "$ref": "#/$defs/FileWatchTriggerConfig"
               },
               {
-                "$ref": "#/$defs/WebhookTriggerConfig"
-              },
-              {
-                "$ref": "#/$defs/EmailTriggerConfig"
-              },
-              {
                 "$ref": "#/$defs/TimeTriggerConfig"
+              },
+              {
+                "$ref": "#/$defs/FunctionTriggerConfig"
               },
               {
                 "$ref": "#/$defs/ConnectionTriggerConfig"
@@ -9358,11 +9313,10 @@
           "type": "string"
         },
         "name": {
-          "description": "Unique identifier for this event source.",
+          "description": "Unique identifier of this event source.",
           "examples": [
-            "file_watcher",
-            "api_webhook",
-            "scheduler"
+            "code_watcher",
+            "daily_report"
           ],
           "title": "Event source name",
           "type": "string"
@@ -9371,29 +9325,6 @@
           "default": true,
           "description": "Whether this event source is active.",
           "title": "Source enabled",
-          "type": "boolean"
-        },
-        "template": {
-          "default": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
-          "description": "Jinja2 template for formatting events.",
-          "examples": [
-            "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
-            "New event: {{ content }}",
-            "{{ timestamp }}: {{ source }}"
-          ],
-          "title": "Event template",
-          "type": "string"
-        },
-        "include_metadata": {
-          "default": true,
-          "description": "Control metadata visibility in template.",
-          "title": "Include metadata",
-          "type": "boolean"
-        },
-        "include_timestamp": {
-          "default": true,
-          "description": "Control timestamp visibility in template.",
-          "title": "Include timestamp",
           "type": "boolean"
         },
         "source": {
@@ -9473,8 +9404,7 @@
         "event"
       ],
       "title": "Connection Trigger",
-      "type": "object",
-      "x-doc-title": "Event source"
+      "type": "object"
     },
     "ConversionConfig": {
       "additionalProperties": false,
@@ -9697,7 +9627,7 @@
     },
     "CronToolsetConfig": {
       "additionalProperties": false,
-      "description": "Configuration for the cron scheduling toolset.\n\nGives the agent tools to schedule prompts for itself at runtime (once, at an\ninterval, or by a cron expression), list and remove them. The jobs run on the agent\nthe toolset is configured on (any agent type), each in a standing session of its own\n(``cron/<agent>/<job id>``). A job scheduled from a chat of the chat server sends its\nresults to that chat while the chat server runs in the same process.\n\nRequires the ``bot`` extra (croniter): ``pip install agentpool[bot]``",
+      "description": "Configuration for the cron scheduling toolset.\n\nGives the agent tools to schedule prompts for itself at runtime (once, at an\ninterval, or by a cron expression), list and remove them. The jobs run on the agent\nthe toolset is configured on (any agent type), each in a standing session of its own\n(``cron/<agent>/<job id>``). A job scheduled from a chat of the chat server sends its\nresults to that chat while the chat server runs in the same process.",
       "properties": {
         "namespace": {
           "default": null,
@@ -11940,336 +11870,6 @@
         "smtp_password"
       ],
       "title": "EmailChannelConfig",
-      "type": "object",
-      "x-doc-title": "Email"
-    },
-    "EmailConfig": {
-      "additionalProperties": false,
-      "description": "Email event source configuration.\n\nMonitors an email inbox for new messages and converts them to events.",
-      "properties": {
-        "type": {
-          "const": "email",
-          "default": "email",
-          "description": "Email event.",
-          "title": "Type",
-          "type": "string"
-        },
-        "name": {
-          "description": "Unique identifier for this event source.",
-          "examples": [
-            "file_watcher",
-            "api_webhook",
-            "scheduler"
-          ],
-          "title": "Event source name",
-          "type": "string"
-        },
-        "enabled": {
-          "default": true,
-          "description": "Whether this event source is active.",
-          "title": "Source enabled",
-          "type": "boolean"
-        },
-        "template": {
-          "default": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
-          "description": "Jinja2 template for formatting events.",
-          "examples": [
-            "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
-            "New event: {{ content }}",
-            "{{ timestamp }}: {{ source }}"
-          ],
-          "title": "Event template",
-          "type": "string"
-        },
-        "include_metadata": {
-          "default": true,
-          "description": "Control metadata visibility in template.",
-          "title": "Include metadata",
-          "type": "boolean"
-        },
-        "include_timestamp": {
-          "default": true,
-          "description": "Control timestamp visibility in template.",
-          "title": "Include timestamp",
-          "type": "boolean"
-        },
-        "host": {
-          "description": "IMAP server hostname",
-          "examples": [
-            "imap.gmail.com",
-            "outlook.office365.com",
-            "imap.example.com"
-          ],
-          "title": "IMAP server host",
-          "type": "string"
-        },
-        "port": {
-          "default": 993,
-          "description": "Server port (defaults to 993 for IMAP SSL)",
-          "examples": [
-            993,
-            143,
-            465
-          ],
-          "exclusiveMaximum": 65536,
-          "minimum": 1,
-          "title": "IMAP server port",
-          "type": "integer"
-        },
-        "username": {
-          "description": "Email account username/address",
-          "examples": [
-            "user@gmail.com",
-            "admin@company.com"
-          ],
-          "title": "Email username",
-          "type": "string"
-        },
-        "password": {
-          "description": "Account password or app-specific password",
-          "format": "password",
-          "title": "Email password",
-          "type": "string",
-          "writeOnly": true
-        },
-        "folder": {
-          "default": "INBOX",
-          "description": "Folder/mailbox to monitor",
-          "examples": [
-            "INBOX",
-            "Sent",
-            "Drafts"
-          ],
-          "title": "Email folder",
-          "type": "string"
-        },
-        "ssl": {
-          "default": true,
-          "description": "Whether to use SSL/TLS connection",
-          "title": "Use SSL/TLS",
-          "type": "boolean"
-        },
-        "check_interval": {
-          "default": 60,
-          "description": "Seconds between inbox checks",
-          "examples": [
-            30,
-            60,
-            300
-          ],
-          "exclusiveMinimum": 0,
-          "title": "Check interval",
-          "type": "integer"
-        },
-        "mark_seen": {
-          "default": true,
-          "description": "Whether to mark processed emails as seen",
-          "title": "Mark emails as seen",
-          "type": "boolean"
-        },
-        "filters": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "description": "Email filtering criteria",
-          "title": "Email filters",
-          "type": "object"
-        },
-        "max_size": {
-          "default": null,
-          "description": "Maximum email size in bytes",
-          "examples": [
-            1048576,
-            5242880,
-            10485760
-          ],
-          "title": "Maximum email size",
-          "type": [
-            "integer",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "name",
-        "host",
-        "username",
-        "password"
-      ],
-      "title": "EmailConfig",
-      "type": "object",
-      "x-doc-title": "Email"
-    },
-    "EmailTriggerConfig": {
-      "additionalProperties": false,
-      "description": "Email trigger.",
-      "properties": {
-        "session": {
-          "default": "target",
-          "description": "Which session the trigger's events run in (see ``TriggerSessionPolicy``).",
-          "enum": [
-            "target",
-            "standing",
-            "per_event"
-          ],
-          "examples": [
-            "target",
-            "standing",
-            "per_event"
-          ],
-          "title": "Session",
-          "type": "string"
-        },
-        "type": {
-          "const": "email",
-          "default": "email",
-          "description": "Email event.",
-          "title": "Type",
-          "type": "string"
-        },
-        "name": {
-          "description": "Unique identifier for this event source.",
-          "examples": [
-            "file_watcher",
-            "api_webhook",
-            "scheduler"
-          ],
-          "title": "Event source name",
-          "type": "string"
-        },
-        "enabled": {
-          "default": true,
-          "description": "Whether this event source is active.",
-          "title": "Source enabled",
-          "type": "boolean"
-        },
-        "template": {
-          "default": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
-          "description": "Jinja2 template for formatting events.",
-          "examples": [
-            "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
-            "New event: {{ content }}",
-            "{{ timestamp }}: {{ source }}"
-          ],
-          "title": "Event template",
-          "type": "string"
-        },
-        "include_metadata": {
-          "default": true,
-          "description": "Control metadata visibility in template.",
-          "title": "Include metadata",
-          "type": "boolean"
-        },
-        "include_timestamp": {
-          "default": true,
-          "description": "Control timestamp visibility in template.",
-          "title": "Include timestamp",
-          "type": "boolean"
-        },
-        "host": {
-          "description": "IMAP server hostname",
-          "examples": [
-            "imap.gmail.com",
-            "outlook.office365.com",
-            "imap.example.com"
-          ],
-          "title": "IMAP server host",
-          "type": "string"
-        },
-        "port": {
-          "default": 993,
-          "description": "Server port (defaults to 993 for IMAP SSL)",
-          "examples": [
-            993,
-            143,
-            465
-          ],
-          "exclusiveMaximum": 65536,
-          "minimum": 1,
-          "title": "IMAP server port",
-          "type": "integer"
-        },
-        "username": {
-          "description": "Email account username/address",
-          "examples": [
-            "user@gmail.com",
-            "admin@company.com"
-          ],
-          "title": "Email username",
-          "type": "string"
-        },
-        "password": {
-          "description": "Account password or app-specific password",
-          "format": "password",
-          "title": "Email password",
-          "type": "string",
-          "writeOnly": true
-        },
-        "folder": {
-          "default": "INBOX",
-          "description": "Folder/mailbox to monitor",
-          "examples": [
-            "INBOX",
-            "Sent",
-            "Drafts"
-          ],
-          "title": "Email folder",
-          "type": "string"
-        },
-        "ssl": {
-          "default": true,
-          "description": "Whether to use SSL/TLS connection",
-          "title": "Use SSL/TLS",
-          "type": "boolean"
-        },
-        "check_interval": {
-          "default": 60,
-          "description": "Seconds between inbox checks",
-          "examples": [
-            30,
-            60,
-            300
-          ],
-          "exclusiveMinimum": 0,
-          "title": "Check interval",
-          "type": "integer"
-        },
-        "mark_seen": {
-          "default": true,
-          "description": "Whether to mark processed emails as seen",
-          "title": "Mark emails as seen",
-          "type": "boolean"
-        },
-        "filters": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "description": "Email filtering criteria",
-          "title": "Email filters",
-          "type": "object"
-        },
-        "max_size": {
-          "default": null,
-          "description": "Maximum email size in bytes",
-          "examples": [
-            1048576,
-            5242880,
-            10485760
-          ],
-          "title": "Maximum email size",
-          "type": [
-            "integer",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "name",
-        "host",
-        "username",
-        "password"
-      ],
-      "title": "EmailTriggerConfig",
       "type": "object",
       "x-doc-title": "Email"
     },
@@ -16712,21 +16312,20 @@
     },
     "FileWatchConfig": {
       "additionalProperties": false,
-      "description": "File watching event source.",
+      "description": "Changes of files and directories.",
       "properties": {
         "type": {
           "const": "file",
           "default": "file",
-          "description": "File / folder content change events.",
+          "description": "File change events.",
           "title": "Type",
           "type": "string"
         },
         "name": {
-          "description": "Unique identifier for this event source.",
+          "description": "Unique identifier of this event source.",
           "examples": [
-            "file_watcher",
-            "api_webhook",
-            "scheduler"
+            "code_watcher",
+            "daily_report"
           ],
           "title": "Event source name",
           "type": "string"
@@ -16737,38 +16336,12 @@
           "title": "Source enabled",
           "type": "boolean"
         },
-        "template": {
-          "default": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
-          "description": "Jinja2 template for formatting events.",
-          "examples": [
-            "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
-            "New event: {{ content }}",
-            "{{ timestamp }}: {{ source }}"
-          ],
-          "title": "Event template",
-          "type": "string"
-        },
-        "include_metadata": {
-          "default": true,
-          "description": "Control metadata visibility in template.",
-          "title": "Include metadata",
-          "type": "boolean"
-        },
-        "include_timestamp": {
-          "default": true,
-          "description": "Control timestamp visibility in template.",
-          "title": "Include timestamp",
-          "type": "boolean"
-        },
         "paths": {
-          "description": "Files or directories to watch for changes (no glob patterns).",
+          "description": "Files or directories to watch (no glob patterns). They must exist.",
           "examples": [
             [
               "./src",
               "./docs"
-            ],
-            [
-              "/home/user/projects"
             ],
             [
               "config/settings.yaml"
@@ -16777,6 +16350,7 @@
           "items": {
             "type": "string"
           },
+          "minItems": 1,
           "title": "Watch paths",
           "type": "array"
         },
@@ -16793,16 +16367,11 @@
             }
           ],
           "default": null,
-          "description": "File extensions to monitor (e.g. ['.py', '.md']).",
+          "description": "Only files with these extensions.",
           "examples": [
             [
               ".py",
               ".md"
-            ],
-            [
-              ".js",
-              ".ts",
-              ".json"
             ],
             [
               ".yaml",
@@ -16824,14 +16393,10 @@
             }
           ],
           "default": null,
-          "description": "Paths to ignore: a change is skipped when its path starts with one of them.\n\nChanges are reported with absolute paths, so give absolute ones (no glob patterns).",
+          "description": "Files or directories to leave out (no glob patterns).\n\n``.git``, ``__pycache__``, ``node_modules``, editor swap files and the like never count.",
           "examples": [
             [
-              "/home/user/projects/build"
-            ],
-            [
-              "/srv/app/node_modules",
-              "/srv/app/.cache"
+              "./src/generated"
             ]
           ],
           "title": "Ignore paths"
@@ -16844,24 +16409,34 @@
         },
         "debounce": {
           "default": 1600,
-          "description": "Minimum time (ms) between trigger events.",
+          "description": "How long changes are collected before their events come (in milliseconds).",
           "examples": [
             500,
-            1600,
             3000
           ],
           "exclusiveMinimum": 0,
           "title": "Debounce delay (ms)",
           "type": "integer"
+        },
+        "prompt": {
+          "default": null,
+          "description": "Jinja2 template for the prompt, with ``event`` (``path``, ``type``, ``timestamp``).",
+          "examples": [
+            "Review the change of {{ event.path }}"
+          ],
+          "title": "Prompt template",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "name",
         "paths"
       ],
-      "title": "FileWatchConfig",
-      "type": "object",
-      "x-doc-title": "File watching"
+      "title": "File Watch",
+      "type": "object"
     },
     "FileWatchTriggerConfig": {
       "additionalProperties": false,
@@ -16886,16 +16461,15 @@
         "type": {
           "const": "file",
           "default": "file",
-          "description": "File / folder content change events.",
+          "description": "File change events.",
           "title": "Type",
           "type": "string"
         },
         "name": {
-          "description": "Unique identifier for this event source.",
+          "description": "Unique identifier of this event source.",
           "examples": [
-            "file_watcher",
-            "api_webhook",
-            "scheduler"
+            "code_watcher",
+            "daily_report"
           ],
           "title": "Event source name",
           "type": "string"
@@ -16906,38 +16480,12 @@
           "title": "Source enabled",
           "type": "boolean"
         },
-        "template": {
-          "default": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
-          "description": "Jinja2 template for formatting events.",
-          "examples": [
-            "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
-            "New event: {{ content }}",
-            "{{ timestamp }}: {{ source }}"
-          ],
-          "title": "Event template",
-          "type": "string"
-        },
-        "include_metadata": {
-          "default": true,
-          "description": "Control metadata visibility in template.",
-          "title": "Include metadata",
-          "type": "boolean"
-        },
-        "include_timestamp": {
-          "default": true,
-          "description": "Control timestamp visibility in template.",
-          "title": "Include timestamp",
-          "type": "boolean"
-        },
         "paths": {
-          "description": "Files or directories to watch for changes (no glob patterns).",
+          "description": "Files or directories to watch (no glob patterns). They must exist.",
           "examples": [
             [
               "./src",
               "./docs"
-            ],
-            [
-              "/home/user/projects"
             ],
             [
               "config/settings.yaml"
@@ -16946,6 +16494,7 @@
           "items": {
             "type": "string"
           },
+          "minItems": 1,
           "title": "Watch paths",
           "type": "array"
         },
@@ -16962,16 +16511,11 @@
             }
           ],
           "default": null,
-          "description": "File extensions to monitor (e.g. ['.py', '.md']).",
+          "description": "Only files with these extensions.",
           "examples": [
             [
               ".py",
               ".md"
-            ],
-            [
-              ".js",
-              ".ts",
-              ".json"
             ],
             [
               ".yaml",
@@ -16993,14 +16537,10 @@
             }
           ],
           "default": null,
-          "description": "Paths to ignore: a change is skipped when its path starts with one of them.\n\nChanges are reported with absolute paths, so give absolute ones (no glob patterns).",
+          "description": "Files or directories to leave out (no glob patterns).\n\n``.git``, ``__pycache__``, ``node_modules``, editor swap files and the like never count.",
           "examples": [
             [
-              "/home/user/projects/build"
-            ],
-            [
-              "/srv/app/node_modules",
-              "/srv/app/.cache"
+              "./src/generated"
             ]
           ],
           "title": "Ignore paths"
@@ -17013,24 +16553,34 @@
         },
         "debounce": {
           "default": 1600,
-          "description": "Minimum time (ms) between trigger events.",
+          "description": "How long changes are collected before their events come (in milliseconds).",
           "examples": [
             500,
-            1600,
             3000
           ],
           "exclusiveMinimum": 0,
           "title": "Debounce delay (ms)",
           "type": "integer"
+        },
+        "prompt": {
+          "default": null,
+          "description": "Jinja2 template for the prompt, with ``event`` (``path``, ``type``, ``timestamp``).",
+          "examples": [
+            "Review the change of {{ event.path }}"
+          ],
+          "title": "Prompt template",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
         "name",
         "paths"
       ],
-      "title": "FileWatchTriggerConfig",
-      "type": "object",
-      "x-doc-title": "File watching"
+      "title": "File Watch",
+      "type": "object"
     },
     "FilterBinaryContentConfig": {
       "additionalProperties": false,
@@ -17183,6 +16733,89 @@
       "title": "Flat Union Configuration",
       "type": "object"
     },
+    "FunctionEventConfig": {
+      "additionalProperties": false,
+      "description": "A Python function of your own.\n\nEither an async generator, each of whose items is an event, or any other function\n(sync or async), which is called every ``interval`` and whose result is an event.\n``None`` and ``False`` mean that nothing happened.",
+      "properties": {
+        "type": {
+          "const": "function",
+          "default": "function",
+          "description": "Function event.",
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "description": "Unique identifier of this event source.",
+          "examples": [
+            "code_watcher",
+            "daily_report"
+          ],
+          "title": "Event source name",
+          "type": "string"
+        },
+        "enabled": {
+          "default": true,
+          "description": "Whether this event source is active.",
+          "title": "Source enabled",
+          "type": "boolean"
+        },
+        "function": {
+          "description": "Import path of the function.",
+          "examples": [
+            "my_package.checks:disk_almost_full"
+          ],
+          "title": "Function import path",
+          "type": "string"
+        },
+        "arguments": {
+          "additionalProperties": true,
+          "description": "Keyword arguments for the function.",
+          "examples": [
+            {
+              "threshold": 0.9
+            }
+          ],
+          "title": "Arguments",
+          "type": "object"
+        },
+        "interval": {
+          "anyOf": [
+            {
+              "format": "duration",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Wait between calls (seconds or ISO 8601), required unless ``function`` is an async\ngenerator. A generator that ends (or fails) starts again after it; without one, it is over.",
+          "examples": [
+            "PT5M",
+            300
+          ],
+          "title": "Interval"
+        },
+        "prompt": {
+          "default": null,
+          "description": "Jinja2 template for the prompt, with ``event`` (``data``, ``timestamp``).\n\nWithout one, the result as text.",
+          "examples": [
+            "The disk is {{ event.data }} full"
+          ],
+          "title": "Prompt template",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "function"
+      ],
+      "title": "Function",
+      "type": "object"
+    },
     "FunctionModelConfig": {
       "additionalProperties": false,
       "description": "Configuration for function-based model references.",
@@ -17258,6 +16891,105 @@
       "title": "FunctionPromptConfig",
       "type": "object",
       "x-doc-title": "Function Prompt"
+    },
+    "FunctionTriggerConfig": {
+      "additionalProperties": false,
+      "description": "Function trigger.",
+      "properties": {
+        "session": {
+          "default": "target",
+          "description": "Which session the trigger's events run in (see ``TriggerSessionPolicy``).",
+          "enum": [
+            "target",
+            "standing",
+            "per_event"
+          ],
+          "examples": [
+            "target",
+            "standing",
+            "per_event"
+          ],
+          "title": "Session",
+          "type": "string"
+        },
+        "type": {
+          "const": "function",
+          "default": "function",
+          "description": "Function event.",
+          "title": "Type",
+          "type": "string"
+        },
+        "name": {
+          "description": "Unique identifier of this event source.",
+          "examples": [
+            "code_watcher",
+            "daily_report"
+          ],
+          "title": "Event source name",
+          "type": "string"
+        },
+        "enabled": {
+          "default": true,
+          "description": "Whether this event source is active.",
+          "title": "Source enabled",
+          "type": "boolean"
+        },
+        "function": {
+          "description": "Import path of the function.",
+          "examples": [
+            "my_package.checks:disk_almost_full"
+          ],
+          "title": "Function import path",
+          "type": "string"
+        },
+        "arguments": {
+          "additionalProperties": true,
+          "description": "Keyword arguments for the function.",
+          "examples": [
+            {
+              "threshold": 0.9
+            }
+          ],
+          "title": "Arguments",
+          "type": "object"
+        },
+        "interval": {
+          "anyOf": [
+            {
+              "format": "duration",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Wait between calls (seconds or ISO 8601), required unless ``function`` is an async\ngenerator. A generator that ends (or fails) starts again after it; without one, it is over.",
+          "examples": [
+            "PT5M",
+            300
+          ],
+          "title": "Interval"
+        },
+        "prompt": {
+          "default": null,
+          "description": "Jinja2 template for the prompt, with ``event`` (``data``, ``timestamp``).\n\nWithout one, the result as text.",
+          "examples": [
+            "The disk is {{ event.data }} full"
+          ],
+          "title": "Prompt template",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "function"
+      ],
+      "title": "Function",
+      "type": "object"
     },
     "GCSFilesystemConfig": {
       "additionalProperties": true,
@@ -21751,11 +21483,10 @@
           "type": "string"
         },
         "name": {
-          "description": "Unique identifier for this event source.",
+          "description": "Unique identifier of this event source.",
           "examples": [
-            "file_watcher",
-            "api_webhook",
-            "scheduler"
+            "code_watcher",
+            "daily_report"
           ],
           "title": "Event source name",
           "type": "string"
@@ -21764,29 +21495,6 @@
           "default": true,
           "description": "Whether this event source is active.",
           "title": "Source enabled",
-          "type": "boolean"
-        },
-        "template": {
-          "default": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
-          "description": "Jinja2 template for formatting events.",
-          "examples": [
-            "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
-            "New event: {{ content }}",
-            "{{ timestamp }}: {{ source }}"
-          ],
-          "title": "Event template",
-          "type": "string"
-        },
-        "include_metadata": {
-          "default": true,
-          "description": "Control metadata visibility in template.",
-          "title": "Include metadata",
-          "type": "boolean"
-        },
-        "include_timestamp": {
-          "default": true,
-          "description": "Control timestamp visibility in template.",
-          "title": "Include timestamp",
           "type": "boolean"
         },
         "server": {
@@ -21861,8 +21569,7 @@
         "event"
       ],
       "title": "MCP Event Trigger",
-      "type": "object",
-      "x-doc-title": "Event source"
+      "type": "object"
     },
     "MCPJWTAuthConfig": {
       "additionalProperties": false,
@@ -22056,14 +21763,13 @@
           "type": "boolean"
         },
         "publish_sources": {
-          "description": "Event sources (file watch, webhook, email, schedule) whose events are published as\n``pool.event`` while the server runs, under the topic of the source's ``name``.\n\nNeeds ``serve_events``. Payloads stay minimal: an email's body is left out.",
+          "description": "Event sources (file watch, schedule, function) whose events are published as\n``pool.event`` while the server runs, under the topic of the source's ``name``.\n\nNeeds ``serve_events``. Payloads stay minimal: an email's body is left out.",
           "items": {
             "discriminator": {
               "mapping": {
-                "email": "#/$defs/EmailConfig",
                 "file": "#/$defs/FileWatchConfig",
-                "time": "#/$defs/TimeEventConfig",
-                "webhook": "#/$defs/WebhookConfig"
+                "function": "#/$defs/FunctionEventConfig",
+                "time": "#/$defs/TimeEventConfig"
               },
               "propertyName": "type"
             },
@@ -22072,13 +21778,10 @@
                 "$ref": "#/$defs/FileWatchConfig"
               },
               {
-                "$ref": "#/$defs/WebhookConfig"
-              },
-              {
-                "$ref": "#/$defs/EmailConfig"
-              },
-              {
                 "$ref": "#/$defs/TimeEventConfig"
+              },
+              {
+                "$ref": "#/$defs/FunctionEventConfig"
               }
             ]
           },
@@ -23984,14 +23687,11 @@
             [
               {
                 "enabled": true,
-                "include_metadata": true,
-                "include_timestamp": true,
                 "name": "daily_check",
                 "prompt": "Daily status update",
                 "schedule": "0 9 * * *",
                 "session": "target",
                 "skip_missed": false,
-                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "timezone": null,
                 "type": "time"
               }
@@ -24004,15 +23704,13 @@
                   ".py"
                 ],
                 "ignore_paths": null,
-                "include_metadata": true,
-                "include_timestamp": true,
                 "name": "code_watcher",
                 "paths": [
                   "./src"
                 ],
+                "prompt": null,
                 "recursive": true,
                 "session": "target",
-                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "type": "file"
               }
             ]
@@ -24021,11 +23719,10 @@
             "discriminator": {
               "mapping": {
                 "connection": "#/$defs/ConnectionTriggerConfig",
-                "email": "#/$defs/EmailTriggerConfig",
                 "file": "#/$defs/FileWatchTriggerConfig",
+                "function": "#/$defs/FunctionTriggerConfig",
                 "mcp_event": "#/$defs/MCPEventTriggerConfig",
-                "time": "#/$defs/TimeTriggerConfig",
-                "webhook": "#/$defs/WebhookTriggerConfig"
+                "time": "#/$defs/TimeTriggerConfig"
               },
               "propertyName": "type"
             },
@@ -24034,13 +23731,10 @@
                 "$ref": "#/$defs/FileWatchTriggerConfig"
               },
               {
-                "$ref": "#/$defs/WebhookTriggerConfig"
-              },
-              {
-                "$ref": "#/$defs/EmailTriggerConfig"
-              },
-              {
                 "$ref": "#/$defs/TimeTriggerConfig"
+              },
+              {
+                "$ref": "#/$defs/FunctionTriggerConfig"
               },
               {
                 "$ref": "#/$defs/ConnectionTriggerConfig"
@@ -28776,14 +28470,11 @@
             [
               {
                 "enabled": true,
-                "include_metadata": true,
-                "include_timestamp": true,
                 "name": "daily_check",
                 "prompt": "Daily status update",
                 "schedule": "0 9 * * *",
                 "session": "target",
                 "skip_missed": false,
-                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "timezone": null,
                 "type": "time"
               }
@@ -28796,15 +28487,13 @@
                   ".py"
                 ],
                 "ignore_paths": null,
-                "include_metadata": true,
-                "include_timestamp": true,
                 "name": "code_watcher",
                 "paths": [
                   "./src"
                 ],
+                "prompt": null,
                 "recursive": true,
                 "session": "target",
-                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "type": "file"
               }
             ]
@@ -28813,11 +28502,10 @@
             "discriminator": {
               "mapping": {
                 "connection": "#/$defs/ConnectionTriggerConfig",
-                "email": "#/$defs/EmailTriggerConfig",
                 "file": "#/$defs/FileWatchTriggerConfig",
+                "function": "#/$defs/FunctionTriggerConfig",
                 "mcp_event": "#/$defs/MCPEventTriggerConfig",
-                "time": "#/$defs/TimeTriggerConfig",
-                "webhook": "#/$defs/WebhookTriggerConfig"
+                "time": "#/$defs/TimeTriggerConfig"
               },
               "propertyName": "type"
             },
@@ -28826,13 +28514,10 @@
                 "$ref": "#/$defs/FileWatchTriggerConfig"
               },
               {
-                "$ref": "#/$defs/WebhookTriggerConfig"
-              },
-              {
-                "$ref": "#/$defs/EmailTriggerConfig"
-              },
-              {
                 "$ref": "#/$defs/TimeTriggerConfig"
+              },
+              {
+                "$ref": "#/$defs/FunctionTriggerConfig"
               },
               {
                 "$ref": "#/$defs/ConnectionTriggerConfig"
@@ -31810,14 +31495,11 @@
             [
               {
                 "enabled": true,
-                "include_metadata": true,
-                "include_timestamp": true,
                 "name": "daily_check",
                 "prompt": "Daily status update",
                 "schedule": "0 9 * * *",
                 "session": "target",
                 "skip_missed": false,
-                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "timezone": null,
                 "type": "time"
               }
@@ -31830,15 +31512,13 @@
                   ".py"
                 ],
                 "ignore_paths": null,
-                "include_metadata": true,
-                "include_timestamp": true,
                 "name": "code_watcher",
                 "paths": [
                   "./src"
                 ],
+                "prompt": null,
                 "recursive": true,
                 "session": "target",
-                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "type": "file"
               }
             ]
@@ -31847,11 +31527,10 @@
             "discriminator": {
               "mapping": {
                 "connection": "#/$defs/ConnectionTriggerConfig",
-                "email": "#/$defs/EmailTriggerConfig",
                 "file": "#/$defs/FileWatchTriggerConfig",
+                "function": "#/$defs/FunctionTriggerConfig",
                 "mcp_event": "#/$defs/MCPEventTriggerConfig",
-                "time": "#/$defs/TimeTriggerConfig",
-                "webhook": "#/$defs/WebhookTriggerConfig"
+                "time": "#/$defs/TimeTriggerConfig"
               },
               "propertyName": "type"
             },
@@ -31860,13 +31539,10 @@
                 "$ref": "#/$defs/FileWatchTriggerConfig"
               },
               {
-                "$ref": "#/$defs/WebhookTriggerConfig"
-              },
-              {
-                "$ref": "#/$defs/EmailTriggerConfig"
-              },
-              {
                 "$ref": "#/$defs/TimeTriggerConfig"
+              },
+              {
+                "$ref": "#/$defs/FunctionTriggerConfig"
               },
               {
                 "$ref": "#/$defs/ConnectionTriggerConfig"
@@ -32611,14 +32287,11 @@
             [
               {
                 "enabled": true,
-                "include_metadata": true,
-                "include_timestamp": true,
                 "name": "daily_check",
                 "prompt": "Daily status update",
                 "schedule": "0 9 * * *",
                 "session": "target",
                 "skip_missed": false,
-                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "timezone": null,
                 "type": "time"
               }
@@ -32631,15 +32304,13 @@
                   ".py"
                 ],
                 "ignore_paths": null,
-                "include_metadata": true,
-                "include_timestamp": true,
                 "name": "code_watcher",
                 "paths": [
                   "./src"
                 ],
+                "prompt": null,
                 "recursive": true,
                 "session": "target",
-                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "type": "file"
               }
             ]
@@ -32648,11 +32319,10 @@
             "discriminator": {
               "mapping": {
                 "connection": "#/$defs/ConnectionTriggerConfig",
-                "email": "#/$defs/EmailTriggerConfig",
                 "file": "#/$defs/FileWatchTriggerConfig",
+                "function": "#/$defs/FunctionTriggerConfig",
                 "mcp_event": "#/$defs/MCPEventTriggerConfig",
-                "time": "#/$defs/TimeTriggerConfig",
-                "webhook": "#/$defs/WebhookTriggerConfig"
+                "time": "#/$defs/TimeTriggerConfig"
               },
               "propertyName": "type"
             },
@@ -32661,13 +32331,10 @@
                 "$ref": "#/$defs/FileWatchTriggerConfig"
               },
               {
-                "$ref": "#/$defs/WebhookTriggerConfig"
-              },
-              {
-                "$ref": "#/$defs/EmailTriggerConfig"
-              },
-              {
                 "$ref": "#/$defs/TimeTriggerConfig"
+              },
+              {
+                "$ref": "#/$defs/FunctionTriggerConfig"
               },
               {
                 "$ref": "#/$defs/ConnectionTriggerConfig"
@@ -40345,14 +40012,11 @@
             [
               {
                 "enabled": true,
-                "include_metadata": true,
-                "include_timestamp": true,
                 "name": "daily_check",
                 "prompt": "Daily status update",
                 "schedule": "0 9 * * *",
                 "session": "target",
                 "skip_missed": false,
-                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "timezone": null,
                 "type": "time"
               }
@@ -40365,15 +40029,13 @@
                   ".py"
                 ],
                 "ignore_paths": null,
-                "include_metadata": true,
-                "include_timestamp": true,
                 "name": "code_watcher",
                 "paths": [
                   "./src"
                 ],
+                "prompt": null,
                 "recursive": true,
                 "session": "target",
-                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "type": "file"
               }
             ]
@@ -40382,11 +40044,10 @@
             "discriminator": {
               "mapping": {
                 "connection": "#/$defs/ConnectionTriggerConfig",
-                "email": "#/$defs/EmailTriggerConfig",
                 "file": "#/$defs/FileWatchTriggerConfig",
+                "function": "#/$defs/FunctionTriggerConfig",
                 "mcp_event": "#/$defs/MCPEventTriggerConfig",
-                "time": "#/$defs/TimeTriggerConfig",
-                "webhook": "#/$defs/WebhookTriggerConfig"
+                "time": "#/$defs/TimeTriggerConfig"
               },
               "propertyName": "type"
             },
@@ -40395,13 +40056,10 @@
                 "$ref": "#/$defs/FileWatchTriggerConfig"
               },
               {
-                "$ref": "#/$defs/WebhookTriggerConfig"
-              },
-              {
-                "$ref": "#/$defs/EmailTriggerConfig"
-              },
-              {
                 "$ref": "#/$defs/TimeTriggerConfig"
+              },
+              {
+                "$ref": "#/$defs/FunctionTriggerConfig"
               },
               {
                 "$ref": "#/$defs/ConnectionTriggerConfig"
@@ -41352,14 +41010,11 @@
             [
               {
                 "enabled": true,
-                "include_metadata": true,
-                "include_timestamp": true,
                 "name": "daily_check",
                 "prompt": "Daily status update",
                 "schedule": "0 9 * * *",
                 "session": "target",
                 "skip_missed": false,
-                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "timezone": null,
                 "type": "time"
               }
@@ -41372,15 +41027,13 @@
                   ".py"
                 ],
                 "ignore_paths": null,
-                "include_metadata": true,
-                "include_timestamp": true,
                 "name": "code_watcher",
                 "paths": [
                   "./src"
                 ],
+                "prompt": null,
                 "recursive": true,
                 "session": "target",
-                "template": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
                 "type": "file"
               }
             ]
@@ -41389,11 +41042,10 @@
             "discriminator": {
               "mapping": {
                 "connection": "#/$defs/ConnectionTriggerConfig",
-                "email": "#/$defs/EmailTriggerConfig",
                 "file": "#/$defs/FileWatchTriggerConfig",
+                "function": "#/$defs/FunctionTriggerConfig",
                 "mcp_event": "#/$defs/MCPEventTriggerConfig",
-                "time": "#/$defs/TimeTriggerConfig",
-                "webhook": "#/$defs/WebhookTriggerConfig"
+                "time": "#/$defs/TimeTriggerConfig"
               },
               "propertyName": "type"
             },
@@ -41402,13 +41054,10 @@
                 "$ref": "#/$defs/FileWatchTriggerConfig"
               },
               {
-                "$ref": "#/$defs/WebhookTriggerConfig"
-              },
-              {
-                "$ref": "#/$defs/EmailTriggerConfig"
-              },
-              {
                 "$ref": "#/$defs/TimeTriggerConfig"
+              },
+              {
+                "$ref": "#/$defs/FunctionTriggerConfig"
               },
               {
                 "$ref": "#/$defs/ConnectionTriggerConfig"
@@ -41937,21 +41586,20 @@
     },
     "TimeEventConfig": {
       "additionalProperties": false,
-      "description": "Time-based event source configuration.",
+      "description": "A cron schedule.",
       "properties": {
         "type": {
           "const": "time",
           "default": "time",
-          "description": "Time event.",
+          "description": "Scheduled event.",
           "title": "Type",
           "type": "string"
         },
         "name": {
-          "description": "Unique identifier for this event source.",
+          "description": "Unique identifier of this event source.",
           "examples": [
-            "file_watcher",
-            "api_webhook",
-            "scheduler"
+            "code_watcher",
+            "daily_report"
           ],
           "title": "Event source name",
           "type": "string"
@@ -41962,31 +41610,8 @@
           "title": "Source enabled",
           "type": "boolean"
         },
-        "template": {
-          "default": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
-          "description": "Jinja2 template for formatting events.",
-          "examples": [
-            "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
-            "New event: {{ content }}",
-            "{{ timestamp }}: {{ source }}"
-          ],
-          "title": "Event template",
-          "type": "string"
-        },
-        "include_metadata": {
-          "default": true,
-          "description": "Control metadata visibility in template.",
-          "title": "Include metadata",
-          "type": "boolean"
-        },
-        "include_timestamp": {
-          "default": true,
-          "description": "Control timestamp visibility in template.",
-          "title": "Include timestamp",
-          "type": "boolean"
-        },
         "schedule": {
-          "description": "Cron expression for scheduling (e.g. '0 9 * * 1-5' for weekdays at 9am)",
+          "description": "Cron expression (``0 9 * * 1-5``: weekdays at 9:00).",
           "examples": [
             "0 9 * * 1-5",
             "*/30 * * * *",
@@ -41996,18 +41621,17 @@
           "type": "string"
         },
         "prompt": {
-          "description": "Prompt to send to the agent when the schedule triggers.",
+          "description": "Prompt to run when the schedule fires.",
           "examples": [
             "Daily status check",
-            "Generate weekly report",
-            "Check system health"
+            "Generate weekly report"
           ],
           "title": "Trigger prompt",
           "type": "string"
         },
         "timezone": {
           "default": null,
-          "description": "Timezone for schedule (defaults to system timezone)",
+          "description": "IANA time zone of the schedule (default: the system's).",
           "examples": [
             "UTC",
             "America/New_York",
@@ -42021,8 +41645,8 @@
         },
         "skip_missed": {
           "default": false,
-          "description": "Whether to skip executions missed while agent was inactive",
-          "title": "Skip missed executions",
+          "description": "What happens to a run that was due while the machine slept.\n\nBy default it comes right after waking up (once, however many were due). Runs due while\nthe previous one is still being handled are always left out.",
+          "title": "Skip missed runs",
           "type": "boolean"
         }
       },
@@ -42031,9 +41655,8 @@
         "schedule",
         "prompt"
       ],
-      "title": "TimeEventConfig",
-      "type": "object",
-      "x-doc-title": "Time event"
+      "title": "Schedule",
+      "type": "object"
     },
     "TimeTriggerConfig": {
       "additionalProperties": false,
@@ -42058,16 +41681,15 @@
         "type": {
           "const": "time",
           "default": "time",
-          "description": "Time event.",
+          "description": "Scheduled event.",
           "title": "Type",
           "type": "string"
         },
         "name": {
-          "description": "Unique identifier for this event source.",
+          "description": "Unique identifier of this event source.",
           "examples": [
-            "file_watcher",
-            "api_webhook",
-            "scheduler"
+            "code_watcher",
+            "daily_report"
           ],
           "title": "Event source name",
           "type": "string"
@@ -42078,31 +41700,8 @@
           "title": "Source enabled",
           "type": "boolean"
         },
-        "template": {
-          "default": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
-          "description": "Jinja2 template for formatting events.",
-          "examples": [
-            "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
-            "New event: {{ content }}",
-            "{{ timestamp }}: {{ source }}"
-          ],
-          "title": "Event template",
-          "type": "string"
-        },
-        "include_metadata": {
-          "default": true,
-          "description": "Control metadata visibility in template.",
-          "title": "Include metadata",
-          "type": "boolean"
-        },
-        "include_timestamp": {
-          "default": true,
-          "description": "Control timestamp visibility in template.",
-          "title": "Include timestamp",
-          "type": "boolean"
-        },
         "schedule": {
-          "description": "Cron expression for scheduling (e.g. '0 9 * * 1-5' for weekdays at 9am)",
+          "description": "Cron expression (``0 9 * * 1-5``: weekdays at 9:00).",
           "examples": [
             "0 9 * * 1-5",
             "*/30 * * * *",
@@ -42112,18 +41711,17 @@
           "type": "string"
         },
         "prompt": {
-          "description": "Prompt to send to the agent when the schedule triggers.",
+          "description": "Prompt to run when the schedule fires.",
           "examples": [
             "Daily status check",
-            "Generate weekly report",
-            "Check system health"
+            "Generate weekly report"
           ],
           "title": "Trigger prompt",
           "type": "string"
         },
         "timezone": {
           "default": null,
-          "description": "Timezone for schedule (defaults to system timezone)",
+          "description": "IANA time zone of the schedule (default: the system's).",
           "examples": [
             "UTC",
             "America/New_York",
@@ -42137,8 +41735,8 @@
         },
         "skip_missed": {
           "default": false,
-          "description": "Whether to skip executions missed while agent was inactive",
-          "title": "Skip missed executions",
+          "description": "What happens to a run that was due while the machine slept.\n\nBy default it comes right after waking up (once, however many were due). Runs due while\nthe previous one is still being handled are always left out.",
+          "title": "Skip missed runs",
           "type": "boolean"
         }
       },
@@ -42147,9 +41745,8 @@
         "schedule",
         "prompt"
       ],
-      "title": "TimeTriggerConfig",
-      "type": "object",
-      "x-doc-title": "Time event"
+      "title": "Schedule",
+      "type": "object"
     },
     "TokenBudgetConfig": {
       "additionalProperties": false,
@@ -43744,244 +43341,6 @@
       ],
       "title": "WebDAV Configuration",
       "type": "object"
-    },
-    "WebhookConfig": {
-      "additionalProperties": false,
-      "description": "Webhook event source.",
-      "properties": {
-        "type": {
-          "const": "webhook",
-          "default": "webhook",
-          "description": "webhook-based event.",
-          "title": "Type",
-          "type": "string"
-        },
-        "name": {
-          "description": "Unique identifier for this event source.",
-          "examples": [
-            "file_watcher",
-            "api_webhook",
-            "scheduler"
-          ],
-          "title": "Event source name",
-          "type": "string"
-        },
-        "enabled": {
-          "default": true,
-          "description": "Whether this event source is active.",
-          "title": "Source enabled",
-          "type": "boolean"
-        },
-        "template": {
-          "default": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
-          "description": "Jinja2 template for formatting events.",
-          "examples": [
-            "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
-            "New event: {{ content }}",
-            "{{ timestamp }}: {{ source }}"
-          ],
-          "title": "Event template",
-          "type": "string"
-        },
-        "include_metadata": {
-          "default": true,
-          "description": "Control metadata visibility in template.",
-          "title": "Include metadata",
-          "type": "boolean"
-        },
-        "include_timestamp": {
-          "default": true,
-          "description": "Control timestamp visibility in template.",
-          "title": "Include timestamp",
-          "type": "boolean"
-        },
-        "host": {
-          "default": "127.0.0.1",
-          "description": "Interface to bind to. Loopback by default; set a secret when binding a public one.",
-          "examples": [
-            "127.0.0.1",
-            "0.0.0.0"
-          ],
-          "title": "Listen host",
-          "type": "string"
-        },
-        "port": {
-          "description": "Port to listen on.",
-          "examples": [
-            8080,
-            9000,
-            3000
-          ],
-          "exclusiveMaximum": 65536,
-          "minimum": 1,
-          "title": "Listen port",
-          "type": "integer"
-        },
-        "path": {
-          "description": "URL path to handle requests.",
-          "examples": [
-            "/webhook",
-            "/api/events",
-            "/github-webhook"
-          ],
-          "title": "URL path",
-          "type": "string"
-        },
-        "secret": {
-          "anyOf": [
-            {
-              "format": "password",
-              "type": "string",
-              "writeOnly": true
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Optional secret for request validation (HMAC signature, see the docs).",
-          "examples": [
-            "webhook_secret_123",
-            "github_webhook_key"
-          ],
-          "title": "Validation secret"
-        }
-      },
-      "required": [
-        "name",
-        "port",
-        "path"
-      ],
-      "title": "WebhookConfig",
-      "type": "object",
-      "x-doc-title": "Webhook"
-    },
-    "WebhookTriggerConfig": {
-      "additionalProperties": false,
-      "description": "Webhook trigger.",
-      "properties": {
-        "session": {
-          "default": "target",
-          "description": "Which session the trigger's events run in (see ``TriggerSessionPolicy``).",
-          "enum": [
-            "target",
-            "standing",
-            "per_event"
-          ],
-          "examples": [
-            "target",
-            "standing",
-            "per_event"
-          ],
-          "title": "Session",
-          "type": "string"
-        },
-        "type": {
-          "const": "webhook",
-          "default": "webhook",
-          "description": "webhook-based event.",
-          "title": "Type",
-          "type": "string"
-        },
-        "name": {
-          "description": "Unique identifier for this event source.",
-          "examples": [
-            "file_watcher",
-            "api_webhook",
-            "scheduler"
-          ],
-          "title": "Event source name",
-          "type": "string"
-        },
-        "enabled": {
-          "default": true,
-          "description": "Whether this event source is active.",
-          "title": "Source enabled",
-          "type": "boolean"
-        },
-        "template": {
-          "default": "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
-          "description": "Jinja2 template for formatting events.",
-          "examples": [
-            "{% if include_timestamp %}\nat {{ timestamp }}\n{% endif %}\nEvent from {{ source }}:\n{% if include_metadata %}\nMetadata:\n{% for key, value in metadata.items() %}\n{{ key }}: {{ value }}\n{% endfor %}\n{% endif %}\n{{ content }}\n",
-            "New event: {{ content }}",
-            "{{ timestamp }}: {{ source }}"
-          ],
-          "title": "Event template",
-          "type": "string"
-        },
-        "include_metadata": {
-          "default": true,
-          "description": "Control metadata visibility in template.",
-          "title": "Include metadata",
-          "type": "boolean"
-        },
-        "include_timestamp": {
-          "default": true,
-          "description": "Control timestamp visibility in template.",
-          "title": "Include timestamp",
-          "type": "boolean"
-        },
-        "host": {
-          "default": "127.0.0.1",
-          "description": "Interface to bind to. Loopback by default; set a secret when binding a public one.",
-          "examples": [
-            "127.0.0.1",
-            "0.0.0.0"
-          ],
-          "title": "Listen host",
-          "type": "string"
-        },
-        "port": {
-          "description": "Port to listen on.",
-          "examples": [
-            8080,
-            9000,
-            3000
-          ],
-          "exclusiveMaximum": 65536,
-          "minimum": 1,
-          "title": "Listen port",
-          "type": "integer"
-        },
-        "path": {
-          "description": "URL path to handle requests.",
-          "examples": [
-            "/webhook",
-            "/api/events",
-            "/github-webhook"
-          ],
-          "title": "URL path",
-          "type": "string"
-        },
-        "secret": {
-          "anyOf": [
-            {
-              "format": "password",
-              "type": "string",
-              "writeOnly": true
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Optional secret for request validation (HMAC signature, see the docs).",
-          "examples": [
-            "webhook_secret_123",
-            "github_webhook_key"
-          ],
-          "title": "Validation secret"
-        }
-      },
-      "required": [
-        "name",
-        "port",
-        "path"
-      ],
-      "title": "WebhookTriggerConfig",
-      "type": "object",
-      "x-doc-title": "Webhook"
     },
     "WhenMessageCountExceedsConfig": {
       "additionalProperties": false,

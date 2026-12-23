@@ -96,7 +96,7 @@ In YAML you can:
 - assign tools, toolsets and MCP servers
 - connect nodes (forward results, with conditions, queues and filters)
 - define response types for structured output
-- set up triggers (files, webhooks, schedules, MCP events, ...)
+- set up triggers (files, schedules, functions, MCP events, ...)
 - configure storage providers for conversations, tool calls and commands
 - load earlier conversations with simple queries
 
@@ -106,4 +106,4 @@ See [Configuration](../configuration/index.md) for the complete reference.
 
 **Connections** forward a node's results to other nodes, files or callables (one-to-one or
 one-to-many, queued, filtered, conditional). **Triggers** start a node on outside events: file
-changes, webhooks, schedules, emails, MCP events or events of connections.
+changes, schedules, functions, MCP events or events of connections.

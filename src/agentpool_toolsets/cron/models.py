@@ -8,6 +8,7 @@ from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_val
 
 from agentpool.log import get_logger
 from agentpool.messaging.chat_routes import ChatAddress
+from agentpool.utils.cron import next_cron_run
 
 
 logger = get_logger(__name__)
@@ -73,15 +74,11 @@ class CronSchedule(BaseModel):
             case "cron":
                 if not self.expr:
                     return None
-                from croniter import croniter
-
-                zone = ZoneInfo(self.tz) if self.tz else UTC
                 try:
-                    following = croniter(self.expr, after.astimezone(zone)).get_next(datetime)
-                except ValueError, KeyError:
+                    return next_cron_run(self.expr, after, self.tz or "UTC")
+                except ValueError:
                     logger.exception("Invalid cron expression", expr=self.expr)
                     return None
-                return following.astimezone(UTC)
 
     def describe(self) -> str:
         """The schedule in words."""
