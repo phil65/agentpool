@@ -1,12 +1,15 @@
 """The tool bridge routes each session's tool calls to the turn running on its route."""
 
+import asyncio
+from contextlib import AsyncExitStack
 from dataclasses import replace
+from typing import Any
 
 from fastmcp import Client
 from pydantic_ai.models.test import TestModel
 
 from agentpool import Agent, AgentContext
-from agentpool.mcp_server.tool_bridge import ToolManagerBridge
+from agentpool.mcp_server.tool_bridge import BridgeRoute, ToolManagerBridge
 from agentpool.sessions import Session
 
 
@@ -251,7 +254,7 @@ async def test_positional_only_run_context_preserves_ctx_parameter_on_bridge() -
 
     from exxec import LocalExecutionEnvironment
 
-    from agentpool.sessions.environment import SessionEnvironment
+    from agentpool.sessions.environment import SessionEnvironment, use_session_environment
     from agentpool_server.served_turns.client_tools import ClientTools
 
     @dataclass
@@ -273,13 +276,12 @@ async def test_positional_only_run_context_preserves_ctx_parameter_on_bridge() -
     env = SessionEnvironment(env=LocalExecutionEnvironment(), providers=(client_tools.provider,))
 
     agent = Agent(name="bridged", model=TestModel())
-    async with agent, ToolManagerBridge(node=agent) as bridge:
+    async with agent, ToolManagerBridge(node=agent) as bridge, AsyncExitStack() as stack:
         sid = Session.create("bridged").session_id
-        await bridge.set_route_environment(sid, env)
-        async with (
-            bridge.set_run_context(agent.get_context(), route=sid, track_tool_starts=True) as route,
-            Client(bridge.url_for(sid), auth=bridge.token) as client,
-        ):
+        turn = bridge.set_run_context(agent.get_context(), route=sid, track_tool_starts=True)
+        with use_session_environment(env):
+            route = await stack.enter_async_context(turn)
+        async with Client(bridge.url_for(sid), auth=bridge.token) as client:
             listed = await client.list_tools()
             assert [t.name for t in listed] == ["odd"]
             assert set(listed[0].input_schema["properties"]) == {"ctx", "from"}
@@ -296,5 +298,90 @@ async def test_positional_only_run_context_preserves_ctx_parameter_on_bridge() -
                 "from": "a",
             }
             client_tools.resolve({"call_odd": "ok"})
+            assert not client_tools.pending  # Answered: the turn doesn't wait for the client now
             result = await call_task
             assert result.content[0].text == "ok"  # type: ignore[union-attr]
+
+
+async def test_parallel_calls_of_one_tool_keep_their_own_ids() -> None:
+    """The second call may reach the bridge before it is announced."""
+    route = BridgeRoute("s", tracks_tool_starts=True)
+    route.note_tool_start("paris", "weather", {"city": "Paris"})
+    london = asyncio.create_task(route.resolve_tool_call_id(None, "weather", {"city": "London"}))
+    await asyncio.sleep(0.02)
+    route.note_tool_start("london", "weather", {"city": "London"})
+    assert await london == "london"
+    assert await route.resolve_tool_call_id(None, "weather", {"city": "Paris"}) == "paris"
+
+
+async def test_calls_match_starts_announced_differently() -> None:
+    route = BridgeRoute("s", tracks_tool_starts=True)
+    route.note_tool_start("other", "forecast_weather", {})
+    route.note_tool_start("prefixed", "mcp__agentpool-x-tools__weather", {"city": "Rome"})
+    assert await route.resolve_tool_call_id(None, "weather", {"city": "Rome"}) == "prefixed"
+    route.note_tool_start("no-args", "weather", {})
+    assert await route.resolve_tool_call_id(None, "weather", {"city": "Rome"}) == "no-args"
+    route.note_tool_start("more-args", "weather", {"city": "Rome", "unit": "C"})
+    assert await route.resolve_tool_call_id(None, "weather", {"city": "Rome"}) == "more-args"
+
+
+async def test_turn_without_session_environment_has_no_tools_of_the_last_one() -> None:
+    from exxec import LocalExecutionEnvironment
+
+    from agentpool.resource_providers import StaticResourceProvider
+    from agentpool.sessions.environment import SessionEnvironment, use_session_environment
+    from agentpool.tools.base import FunctionTool
+
+    async def session_tool() -> str:
+        """A session's tool."""
+        return "x"
+
+    provider = StaticResourceProvider(name="s", tools=[FunctionTool.from_callable(session_tool)])
+    env = SessionEnvironment(env=LocalExecutionEnvironment(), providers=(provider,))
+    agent = Agent(name="bridged", model=TestModel())
+    changes: list[Any] = []
+
+    async def on_message(message: Any) -> None:
+        changes.append(message)
+
+    async with agent, ToolManagerBridge(node=agent) as bridge:
+        sid = Session.create("bridged").session_id
+        url = bridge.url_for(sid)
+        # The handshake protocol, as Claude Code and Codex speak it
+        async with Client(
+            url, auth=bridge.token, message_handler=on_message, mode="legacy"
+        ) as client:
+            assert await client.list_tools() == []  # Connected before the first turn
+            with use_session_environment(env):
+                async with bridge.set_run_context(agent.get_context(), route=sid):
+                    assert [tool.name for tool in await client.list_tools()] == ["session_tool"]
+                    async with asyncio.timeout(5):  # Told that there is something new
+                        while not changes:
+                            await asyncio.sleep(0.01)
+            async with bridge.set_run_context(agent.get_context(), route=sid):
+                assert await client.list_tools() == []
+
+
+async def test_a_lazily_started_bridge_keeps_nothing_of_the_session_starting_it() -> None:
+    """Calls of a session without an environment don't run in the first session's."""
+    from exxec import LocalExecutionEnvironment
+
+    from agentpool.sessions.environment import SessionEnvironment, use_session_environment
+
+    async def where(ctx: AgentContext) -> str:
+        """Report the working directory."""
+        return str(ctx.agent.env.cwd)
+
+    agent = Agent(name="bridged", model=TestModel(), tools=[where])
+    first, second = Session.create("bridged"), Session.create("bridged")
+    session_env = SessionEnvironment(env=LocalExecutionEnvironment(cwd="/srv/first"))
+    async with agent:
+        bridge = ToolManagerBridge(node=agent)
+        try:
+            with agent.use_session(first), use_session_environment(session_env):
+                await bridge.ensure_started()
+            async with bridge.set_run_context(agent.get_context(), route=second.session_id):
+                ran_in = await _text(bridge.url_for(second.session_id), "where", bridge.token)
+        finally:
+            await bridge.stop()
+    assert ran_in != "/srv/first"

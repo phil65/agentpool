@@ -142,7 +142,8 @@ class ClientTools:
             msg = f"Results missing for calls: {', '.join(sorted(missing))}"
             raise ClientToolError(msg)
         for call_id, output in outputs.items():
-            call = self.pending[call_id]
+            # At once: until the call goes on, it would count as waiting for the client
+            call = self.pending.pop(call_id)
             if not call.result.done():
                 call.result.set_result(output)
 
@@ -209,4 +210,4 @@ class ClientTools:
             with agent_ctx.agent.awaiting_user(agent_ctx.turn_session_id):
                 return await call.result
         finally:
-            del self.pending[call_id]
+            self.pending.pop(call_id, None)

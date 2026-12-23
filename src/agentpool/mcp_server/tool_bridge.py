@@ -22,6 +22,7 @@ backends get in the MCP server config they are handed.
 import asyncio
 from collections import deque
 from contextlib import asynccontextmanager, nullcontext, suppress
+from contextvars import Context as ContextVars
 from dataclasses import dataclass, field, replace
 import inspect
 import json
@@ -60,6 +61,7 @@ if TYPE_CHECKING:
 
     from fastmcp import Context, FastMCP
     from fastmcp.tools import Tool as FastMCPTool, ToolResult as FastMCPToolResult
+    from mcp.server.connection import Connection
     from pydantic_ai import UserContent
     from uvicorn import Server
 
@@ -77,8 +79,21 @@ DEFAULT_ROUTE = ""
 ROUTE_PARAM = "route"
 """Query parameter of the bridge URL naming the route (see ``url_for``)."""
 
-_TOOL_START_WAIT_SECONDS = 0.5
-"""How long a bridge tool call waits for its backend's ToolCallStartEvent to arrive."""
+_SAME_ARGS_WAIT_SECONDS = 0.5
+"""How long a bridge tool call waits for a ToolCallStartEvent with its own arguments."""
+
+_TOOL_START_WAIT_SECONDS = 5.0
+"""How long it then waits for any ToolCallStartEvent of its tool.
+
+The events arrive as fast as the turn's consumer (a client over the network) takes them.
+"""
+
+
+def _names_tool(announced: str, tool_name: str) -> bool:
+    """Whether a backend's name for a tool call means ``tool_name``, maybe with its server."""
+    return announced == tool_name or announced.endswith(
+        tuple(f"{separator}{tool_name}" for separator in ("__", "/", ".", ":"))
+    )
 
 
 @dataclass(slots=True)
@@ -103,8 +118,8 @@ class BridgeRoute:
     """Session environment of this route: its tool calls run in it and see its providers."""
     tracks_tool_starts: bool = False
     """Whether the active turn feeds ``ToolCallStartEvent``s into :meth:`note_tool_start`."""
-    mcp_sessions: WeakSet[Any] = field(default_factory=WeakSet, repr=False)
-    """Active MCP server sessions that have requested tools on this route."""
+    connections: WeakSet[Connection] = field(default_factory=WeakSet, repr=False)
+    """MCP connections that have requested tools on this route."""
     last_tool_signature: tuple[tuple[str, str, str], ...] | None = field(default=None, repr=False)
     """Signature of session tools last active on this route (detects cross-turn changes)."""
     _started_calls: deque[_StartedCall] = field(default_factory=deque, repr=False)
@@ -122,16 +137,24 @@ class BridgeRoute:
         self._call_started = asyncio.Event()
         event.set()
 
-    def _pop_started_call(self, tool_name: str, args: Mapping[str, Any]) -> str | None:
-        for call in self._started_calls:
-            if call.tool_name == tool_name and call.raw_input == args:
-                self._started_calls.remove(call)
-                return call.tool_call_id
-        for call in self._started_calls:
-            if call.tool_name == tool_name:
-                self._started_calls.remove(call)
-                return call.tool_call_id
-        return None
+    def _pop_started_call(
+        self, tool_name: str, args: Mapping[str, Any], *, any_args: bool = False
+    ) -> str | None:
+        """Take the announced call these arguments belong to.
+
+        Args:
+            tool_name: The tool called
+            args: Its arguments
+            any_args: Also take the oldest call announced with other arguments (a backend
+                may announce them differently from how it sends them)
+        """
+        calls = [call for call in self._started_calls if _names_tool(call.tool_name, tool_name)]
+        matching = [call for call in calls if call.raw_input == args]
+        matching = matching or [call for call in calls if any_args or not call.raw_input]
+        if not matching:
+            return None
+        self._started_calls.remove(matching[0])
+        return matching[0].tool_call_id
 
     async def resolve_tool_call_id(
         self,
@@ -142,25 +165,31 @@ class BridgeRoute:
         """Resolve the backend's ``tool_call_id`` for an incoming bridge call."""
         if (claude_id := _extract_claude_tool_call_id(mcp_context)) is not None:
             return claude_id
-        if self.tracks_tool_starts:
-            if (matched := self._pop_started_call(tool_name, args)) is not None:
-                return matched
-            try:
-                async with asyncio.timeout(_TOOL_START_WAIT_SECONDS):
+        if not self.tracks_tool_starts:
+            return str(uuid4())
+        # Of parallel calls of one tool, this one may be announced last: don't take the ID
+        # of another one before giving its own start time to arrive.
+        for wait, any_args in (
+            (_SAME_ARGS_WAIT_SECONDS, False),
+            (_TOOL_START_WAIT_SECONDS, True),
+        ):
+            with suppress(TimeoutError):
+                async with asyncio.timeout(wait):
                     while True:
-                        await self._call_started.wait()
-                        if (matched := self._pop_started_call(tool_name, args)) is not None:
+                        started = self._call_started
+                        matched = self._pop_started_call(tool_name, args, any_args=any_args)
+                        if matched is not None:
                             return matched
-            except TimeoutError:
-                pass
+                        await started.wait()
         return str(uuid4())
 
-    def record_session(self, mcp_context: Context | None) -> None:
-        """Remember the MCP ``ServerSession`` serving this route for list-changed pushes."""
+    def record_connection(self, mcp_context: Context | None) -> None:
+        """Remember the MCP connection serving this route for list-changed pushes."""
         if mcp_context is None:
             return
         with suppress(LookupError, RuntimeError):
-            self.mcp_sessions.add(mcp_context.session)
+            # Its ``ServerSession`` is made anew for each request, only this one stays
+            self.connections.add(mcp_context.session._connection)
 
 
 def _request_route() -> str:
@@ -372,14 +401,23 @@ class ToolManagerBridge:
             if tool.enabled
         ]
 
+    async def _agent_tool_names(self) -> set[str]:
+        """Names of the agent's own tools as served (they win over session tools)."""
+        if self._mcp is None:
+            return set()
+        return {tool.name for tool in await self._mcp.local_provider.list_tools()}
+
     async def has_session_tools(self, environment: SessionEnvironment | None) -> bool:
         """Whether ``environment`` contributes any enabled session tools."""
         return bool(await self._session_tools(environment))
 
     async def route_tool(self, route: str, tool_name: str) -> Tool | None:
-        """Look up a session tool named ``tool_name`` on ``route``, if one exists."""
+        """The session tool that a call of ``tool_name`` on ``route`` runs, if it is one.
+
+        None for a name the agent has a tool of its own for: that one is served.
+        """
         bridge_route = self._routes.get(route)
-        if bridge_route is None:
+        if bridge_route is None or tool_name in await self._agent_tool_names():
             return None
         for tool in await self._session_tools(bridge_route.environment):
             if tool.name == tool_name:
@@ -413,21 +451,24 @@ class ToolManagerBridge:
         signature = await self._tool_signature(environment)
         previous = bridge_route.last_tool_signature
         bridge_route.last_tool_signature = signature
-        if previous is not None and previous != signature:
+        if (previous or ()) != signature:  # Clients may be connected before the first turn
             await self.notify_route_tools_changed(route)
-            return True
-        return False
+        return previous is not None and previous != signature
 
     async def notify_route_tools_changed(self, route: str = DEFAULT_ROUTE) -> None:
-        """Push ``notifications/tools/list_changed`` to MCP clients connected on ``route``."""
+        """Tell the MCP clients connected on ``route`` that its tools changed.
+
+        Clients of the 2026-07-28 protocol get it on the change stream they opened, older
+        ones on their connection.
+        """
         if self._mcp is not None:
             await self._mcp.notify_tools_changed()
         bridge_route = self._routes.get(route)
         if bridge_route is None:
             return
-        for session in list(bridge_route.mcp_sessions):
+        for connection in list(bridge_route.connections):
             with suppress(Exception):
-                await session.send_tool_list_changed()
+                await connection.send_tool_list_changed()
 
     async def __aenter__(self) -> Self:
         """Start the MCP server."""
@@ -578,7 +619,7 @@ class ToolManagerBridge:
             def _current_route(self) -> BridgeRoute:
                 route = bridge.route(_request_route())
                 with suppress(LookupError):
-                    route.record_session(get_context())
+                    route.record_connection(get_context())
                 return route
 
             async def _list_tools(self) -> Sequence[FastMCPTool]:
@@ -586,11 +627,7 @@ class ToolManagerBridge:
                 tools = await bridge._session_tools(route.environment)
                 if not tools:
                     return []
-                static_names = (
-                    {t.name for t in await bridge._mcp.local_provider.list_tools()}
-                    if bridge._mcp is not None
-                    else set()
-                )
+                static_names = await bridge._agent_tool_names()
                 seen: set[str] = set()
                 wrapped: list[FastMCPTool] = []
                 for tool in tools:
@@ -690,7 +727,7 @@ class ToolManagerBridge:
                     mcp_context = None
                 # Derive per-call context from the context of the turn on this route
                 route = await self._bridge.call_route(mcp_context)
-                route.record_session(mcp_context)
+                route.record_connection(mcp_context)
                 tc_id = await route.resolve_tool_call_id(mcp_context, self._tool.name, args)
                 base = route.context or self._bridge.node.get_context()
                 args_ = args.copy()
@@ -783,14 +820,11 @@ class ToolManagerBridge:
                 :meth:`BridgeRoute.note_tool_start` for tool-call ID correlation
         """
         bridge_route = self.route(route)
-        previous_env = bridge_route.environment
-        previous_sig = bridge_route.last_tool_signature
         bridge_route.context = context
         bridge_route.prompt = prompt
         bridge_route.tracks_tool_starts = track_tool_starts
         bridge_route._started_calls.clear()
-        if (active_env := current_session_environment()) is not None:
-            await self.set_route_environment(route, active_env)
+        await self.set_route_environment(route, current_session_environment())
         try:
             yield bridge_route
         finally:
@@ -799,8 +833,7 @@ class ToolManagerBridge:
                 bridge_route.prompt = None
                 bridge_route.tracks_tool_starts = False
                 bridge_route._started_calls.clear()
-                bridge_route.environment = previous_env
-                bridge_route.last_tool_signature = previous_sig
+                # The environment stays until the next turn, as do the tools clients listed
 
     async def invoke_tool_with_context(
         self,
@@ -892,7 +925,9 @@ class ToolManagerBridge:
             self._server = server = uvicorn.Server(cfg)
             name = f"mcp-bridge-{self.resolved_server_name}"
             coro = server.serve(sockets=[sock])
-            self._server_task = task = asyncio.create_task(coro, name=name)
+            # In a fresh context: requests are served in copies of it, and a turn may have
+            # started the bridge. Calls of other sessions must not run in that turn's.
+            self._server_task = task = asyncio.create_task(coro, name=name, context=ContextVars())
             await wait_until_started(server, task)
         except BaseException:
             with anyio.CancelScope(shield=True):  # Cleanup survives a cancelled start

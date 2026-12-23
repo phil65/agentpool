@@ -142,6 +142,8 @@ class ThreadRuns:
             while not finished:
                 item = await turn.live.next_item(self._patience(turn, events))
                 match item:
+                    case None if not turn.is_waiting:  # Answered meanwhile: it goes on
+                        out = []
                     case None:  # It has been quiet long enough: the turn waits for the client
                         out, finished = self._pause(turn, events), True
                     case CallsWaiting():
