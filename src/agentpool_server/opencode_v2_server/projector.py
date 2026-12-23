@@ -375,11 +375,10 @@ class SessionProjection:
                 else:
                     self._idle(event, "interrupted")
             case SessionInstructionsUpdated(data=data):
-                values = (event.metadata or {}).get(INSTRUCTION_VALUES, {})
-                for key, value in data.delta.items():
-                    if value == "removed":
-                        self.instructions.pop(key, None)
-                    elif key in values:
+                values = (event.metadata or {}).get(INSTRUCTION_VALUES) or {}
+                for key in data.delta:  # Removed, or changed to a value that isn't known: drop it
+                    self.instructions.pop(key, None)
+                    if key in values:
                         self.instructions[key] = values[key]
                 if data.text is not None:
                     sources = list(data.delta)

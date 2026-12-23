@@ -113,8 +113,8 @@ def dump(value: Any) -> Any:
             for name, field_value in value:
                 if field_value is None and name not in value.model_fields_set:
                     continue
-                info = fields[name]
-                key = info.serialization_alias or info.alias or name
+                info = fields.get(name)  # None: a property the model allows without knowing it
+                key = (info.serialization_alias or info.alias or name) if info else name
                 result[key] = dump(field_value)
             return result
         case list() | tuple():
