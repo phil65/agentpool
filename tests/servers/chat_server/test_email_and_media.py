@@ -1,6 +1,8 @@
 """Email threading and loop protection; the size-limited media store."""
 
+from email import message_from_bytes
 from email.message import EmailMessage
+import imaplib
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, Mock
 
@@ -8,11 +10,13 @@ import pytest
 
 from agentpool_config.chat_channels import EmailChannelConfig
 from agentpool_server.chat_server.channel import ReplyRef
+from agentpool_server.chat_server.channels import email as email_module
 from agentpool_server.chat_server.channels.email import EmailChannel, is_automatic, text_body
 from agentpool_server.chat_server.media import MediaStore, TooLargeError
 
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
 
@@ -75,6 +79,81 @@ async def test_admitted_senders_only():
     assert mail is not None
     await channel.on_mail(mail)
     channel.host.receive.assert_not_awaited()  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("charset", [b"x-unknown", b"unknown-8bit", b"hex", b"idna", b'"a\0b"'])
+def test_an_unknown_charset_is_read_with_replacement_characters(charset: bytes):
+    raw = b"Content-Type: text/plain; charset=" + charset + b"\r\n\r\nh\xe4llo"
+    assert text_body(message_from_bytes(raw)) == "h\N{REPLACEMENT CHARACTER}llo"
+
+
+def test_parts_in_an_unknown_charset_dont_hide_the_text():
+    raw = (
+        b"Content-Type: multipart/mixed; boundary=b\r\n\r\n"
+        b"--b\r\nContent-Type: image/png; charset=x-unknown\r\n\r\npng\r\n"
+        b"--b\r\nContent-Type: text/plain\r\n\r\nhello\r\n--b--\r\n"
+    )
+    assert text_body(message_from_bytes(raw)) == "hello"
+
+
+class _Mailbox:
+    """An IMAP client whose mail stays unread; an exception is raised by its FETCH."""
+
+    def __init__(self, mails: Mapping[bytes, bytes | Exception]) -> None:
+        self.mails = mails
+        self.fetched: list[bytes] = []
+
+    def login(self, user: str, password: str) -> None: ...
+
+    def logout(self) -> None: ...
+
+    def select(self, mailbox: str) -> tuple[str, list[bytes]]:
+        return "OK", [b""]
+
+    def uid(self, command: str, *args: object) -> tuple[str, list[object]]:
+        match command, args:
+            case "SEARCH", _:
+                return "OK", [b" ".join(self.mails)]
+            case "FETCH", (bytes() as uid, *_):
+                self.fetched.append(uid)
+                mail = self.mails[uid]
+                if isinstance(mail, Exception):
+                    raise mail
+                return "OK", [(uid, mail)]
+            case _:
+                return "OK", [None]
+
+
+def _mailbox(monkeypatch: pytest.MonkeyPatch, mails: Mapping[bytes, bytes | Exception]) -> _Mailbox:
+    mailbox = _Mailbox(mails)
+    monkeypatch.setattr(imaplib, "IMAP4_SSL", lambda *_, **__: mailbox)
+    return mailbox
+
+
+def test_a_mail_that_cant_be_read_doesnt_stop_the_others(monkeypatch: pytest.MonkeyPatch):
+    def is_automatic(mail: EmailMessage) -> bool:
+        if mail["Subject"] == "broken":
+            raise IndexError
+        return False
+
+    monkeypatch.setattr(email_module, "is_automatic", is_automatic)
+    good = b"From: alice@example.org\r\nSubject: hi\r\n\r\nbody"
+    broken = b"From: alice@example.org\r\nSubject: broken\r\n\r\nbody"
+    refused = imaplib.IMAP4.error("BAD")
+    mailbox = _mailbox(monkeypatch, {b"1": good, b"2": broken, b"3": refused, b"4": good})
+    channel = _channel()
+    assert [mail.uid for mail in channel.fetch_new()] == ["1", "4"]
+    assert channel.fetch_new() == []
+    assert mailbox.fetched == [b"1", b"2", b"3", b"4"]  # Each only once
+
+
+def test_a_mail_is_fetched_again_after_a_lost_connection(monkeypatch: pytest.MonkeyPatch):
+    mailbox = _mailbox(monkeypatch, {b"1": imaplib.IMAP4.abort("connection lost")})
+    channel = _channel()
+    for _ in range(2):
+        with pytest.raises(imaplib.IMAP4.abort):
+            channel.fetch_new()
+    assert mailbox.fetched == [b"1", b"1"]
 
 
 def test_media_store_limits_and_cleanup():

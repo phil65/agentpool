@@ -72,6 +72,14 @@ def strip_quoted(body: str) -> str:
     return stripped or body.strip()
 
 
+def _decode(payload: bytes, charset: str | None) -> str:
+    """The text of a mail part; what can't be decoded becomes replacement characters."""
+    try:
+        return payload.decode(charset or "utf-8", errors="replace")
+    except LookupError, ValueError:  # Not a charset Python can decode text with
+        return payload.decode("utf-8", errors="replace")
+
+
 def text_body(mail: Message) -> str:
     """The readable text of a mail (plain text parts, else HTML without its tags)."""
     plain: list[str] = []
@@ -82,7 +90,7 @@ def text_body(mail: Message) -> str:
         payload = part.get_payload(decode=True)
         if not isinstance(payload, bytes):
             continue
-        text = payload.decode(part.get_content_charset() or "utf-8", errors="replace")
+        text = _decode(payload, part.get_content_charset())
         match part.get_content_type():
             case "text/plain":
                 plain.append(text)
@@ -165,10 +173,17 @@ class EmailChannel(ChatChannel):
                 uid = raw_uid.decode()
                 if uid in self._seen_uids:
                     continue
-                status, fetched = client.uid("FETCH", raw_uid, "(RFC822)")
-                client.uid("STORE", raw_uid, "+FLAGS", "(\\Seen)")
+                try:
+                    status, fetched = client.uid("FETCH", raw_uid, "(RFC822)")
+                    client.uid("STORE", raw_uid, "+FLAGS", "(\\Seen)")
+                    mail = self._parse(uid, fetched) if status == "OK" else None
+                except OSError, imaplib.IMAP4.abort:  # The connection: the next poll tries again
+                    raise
+                except Exception:  # Only this mail: the others are still handled
+                    self.log.exception("Reading a mail failed", uid=uid)
+                    mail = None
                 self._remember(uid)
-                if status == "OK" and (mail := self._parse(uid, fetched)) is not None:
+                if mail is not None:
                     mails.append(mail)
         finally:
             self._imap = None
