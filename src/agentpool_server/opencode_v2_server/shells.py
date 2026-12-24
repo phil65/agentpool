@@ -1,9 +1,12 @@
 """Background shell commands (``/api/shell`` and ``session.shell``)."""
 
 import asyncio
+import contextlib
 from dataclasses import dataclass, field
 import os
 import shutil
+import signal
+import sys
 from typing import TYPE_CHECKING, Any, Literal
 
 from agentpool.log import get_logger
@@ -44,6 +47,29 @@ type ShellStatus = Literal["running", "exited", "timeout", "killed"]
 def default_shell() -> str:
     """The user's shell (falls back to /bin/sh)."""
     return os.environ.get("SHELL") or shutil.which("bash") or "/bin/sh"
+
+
+async def _kill_tree(process: asyncio.subprocess.Process) -> None:
+    """Kill a shell and what it started (also when the shell itself exited already)."""
+    if sys.platform != "win32":
+        # macOS: PermissionError for a group that only has zombies left
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
+        return
+    try:
+        killer = await asyncio.create_subprocess_exec(
+            "taskkill",
+            "/T",
+            "/F",
+            "/PID",
+            str(process.pid),
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        await killer.wait()
+    except OSError:  # No taskkill: at least the shell itself
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
 
 
 @dataclass
@@ -154,6 +180,7 @@ class ShellManager:
             stderr=asyncio.subprocess.STDOUT,
             stdin=asyncio.subprocess.DEVNULL,
             env={**os.environ, **env} if env else None,
+            start_new_session=True,  # Its own process group, for _kill_tree
         )
         info = ShellInfo(
             id=sid,
@@ -196,13 +223,12 @@ class ShellManager:
             await process.wait()
         except TimeoutError:
             status = "timeout"
-            process.kill()
+            await _kill_tree(process)
             await process.wait()
         except asyncio.CancelledError:
             status = "killed"
-            if process.returncode is None:
-                process.kill()
-                await process.wait()
+            await _kill_tree(process)
+            await process.wait()
         if entry.info.status == "killed":
             status = "killed"
         exit_code = process.returncode
@@ -235,10 +261,10 @@ class ShellManager:
     async def kill(self, shell_id: str) -> bool:
         """Kill a running shell, keeping it (status ``killed``). False if it isn't running."""
         entry = self.shells.get(shell_id)
-        if entry is None or entry.process is None or entry.process.returncode is not None:
+        if entry is None or entry.process is None or entry.done.is_set():
             return False
         entry.info = entry.info.model_copy(update={"status": "killed"})
-        entry.process.kill()
+        await _kill_tree(entry.process)
         if entry.task is not None:
             await asyncio.wait({entry.task}, timeout=5)
         return True
@@ -248,9 +274,9 @@ class ShellManager:
         entry = self.shells.pop(shell_id, None)
         if entry is None:
             return False
-        if entry.process is not None and entry.process.returncode is None:
+        if entry.process is not None and not entry.done.is_set():
             entry.info = entry.info.model_copy(update={"status": "killed"})
-            entry.process.kill()
+            await _kill_tree(entry.process)
             if entry.task is not None:
                 await asyncio.wait({entry.task}, timeout=5)
         data = ShellDeletedData(id=shell_id)
@@ -261,8 +287,8 @@ class ShellManager:
         """Kill all running shells."""
         for shell_id in list(self.shells):
             entry = self.shells[shell_id]
-            if entry.process is not None and entry.process.returncode is None:
-                entry.process.kill()
+            if entry.process is not None and not entry.done.is_set():
+                await _kill_tree(entry.process)
         tasks = [e.task for e in self.shells.values() if e.task is not None]
         if tasks:
             await asyncio.wait(tasks, timeout=5)
