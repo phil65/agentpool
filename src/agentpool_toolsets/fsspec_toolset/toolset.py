@@ -672,7 +672,7 @@ class FSSpecTools(ResourceProvider):
             content = content.encode()
         await self._get_fs(agent_ctx)._pipe_file(path, content)
 
-    async def agentic_edit(  # noqa: D417
+    async def agentic_edit(  # noqa: D417, PLR0915
         self,
         run_ctx: RunContext,
         agent_ctx: AgentContext,
@@ -707,6 +707,13 @@ class FSSpecTools(ResourceProvider):
         path = self._resolve_path(path, agent_ctx)
         title = f"AI editing file: {path}"
         await agent_ctx.events.tool_call_start(title=title, kind="edit", locations=[path])
+        if mode == "create" and await self._get_fs(agent_ctx)._exists(path):
+            msg = (
+                f"File '{path}' already exists. Use mode='edit' to change it or "
+                f"mode='overwrite' to replace its content."
+            )
+            await agent_ctx.events.file_operation("edit", path=path, success=False, error=msg)
+            return f"Error: {msg}"
         await agent_ctx.events.file_operation("edit", path=path, success=True)
 
         match mode:
