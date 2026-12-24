@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any, Self
 
 from pydantic_ai import ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
+import pytest
 
 from agentpool import Agent, AgentContext
 from agentpool.resource_providers import StaticResourceProvider
@@ -22,7 +23,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from pydantic_ai import ModelMessage
-    import pytest
 
 
 async def greet(ctx: AgentContext, name: str) -> str:
@@ -58,6 +58,27 @@ async def test_execute_runs_wrapped_tools_with_context() -> None:
     async with Agent(name="coder", model="test") as agent:
         result = await provider.execute(agent.get_context(), CODE, "greet")
     assert result == "coder greets Bob | coder:42"
+
+
+@pytest.mark.parametrize("value", [0, False, "", [], {}])
+async def test_a_falsy_result_is_returned_as_it_is(value: Any) -> None:
+    """#115: only a script without a result is reported as a plain success."""
+    code = f"async def main():\n    return {value!r}\n"
+    async with Agent(name="coder", model="test") as agent:
+        ctx = agent.get_context()
+        result = await _provider().execute(ctx, code, "falsy")
+        [path] = ctx.internal_fs.glob("codemode/scripts/*_falsy.json")
+        metadata = json.loads(ctx.internal_fs.cat_file(path))
+    assert result == value
+    assert type(result) is type(value)
+    assert metadata["result"] == str(value)
+
+
+async def test_a_script_without_a_result_reports_success() -> None:
+    code = "async def main():\n    return None\n"
+    async with Agent(name="coder", model="test") as agent:
+        result = await _provider().execute(agent.get_context(), code, "none")
+    assert result == "Code executed successfully"
 
 
 async def test_codemode_tool_called_by_the_model() -> None:
