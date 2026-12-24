@@ -468,7 +468,10 @@ class SessionRunner:
                 self._run_task = None
                 self._interrupt_reason = None
             if self.on_turn_finished is not None:
-                await self.on_turn_finished(self.session)
+                try:
+                    await self.on_turn_finished(self.session)
+                except Exception:  # The turn itself is done: go on with the inbox
+                    logger.exception("Saving the session failed", session_id=self.session.id)
 
     def _status(self, busy: bool) -> None:
         status = SessionStatusBusy() if busy else SessionStatusIdle()
