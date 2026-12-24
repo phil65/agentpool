@@ -321,6 +321,24 @@ async def test_session_shell(client: AsyncClient, state: ServerState) -> None:
     assert shell["output"]["output"].strip() == "hi"
 
 
+async def test_a_failed_save_does_not_stop_the_inbox(
+    client: AsyncClient, state: ServerState
+) -> None:
+    """The next queued prompt still runs when the session can't be saved after a turn."""
+    sid = await create_session(client)
+
+    async def locked(session: V2Session) -> None:
+        raise OSError("database is locked")
+
+    state.runner(state.sessions[sid]).on_turn_finished = locked
+    held = {"text": "one", "resume": False, "delivery": "queue"}
+    assert (await client.post(f"/api/session/{sid}/prompt", json=held)).status_code == 200
+    await prompt_and_wait(client, sid, "two")  # Runs both
+    msgs = await messages(client, sid)
+    assert [m["text"] for m in msgs if m["type"] == "user"] == ["one", "two"]
+    assert not state.sessions[sid].projection.inbox
+
+
 async def test_delete_session(client: AsyncClient, state: ServerState) -> None:
     sid = await create_session(client)
     child = await create_session(client, parentID=sid)
