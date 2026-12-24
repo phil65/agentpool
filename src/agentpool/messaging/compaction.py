@@ -687,6 +687,9 @@ async def compact_conversation(
     if not chat_messages:
         return 0, 0
     session_id = chat_messages[-1].session_id
+    # The agent's name: storage providers with an `agents` filter skip messages without it
+    names = (m.name for m in reversed(chat_messages) if m.role == "assistant" and m.name)
+    name = next(names, None)
 
     # Extract ModelRequest/ModelResponse from ChatMessage.messages
     model_messages: list[ModelMessage] = []
@@ -709,6 +712,7 @@ async def compact_conversation(
             m = ChatMessage(
                 content="[compacted]",
                 role="assistant",
+                name=name,
                 messages=list(current_msgs),
                 session_id=session_id,
             )
@@ -718,7 +722,11 @@ async def compact_conversation(
     # Handle any remaining messages (incomplete pair)
     if current_msgs:
         m = ChatMessage(
-            content="[compacted]", role="user", messages=list(current_msgs), session_id=session_id
+            content="[compacted]",
+            role="user",
+            name=name,
+            messages=list(current_msgs),
+            session_id=session_id,
         )
         new_chat_messages.append(m)
 
