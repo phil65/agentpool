@@ -57,7 +57,7 @@ agents:
       until: "1h"                      # Up until time period
       contains: "python"               # Filter by content
       roles: ["user", "assistant"]     # Filter by message roles
-      limit: 100                       # Max messages to load
+      limit: 100                       # Max messages to load (the newest)
 ```
 
 ## Time Period Examples
@@ -106,7 +106,7 @@ agents:
     model: openai:gpt-5-mini
     session:
       since: "24h"    # Last 24 hours
-      limit: 50       # Max 50 messages
+      limit: 50       # The newest 50 messages
 ```
 
 ### Load Specific Topic
