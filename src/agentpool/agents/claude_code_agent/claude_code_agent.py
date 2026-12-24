@@ -1063,10 +1063,26 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         self.log.info("Claude Code agent reconnected successfully", session_mode=mode)
 
     async def ensure_initialized(self) -> None:
-        """Wait for background connection task to complete."""
-        if self._connection_task and self._connection_task is not asyncio.current_task():
-            await self._connection_task
-            self._connection_task = None
+        """Wait for background connection task to complete.
+
+        The task is shared: a cancelled caller leaves it running for the next one. If the
+        connection failed, its process is closed, so the next turn starts a new one.
+        """
+        process = self._process
+        if process is None or (task := process.connection_task) is None:
+            return
+        if task is asyncio.current_task():
+            return
+        try:
+            await asyncio.shield(task)
+        except BaseException:
+            failed = task.done() and (task.cancelled() or task.exception() is not None)
+            if failed and process.connection_task is task:  # Not closed or reconnected meanwhile
+                # In a task of its own (see _schedule_closing)
+                await asyncio.create_task(self._close_process(process))
+            raise
+        if process.connection_task is task:
+            process.connection_task = None
 
     async def _title_session(
         self, client: ClaudeSDKClient, session_id: str, prompts: Sequence[UserContent]
