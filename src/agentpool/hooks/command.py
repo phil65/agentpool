@@ -93,7 +93,9 @@ class CommandHook(Hook):
         # Serialize input and pipe via shell
         input_json = anyenv.dump_json(dict(input_data))
         # printf, not echo: POSIX sh's echo expands the JSON's backslash escapes (\n, \t)
-        full_command = f"printf '%s\\n' {shlex.quote(input_json)} | {command}"
+        # Grouped: the pipe would only reach the first command of `a && b` or `a; b`. The
+        # newline ends the command even after a comment
+        full_command = f"printf '%s\\n' {shlex.quote(input_json)} | {{ {command}\n}}"
         if self.env and given_env is not None:
             # A given environment doesn't know the hook's variables: set them here
             exports = "; ".join(
