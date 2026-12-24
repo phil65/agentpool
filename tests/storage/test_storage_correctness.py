@@ -134,6 +134,28 @@ async def test_file_filter_messages_keeps_ids(file_provider: FileProvider) -> No
     assert [m.parent_id for m in messages] == [None, "m1", "m2"]
 
 
+@pytest.mark.parametrize("name", ["store.json", "store.yml"])
+async def test_file_keeps_message_metadata(tmp_path: Path, name: str) -> None:
+    config = FileStorageConfig(path=str(tmp_path / name))
+    metadata = {"turn": {"outcome": "completed", "parent": None}}
+    message = ChatMessage[str](content="done", role="assistant", session_id="s1", metadata=metadata)
+    async with FileProvider(config) as provider:
+        await provider.log_message(message=message)
+    async with FileProvider(config) as reopened:
+        [stored] = await reopened.get_session_messages("s1")
+    assert stored.metadata == metadata
+
+
+async def test_file_from_before_metadata_still_loads(tmp_path: Path) -> None:
+    config = FileStorageConfig(path=str(tmp_path / "store.json"))
+    async with FileProvider(config) as provider:
+        await provider.log_message(message=_msg("one", "s1", "m1", None, 0))
+        provider._data["messages"][0].pop("metadata", None)
+    async with FileProvider(config) as reopened:
+        [stored] = await reopened.get_session_messages("s1")
+    assert (stored.content, stored.metadata) == ("one", {})
+
+
 async def test_file_and_memory_ancestry_stop_at_a_cycle(file_provider: FileProvider) -> None:
     file_provider._data["messages"][0]["parent_id"] = "m3"
     chain = await asyncio.wait_for(file_provider.get_message_ancestry("m3"), timeout=5)
