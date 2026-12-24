@@ -60,6 +60,19 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+NO_DIFF = "The model's answer has no diff, the file was not changed."
+
+
+def _hunk_not_applied(old_text: list[str], new_text: list[str]) -> ValueError:
+    """The error for a hunk that has no place in the file, naming its text."""
+    if not old_text:
+        text = "".join(new_text)
+        return ValueError(
+            f"Hunk without context or removed lines, the file was not changed:\n{text}"
+        )
+    text = "".join(old_text)
+    return ValueError(f"Hunk not found in the file, the file was not changed:\n{text}")
+
 
 class FSSpecTools(ResourceProvider):
     """Provider for fsspec filesystem tools.
@@ -672,7 +685,7 @@ class FSSpecTools(ResourceProvider):
             content = content.encode()
         await self._get_fs(agent_ctx)._pipe_file(path, content)
 
-    async def agentic_edit(  # noqa: D417
+    async def agentic_edit(  # noqa: D417, PLR0915
         self,
         run_ctx: RunContext,
         agent_ctx: AgentContext,
@@ -707,6 +720,12 @@ class FSSpecTools(ResourceProvider):
         path = self._resolve_path(path, agent_ctx)
         title = f"AI editing file: {path}"
         await agent_ctx.events.tool_call_start(title=title, kind="edit", locations=[path])
+        if mode == "create" and await self._get_fs(agent_ctx)._exists(path):
+            error_msg = (
+                f"File '{path}' already exists. Use mode 'edit' or 'overwrite' to change it."
+            )
+            await agent_ctx.events.file_operation("edit", path=path, success=False, error=error_msg)
+            return error_msg
         await agent_ctx.events.file_operation("edit", path=path, success=True)
 
         match mode:
@@ -829,6 +848,7 @@ class FSSpecTools(ResourceProvider):
         pending_old_text: list[str] = []  # Track old text for prefix/suffix calculation
         pending_new_text: list[str] = []
         current_match_range = None
+        hunks = 0
 
         async for node in agent.run_stream(
             prompt,
@@ -857,6 +877,7 @@ class FSSpecTools(ResourceProvider):
                                 pending_new_text.append(chunk)
                             case NewTextChunk():
                                 # New text done - apply the edit if we have a location
+                                hunks += 1
                                 if current_match_range:
                                     edited_content = replace_match(
                                         edited_content,
@@ -871,6 +892,8 @@ class FSSpecTools(ResourceProvider):
                                         new_text=edited_content,
                                         status="in_progress",
                                     )
+                                elif pending_old_text != pending_new_text:
+                                    raise _hunk_not_applied(pending_old_text, pending_new_text)
 
                                 # Reset for next hunk
                                 pending_old_text = []
@@ -889,14 +912,20 @@ class FSSpecTools(ResourceProvider):
                     current_match_range = matches[0]
                 case NewTextChunk(chunk=chunk) if not event.done:
                     pending_new_text.append(chunk)
-                case NewTextChunk() if current_match_range:
-                    edited_content = replace_match(
-                        edited_content,
-                        current_match_range,
-                        "".join(pending_old_text),
-                        "".join(pending_new_text),
-                    )
+                case NewTextChunk():
+                    hunks += 1
+                    if current_match_range:
+                        edited_content = replace_match(
+                            edited_content,
+                            current_match_range,
+                            "".join(pending_old_text),
+                            "".join(pending_new_text),
+                        )
+                    elif pending_old_text != pending_new_text:
+                        raise _hunk_not_applied(pending_old_text, pending_new_text)
 
+        if not hunks:
+            raise ValueError(NO_DIFF)
         return edited_content
 
     async def _stream_edit_with_replace(
@@ -919,6 +948,7 @@ class FSSpecTools(ResourceProvider):
         edited_content = original_content
         pending_old_text: list[str] = []
         pending_new_text: list[str] = []
+        hunks = 0
 
         async for node in agent.run_stream(
             prompt,
@@ -940,6 +970,7 @@ class FSSpecTools(ResourceProvider):
                                 pending_new_text.append(chunk)
                             case NewTextChunk() if pending_old_text:
                                 # Hunk complete - apply using replace_content
+                                hunks += 1
                                 old_text = "".join(pending_old_text)
                                 new_text = "".join(pending_new_text)
                                 try:
@@ -967,9 +998,7 @@ class FSSpecTools(ResourceProvider):
                                 pending_new_text = []
 
                             case NewTextChunk():
-                                # Reset for next hunk
-                                pending_old_text = []
-                                pending_new_text = []
+                                raise _hunk_not_applied(pending_old_text, pending_new_text)
 
         # Process any remaining content
         for event in parser.finish():
@@ -978,7 +1007,10 @@ class FSSpecTools(ResourceProvider):
             elif isinstance(event, NewTextChunk):
                 if not event.done:
                     pending_new_text.append(event.chunk)
-                elif pending_old_text:
+                elif not pending_old_text:
+                    raise _hunk_not_applied(pending_old_text, pending_new_text)
+                else:
+                    hunks += 1
                     old_text = "".join(pending_old_text)
                     new_text = "".join(pending_new_text)
                     with contextlib.suppress(ValueError):
@@ -990,6 +1022,8 @@ class FSSpecTools(ResourceProvider):
                         )
                         edited_content = result.content
 
+        if not hunks:
+            raise ValueError(NO_DIFF)
         return edited_content
 
     async def _stream_raw_content(
