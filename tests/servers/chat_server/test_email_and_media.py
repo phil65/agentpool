@@ -3,6 +3,7 @@
 from email import message_from_bytes
 from email.message import EmailMessage
 import imaplib
+import time
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, Mock
 
@@ -11,7 +12,12 @@ import pytest
 from agentpool_config.chat_channels import EmailChannelConfig
 from agentpool_server.chat_server.channel import ReplyRef
 from agentpool_server.chat_server.channels import email as email_module
-from agentpool_server.chat_server.channels.email import EmailChannel, is_automatic, text_body
+from agentpool_server.chat_server.channels.email import (
+    EmailChannel,
+    is_automatic,
+    strip_quoted,
+    text_body,
+)
 from agentpool_server.chat_server.media import MediaStore, TooLargeError
 
 
@@ -70,6 +76,33 @@ def test_html_body_is_read_as_text():
     mail = EmailMessage()
     mail.set_content("<p>Hello<br>there</p><script>x()</script>", subtype="html")
     assert text_body(mail) == "Hello\nthere"
+
+
+def _html_text(text: str) -> str:
+    mail = EmailMessage()
+    mail.set_content(text, subtype="html")
+    return text_body(mail)
+
+
+def test_html_without_closing_tags():
+    assert _html_text("<b>1 < 2</b> and 3 < 4") == "1  and 3 < 4"
+    assert _html_text("Hello<style>p { color: red }") == "Hello"  # Browsers show nothing of it
+
+
+@pytest.mark.parametrize("unit", ["<", "<script ", "<style></script>"])
+def test_unclosed_html_is_read_in_linear_time(unit: str):
+    text = "Hello " + unit * (100_000 // len(unit))
+    start = time.perf_counter()
+    assert _html_text(text).startswith("Hello")
+    assert time.perf_counter() - start < 1  # It took more than 3 s
+
+
+@pytest.mark.parametrize("unit", ["schrieb ", "schrieb: x "])
+def test_a_long_line_is_no_slow_quote_header(unit: str):
+    text = "Am " + unit * (200_000 // len(unit)) + "x"
+    start = time.perf_counter()
+    assert strip_quoted(text) == text
+    assert time.perf_counter() - start < 1  # It took more than 2 s
 
 
 async def test_admitted_senders_only():

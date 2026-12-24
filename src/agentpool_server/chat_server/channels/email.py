@@ -25,10 +25,14 @@ if TYPE_CHECKING:
 
 MAX_REMEMBERED_UIDS = 10_000
 IMAP_TIMEOUT = 30
+# These patterns see mail of any size from anyone: none may take quadratic time
 _QUOTE_HEADER = re.compile(
-    r"^(On\b.*\bwrote:|Am\b.*\bschrieb.*:|-{2,}\s*Original Message\s*-{2,}|_{20,})\s*$",
+    r"^(On\b.*\bwrote:|Am\b(?=.*:$).*\bschrieb.*|-{2,}\s*Original Message\s*-{2,}|_{20,})\s*$",
     re.IGNORECASE,
 )
+_SCRIPT = re.compile(r"<(script|style)\b.*?(?:</\1>|\Z)", re.IGNORECASE | re.DOTALL)
+_LINE_END = re.compile(r"<\s*br\s*/?>|<\s*/\s*p\s*>", re.IGNORECASE)
+_TAG = re.compile(r"<[^>]+>")
 _UID = re.compile(rb"UID\s+(\d+)")
 _AUTOMATIC_PRECEDENCE = frozenset({"bulk", "junk", "list", "auto_reply"})
 
@@ -100,10 +104,9 @@ def text_body(mail: Message) -> str:
                 pass
     if plain:
         return "\n\n".join(plain).strip()
-    raw = "\n\n".join(rich)
-    raw = re.sub(r"(?is)<(script|style)\b.*?</\1>", "", raw)
-    raw = re.sub(r"(?i)<\s*br\s*/?>|<\s*/\s*p\s*>", "\n", raw)
-    return html.unescape(re.sub(r"<[^>]+>", "", raw)).strip()
+    raw = _LINE_END.sub("\n", _SCRIPT.sub("", "\n\n".join(rich)))
+    end = raw.rfind(">") + 1  # No tag ends after it: each "<" there would search to the end
+    return html.unescape(_TAG.sub("", raw[:end]) + raw[end:]).strip()
 
 
 class EmailChannel(ChatChannel):
