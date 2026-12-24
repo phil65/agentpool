@@ -71,8 +71,10 @@ class StreamingDiffParser:
         self.current_hunk_new: list[str] = []
         self._in_hunk = False
         self._old_text_done = False
+        # The tag that ends the diff, set by the tag that opened it
+        self._end_tag = "</diff>"
 
-    def push(self, chunk: str) -> list[DiffParserEvent]:  # noqa: PLR0915
+    def push(self, chunk: str) -> list[DiffParserEvent]:
         """Push a chunk of text and get any events produced.
 
         Args:
@@ -94,6 +96,7 @@ class StreamingDiffParser:
                     if self.buffer.startswith("\n"):
                         self.buffer = self.buffer[1:]
                     self.state = ParserState.IN_DIFF
+                    self._end_tag = "</diff>"
                     self._in_hunk = True
                     # Also check for ```diff format
                 case ParserState.PENDING if "```diff" in self.buffer:
@@ -102,64 +105,39 @@ class StreamingDiffParser:
                     if self.buffer.startswith("\n"):
                         self.buffer = self.buffer[1:]
                     self.state = ParserState.IN_DIFF
+                    self._end_tag = "```"
                     self._in_hunk = True
                 case ParserState.PENDING:
                     break
 
                 case ParserState.IN_DIFF:
-                    # Check for end tag
-                    end_tag = None
-                    end_idx = -1
-                    if "</diff>" in self.buffer:
-                        end_tag = "</diff>"
-                        end_idx = self.buffer.find("</diff>")
-                    elif "```" in self.buffer and not self.buffer.strip().startswith("```diff"):
-                        # End of code block (but not start of new one)
-                        end_tag = "```"
-                        end_idx = self.buffer.find("```")
-
-                    # Process complete lines
-                    while "\n" in self.buffer:
-                        newline_idx = self.buffer.find("\n")
-
-                        # Check if end tag is before this newline
-                        if end_idx != -1 and end_idx < newline_idx:
-                            # Process remaining content before end tag
-                            remaining = self.buffer[:end_idx]
-                            if remaining.strip():
-                                line_events = self._process_line(remaining)
-                                events.extend(line_events)
-                            # Emit final events for current hunk
-                            events.extend(self._finalize_hunk())
-                            tag_len = len(end_tag) if end_tag else 0
-                            self.buffer = self.buffer[end_idx + tag_len :]
-                            self.state = ParserState.DONE
-                            break
-
-                        line = self.buffer[:newline_idx]
-                        self.buffer = self.buffer[newline_idx + 1 :]
-
-                        # Update end_idx after consuming buffer
-                        if end_tag and end_tag in self.buffer:
-                            end_idx = self.buffer.find(end_tag)
-                        else:
-                            end_idx = -1
-
-                        line_events = self._process_line(line)
-                        events.extend(line_events)
-
-                    if self.state == ParserState.DONE:
-                        break
-
-                    # If we have partial line and potential end tag prefix, wait for more
-                    if self._could_be_end_tag_prefix():
-                        break
-
+                    # Process complete lines, a partial one waits for more
+                    while self.state == ParserState.IN_DIFF and "\n" in self.buffer:
+                        line, _, self.buffer = self.buffer.partition("\n")
+                        events.extend(self._process_diff_line(line))
                     break
 
                 case ParserState.DONE:
                     break
 
+        return events
+
+    def _process_diff_line(self, line: str) -> list[DiffParserEvent]:
+        """Process a line inside the diff, which ends it if it has the end tag.
+
+        A diff opened with <diff> only ends at </diff>: the file it edits may have code
+        fences. One opened with ```diff ends at a line that is just the fence.
+        """
+        if self._end_tag == "```":
+            content, ends = ("", True) if line.rstrip() == self._end_tag else (line, False)
+        else:
+            content, tag, _ = line.partition(self._end_tag)
+            ends = bool(tag)
+        if not ends:
+            return self._process_line(line)
+        events = self._process_line(content) if content.strip() else []
+        events.extend(self._finalize_hunk())
+        self.state = ParserState.DONE
         return events
 
     def _process_line(self, line: str) -> list[DiffParserEvent]:
@@ -221,21 +199,13 @@ class StreamingDiffParser:
         self._in_hunk = True
         return events
 
-    def _could_be_end_tag_prefix(self) -> bool:
-        """Check if buffer ends with potential end tag prefix."""
-        prefixes = ["<", "</", "</d", "</di", "</dif", "</diff", "</diff>"]
-        prefixes += ["`", "``", "```"]
-        return any(self.buffer.endswith(p) for p in prefixes)
-
     def finish(self) -> list[DiffParserEvent]:
         """Finish parsing and emit any remaining events."""
         events: list[DiffParserEvent] = []
 
         # Process any remaining buffer content
         if self.buffer.strip() and self.state == ParserState.IN_DIFF:
-            for line in self.buffer.split("\n"):
-                if line:
-                    events.extend(self._process_line(line))
+            events.extend(self._process_diff_line(self.buffer))
 
         # Finalize any open hunk
         events.extend(self._finalize_hunk())
