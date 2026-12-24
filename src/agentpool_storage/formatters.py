@@ -1,5 +1,6 @@
 """Formatting utilities."""
 
+import io
 from typing import TYPE_CHECKING, Any, Literal, TypeGuard, assert_never
 
 from rich.console import Console
@@ -41,7 +42,8 @@ def format_output(
 
             return yamling.dump_yaml(data)
         case "text":
-            console = Console(record=True)
+            # Recorded only: stdout may carry the protocol of a stdio server
+            console = Console(record=True, file=io.StringIO())
             if is_conversation_data(data):
                 # Single conversation
                 _print_conversation(console, data)
