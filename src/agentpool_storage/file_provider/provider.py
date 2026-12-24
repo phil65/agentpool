@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, TypedDict, cast
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
 
 from pydantic import TypeAdapter
 from pydantic_ai import FinishReason, RunUsage
@@ -44,6 +44,8 @@ class MessageData(TypedDict):
     messages: str | None
     finish_reason: FinishReason | None
     parent_id: str | None
+    metadata: NotRequired[dict[str, Any]]
+    """Missing in files written before it was stored."""
 
 
 class ConversationData(TypedDict):
@@ -183,6 +185,7 @@ class FileProvider(StorageProvider):
             "messages": serialize_messages(message.messages),
             "finish_reason": message.finish_reason,
             "parent_id": message.parent_id,
+            "metadata": dict(message.metadata),
         })
         self._save()
 
@@ -562,6 +565,7 @@ def _to_chat_message(msg: MessageData) -> ChatMessage[str]:
         "session_id": msg.get("session_id"),
         "messages": deserialize_messages(msg.get("messages")),
         "finish_reason": msg.get("finish_reason"),
+        "metadata": msg.get("metadata", {}),
     }
     if msg.get("timestamp"):
         kwargs["timestamp"] = datetime.fromisoformat(msg["timestamp"])
