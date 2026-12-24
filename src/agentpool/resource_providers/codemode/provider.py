@@ -111,7 +111,7 @@ class CodeModeResourceProvider(AggregatingResourceProvider):
             if inspect.iscoroutine(result_value):
                 result_value = await result_value
 
-            if not result_value:  # in order to not confuse the model, return a success message.
+            if result_value is None:  # in order to not confuse the model, return a success message.
                 result_value = "Code executed successfully"
         except Exception as e:  # noqa: BLE001
             exit_code = 1
