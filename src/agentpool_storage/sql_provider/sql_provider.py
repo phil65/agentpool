@@ -117,7 +117,8 @@ class SQLModelProvider(StorageProvider):
         async with AsyncSession(self.engine) as session:
             stmt = build_message_query(query)
             result = await session.execute(stmt)
-            messages = result.scalars().all()
+            # A limited query returns the newest first
+            messages = sorted(result.scalars().all(), key=lambda msg: msg.timestamp)
             return [to_chat_message(msg) for msg in messages]
 
     async def log_message(self, *, message: ChatMessage[Any]) -> None:

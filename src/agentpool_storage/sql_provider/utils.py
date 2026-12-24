@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic_ai import RunUsage
 from sqlalchemy import Column, and_
-from sqlmodel import select
+from sqlmodel import desc, select
 
 from agentpool.log import get_logger
 from agentpool.messaging import ChatMessage, TokenCost
@@ -150,11 +150,13 @@ def parse_model_info(model: str | None) -> tuple[str | None, str | None]:
 
 
 def build_message_query(query: SessionQuery) -> SelectOfScalar[Any]:
-    """Build SQLModel query from SessionQuery."""
+    """Build SQLModel query from SessionQuery.
+
+    With a limit, the newest matching messages are selected, newest first.
+    """
     from agentpool_storage.sql_provider.models import Message
 
-    stmt = select(Message).order_by(Message.timestamp)  # type: ignore
-
+    stmt = select(Message)
     conditions: list[Any] = []
     if query.name:
         conditions.append(Message.session_id == query.name)
@@ -172,9 +174,9 @@ def build_message_query(query: SessionQuery) -> SelectOfScalar[Any]:
     if conditions:
         stmt = stmt.where(and_(*conditions))
     if query.limit:
-        stmt = stmt.limit(query.limit)
+        return stmt.order_by(desc(Message.timestamp)).limit(query.limit)
 
-    return stmt
+    return stmt.order_by(Message.timestamp)  # type: ignore
 
 
 def format_conversation(

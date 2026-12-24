@@ -158,10 +158,8 @@ class FileProvider(StorageProvider):
                 continue
             messages.append(_to_chat_message(msg))
 
-            if query.limit and len(messages) >= query.limit:
-                break
-
-        return messages
+        # A limit keeps the newest messages
+        return messages[-query.limit :] if query.limit else messages
 
     async def log_message(self, *, message: ChatMessage[Any]) -> None:
         """Log a new message."""

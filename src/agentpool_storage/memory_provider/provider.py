@@ -71,11 +71,8 @@ class MemoryStorageProvider(StorageProvider):
 
             filtered.append(msg)
 
-            # Apply limit if specified
-            if query.limit and len(filtered) >= query.limit:
-                break
-
-        return filtered
+        # A limit keeps the newest messages
+        return filtered[-query.limit :] if query.limit else filtered
 
     async def log_message(self, *, message: ChatMessage[str]) -> None:
         """Store message in memory."""
