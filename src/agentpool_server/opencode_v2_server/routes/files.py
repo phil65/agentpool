@@ -132,9 +132,9 @@ async def _git(cwd: str, *args: str) -> str | None:
 
 
 async def _candidate_files(directory: str) -> list[str]:
-    listed = await _git(directory, "ls-files", "--cached", "--others", "--exclude-standard")
+    listed = await _git(directory, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
     if listed is not None:
-        return [line for line in listed.splitlines() if line]
+        return [name for name in listed.split("\0") if name]
     return await asyncio.to_thread(_walk_files, directory)  # Off the loop: a large tree
 
 
@@ -296,11 +296,16 @@ async def vcs_branches(
 
 
 def _numstat(output: str) -> dict[str, tuple[int, int]]:
+    """Added and deleted lines by (new) name, from ``git diff --numstat -z``."""
     stats: dict[str, tuple[int, int]] = {}
-    for line in output.splitlines():
-        parts = line.split("\t")
+    fields = iter(output.split("\0"))
+    for entry in fields:
+        parts = entry.split("\t", 2)
         if len(parts) == 3:  # noqa: PLR2004
             added, deleted, name = parts
+            if not name:  # A rename: the old and the new name follow
+                next(fields, None)
+                name = next(fields, "")
             stats[name] = (
                 int(added) if added.isdigit() else 0,
                 int(deleted) if deleted.isdigit() else 0,
@@ -319,13 +324,16 @@ def _status_kind(code: str) -> Literal["added", "deleted", "modified"]:
 @router.get("/api/vcs/status")
 async def vcs_status(directory: DirectoryDep) -> Response:
     """Changed files of the working tree."""
-    porcelain = await _git(directory, "status", "--porcelain=v1", "--untracked-files=all")
-    stats = _numstat(await _git(directory, "diff", "HEAD", "--numstat") or "")
+    porcelain = await _git(directory, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+    stats = _numstat(await _git(directory, "diff", "HEAD", "--numstat", "-z") or "")
     data = []
-    for line in (porcelain or "").splitlines():
-        if len(line) < 4:  # noqa: PLR2004
+    fields = iter((porcelain or "").split("\0"))
+    for entry in fields:
+        if len(entry) < 4:  # noqa: PLR2004
             continue
-        code, name = line[:2], line[3:].split(" -> ")[-1]
+        code, name = entry[:2], entry[3:]
+        if "R" in code or "C" in code:  # The old name follows
+            next(fields, None)
         added, deleted = stats.get(name, (0, 0))
         data.append(
             VcsFileStatus(file=name, additions=added, deletions=deleted, status=_status_kind(code))
@@ -333,7 +341,15 @@ async def vcs_status(directory: DirectoryDep) -> Response:
     return ok(VcsStatusResponse(location=public_ref(directory), data=data))
 
 
-_DIFF_FILE = re.compile(r"^diff --git a/(.+?) b/(.+)$", re.MULTILINE)
+_DIFF_FILE = re.compile(
+    r"""^diff --git (?:a/.+?|"a/(?:[^"\\]|\\.)+") (?:b/(.+)|"b/((?:[^"\\]|\\.)+)")$""", re.MULTILINE
+)
+"""A file's header. Git quotes names with quotes, backslashes or control characters."""
+
+
+def _unquote(name: str) -> str:
+    """The name git quoted like a C string (``core.quotepath`` off: only ASCII is escaped)."""
+    return name.encode("latin-1", "backslashreplace").decode("unicode_escape")
 
 
 def parse_unified_diff(patch: str) -> list[FileDiffInfo]:
@@ -346,7 +362,8 @@ def parse_unified_diff(patch: str) -> list[FileDiffInfo]:
         match = _DIFF_FILE.match(chunk)
         if match is None:
             continue
-        name = match.group(2)
+        plain, quoted = match.groups()
+        name = plain if quoted is None else _unquote(quoted)
         additions = sum(
             1 for line in chunk.splitlines() if line.startswith("+") and not line.startswith("+++")
         )
@@ -386,11 +403,11 @@ async def vcs_diff(
         case "committed":
             ref = base or await _default_branch(directory) or "HEAD"
             args = ["diff", unified, f"{ref}..HEAD"]
-    patch = await _git(directory, *args) or ""
+    patch = await _git(directory, "-c", "core.quotepath=false", *args) or ""
     data = parse_unified_diff(patch)
     if mode == "working" and untracked is not None:
-        others = await _git(directory, "ls-files", "--others", "--exclude-standard") or ""
-        for name in others.splitlines():
+        others = await _git(directory, "ls-files", "-z", "--others", "--exclude-standard") or ""
+        for name in others.split("\0"):
             if not name:
                 continue
             file_path = Path(directory) / name
