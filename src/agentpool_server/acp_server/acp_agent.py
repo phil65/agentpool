@@ -691,17 +691,19 @@ class AgentPoolACPAgent(V2Agent):
         _validate_session_setup(params)
         logger.info("Forking session", session_id=params.session_id)
         source = self.session_manager.get_session(params.session_id)
-        if source is None and not await self.session_manager.storage.load_session(
-            params.session_id
-        ):
+        if source is not None:
+            agent = source.agent
+        elif stored := await self.session_manager.storage.load_session(params.session_id):
+            agent = self._stored_agent(stored.agent_name)
+        else:
             raise RequestError.session_not_found(params.session_id)
         if v2.is_set(params.cursor_id) and params.cursor_id is not None:
             raise RequestError.invalid_params({
                 "cursorId": params.cursor_id,
                 "details": f"Unknown session cursor: {params.cursor_id}",
             })
-        forked_id = await self._fork_history(params)
-        session = await self._create_session(params, session_id=forked_id)
+        forked_id = await self._fork_history(params, agent)
+        session = await self._create_session(params, session_id=forked_id, agent=agent)
         if source is not None:
             await _copy_config_options(source, session)
             if v2.is_set(params.config_options) and params.config_options:
@@ -716,11 +718,12 @@ class AgentPoolACPAgent(V2Agent):
             available_commands=commands,
         )
 
-    async def _fork_history(self, params: v2.ForkSessionRequest) -> str | None:
-        """Have the agent fork the source's history (and per-session settings)."""
+    async def _fork_history(
+        self, params: v2.ForkSessionRequest, agent: BaseAgent[Any, Any]
+    ) -> str | None:
+        """Have the source's agent fork the source's history (and per-session settings)."""
         from agentpool.agents.exceptions import UnsupportedOperationError
 
-        agent = self.default_agent
         if not agent.capabilities.native_fork or agent.agent_pool is None:
             return None
         sessions = agent.agent_pool.sessions

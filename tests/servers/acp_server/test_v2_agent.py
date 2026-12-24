@@ -504,6 +504,43 @@ async def test_a_fork_has_the_history_and_the_options(connected: Any, tmp_path: 
     assert replayed == "remember this"
 
 
+@pytest.mark.parametrize("closed", [False, True])
+async def test_a_fork_stays_with_the_agent_of_its_source(tmp_path: Any, closed: bool) -> None:
+    """A session switched to another agent is forked by it and continues with it."""
+
+    async def helper_reply(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        yield f"helper after {len(messages)}"
+
+    servers: list[AgentPoolACPAgent] = []
+    async with _serve(
+        FunctionModel(stream_function=_reply),
+        helpers={"b": FunctionModel(stream_function=helper_reply)},
+        servers=servers,
+    ) as (conn, recorder, _):
+        source_id = await _new_session(conn, str(tmp_path))
+        manager = servers[0].session_manager
+        source = manager.get_session(source_id)
+        assert source is not None
+        await source.switch_active_agent("b")
+        await conn.prompt(_prompt(source_id, "remember this"))
+        await recorder.wait_idle()
+        if closed:  # Forked from storage
+            await conn.close_session(v2.CloseSessionRequest(session_id=source_id))
+
+        request = v2.ForkSessionRequest(session_id=source_id, cwd=str(tmp_path))
+        fork = await conn.fork_session(request)
+
+        forked = manager.get_session(fork.session_id)
+        assert forked is not None
+        assert forked.agent.name == "b"
+        recorder.updates.clear()
+        await conn.prompt(_prompt(fork.session_id, "and now?"))
+        await recorder.wait_idle()
+        chunks = recorder.of(v2.AgentMessageChunk)
+        text = "".join(c.content.text for c in chunks if isinstance(c.content, v2.TextContent))
+        assert text == "helper after 3"  # The source's prompt and answer, then this prompt
+
+
 async def test_fork_with_unissued_cursor_id_is_invalid_params(
     connected: Any, tmp_path: Any
 ) -> None:
