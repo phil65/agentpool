@@ -225,7 +225,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         concurrent_sessions=True,
     )
 
-    def __init__(
+    def __init__(  # noqa: PLR0915
         self,
         *,
         # Source (exactly one of command, registry_id or url must be set)
@@ -357,6 +357,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         self._permission_callbacks: dict[str | None, PermissionCallback] = {}
         """Where to forward permission requests, by pool session (None: the default)."""
         self._process: Process | None = None
+        self._stderr_task: asyncio.Task[None] | None = None
         self._connection: ClientSideConnection | None = None
         self._conn_watcher: asyncio.Task[None] | None = None
         self._client_handler: ACPClientHandler | None = None
@@ -579,6 +580,11 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
                 await monitor.run(self._create_session, "ACP session creation")
         except SubprocessError as e:
             raise RuntimeError(str(e)) from e
+        # Only now: until here, the monitor reads stderr itself if the process exits
+        if process is not None and process.stderr is not None:
+            self._stderr_task = asyncio.create_task(
+                self._drain_stderr(process.stderr), name=f"{self.name}-acp-stderr"
+            )
         await anyio.sleep(0.3)
 
     async def __aexit__(
@@ -635,6 +641,17 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         if not self._process.stdin or not self._process.stdout:
             raise RuntimeError("Failed to create subprocess pipes")
         return self._process
+
+    async def _drain_stderr(self, stderr: ByteReceiveStream) -> None:
+        """Read the agent's stderr as it comes (a full pipe would block it), into the debug log."""
+        pending = b""
+        async for chunk in stderr:  # Chunks: a line may be any length
+            *lines, pending = (pending + chunk).split(b"\n")
+            for line in lines:
+                self.log.debug("ACP agent", stderr=line[-2000:].decode(errors="replace"))
+            pending = pending[-2000:]
+        if pending:
+            self.log.debug("ACP agent", stderr=pending.decode(errors="replace"))
 
     async def _connect_remote(self, url: str) -> tuple[ByteReceiveStream, ByteSendStream]:
         """Connect to a remote agent (WebSocket for ws(s)://, else Streamable HTTP)."""
@@ -980,6 +997,10 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             except Exception:
                 self.log.exception("Error terminating ACP process")
             self._process = None
+        if self._stderr_task is not None:  # After the process: it may still log while exiting
+            self._stderr_task.cancel()
+            await asyncio.gather(self._stderr_task, return_exceptions=True)
+            self._stderr_task = None
 
     async def _stream_events(  # noqa: PLR0915
         self,
