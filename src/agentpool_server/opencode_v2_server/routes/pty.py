@@ -1,6 +1,7 @@
 """PTY routes (terminals in the server's execution environment)."""
 
 import asyncio
+import codecs
 import contextlib
 from typing import TYPE_CHECKING
 
@@ -113,6 +114,26 @@ async def pty_connect_token(
     return ok(PtyConnectTokenResponse(location=public_ref(directory), data=token))
 
 
+async def _send_output(
+    websocket: WebSocket, replay: bytes, position: int, queue: asyncio.Queue[bytes | None]
+) -> None:
+    """Send the replay, its end ``position``, then live output until the PTY ends."""
+    # Keeps the start of a character split between two chunks for the next one
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+
+    async def send(chunk: bytes, *, final: bool = False) -> None:
+        if text := decoder.decode(chunk, final):
+            await websocket.send_text(text)
+
+    for start in range(0, len(replay), REPLAY_CHUNK):
+        await send(replay[start : start + REPLAY_CHUNK])
+    await websocket.send_bytes(meta_frame(position))
+    while (chunk := await queue.get()) is not None:
+        await send(chunk)
+    await send(b"", final=True)
+    await websocket.close(code=1000)
+
+
 @router.websocket("/api/pty/{pty_id}/connect")
 async def pty_connect(websocket: WebSocket, pty_id: str) -> None:
     """Interactive terminal stream (replay from ``cursor``, then live output).
@@ -152,15 +173,7 @@ async def pty_connect(websocket: WebSocket, pty_id: str) -> None:
     position = session.cursor
     session.subscribers.add(queue)
 
-    async def outbound() -> None:
-        for start in range(0, len(replay), REPLAY_CHUNK):
-            await websocket.send_text(replay[start : start + REPLAY_CHUNK].decode(errors="replace"))
-        await websocket.send_bytes(meta_frame(position))
-        while (chunk := await queue.get()) is not None:
-            await websocket.send_text(chunk.decode(errors="replace"))
-        await websocket.close(code=1000)
-
-    sender = asyncio.create_task(outbound())
+    sender = asyncio.create_task(_send_output(websocket, replay, position, queue))
     try:
         while True:
             message = await websocket.receive()
