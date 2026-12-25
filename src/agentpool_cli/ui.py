@@ -5,11 +5,13 @@ import os
 from pathlib import Path
 import platform
 import shlex
+import shutil
 import signal
 import socket
 import subprocess
+import tempfile
 import time
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer as t
 
@@ -20,6 +22,51 @@ logger = log.get_logger(__name__)
 
 # Create UI subcommand group
 ui_app = t.Typer(help="Launch interactive user interfaces")
+
+
+def _read_opencode_config(config_file: Path) -> dict[str, Any]:
+    """Read the OpenCode config, or exit if rewriting it would lose settings.
+
+    OpenCode accepts comments and trailing commas, `json` doesn't.
+
+    Args:
+        config_file: Path of the config file, which doesn't need to exist
+    """
+    try:
+        text = config_file.read_text(encoding="utf-8") if config_file.exists() else ""
+        data = json.loads(text) if text.strip() else {}
+        if not isinstance(data, dict):
+            msg = "not a JSON object"
+            raise ValueError(msg)  # noqa: TRY004, TRY301
+    except (OSError, ValueError) as e:
+        t.echo(
+            f"Error: can't read {config_file}: {e}\n"
+            "The file was left unchanged. Edit its 'server' entry by hand, or remove "
+            "comments and trailing commas and run the command again.",
+            err=True,
+        )
+        raise t.Exit(1) from e
+    return data
+
+
+def _write_opencode_config(config_file: Path, data: dict[str, Any]) -> None:
+    """Replace the OpenCode config in one step, so it is never left half written.
+
+    Args:
+        config_file: Path of the config file, a symlink keeps pointing to its target
+        data: New content
+    """
+    target = config_file.resolve()
+    fd, name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.")
+    temp_file = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        if target.exists():
+            shutil.copymode(target, temp_file)
+        temp_file.replace(target)
+    finally:
+        temp_file.unlink(missing_ok=True)
 
 
 @ui_app.command("opencode")
@@ -305,14 +352,12 @@ def opencode_desktop_command(  # noqa: PLR0915
             # Special case: port 0 means clear the setting
             logger.info("Clearing desktop app server configuration")
             if config_file.exists():
+                existing_config = _read_opencode_config(config_file)
                 try:
-                    with config_file.open() as f:
-                        existing_config = json.load(f)
                     # Remove server config
                     if "server" in existing_config:
                         del existing_config["server"]
-                    with config_file.open("w") as f:
-                        json.dump(existing_config, f, indent=2)
+                        _write_opencode_config(config_file, existing_config)
                     logger.info("Cleared server configuration from config file")
                 except Exception as e:  # noqa: BLE001
                     logger.warning("Failed to clear config", error=str(e))
@@ -321,13 +366,7 @@ def opencode_desktop_command(  # noqa: PLR0915
             logger.info("Configuring desktop app to attach to server", url=url)
             config_dir.mkdir(parents=True, exist_ok=True)
             # Read existing config or create new
-            existing_config = {}
-            if config_file.exists():
-                try:
-                    with config_file.open() as f:
-                        existing_config = json.load(f)
-                except Exception as e:  # noqa: BLE001
-                    logger.warning("Failed to read existing config", error=str(e))
+            existing_config = _read_opencode_config(config_file)
 
             # Update server configuration
             existing_config["server"] = {
@@ -336,8 +375,7 @@ def opencode_desktop_command(  # noqa: PLR0915
             }
 
             try:
-                with config_file.open("w") as f:
-                    json.dump(existing_config, f, indent=2)
+                _write_opencode_config(config_file, existing_config)
                 logger.info("Updated desktop app configuration", config=str(config_file))
             except Exception as e:
                 logger.exception("Failed to write config", error=str(e))
@@ -393,6 +431,8 @@ def opencode_desktop_command(  # noqa: PLR0915
         return
 
     # Default mode: Start server + launch desktop app
+    # Read the config first, so an unreadable one stops us before anything is started
+    existing_config = _read_opencode_config(config_file)
     # Build server command
     server_cmd = ["agentpool", "serve-opencode", "--host", host, "--port", str(port)]
     if config:
@@ -423,19 +463,10 @@ def opencode_desktop_command(  # noqa: PLR0915
         time.sleep(0.5)
         # Configure desktop app to use this server
         config_dir.mkdir(parents=True, exist_ok=True)
-        existing_config = {}
-        if config_file.exists():
-            try:
-                with config_file.open() as f:
-                    existing_config = json.load(f)
-            except Exception as e:  # noqa: BLE001
-                logger.warning("Failed to read existing config", error=str(e))
-
         existing_config["server"] = {"hostname": host, "port": port}
 
         try:
-            with config_file.open("w") as f:
-                json.dump(existing_config, f, indent=2)
+            _write_opencode_config(config_file, existing_config)
             logger.info("Configured desktop app", config=str(config_file))
         except Exception as e:  # noqa: BLE001
             logger.warning("Failed to write config", error=str(e))
