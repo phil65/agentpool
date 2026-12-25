@@ -454,3 +454,62 @@ async def test_another_agents_session_is_not_found() -> None:
         assert len(session.history.get_history()) == 2
     finally:
         await pool.__aexit__(None, None, None)
+
+
+def _cut_off(call_id: str) -> DeltaToolCall:
+    """A call whose arguments end too early (small models do this): the model is asked again."""
+    return DeltaToolCall("get_weather", '{"location": "Par', tool_call_id=call_id)
+
+
+def _good(call_id: str) -> DeltaToolCall:
+    return DeltaToolCall("get_weather", '{"location": "Paris"}', tool_call_id=call_id)
+
+
+@pytest.mark.parametrize(
+    ("steps", "expected"),
+    [
+        ([{0: _cut_off("c0")}, "Which city?"], []),
+        ([{0: _cut_off("c0")}, {0: _good("c1")}, "sunny"], ["c1"]),
+        ([{0: _cut_off("c0")}, {0: _good("c0")}, "sunny"], ["c0"]),  # Not every ID is unique
+        ([{0: _cut_off("c0"), 1: _good("c1")}, "sunny"], ["c1"]),
+        ([{0: _good("c1"), 1: _cut_off("c0")}, "sunny"], ["c1"]),
+        ([{0: _good("c1"), 1: _good("c2")}, "sunny"], ["c1", "c2"]),
+    ],
+    ids=["then-text", "then-valid", "same-id", "before-valid", "after-valid", "valid"],
+)
+async def test_only_calls_the_turn_waits_for_reach_the_client(
+    steps: list[str | DeltaToolCalls], expected: list[str]
+) -> None:
+    async def stream(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> AsyncIterator[str | DeltaToolCalls]:
+        yield steps[sum(isinstance(m, ModelResponse) for m in messages)]
+
+    pool, server = await _scripted_server(FunctionModel(stream_function=stream))
+    try:
+        async with client_for(server) as client, asyncio.timeout(20):
+            body = {"input": "Weather?", "tools": [WEATHER_TOOL], "stream": True}
+            events = sse_events((await client.post("/v1/responses", json=body)).text)
+            first = events[-1]["response"]
+            calls = [item for item in first["output"] if item["type"] == "function_call"]
+            assert [(call["call_id"], call["status"]) for call in calls] == [
+                (call_id, "completed") for call_id in expected
+            ]
+            for name in ("added", "done"):  # The stream says the same, at the same places
+                items = [e for e in events if e["type"] == f"response.output_item.{name}"]
+                assert [item["output_index"] for item in items] == [*range(len(first["output"]))]
+                assert [
+                    item["item"]["call_id"]
+                    for item in items
+                    if item["item"]["type"] == "function_call"
+                ] == expected
+            if not expected:
+                assert text_of(first) == "Which city?"
+                return
+            results = [_result(call["call_id"], "sunny") for call in calls]
+            body = {"previous_response_id": first["id"], "input": results}
+            second = await client.post("/v1/responses", json=body)
+            assert second.status_code == 200, second.text
+            assert text_of(second.json()) == "sunny"
+    finally:
+        await pool.__aexit__(None, None, None)

@@ -146,6 +146,8 @@ class ResponseBuilder:
     _reasoning: _OpenReasoning | None = None
     _tool_calls: dict[str, int] = field(default_factory=dict)
     """Output index of each tool call, by its id."""
+    _client_calls: dict[str, FunctionCall] = field(default_factory=dict)
+    """Calls for the client, by id: items of the response once the turn waits for them."""
     _running: set[str] = field(default_factory=set)
     """Ids of the tool calls started in this response and not completed yet."""
     _completed: set[str] = field(default_factory=set)
@@ -228,11 +230,17 @@ class ResponseBuilder:
             case PartDeltaEvent(delta=ThinkingPartDelta(content_delta=str(text))) if text:
                 return self._thinking(text)
             case ToolCallStartEvent(tool_call_id=call_id, tool_name=name, raw_input=raw) if (
-                call_id not in self._tool_calls
+                call_id not in self._tool_calls and call_id not in self._client_calls
             ):
                 return self._tool_started(call_id, name, raw)
             case ToolCallCompleteEvent(tool_call_id=call_id) if call_id in self._tool_calls:
                 return self._tool_completed(event)
+            case ToolCallCompleteEvent(tool_call_id=call_id) if call_id in self._client_calls:
+                # Failed before the turn waited for it (invalid arguments): the client never sees it
+                del self._client_calls[call_id]
+                self._running.discard(call_id)
+                self._completed.add(call_id)
+                return []
             case CompactionEvent(phase=phase):
                 # An extension event (ignorable): the agent compacted its context
                 return [self._event("agentpool:compaction", phase=phase)]
@@ -267,7 +275,16 @@ class ResponseBuilder:
         The response is complete (its ``function_call`` items are what the client acts
         on); the turn goes on in the response the client's results start.
         """
-        return self.complete()
+        events = self._close_open_items()
+        for call in self._client_calls.values():
+            position = {"output_index": len(self.output)}
+            self.output.append(call)
+            added = call.model_copy(update={"status": "in_progress"})
+            events += [
+                self._event("response.output_item.added", **position, item=dump(added)),
+                self._event("response.output_item.done", **position, item=dump(call)),
+            ]
+        return [*events, *self.complete()]
 
     def fail(self, message: str, *, code: str = "server_error") -> list[Event]:
         """The events of a turn that failed: an error, then the failed response."""
@@ -347,24 +364,17 @@ class ResponseBuilder:
 
     def _tool_started(self, call_id: str, name: str, raw: dict[str, Any]) -> list[Event]:
         events = self._close_open_items()
-        self._tool_calls[call_id] = len(self.output)
         self._running.add(call_id)
         if name in self.client_tools:  # The client runs it: a function call to act on
-            call = FunctionCall(
+            self._client_calls[call_id] = FunctionCall(
                 id=f"fc_{call_id}",
                 call_id=call_id,
                 name=name,
                 arguments=_arguments(raw),
                 status="completed",
             )
-            self.output.append(call)
-            position = {"output_index": self._tool_calls[call_id]}
-            added = call.model_copy(update={"status": "in_progress"})
-            return [
-                *events,
-                self._event("response.output_item.added", **position, item=dump(added)),
-                self._event("response.output_item.done", **position, item=dump(call)),
-            ]
+            return events
+        self._tool_calls[call_id] = len(self.output)
         item = tool_call_item(
             self.tool_items,
             call_id=call_id,
@@ -387,9 +397,7 @@ class ResponseBuilder:
         self._completed.add(event.tool_call_id)
         index = self._tool_calls[event.tool_call_id]
         started = self.output[index]
-        if isinstance(started, FunctionCall):  # A client call: its result was the client's
-            return []
-        assert not isinstance(started, Message | ReasoningBody)
+        assert not isinstance(started, Message | ReasoningBody | FunctionCall)
         failed = event.error is not None
         item = tool_call_item(
             self.tool_items,
