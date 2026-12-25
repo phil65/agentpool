@@ -17,7 +17,7 @@ from agentpool.utils.time_utils import get_now
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Iterator
+    from collections.abc import AsyncGenerator, Awaitable, Coroutine, Iterator
     from datetime import datetime, timedelta
 
     from agentpool.common_types import (
@@ -334,9 +334,7 @@ class Talk[TTransmittedData = Any]:
         match self.connection_type:
             case "run":
                 if self.delay is not None:
-                    target.task_manager.run_background(
-                        self._run_target(message, target), delay=self.delay
-                    )
+                    self._deliver_later(self._run_target(message, target), target, self.delay)
                     return None
                 return await self._run_target(message, target)
 
@@ -354,8 +352,7 @@ class Talk[TTransmittedData = Any]:
                                 target.staged_content.add_text(str(message.content))
 
                 if self.delay is not None:
-                    coro = add_context()
-                    target.task_manager.run_background(coro, delay=self.delay)
+                    self._deliver_later(add_context(), target, self.delay)
                 else:
                     await add_context()
                 return None
@@ -366,11 +363,21 @@ class Talk[TTransmittedData = Any]:
                     async def delayed_emit() -> None:
                         await target.router.route(target, message)
 
-                    coro = delayed_emit()
-                    target.task_manager.run_background(coro, delay=self.delay)
+                    self._deliver_later(delayed_emit(), target, self.delay)
                 else:
                     await target.router.route(target, message)
                 return None
+
+    @staticmethod
+    def _deliver_later(
+        delivery: Coroutine[Any, Any, Any], target: MessageNode[Any, Any], delay: timedelta
+    ) -> None:
+        """Run ``delivery`` in a task of ``target``, which the routing going on can wait for."""
+        from agentpool.talk.router import background_deliveries
+
+        task = target.task_manager.create_task(delivery, delay=delay)
+        for started in background_deliveries.get():
+            started.add(task)
 
     async def _run_target(
         self, message: ChatMessage[Any], target: MessageNode[Any, Any]

@@ -1,7 +1,9 @@
 """The router: owns the connections between nodes and routes messages along them."""
 
+import asyncio
 from collections import defaultdict
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 from agentpool.log import get_logger
@@ -20,6 +22,14 @@ if TYPE_CHECKING:
 
 
 logger = get_logger(__name__)
+
+background_deliveries: ContextVar[tuple[set[asyncio.Task[Any]], ...]] = ContextVar(
+    "background_deliveries", default=()
+)
+"""Sets that delayed deliveries started now go to: one for each message being routed.
+
+A delivery starts others when its target routes on, so all of them are nested.
+"""
 
 
 class Router:
@@ -146,8 +156,24 @@ class Router:
 
         Connections are served in the order they were made; neighbouring ``parallel``
         ones (``connect_to([...], parallel=True)``) at once.
-        Waits for the targets (and what they route on) when a connection asks for it.
+        Waits for the targets (and what they route on) when a connection asks for it. It
+        waits for the deliveries of this message only: another task of a node downstream
+        can be the one this message is routed in, or wait for it.
         """
+        started: set[asyncio.Task[Any]] = set()
+        token = background_deliveries.set((*background_deliveries.get(), started))
+        try:
+            talks = await self._route(source, message)
+        finally:
+            background_deliveries.reset(token)
+        if any(talk.wait_for_connections for talk in talks if talk.active):
+            while pending := [task for task in started if not task.done()]:
+                await asyncio.wait(pending)
+
+    async def _route(
+        self, source: MessageNode[Any, Any], message: ChatMessage[Any]
+    ) -> list[Talk[Any]]:
+        """Send ``message`` along the connections from ``source``, and return these."""
         talks = self.outgoing(source)
         logger.debug("Routing message", sender=message.name, connections=len(talks))
         batch: list[Talk[Any]] = []  # Neighbouring parallel connections run at once
@@ -161,8 +187,7 @@ class Router:
             await talk._handle_message(message, None)
         if batch:
             await run_all([t._handle_message(message, None) for t in batch])
-        if any(talk.wait_for_connections for talk in talks if talk.active):
-            await self.wait_for(source)
+        return talks
 
     async def wait_for(self, source: MessageNode[Any, Any]) -> None:
         """Wait until ``source`` and every node downstream finished their routed work."""

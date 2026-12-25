@@ -1,10 +1,31 @@
 """The router owns the connections between nodes."""
 
+import asyncio
 from datetime import timedelta
+from typing import TYPE_CHECKING
 
 from pydantic_ai.models.test import TestModel
+import pytest
 
 from agentpool import Agent, AgentPool
+from agentpool_config.events import ConnectionTriggerConfig
+
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable
+
+
+DELAY = timedelta(milliseconds=20)
+
+
+async def _ends(pool: AgentPool, awaitable: Awaitable[object]) -> None:
+    """Wait for ``awaitable``; fail if it hangs (without leaving the pool hang, too)."""
+    try:
+        await asyncio.wait_for(awaitable, 20)
+    except TimeoutError:
+        for node in pool.nodes.values():
+            await node.task_manager.cancel_tasks()
+        pytest.fail("waits forever")
 
 
 def _agent(name: str) -> Agent[None, str]:
@@ -95,3 +116,65 @@ async def test_waiting_connection_finishes_before_the_source_returns() -> None:
     async with a, b:
         await a.run("hi")
         assert len(b.conversation.chat_messages) == 2  # b ran before a's run returned
+
+
+@pytest.mark.parametrize("wait", [True, False])
+async def test_a_delayed_connection_leads_to_a_node_with_a_connection(wait: bool) -> None:
+    """The delivery to the middle node must not wait for itself (#159)."""
+    async with AgentPool() as pool:
+        nodes = [_agent(name) for name in "cab"]
+        for node in nodes:
+            await pool.add_agent(node)
+        c, a, b = nodes
+        c.connect_to(a, delay=DELAY).wait_for_connections = wait
+        last = a.connect_to(b)
+        last.wait_for_connections = True
+        await _ends(pool, c.run("hi"))
+        if not wait:
+            await _ends(pool, c.connections.wait_for_connections())
+        assert len(last.stats.messages) == 1
+
+
+async def test_deliveries_to_one_node_do_not_wait_for_each_other() -> None:
+    """Two at once each wait for what they started, not for the other (#159)."""
+    async with AgentPool() as pool:
+        nodes = [_agent(name) for name in ("c1", "c2", "a", "b")]
+        for node in nodes:
+            await pool.add_agent(node)
+        c1, c2, a, b = nodes
+        c1.connect_to(a, delay=DELAY).wait_for_connections = True
+        c2.connect_to(a, delay=DELAY).wait_for_connections = True
+        last = a.connect_to(b)
+        last.wait_for_connections = True
+        await _ends(pool, asyncio.gather(c1.run("one"), c2.run("two")))
+        assert len(last.stats.messages) == 2
+
+
+async def test_a_run_waits_for_delayed_connections_further_down() -> None:
+    async with AgentPool() as pool:
+        nodes = [_agent(name) for name in "abcd"]
+        for node in nodes:
+            await pool.add_agent(node)
+        a, b, c, d = nodes
+        a.connect_to(b).wait_for_connections = True
+        b.connect_to(c, delay=DELAY)
+        last = c.connect_to(d, delay=DELAY)
+        await _ends(pool, a.run("hi"))
+        assert len(d.conversation.get_history()) == 2
+        assert len(last.stats.messages) == 1
+
+
+async def test_a_triggered_node_with_a_connection_ends_its_run() -> None:
+    """The run of a connection trigger must not wait for itself (#159)."""
+    async with AgentPool() as pool:
+        nodes = [_agent(name) for name in ("source", "target", "watcher", "sink")]
+        for node in nodes:
+            await pool.add_agent(node)
+        source, target, watcher, sink = nodes
+        source.connect_to(target)
+        watcher.connect_to(sink).wait_for_connections = True
+        trigger = ConnectionTriggerConfig(name="t", source="source", event="message_processed")
+        pool.router.triggers.add(watcher, trigger)
+        await source.run("hi")
+        await _ends(pool, watcher.connections.wait_for_connections())
+        assert len(sink.conversation.get_history()) == 2
