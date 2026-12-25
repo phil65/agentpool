@@ -28,6 +28,7 @@ import pytest
 
 from agentpool import AgentPool, AgentsManifest
 from agentpool.messaging import ChatMessage
+from agentpool.messaging.compaction import CompactionPipeline, KeepLastMessages
 from agentpool_config.session import SessionQuery
 from agentpool_config.storage import ClaudeStorageConfig
 from agentpool_storage.claude_provider import ClaudeStorageProvider
@@ -388,6 +389,72 @@ async def test_after_a_compaction_the_summary_starts_the_conversation(tmp_path: 
     provider = ClaudeStorageProvider(ClaudeStorageConfig(path=str(tmp_path)))
     said = [m.content for m in await provider.get_session_messages(SESSION)]
     assert said == ["Summary: a trip to Rome", "Go on?"]
+
+
+async def _loaded(home: Path, session_id: str = SESSION) -> list[str]:
+    provider = ClaudeStorageProvider(ClaudeStorageConfig(path=str(home)))
+    return [message.content for message in await provider.get_session_messages(session_id)]
+
+
+async def test_a_rewound_conversation_replaces_the_one_of_the_cli(tmp_path: Path) -> None:
+    """Its lines stay, but neither agentpool nor the CLI goes on from them."""
+    path = _write(tmp_path, REWOUND[:4])
+    before = path.read_bytes()
+    async with _pool(tmp_path) as pool:
+        session = await pool.sessions.open(SESSION, "main")
+        agent = pool.get_agent("main")
+        await agent.rewind_session("a2", session=session)
+        assert await _loaded(tmp_path) == ["plan a trip", "Rome?"]
+        await agent.run("book hotel B", session=session)
+    expected = ["plan a trip", "Rome?", "book hotel B", "an answer"]
+    assert await _loaded(tmp_path) == expected
+    assert path.read_bytes().startswith(before)
+    lines = _read(path)
+    assert len({line["uuid"] for line in lines}) == len(lines)
+    thread = resolve_chain(read_session(path))
+    assert [entry.type for entry in thread] == ["system", *["user", "assistant"] * 2]
+
+
+async def test_a_compacted_conversation_is_not_stored_twice(tmp_path: Path) -> None:
+    async with _pool(tmp_path) as pool:
+        session = await pool.sessions.open(SESSION, "main")
+        agent = pool.get_agent("main")
+        await agent.run("please add", session=session)
+        await agent.run("thanks", session=session)
+        pipeline = CompactionPipeline(steps=[KeepLastMessages(count=2)])
+        await agent.compact(pipeline, session=session)
+    provider = ClaudeStorageProvider(ClaudeStorageConfig(path=str(tmp_path)))
+    stored = await provider.get_session_messages(SESSION)
+    said = _said([message for entry in stored for message in entry.messages])
+    assert said[-2:] == ["thanks", "an answer"]
+    assert said.count("thanks") == 1
+    [path] = tmp_path.rglob("*.jsonl")
+    assert len(resolve_chain(read_session(path))) == len(stored) + 1
+
+
+async def test_a_response_that_is_stored_again_gets_another_id(tmp_path: Path) -> None:
+    provider = ClaudeStorageProvider(ClaudeStorageConfig(path=str(tmp_path)))
+    parts = [TextPart("one"), TextPart("two")]
+    response = ModelResponse(parts=parts, provider_response_id="msg_1", timestamp=START)
+    message = _exchange(ModelRequest(parts=[UserPromptPart("hi")], timestamp=START), response)
+    await provider.log_message(message=message)
+    await provider.delete_session_messages(SESSION)
+    await provider.log_message(message=message)
+    [path] = tmp_path.rglob("*.jsonl")
+    assert [entry.type for entry in resolve_chain(read_session(path))] == [
+        *("system", "user", "assistant", "assistant")
+    ]
+    assert await _loaded(tmp_path) == ["hi", "one", "two"]
+
+
+async def test_a_cleared_conversation_is_empty(tmp_path: Path) -> None:
+    path = _write(tmp_path, REWOUND)
+    provider = ClaudeStorageProvider(ClaudeStorageConfig(path=str(tmp_path)))
+    for _ in range(2):
+        assert await provider.delete_session_messages(SESSION) == 0
+    assert len(_read(path)) == len(REWOUND) + 1
+    assert await _loaded(tmp_path) == []
+    assert await provider.delete_session_messages("missing") == 0
 
 
 async def test_a_thread_that_cannot_be_followed_is_shown_whole(tmp_path: Path) -> None:

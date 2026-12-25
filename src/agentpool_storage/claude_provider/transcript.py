@@ -31,6 +31,7 @@ from clawd_code_sdk.storage.helpers import _entry_to_json
 from clawd_code_sdk.storage.models import (
     ClaudeApiMessage,
     ClaudeAssistantEntry,
+    ClaudeCompactBoundaryEntry,
     ClaudeEntry,
     ClaudeEntryBase,
     ClaudeUsage,
@@ -62,7 +63,7 @@ from agentpool.utils.time_utils import parse_iso_timestamp
 
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Container, Iterable, Sequence
     from datetime import datetime
     from pathlib import Path
 
@@ -99,7 +100,14 @@ def is_ours(entry: RawEntry) -> bool:
     return entry.get("entrypoint") == ENTRYPOINT or entry.get("version") == LEGACY_VERSION
 
 
-def append_message(path: Path, message: ChatMessage[Any], session_id: str, *, cwd: str) -> None:
+def append_message(
+    path: Path,
+    message: ChatMessage[Any],
+    session_id: str,
+    *,
+    cwd: str,
+    taken: Container[str] = frozenset(),
+) -> None:
     """Append the lines of ``message`` to the transcript ``path``, after its last message.
 
     Existing lines are never touched, and the new ones are written at once: another process
@@ -113,21 +121,67 @@ def append_message(path: Path, message: ChatMessage[Any], session_id: str, *, cw
         message: The message; an answer comes with its whole exchange (``message.messages``)
         session_id: The session, as in the file's name
         cwd: Working directory of a new session (an existing one keeps its own)
+        taken: IDs that lines of the transcript have already (see :func:`start_over`)
     """
     with _append_lock:
         last = last_message_entry(path)
         if last is not None and not is_ours(last) and message.metadata.get("sdk_session_id"):
             return
-        lines = [_entry_to_json(e) for e in message_entries(message, session_id, cwd, after=last)]
-        if not lines:
-            return
-        path.parent.mkdir(parents=True, exist_ok=True)
-        data = ("\n".join(lines) + "\n").encode("utf-8", "replace")
-        with path.open("ab", buffering=0) as file:
-            if _ends_within_a_line(path):  # A writer was stopped: leave its line alone
-                data = b"\n" + data
-            while data:
-                data = data[file.write(data) :]
+        entries = message_entries(message, session_id, cwd, after=last)
+        for entry in entries:
+            if entry.uuid in taken:  # Two lines with one ID would make a circle of the chain
+                _rename(entries, entry, str(uuid4()))
+        _append(path, entries)
+
+
+def start_over(path: Path, session_id: str) -> set[str]:
+    """Let the conversation in ``path`` start anew with the next message.
+
+    For a conversation that is replaced (compacted, rewound) or cleared: the lines before stay
+    (they are Claude Code's), but they aren't part of it any more, as after a compaction.
+
+    Returns:
+        The IDs of the lines in the transcript: messages that are stored again need others
+    """
+    with _append_lock:
+        table = jsonlscan.scan([str(path)], {"uuid": "uuid"})
+        taken = {uuid for (uuid,) in table.rows if isinstance(uuid, str)}
+        last = last_message_entry(path)
+        if last is None or last.get("type") == "system":
+            return taken
+        boundary = ClaudeCompactBoundaryEntry(
+            type="system",
+            subtype="compact_boundary",
+            content="Conversation compacted",
+            level="info",
+            uuid=str(uuid4()),
+            parent_uuid=None,
+            logical_parent_uuid=last["uuid"],
+            session_id=session_id,
+            timestamp=last.get("timestamp") or "",
+            compact_metadata={"trigger": "manual", "preTokens": 0},
+            cwd=last.get("cwd") or "",
+            git_branch=last.get("gitBranch") or "",
+            version=__cli_version__,
+            entrypoint=ENTRYPOINT,
+            user_type="external",
+            is_sidechain=False,
+        )
+        _append(path, [boundary])
+        return taken
+
+
+def _append(path: Path, entries: Sequence[ClaudeEntryBase]) -> None:
+    if not entries:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [_entry_to_json(cast("ClaudeJSONLEntry", entry)) for entry in entries]
+    data = ("\n".join(lines) + "\n").encode("utf-8", "replace")
+    with path.open("ab", buffering=0) as file:
+        if _ends_within_a_line(path):  # A writer was stopped: leave its line alone
+            data = b"\n" + data
+        while data:
+            data = data[file.write(data) :]
 
 
 def _ends_within_a_line(path: Path) -> bool:
@@ -141,24 +195,31 @@ def _ends_within_a_line(path: Path) -> bool:
 def last_message_entry(path: Path) -> RawEntry | None:
     """The last user or assistant line of the main conversation, read from the file's end.
 
+    Or the line of :func:`start_over`, if nothing was said since.
+
     The CLI continues a session from it, too (``clawd_code_sdk.storage.chain.find_leaf``).
     """
     if not path.exists():
         return None
     for line in _lines_backwards(path):
-        if b'"user"' not in line and b'"assistant"' not in line:
+        if not any(kind in line for kind in (b'"user"', b'"assistant"', b'"compact_boundary"')):
             continue
         try:
             entry = anyenv.load_json(line, return_type=dict)
         except anyenv.JsonLoadError, TypeError:
             continue
         if (
-            entry.get("type") in ("user", "assistant")
+            (entry.get("type") in ("user", "assistant") or _is_new_start(entry))
             and isinstance(entry.get("uuid"), str)
             and not any(entry.get(key) for key in ("isSidechain", "isMeta", "teamName"))
         ):
             return entry
     return None
+
+
+def _is_new_start(entry: RawEntry) -> bool:
+    """Whether :func:`start_over` wrote a line."""
+    return entry.get("subtype") == "compact_boundary" and entry.get("entrypoint") == ENTRYPOINT
 
 
 def _lines_backwards(path: Path) -> Iterable[bytes]:
@@ -191,11 +252,11 @@ def message_entries(
         case "user":
             chain.add_user(_content_blocks(message.content))
         case "assistant":
-            for index, item in enumerate(message.messages):
+            for item in message.messages:
                 if isinstance(item, ModelRequest):
                     chain.add_request(item)
                 else:
-                    chain.add_response(item, f"{message.message_id}_{index}")
+                    chain.add_response(item)
             if not any(isinstance(m, ModelResponse) for m in message.messages):
                 text = message.content if isinstance(message.content, str) else str(message.content)
                 chain.add_answer(text)
@@ -304,7 +365,7 @@ class _Chain:
             entry.tool_use_result = content
         self._add(entry)
 
-    def add_response(self, response: ModelResponse, fallback_id: str) -> None:
+    def add_response(self, response: ModelResponse) -> None:
         """A response: a line per block, all with its ID and usage."""
         blocks: list[ClaudeTextBlock | ClaudeThinkingBlock | ClaudeToolUseBlock] = []
         for part in response.parts:
@@ -327,11 +388,12 @@ class _Chain:
                     pass
         calls = any(isinstance(block, ClaudeToolUseBlock) for block in blocks)
         reason = _STOP_REASONS.get(response.finish_reason or "", "end_turn")
-        response_id = response.provider_response_id or ""
         self._add_blocks(
             blocks,
             model=response.model_name,
-            response_id=response_id if response_id.startswith("msg_") else f"msg_{fallback_id}",
+            # Not the provider's: a response can be stored again (see start_over), and the
+            # lines with one ID are put together
+            response_id=f"msg_{uuid4().hex}",
             stop_reason="tool_use" if calls else reason,
             usage=response.usage,
             when=response.timestamp,
@@ -342,7 +404,7 @@ class _Chain:
         self._add_blocks(
             [ClaudeTextBlock(text=text)] if text.strip() else [],
             model=self.message.model_name,
-            response_id=f"msg_{self.message.message_id}",
+            response_id=f"msg_{uuid4().hex}",
             stop_reason="end_turn",
             usage=self.message.usage,
             when=self.message.timestamp,
@@ -441,6 +503,13 @@ def conversation(path: Path, entries: Sequence[ClaudeJSONLEntry]) -> list[Claude
         path: The transcript
         entries: Its entries of the ``CONVERSATION_TYPES``
     """
+    starts = [
+        index
+        for index, entry in enumerate(entries)
+        if isinstance(entry, ClaudeCompactBoundaryEntry) and entry.entrypoint == ENTRYPOINT
+    ]
+    if starts:  # What was there before start_over() isn't part of the conversation
+        entries = entries[starts[-1] :]
     messages = [entry for entry in entries if isinstance(entry, ClaudeEntry)]
     if any(
         "parent_uuid" not in m.model_fields_set

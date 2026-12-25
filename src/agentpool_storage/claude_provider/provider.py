@@ -54,6 +54,7 @@ from agentpool_storage.claude_provider.transcript import (
     CONVERSATION_TYPES,
     append_message,
     conversation,
+    start_over,
 )
 from agentpool_storage.helpers import newest_messages
 
@@ -394,6 +395,8 @@ class ClaudeStorageProvider(StorageProvider):
         """
         config = config or ClaudeStorageConfig()
         super().__init__(config)
+        self._taken_ids: dict[str, set[str]] = {}
+        """IDs of the lines of sessions that started over (their messages are stored again)."""
         self.base_path = Path(config.path).expanduser()
         self.projects_path = self.base_path / "projects"
         self._ensure_dirs()
@@ -595,7 +598,20 @@ class ClaudeStorageProvider(StorageProvider):
             self._get_project_dir(project_path), session_id
         )
         # In a thread: large images, and the end of a transcript is read before
-        await asyncio.to_thread(append_message, path, message, session_id, cwd=project_path)
+        taken = self._taken_ids.get(session_id, frozenset())
+        await asyncio.to_thread(
+            append_message, path, message, session_id, cwd=project_path, taken=taken
+        )
+
+    async def delete_session_messages(self, session_id: str) -> int:
+        """Let the conversation start anew: it is replaced (compacted, rewound) or cleared.
+
+        No line is deleted (0 is returned): the transcripts belong to Claude Code. What was
+        said before isn't part of the conversation any more, as after a compaction.
+        """
+        if (path := self._find_session_path(session_id)) is not None:
+            self._taken_ids[session_id] = await asyncio.to_thread(start_over, path, session_id)
+        return 0
 
     async def log_session(
         self,
