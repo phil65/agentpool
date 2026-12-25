@@ -1,5 +1,6 @@
 """The sessions routed messages and triggered events run in (session policies)."""
 
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 from agentpool.sessions import Session
@@ -54,6 +55,10 @@ class SessionPicker:
         return Session.create(
             agent.name, parent_id=parent_id, agent_type=agent.AGENT_TYPE, storage=agent.storage
         )
+
+
+routed_message: ContextVar[ChatMessage[Any] | None] = ContextVar("routed_message", default=None)
+"""The message a connection runs its target on (a prompt has only the message's content)."""
 
 
 async def run_in(
