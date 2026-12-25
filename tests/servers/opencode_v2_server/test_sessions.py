@@ -493,6 +493,11 @@ async def test_cancel_shell_job(client: AsyncClient, state: ServerState) -> None
     assert response.status_code == 204
     (job,) = await listed()
     assert job["status"] == "cancelled"
+
+    async def is_published() -> bool:
+        return len(updates) > 1
+
+    await wait_for(is_published)  # it comes after the answer if ending the process takes time
     assert [(u.id, u.status) for u in updates] == [
         (job["id"], "running"),
         (job["id"], "cancelled"),

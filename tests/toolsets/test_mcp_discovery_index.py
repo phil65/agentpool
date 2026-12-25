@@ -247,6 +247,7 @@ async def test_toolset_search_without_matches(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
+@pytest.mark.flaky(reruns=3, reruns_delay=10)  # downloads 85 MB
 def test_remote_index_with_its_model() -> None:
     """The remote daily index loads with its model and finds things."""
     index = ServerIndex.load()
