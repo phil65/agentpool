@@ -316,3 +316,48 @@ async def test_t3_failed_enter_closes_the_client(monkeypatch: pytest.MonkeyPatch
         await provider.__aenter__()
     assert client.closed
     assert provider._client is None
+
+
+async def test_file_provider_session_lifecycle_survives_restart(tmp_path: Path) -> None:
+    """FileProvider saves, lists, loads, updates SDK id, and deletes sessions across restarts."""
+    from agentpool.sessions.models import SessionData
+
+    path = str(tmp_path / "sessions.json")
+    now = get_now()
+    data = SessionData(
+        session_id="s-file-1",
+        agent_name="alpha",
+        pool_id="pool-1",
+        cwd="/tmp",
+        created_at=now,
+        last_active=now,
+        metadata={"title": "Saved title", "tag": "v1"},
+    )
+    async with FileProvider(FileStorageConfig(path=path)) as provider:
+        await provider.save_session(data)
+        await provider.update_sdk_session_id("s-file-1", "sdk-99")
+        # Legacy entry written without SessionData keys must still load.
+        await provider.log_session(session_id="s-legacy", node_name="beta")
+
+    async with FileProvider(FileStorageConfig(path=path)) as provider:
+        assert await provider.list_session_ids() == ["s-file-1", "s-legacy"]
+        assert await provider.list_session_ids(pool_id="pool-1") == ["s-file-1"]
+        assert await provider.list_session_ids(agent_name="beta") == ["s-legacy"]
+
+        loaded = await provider.load_session("s-file-1")
+        assert loaded is not None
+        assert loaded.agent_name == "alpha"
+        assert loaded.pool_id == "pool-1"
+        assert loaded.cwd == "/tmp"
+        assert loaded.sdk_session_id == "sdk-99"
+        assert loaded.title == "Saved title"
+        assert loaded.metadata["tag"] == "v1"
+
+        legacy = await provider.load_session("s-legacy")
+        assert legacy is not None
+        assert legacy.agent_name == "beta"
+
+        assert await provider.delete_session("s-file-1") is True
+        assert await provider.delete_session("s-file-1") is False
+        assert await provider.load_session("s-file-1") is None
+        assert await provider.list_session_ids() == ["s-legacy"]

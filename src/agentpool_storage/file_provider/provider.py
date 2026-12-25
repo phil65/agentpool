@@ -20,7 +20,7 @@ from agentpool_storage.base import StorageProvider
 if TYPE_CHECKING:
     from yamling import FormatType
 
-    from agentpool.sessions.models import ProjectData
+    from agentpool.sessions.models import ProjectData, SessionData
     from agentpool_config.session import SessionQuery
 
 logger = get_logger(__name__)
@@ -55,6 +55,16 @@ class ConversationData(TypedDict):
     agent_name: str
     title: str | None
     start_time: str
+    pool_id: NotRequired[str | None]
+    project_id: NotRequired[str | None]
+    parent_id: NotRequired[str | None]
+    version: NotRequired[str]
+    cwd: NotRequired[str | None]
+    agent_type: NotRequired[str | None]
+    sdk_session_id: NotRequired[str | None]
+    definition_version: NotRequired[str | None]
+    last_active: NotRequired[str]
+    metadata: NotRequired[dict[str, Any]]
 
 
 class CommandData(TypedDict):
@@ -536,6 +546,105 @@ class FileProvider(StorageProvider):
         for p in self._data.get("projects", []):
             if p["project_id"] == project_id:
                 p["last_active"] = get_now().isoformat()
+                self._save()
+                return
+
+    # Session data methods
+
+    async def save_session(self, data: SessionData) -> None:
+        """Save or update session data on disk.
+
+        Updating an existing session only touches the fields owned by ``SessionData``:
+        the creation time and other conversation data are kept, and a missing title
+        never clears a stored one.
+        """
+        conv = next((c for c in self._data["conversations"] if c["id"] == data.session_id), None)
+        if conv is None:
+            conv = ConversationData(
+                id=data.session_id,
+                agent_name=data.agent_name,
+                title=None,
+                start_time=data.created_at.isoformat(),
+            )
+            self._data["conversations"].append(conv)
+        conv.update({
+            "agent_name": data.agent_name,
+            "pool_id": data.pool_id,
+            "project_id": data.project_id,
+            "parent_id": data.parent_id,
+            "version": data.version,
+            "cwd": data.cwd,
+            "agent_type": data.agent_type,
+            "sdk_session_id": data.sdk_session_id,
+            "definition_version": data.definition_version,
+            "last_active": data.last_active.isoformat(),
+            # The title field is canonical; `load_session` re-adds it to metadata.
+            "metadata": {k: v for k, v in data.metadata.items() if k != "title"},
+        })
+        if data.title is not None:
+            conv["title"] = data.title
+        self._save()
+
+    async def load_session(self, session_id: str) -> SessionData | None:
+        """Load session data by ID from disk."""
+        from agentpool.sessions import models as session_models
+
+        conv = next((c for c in self._data["conversations"] if c["id"] == session_id), None)
+        if conv is None:
+            return None
+        metadata = dict(conv.get("metadata", {}))
+        if (title := conv.get("title")) is not None:
+            metadata["title"] = title
+        created_at = datetime.fromisoformat(conv["start_time"])
+        last_active_raw = conv.get("last_active")
+        last_active = datetime.fromisoformat(last_active_raw) if last_active_raw else created_at
+        return session_models.SessionData(
+            session_id=conv["id"],
+            agent_name=conv["agent_name"],
+            pool_id=conv.get("pool_id"),
+            project_id=conv.get("project_id"),
+            parent_id=conv.get("parent_id"),
+            version=conv.get("version", "1"),
+            cwd=conv.get("cwd"),
+            agent_type=conv.get("agent_type"),
+            sdk_session_id=conv.get("sdk_session_id"),
+            definition_version=conv.get("definition_version"),
+            created_at=created_at,
+            last_active=last_active,
+            metadata=metadata,
+        )
+
+    async def delete_session(self, session_id: str) -> bool:
+        """Delete a session from disk."""
+        original_count = len(self._data["conversations"])
+        self._data["conversations"] = [
+            c for c in self._data["conversations"] if c["id"] != session_id
+        ]
+        deleted = len(self._data["conversations"]) < original_count
+        if deleted:
+            self._save()
+        return deleted
+
+    async def list_session_ids(
+        self,
+        pool_id: str | None = None,
+        agent_name: str | None = None,
+    ) -> list[str]:
+        """List session IDs stored on disk."""
+        result = []
+        for conv in self._data["conversations"]:
+            if pool_id is not None and conv.get("pool_id") != pool_id:
+                continue
+            if agent_name is not None and conv["agent_name"] != agent_name:
+                continue
+            result.append(conv["id"])
+        return result
+
+    async def update_sdk_session_id(self, session_id: str, sdk_session_id: str | None) -> None:
+        """Update the external SDK session ID on disk."""
+        for conv in self._data["conversations"]:
+            if conv["id"] == session_id:
+                conv["sdk_session_id"] = sdk_session_id
                 self._save()
                 return
 
