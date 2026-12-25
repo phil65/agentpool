@@ -2,6 +2,7 @@
 
 import base64
 from datetime import UTC, datetime, timedelta
+import json
 import os
 from typing import TYPE_CHECKING, Any
 
@@ -103,6 +104,7 @@ async def storage(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterat
     [
         ("rechnung", ["q0", "a0"]),  # A prompt, in any case
         ("Müller", ["q0", "a0"]),
+        ("MÜLLER", ["q0", "a0"]),
         ("42", ["q0", "a0"]),  # An answer
         ('"quoted"\nq', ["q1", "a1"]),
         ("100%", ["q1", "a1"]),
@@ -194,6 +196,23 @@ async def test_the_newest_claude_sessions_come_first(tmp_path: Path) -> None:
     assert [c["id"] for c in found] == ["c", "b"]
     shown = await provider.get_filtered_conversations(limit=1)
     assert [m.content for c in shown for m in c["messages"]] == ["c"]
+
+
+async def test_a_search_in_claudes_sessions_ignores_case(tmp_path: Path) -> None:
+    path = tmp_path / "projects" / "-app" / "s.jsonl"
+    path.parent.mkdir(parents=True)
+    line = {
+        "type": "user",
+        "uuid": "u1",
+        "parentUuid": None,
+        "sessionId": "s",
+        "timestamp": "2026-12-01T10:00:00.000Z",
+        "message": {"role": "user", "content": "The Rechnung"},
+    }
+    path.write_text(json.dumps(line) + "\n")
+    provider = ClaudeStorageProvider(ClaudeStorageConfig(path=str(tmp_path)))
+    [found] = await provider.get_filtered_conversations(query="rechnung")
+    assert [m.content for m in found["messages"]] == ["The Rechnung"]
 
 
 async def test_a_store_that_asks_an_agent_says_so() -> None:

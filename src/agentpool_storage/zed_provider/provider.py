@@ -11,6 +11,7 @@ import anyenv
 from pydantic_ai import RunUsage
 
 from agentpool.log import get_logger
+from agentpool.messaging.spoken import mentions
 from agentpool.utils.time_utils import get_now, parse_iso_timestamp
 from agentpool_config.storage import ZedStorageConfig
 from agentpool_storage.base import StorageProvider
@@ -206,7 +207,7 @@ class ZedStorageProvider(StorageProvider):
                 continue
             if filters.agent_name and not any(m.name == filters.agent_name for m in messages):
                 continue
-            if filters.query and not any(filters.query in m.content for m in messages):
+            if filters.query and not any(mentions(m, filters.query) for m in messages):
                 continue
             # Use created_at for start_time when available, fall back to updated_at
             start_time = parse_iso_timestamp(created_at_str) if created_at_str else updated_at

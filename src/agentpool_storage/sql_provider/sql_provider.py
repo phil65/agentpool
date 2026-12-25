@@ -1,6 +1,7 @@
 """SQLModel-based storage provider."""
 
 from collections import Counter
+import re
 from typing import TYPE_CHECKING, Any, Self
 
 import anyenv
@@ -48,6 +49,16 @@ _engine_users: Counter[AsyncEngine] = Counter()
 
 DEFINITION_VERSION_KEY = "definition_version"
 """Key of ``SessionData.definition_version`` in a conversation's metadata (no own column)."""
+
+
+def _any_case(text: str) -> str:
+    """A pattern for ``ILIKE`` that finds ``text`` in any case (and possibly other texts).
+
+    Databases differ in what they know of letters besides ASCII's (SQLite: nothing), so any
+    character matches one.
+    """
+    escaped = re.sub(r"([%_/])", r"/\1", text)
+    return f"%{re.sub(r'[^\x00-\x7f]', '_', escaped)}%"
 
 
 class SQLModelProvider(StorageProvider):
@@ -402,10 +413,11 @@ class SQLModelProvider(StorageProvider):
         matches: list[Any] = []
         if filters.query:
             # The prompt is in the serialized exchange, among other things: checked below
-            serialized = anyenv.dump_json(filters.query)[1:-1]
+            pattern = _any_case(filters.query)
+            serialized = _any_case(anyenv.dump_json(filters.query)[1:-1])
             matches.append(
-                Message.content.contains(filters.query, autoescape=True)  # type: ignore
-                | Message.messages.contains(serialized, autoescape=True)  # type: ignore
+                Message.content.ilike(pattern, escape="/")  # type: ignore
+                | Message.messages.ilike(serialized, escape="/")  # type: ignore
             )
         if filters.model:
             matches.append(Message.model_name == filters.model)
