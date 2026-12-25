@@ -5,8 +5,8 @@ endpoints answer with a typed ``ServiceUnavailableError`` (503). Covered: plugin
 integrations, credentials, generation (text/image/video/speech/transcription/decisions),
 voice, client MCP, persistent PTYs, media/blobs, session assets, automations, artifacts,
 references, web search, usage limits, plugin RPC, push notifications, spaces, the browser
-tunnel and debugging. Machines, environment secrets, MCP Apps and scratch locations answer
-``ForbiddenError`` (403), like an OpenCode server with those features off.
+tunnel and debugging. Machines, MCP Apps and scratch locations answer ``ForbiddenError``
+(403), like an OpenCode server with those features off.
 Feature flags: none are on.
 """
 
@@ -197,23 +197,12 @@ async def machines() -> Response:
     raise ApiError(403, ForbiddenErrorEncoded(message=MACHINES_DISABLED))
 
 
-# --- environment secrets, MCP Apps and scratch locations -----------------------------------
+# --- MCP Apps and scratch locations --------------------------------------------------------
 
-ENV_SECRETS_DISABLED = (
-    "Environment secrets are not supported by AgentPool (OpenCode's env_secrets flag is off)"
-)
 MCP_APPS_DISABLED = "MCP Apps are not enabled"
 SCRATCH_LOCATION_DISABLED = (
     "Scratch locations are not supported by AgentPool (OpenCode's no_project flag is off)"
 )
-
-
-@router.get("/api/experimental/secret")
-@router.put("/api/experimental/secret")
-@router.delete("/api/experimental/secret")
-async def env_secrets() -> Response:
-    """Environment secrets: refused like a server with the ``env_secrets`` flag off."""
-    raise ApiError(403, ForbiddenErrorEncoded(message=ENV_SECRETS_DISABLED))
 
 
 @router.post("/api/experimental/mcp/{server}/app/resource")
