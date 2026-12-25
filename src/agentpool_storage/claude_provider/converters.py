@@ -250,6 +250,7 @@ def build_pydantic_message(
                                 content=_tool_result_content(block),
                                 tool_call_id=block.tool_use_id,
                                 timestamp=timestamp,
+                                outcome="failed" if block.is_error else "success",
                             )
                         )
 

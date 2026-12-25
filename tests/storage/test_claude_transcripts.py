@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator  # noqa: TC003
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 import json
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -542,3 +543,70 @@ async def test_answers_logged_at_the_same_time_keep_their_prompts(tmp_path: Path
     said = [m.content for m in await provider.get_session_messages(SESSION)]
     assert sorted(said[::2]) == ["0", "1", "2", "3", "4"]
     assert said[1::2] == ["ok"] * 5
+
+
+async def test_a_forked_session_keeps_the_tool_results(tmp_path: Path) -> None:
+    """Loaded messages have their tool results in a user message without text."""
+    result = _result("r1", "u1", 3)
+    result["message"]["content"][0]["is_error"] = True
+    lines = [_line("user", "q", None, "q", 1), _use("u1", "q", 2), result]
+    path = _write(tmp_path, [*lines, _line("assistant", "done", "r1", "done", 4)])
+    async with _pool(tmp_path) as pool:
+        session = await pool.sessions.open(SESSION, "main")
+        fork = await pool.get_agent("main").fork_session(session=session)
+    [copy] = tmp_path.rglob(f"{fork.session_id}.jsonl")
+    assert [line["type"] for line in _read(copy)] == [line["type"] for line in _read(path)]
+    provider = ClaudeStorageProvider(ClaudeStorageConfig(path=str(tmp_path)))
+    messages = await provider.get_session_messages(fork.session_id)
+    [returned] = messages[2].messages[0].parts
+    assert isinstance(returned, ToolReturnPart)
+    assert (returned.content, returned.outcome) == ("r1", "failed")
+
+
+def test_a_last_line_with_half_an_emoji_is_continued(tmp_path: Path) -> None:
+    """The CLI cuts texts between the halves and writes one half as an escape."""
+    path = _write(tmp_path, [_line("user", "a1", None, "hi", 1), _line("user", "a2", "a1", "x", 2)])
+    path.write_bytes(path.read_bytes().replace(b'"content":"x"', b'"content":"x\\ud83d"'))
+    last = last_message_entry(path)
+    assert last is not None
+    assert last["uuid"] == "a2"
+
+
+async def test_of_copies_in_two_projects_the_one_used_last_goes_on(tmp_path: Path) -> None:
+    projects = ["-a", "-b", "-c"]
+    paths = [
+        _write(tmp_path, [_line("user", "a1", None, "hi", 1)], project=project)
+        for project in [*projects, "-tmp"]
+    ]
+    provider = ClaudeStorageProvider(ClaudeStorageConfig(path=str(tmp_path)))
+    for used_last in range(3):
+        for index, path in enumerate(paths):  # Earlier versions of agentpool wrote to -tmp
+            time = 2 if index == used_last else 3 if index == len(projects) else 1
+            os.utime(path, (time, time))
+        await provider.log_message(message=_exchange(ModelResponse(parts=[TextPart("x")])))
+        lines = [len(_read(path)) for path in paths]
+        assert lines == [2 if index <= used_last else 1 for index in range(4)]
+
+
+async def test_call_ids_that_every_turn_repeats(tmp_path: Path) -> None:
+    provider = ClaudeStorageProvider(ClaudeStorageConfig(path=str(tmp_path)))
+    for tools in (("read", "write"), ("grep", "edit")):
+        calls = [ToolCallPart(tool, {}, tool_call_id=f"call_{i}") for i, tool in enumerate(tools)]
+        results = [ToolReturnPart(c.tool_name, c.tool_name, c.tool_call_id) for c in calls]
+        exchange = [
+            ModelRequest(parts=[UserPromptPart("go")]),
+            ModelResponse(parts=calls),
+            ModelRequest(parts=results),
+            ModelResponse(parts=[TextPart("done")]),
+        ]
+        await provider.log_message(message=_exchange(*exchange))
+    parts = [
+        part
+        for message in await provider.get_session_messages(SESSION)
+        for model_message in message.messages
+        for part in model_message.parts
+    ]
+    called = {part.tool_call_id: part.tool_name for part in parts if isinstance(part, ToolCallPart)}
+    returned = {p.tool_call_id: p.tool_name for p in parts if isinstance(p, ToolReturnPart)}
+    assert called == returned
+    assert sorted(called.values()) == ["edit", "grep", "read", "write"]

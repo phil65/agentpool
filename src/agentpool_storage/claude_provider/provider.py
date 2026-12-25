@@ -444,8 +444,10 @@ class ClaudeStorageProvider(StorageProvider):
         ]
         # agentpool used to write the answers of any session to a second file, in this folder
         misplaced = self._get_project_dir("/tmp")
-        found.sort(key=lambda path: path.parent == misplaced)
-        return found[0] if found else None
+        # Copies in several projects: the one that was written to last
+        return max(
+            found, key=lambda path: (path.parent != misplaced, path.stat().st_mtime), default=None
+        )
 
     def _list_sessions(self, project_path: str | None = None) -> list[tuple[str, Path]]:
         """List all sessions, optionally filtered by project.

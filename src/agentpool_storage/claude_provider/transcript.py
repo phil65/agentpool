@@ -8,13 +8,13 @@ tool result, whose parent is the line of its call. See the ``ARCHITECTURE.md`` o
 
 import base64
 from datetime import UTC
+import json
 import os
 import re
 import threading
 from typing import TYPE_CHECKING, Any, Literal, cast, get_args
 from uuid import uuid4
 
-import anyenv
 from clawd_code_sdk import __cli_version__
 from clawd_code_sdk.models import (
     Base64PDFSource,
@@ -128,6 +128,8 @@ def append_message(
         if last is not None and not is_ours(last) and message.metadata.get("sdk_session_id"):
             return
         entries = message_entries(message, session_id, cwd, after=last)
+        if last is not None:
+            _rename_repeated_calls(entries, path)
         for entry in entries:
             if entry.uuid in taken:  # Two lines with one ID would make a circle of the chain
                 _rename(entries, entry, str(uuid4()))
@@ -205,8 +207,11 @@ def last_message_entry(path: Path) -> RawEntry | None:
         if not any(kind in line for kind in (b'"user"', b'"assistant"', b'"compact_boundary"')):
             continue
         try:
-            entry = anyenv.load_json(line, return_type=dict)
-        except anyenv.JsonLoadError, TypeError:
+            # Not anyenv: it refuses half an emoji, which a text the CLI cut off can end with
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict):
             continue
         if (
             (entry.get("type") in ("user", "assistant") or _is_new_start(entry))
@@ -250,7 +255,11 @@ def message_entries(
     chain = _Chain(session_id, cwd, message, after)
     match message.role:
         case "user":
-            chain.add_user(_content_blocks(message.content))
+            for item in message.messages:  # Tool results, too: of a conversation that is copied
+                if isinstance(item, ModelRequest):
+                    chain.add_request(item)
+            if not chain.entries:
+                chain.add_user(_content_blocks(message.content))
         case "assistant":
             for item in message.messages:
                 if isinstance(item, ModelRequest):
@@ -264,6 +273,33 @@ def message_entries(
     if last is not None:
         _rename(chain.entries, last, message.message_id)
     return chain.entries
+
+
+SHORT_ID = 20
+"""Longer call IDs are random ones, which don't repeat."""
+
+
+def _rename_repeated_calls(entries: list[Entry], path: Path) -> None:
+    """Give tool calls whose ID the transcript has already another one, with their results.
+
+    Some providers count from ``call_0`` in each turn, but a conversation of Claude's needs
+    IDs of its own: results are found by them.
+    """
+    blocks = [
+        block
+        for entry in entries
+        if not isinstance(entry.message.content, str)
+        for block in entry.message.content
+    ]
+    results = {b.tool_use_id: b for b in blocks if isinstance(b, ClaudeToolResultBlock)}
+    for block in blocks:
+        if (
+            isinstance(block, ClaudeToolUseBlock)
+            and len(block.id) < SHORT_ID
+            and (result := results.get(block.id)) is not None  # Else it comes on its own
+            and jsonlscan.search([str(path)], f'"{block.id}"').files
+        ):
+            block.id = result.tool_use_id = f"{block.id}_{uuid4().hex[:12]}"
 
 
 def _rename(entries: list[Entry], entry: Entry, uuid: str) -> None:
