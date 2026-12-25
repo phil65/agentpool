@@ -106,6 +106,11 @@ class Job[TDeps, TResult = str](Schema):
             return f"builtins:{value}"
         return value
 
+    @property
+    def names_output_type(self) -> bool:
+        """Whether the job asks for an output type (else the default stands for any)."""
+        return "required_output_type" in self.model_fields_set
+
     async def can_be_executed_by(self, agent: Agent[Any, Any]) -> bool:
         """Check if agent meets all requirements for this task."""
         # Check dependencies
@@ -114,7 +119,7 @@ class Job[TDeps, TResult = str](Schema):
         ):
             return False
 
-        if agent._output_type != self.required_output_type:
+        if self.names_output_type and agent._output_type != self.required_output_type:
             return False
 
         # Check vision capabilities

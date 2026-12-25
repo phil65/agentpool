@@ -126,7 +126,7 @@ async def test_execute_job_uses_tools_knowledge_output_type_and_checks_requireme
             prompt: Perform security audit
             tools: ["job_exec_test_mod:scan_repo"]
             knowledge:
-              paths: ["{notes}"]
+              paths: ['{notes}']
           structured:
             prompt: Produce report
             required_output_type: "job_exec_test_mod:Report"
@@ -149,6 +149,61 @@ async def test_execute_job_uses_tools_knowledge_output_type_and_checks_requireme
     # Unmet dependency requirement raises ValueError instead of silently running
     with pytest.raises(ValueError, match="does not meet requirements"):
         await execute_job("docs", "needs_deps", manifest)
+
+
+_JOBS = """
+storage: {title_generation_model: null, providers: [{type: memory}]}
+agents:
+  docs: {type: native, model: {type: test}}
+  typed: {type: native, model: {type: test}, output_type: Report}
+responses:
+  Report: {response_schema: {type: inline, fields: {ok: {type: bool}}}}
+jobs:
+  untyped: {prompt: Go}
+  text: {prompt: Go, required_output_type: str}
+  mapping: {prompt: Go, required_output_type: dict}
+  tools: {prompt: Go, tools: ["builtins:print"]}
+"""
+
+
+async def test_a_job_without_an_output_type_takes_the_agents() -> None:
+    """Only a job that names a type changes the agent's."""
+    from agentpool_cli.task import execute_job
+
+    manifest = AgentsManifest.from_yaml(_JOBS)
+    assert (await execute_job("typed", "untyped", manifest)).ok is False
+    assert isinstance(await execute_job("typed", "text", manifest), str)
+
+
+async def test_a_job_can_ask_for_a_builtin_type() -> None:
+    from agentpool_cli.task import execute_job
+
+    assert isinstance(await execute_job("docs", "mapping", AgentsManifest.from_yaml(_JOBS)), dict)
+
+
+async def test_job_tools_an_agent_cannot_take_are_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """External agents only see tools of their session, some not even these."""
+    from agentpool import Agent
+    from agentpool.agents.capabilities import AgentCapabilities
+    from agentpool_cli.task import execute_job
+
+    monkeypatch.setattr(Agent, "capabilities", AgentCapabilities())
+    with pytest.raises(ValueError, match="does not support the tools"):
+        await execute_job("docs", "tools", AgentsManifest.from_yaml(_JOBS))
+
+
+async def test_knowledge_paths_can_have_wildcards(tmp_path: Path) -> None:
+    from agentpool.messaging import MessageHistory
+
+    (tmp_path / "sub").mkdir()
+    for name in ("b.md", "a.md", "sub/c.md", "d.txt"):
+        (tmp_path / name).write_text(f"<{name}>")
+    history = MessageHistory()
+    await history.add_context_from_path(f"{tmp_path}/**/*.md")
+    texts = [str(part) for part in history.get_pending_parts()]
+    assert [text.split("<")[1].split(">")[0] for text in texts] == ["a.md", "b.md", "sub/c.md"]
+    with pytest.raises(FileNotFoundError):
+        await history.add_context_from_path(f"{tmp_path}/*.rst")
 
 
 @pytest.mark.parametrize(

@@ -15,6 +15,9 @@ Tasks (called "jobs" in YAML) define reusable operations that agents can execute
 
 Jobs are run with `agentpool task <agent> <job>` or `pool.get_job(name)` in code.
 
+A job without `required_output_type` answers in the agent's own output type. If the agent can't
+meet the job's requirements or take its tools, `agentpool task` stops with an error.
+
 ## Basic Task
 
 Simple task with prompt and result type:
