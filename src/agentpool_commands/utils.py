@@ -52,7 +52,7 @@ class CopyClipboardCommand(NodeCommand):
         except ImportError as e:
             raise CommandError("copykitten package required for clipboard operations") from e
 
-        content = await ctx.context.agent.conversation.format_history(
+        content = await ctx.context.agent.active_session.history.format_history(
             num_messages=num_messages,
             max_tokens=max_tokens,
             format_template=format_template,
@@ -148,7 +148,7 @@ class ShareHistoryCommand(NodeCommand):
         """
         from agentpool_commands.text_sharing import get_sharer
 
-        conversation = ctx.context.agent.conversation
+        conversation = ctx.context.agent.active_session.history
 
         # Check if there's content to share
         messages_to_check = (

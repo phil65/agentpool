@@ -49,6 +49,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Self, cast
+from uuid import uuid4
 
 from pydantic_ai import (
     Agent,
@@ -66,6 +67,7 @@ from pydantic_ai import (
     UserPromptPart,
 )
 from pydantic_ai.messages import LoadCapabilityReturnPart, ToolSearchReturnPart
+from pydantic_ai.usage import RunUsage
 
 from agentpool_config.model_names import ModelId  # noqa: TC001
 
@@ -75,7 +77,9 @@ if TYPE_CHECKING:
 
     from pydantic_ai import ModelRequestPart, ModelResponsePart
 
+    from agentpool.common_types import MessageRole
     from agentpool.messaging.message_history import MessageHistory
+    from agentpool.messaging.messages import ChatMessage
 
 # Type aliases
 ModelMessage = ModelRequest | ModelResponse
@@ -692,7 +696,10 @@ async def compact_conversation(
     """Apply a compaction pipeline to a conversation's message history.
 
     Extracts model messages from ChatMessages, applies the pipeline,
-    and rebuilds the conversation history with compacted messages.
+    and rebuilds the conversation history with compacted messages: one per answer that
+    keeps a model response, with its text, ID, time, model and usage. Its prompt becomes
+    part of it, as in storage. The usage and cost of messages that are gone go to the next
+    one that is left, so the session's totals stay.
 
     Args:
         pipeline: The compaction pipeline to apply
@@ -701,21 +708,17 @@ async def compact_conversation(
     Returns:
         Tuple of (original_count, compacted_count) of model messages
     """
-    from agentpool.messaging.messages import ChatMessage
-
     chat_messages = conversation.get_history()
     if not chat_messages:
         return 0, 0
     session_id = chat_messages[-1].session_id
-    # The agent's name: storage providers with an `agents` filter skip messages without it
-    names = (m.name for m in reversed(chat_messages) if m.role == "assistant" and m.name)
-    name = next(names, None)
 
     # Extract ModelRequest/ModelResponse from ChatMessage.messages
     model_messages: list[ModelMessage] = []
-    for chat_msg in chat_messages:
-        if chat_msg.messages:
-            model_messages.extend(chat_msg.messages)
+    sources: list[int] = []  # Index of the ChatMessage each of them is from
+    for index, chat_msg in enumerate(chat_messages):
+        model_messages.extend(chat_msg.messages)
+        sources.extend([index] * len(chat_msg.messages))
 
     if not model_messages:
         return 0, 0
@@ -723,37 +726,122 @@ async def compact_conversation(
     original_count = len(model_messages)
     # Apply the compaction pipeline
     compacted = await pipeline.apply(model_messages)
-    # Rebuild ChatMessages from compacted model messages
-    new_chat_messages: list[ChatMessage[Any]] = []
-    current_msgs: list[ModelMessage] = []
-    for msg in compacted:
-        current_msgs.append(msg)
-        if isinstance(msg, ModelResponse):
-            m = ChatMessage(
-                content="[compacted]",
-                role="assistant",
-                name=name,
-                messages=list(current_msgs),
-                session_id=session_id,
-            )
-            new_chat_messages.append(m)
-            current_msgs = []
-
-    # Handle any remaining messages (incomplete pair)
-    if current_msgs:
-        m = ChatMessage(
-            content="[compacted]",
-            role="user",
-            name=name,
-            messages=list(current_msgs),
-            session_id=session_id,
-        )
-        new_chat_messages.append(m)
+    new_chat_messages = _rebuild(chat_messages, model_messages, sources, compacted)
+    for m in new_chat_messages:
+        if m.session_id not in {None, session_id}:
+            # Another session's message (recovered into this one) stays stored there
+            m.message_id = str(uuid4())
+        m.session_id = session_id
 
     # Update the conversation history
     conversation.set_history(new_chat_messages)
 
     return original_count, len(compacted)
+
+
+def _rebuild(
+    chat_messages: Sequence[ChatMessage[Any]],
+    model_messages: Sequence[ModelMessage],
+    sources: Sequence[int],
+    compacted: Sequence[ModelMessage],
+) -> list[ChatMessage[Any]]:
+    """The chat messages for the ``compacted`` model messages.
+
+    Args:
+        chat_messages: The conversation before
+        model_messages: Its model messages
+        sources: Index of the chat message each of them is from
+        compacted: What the pipeline made of the model messages
+    """
+    from agentpool.messaging.messages import TokenCost
+
+    # The agent's name: storage providers with an `agents` filter skip messages without it
+    names = (m.name for m in reversed(chat_messages) if m.role == "assistant" and m.name)
+    name = next(names, None)
+    new_chat_messages: list[ChatMessage[Any]] = []
+    # Where each of them was in the history, and whether it is the message from there
+    kept: list[tuple[int, bool]] = []
+    current_msgs: list[ModelMessage] = []
+    position = 0  # In the original model messages: steps keep the order
+    source = 0
+    for msg in compacted:
+        current_msgs.append(msg)
+        found = _find_original(msg, model_messages, position)
+        if found is not None:
+            position, source = found + 1, sources[found]
+        if not isinstance(msg, ModelResponse):
+            continue
+        original = chat_messages[source]
+        is_original = found is not None and original.role == "assistant"
+        if is_original and kept and kept[-1] == (source, True):
+            # A further model response of the same answer
+            new_chat_messages[-1].messages.extend(current_msgs)
+        else:
+            m = _compacted(original if is_original else None, current_msgs, "assistant", name)
+            m.timestamp = original.timestamp  # Storage sorts by it
+            new_chat_messages.append(m)
+            kept.append((source, is_original))
+        current_msgs = []
+
+    # Handle any remaining messages (incomplete pair)
+    if current_msgs:
+        m = _compacted(None, current_msgs, "user", name)
+        m.timestamp = chat_messages[source].timestamp
+        new_chat_messages.append(m)
+        kept.append((len(chat_messages), False))
+
+    # Messages that are gone hand their usage on, so what the session used stays known
+    for index, gone in enumerate(chat_messages):
+        if not kept or (index, True) in kept or not (gone.usage.has_values() or gone.cost_info):
+            continue
+        heir = new_chat_messages[
+            next((i for i, (place, _) in enumerate(kept) if place >= index), len(kept) - 1)
+        ]
+        usage = RunUsage()
+        usage.incr(heir.usage)
+        usage.incr(gone.usage)
+        heir.usage = usage
+        heir.cost_info = TokenCost.total([heir.cost_info, gone.cost_info])
+        heir.model_name = heir.model_name or gone.model_name
+    return new_chat_messages
+
+
+def _compacted(
+    original: ChatMessage[Any] | None,
+    messages: list[ModelMessage],
+    role: MessageRole,
+    name: str | None,
+) -> ChatMessage[Any]:
+    """The message of a compacted conversation for ``messages``: ``original``, or a new one."""
+    from agentpool.messaging.messages import ChatMessage
+
+    if original is not None:
+        return replace(original, messages=messages, name=original.name or name)
+    text = "\n".join(filter(None, map(_extract_text_content, messages[-1:])))
+    return ChatMessage(content=text or "[compacted]", role=role, name=name, messages=messages)
+
+
+def _find_original(msg: ModelMessage, originals: Sequence[ModelMessage], start: int) -> int | None:
+    """Index of the message ``msg`` is, or is a changed copy of, from ``start`` on."""
+    for index in range(start, len(originals)):
+        if originals[index] is msg:
+            return index
+    match msg:
+        case ModelResponse(timestamp=timestamp, provider_response_id=response_id):
+            for index in range(start, len(originals)):
+                match originals[index]:
+                    case ModelResponse() as response if (
+                        response.timestamp == timestamp
+                        and response.provider_response_id == response_id
+                    ):
+                        return index
+        case ModelRequest(parts=parts):
+            ids = {id(part) for part in parts}
+            for index in range(start, len(originals)):
+                match originals[index]:
+                    case ModelRequest() as request if any(id(p) in ids for p in request.parts):
+                        return index
+    return None
 
 
 def _extract_text_content(msg: ModelMessage) -> str:
