@@ -1,4 +1,4 @@
-"""OpenCode V2 HTTP API models (generated from opencode v2.6.0, do not edit)."""
+"""OpenCode V2 HTTP API models (generated from opencode v2.6.7, do not edit)."""
 
 from __future__ import annotations
 
@@ -1269,7 +1269,6 @@ class ConfigInfoEncodedExperimental(BaseModel):
     model_promotions: bool | None = None
     model_speeds: bool | None = None
     full_codemode: bool | None = None
-    codemode_wait: bool | None = None
     subagent_join: bool | None = None
     codemode_repl: bool | None = None
     codemode_shell_timeout: bool | None = None
@@ -1278,18 +1277,16 @@ class ConfigInfoEncodedExperimental(BaseModel):
     home_memory: bool | None = None
     project_overlay: bool | None = None
     opencode_api: bool | None = None
-    idle_compaction: bool | None = None
     compaction_jobs: bool | None = None
     sqlite_fts: bool | None = None
+    litellm_gateways: bool | None = None
     portkey: bool | None = None
     bifrost: bool | None = None
-    identity_status: bool | None = None
     browser_stream_tunnel: bool | None = None
     rich_media: bool | None = None
     mcp_apps: bool | None = None
     no_project: bool | None = None
     sidebar_multi_select: bool | None = None
-    env_secrets: bool | None = None
     video_generate: bool | ConfigInfoEncodedExperimentalVideoGenerateVariant2 | None = None
     part_rows: bool | None = None
     image_generate: bool | ConfigInfoEncodedExperimentalImageGenerateVariant2 | None = None
@@ -1372,7 +1369,6 @@ class ConfigPatchExperimental(BaseModel):
     model_config = ConfigDict(extra=CLOSED_EXTRA)
 
     mcp_apps: bool | None = None
-    env_secrets: bool | None = None
 
 
 class ConfigPatch(BaseModel):
@@ -1494,34 +1490,6 @@ class CredentialEntry(BaseModel):
     label: str
     active: bool
     value: CredentialValue
-
-
-type EnvSecretID = Annotated[str, Field(pattern="^sec_")]
-
-type EnvSecretName = Annotated[str, Field(min_length=1, max_length=128)]
-"""POSIX-style uppercase environment variable name (e.g. ELEVENLABS_API_KEY)."""
-
-type EnvSecretScope = Literal["global", "project"]
-
-
-class EnvSecretSetInput(BaseModel):
-    model_config = ConfigDict(extra=CLOSED_EXTRA, validate_by_name=True, serialize_by_alias=True)
-
-    name: EnvSecretName
-    value: Annotated[str, Field(min_length=1, max_length=65536)]
-    scope: EnvSecretScope
-    project_id: ProjectID | None = Field(default=None, alias="projectID")
-
-
-class EnvSecretSummary(BaseModel):
-    model_config = ConfigDict(extra=CLOSED_EXTRA, validate_by_name=True, serialize_by_alias=True)
-
-    id: EnvSecretID
-    name: EnvSecretName
-    scope: EnvSecretScope
-    project_id: ProjectID | None = Field(default=None, alias="projectID")
-    time_created: Annotated[int, Field(ge=0, le=9007199254740991)] = Field(alias="timeCreated")
-    time_updated: Annotated[int, Field(ge=0, le=9007199254740991)] = Field(alias="timeUpdated")
 
 
 type EventID = Annotated[str, Field(pattern="^evt_")]
@@ -2206,6 +2174,7 @@ class GenerateTranscriptionRequest(BaseModel):
 
     model: ModelRef
     audio: GenerateFile
+    images: list[GenerateImageFile] | None = None
     language: str | None = None
     prompt: str | None = None
     timestamps: Literal["segment", "word"] | None = None
@@ -3459,13 +3428,22 @@ class PluginFeatures(BaseModel):
     gui: Literal[True] | None = None
 
 
-class PluginGuiBundle(BaseModel):
+class PluginGuiFile(BaseModel):
     model_config = ConfigDict(extra=CLOSED_EXTRA)
+
+    path: str
+    content: str
+
+
+class PluginGuiBundle(BaseModel):
+    model_config = ConfigDict(extra=CLOSED_EXTRA, validate_by_name=True, serialize_by_alias=True)
 
     directory: str
     manifest: str
     revision: str
     options: dict[str, Any]
+    files: list[PluginGuiFile] | None = None
+    files_error: str | None = Field(default=None, alias="filesError")
 
 
 type PluginID = str
@@ -7589,25 +7567,6 @@ class SessionAssetRemoved(BaseModel):
     data: SessionAssetRemovedData
 
 
-class EnvSecretUpdatedData(BaseModel):
-    model_config = ConfigDict(extra=CLOSED_EXTRA, validate_by_name=True, serialize_by_alias=True)
-
-    name: EnvSecretName
-    scope: EnvSecretScope
-    project_id: ProjectID | None = Field(default=None, alias="projectID")
-
-
-class EnvSecretUpdated(BaseModel):
-    model_config = ConfigDict(extra=CLOSED_EXTRA)
-
-    id: EventID
-    created: float
-    metadata: dict[str, Any] | None = None
-    type: Literal["env_secret.updated"] = "env_secret.updated"
-    location: LocationRef | None = None
-    data: EnvSecretUpdatedData
-
-
 class SessionIdleData(BaseModel):
     model_config = ConfigDict(extra=CLOSED_EXTRA, validate_by_name=True, serialize_by_alias=True)
 
@@ -8004,7 +7963,6 @@ type V2Event = (
     | SessionAssetAdded
     | SessionAssetUpdated
     | SessionAssetRemoved
-    | EnvSecretUpdated
     | SessionStatusUpdated
     | SessionIdle
     | TuiPromptAppend
@@ -9496,18 +9454,6 @@ type ExperimentalArtifactsViewResponse404 = Annotated[
     FileNotFoundErrorEncoded | ArtifactNotFoundErrorEncoded | LocationNotFoundErrorEncoded,
     Field(discriminator="tag"),
 ]
-
-
-class ExperimentalSecretListResponse(BaseModel):
-    model_config = ConfigDict(extra=CLOSED_EXTRA)
-
-    data: list[EnvSecretSummary]
-
-
-class ExperimentalSecretSetResponse(BaseModel):
-    model_config = ConfigDict(extra=CLOSED_EXTRA)
-
-    data: EnvSecretSummary
 
 
 class ExperimentalJobListResponse(BaseModel):

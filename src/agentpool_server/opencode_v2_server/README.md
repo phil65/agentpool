@@ -25,14 +25,15 @@ never runs as a page on the server's origin.
 
 | | |
 |---|---|
-| Pinned OpenCode tag | **v2.6.0** (`opencode_v2_sdk/_version.py`) |
+| Pinned OpenCode tag | **v2.6.7** (`opencode_v2_sdk/_version.py`) |
 | Spec | `schema/opencode-v2/openapi.json` (copy of `packages/protocol/openapi.json` at that tag) |
 | Models | `src/opencode_v2_sdk/models.py`, generated, **do not edit** |
 
 The spec calls itself experimental and changes often: routes were renamed between v2.3.0 and
 v2.3.2, v2.4.0 added job cancelling, `experimental.job.updated` and machines, v2.4.4 a blob API,
 v2.5.1 context usage, environment secrets and MCP Apps, v2.6.0 session assets, scratch locations,
-speech/transcription generation, automation updates and `files`/`skills` on `session.generate`.
+speech/transcription generation, automation updates and `files`/`skills` on `session.generate`,
+v2.6.7 removed the environment secrets again.
 Stay on a pinned tag and bump on purpose (see "Upgrading to a new OpenCode version").
 
 ## Design
@@ -97,7 +98,7 @@ HTTP route ──► V2Session.emit(EventClass, data)
 
 ## What is and isn't supported
 
-All 217 operations of the pinned spec have a route (guarded by
+All 214 operations of the pinned spec have a route (guarded by
 `test_every_spec_operation_has_a_route`).
 
 - **Implemented:** sessions (CRUD, agent/model switch, prompt, synthetic, interrupt, inbox,
@@ -115,9 +116,9 @@ All 217 operations of the pinned spec have a route (guarded by
   media/blobs, session assets, automations, artifacts, references, web search, pairing, fs watch,
   heap dumps.
 - **Machines** (`/api/experimental/machine*`) answer `ForbiddenError` (403), like an OpenCode server
-  without the `machines` flag; the CLI then says machines are disabled. Environment secrets
-  (`/api/experimental/secret`, flag `env_secrets`), MCP Apps (`/api/experimental/mcp/{server}/app/*`)
-  and scratch locations (`/api/experimental/location/scratch`, flag `no_project`) answer 403 the same way.
+  without the `machines` flag; the CLI then says machines are disabled. MCP Apps
+  (`/api/experimental/mcp/{server}/app/*`) and scratch locations
+  (`/api/experimental/location/scratch`, flag `no_project`) answer 403 the same way.
 - Unknown routes answer `404` **without a JSON body**, like OpenCode. Clients use that to detect
   older servers.
 
@@ -162,7 +163,7 @@ where to adapt).
 ## Testing against a real client
 
 - Get the client binary for the pinned tag:
-  `gh release download v2.6.0 -R anomalyco/opencode -p opencode-linux-x64.tar.gz`.
+  `gh release download v2.6.7 -R anomalyco/opencode -p opencode-linux-x64.tar.gz`.
 - Non-interactive: `opencode run --server http://127.0.0.1:PORT "hello"`,
   `opencode session list --server …`, `opencode models --server …`.
 - TUI: `opencode --server http://127.0.0.1:PORT`. To see which endpoints the TUI calls, run uvicorn
