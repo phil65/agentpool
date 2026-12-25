@@ -308,6 +308,7 @@ class AntigravityAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputD
         self._sdk_agent_factory = sdk_agent_factory
         self._sdk_agent: SDKAgent | None = None
         self._sdk_session_id = session_id
+        self._has_conversation_history = bool(session_id)
         self._needs_restart = False
         self._entered = False
         self._active_input_provider: InputProvider | None = None
@@ -453,9 +454,7 @@ class AntigravityAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputD
         if self._sdk_agent is None or self._needs_restart:
             resume_id = (
                 self._sdk_session_id
-                if self._sdk_session_id
-                and self._sdk_agent is not None
-                and self._sdk_agent.conversation.turn_count > 0
+                if self._sdk_session_id and self._has_conversation_history
                 else None
             )
             return await self._start_sdk_agent(resume_conversation_id=resume_id)
@@ -937,6 +936,7 @@ class AntigravityAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputD
         try:
             async with self._tool_bridge.set_run_context(run_context, prompt=prompts):
                 await conversation.send(sdk_content)
+                self._has_conversation_history = True
                 if self._cancelled:
                     # Interrupted before the prompt went out (``send`` resets what a
                     # cancel on the idle conversation left): stop the turn it starts now
@@ -1080,6 +1080,7 @@ class AntigravityAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputD
         """Start a fresh Antigravity conversation on the next turn."""
         await super().start_new_session()
         self._sdk_session_id = None
+        self._has_conversation_history = False
         await self._close_sdk_agent()
         if self._entered:
             await self._start_sdk_agent()
@@ -1213,6 +1214,7 @@ class AntigravityAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputD
             return None
 
         self._sdk_session_id = sdk_agent.conversation_id or conv_id
+        self._has_conversation_history = True
         messages = steps_to_chat_messages(
             sdk_agent.conversation.history,
             session_id=session_id,
