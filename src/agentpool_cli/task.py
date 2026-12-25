@@ -1,7 +1,8 @@
 """Task execution command."""
 
 import asyncio
-from typing import TYPE_CHECKING, Annotated
+from contextlib import AsyncExitStack
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer as t
 
@@ -27,28 +28,50 @@ async def execute_job(
     config: AgentsManifest,
     *,
     prompt: str | None = None,
-) -> str:
+) -> Any:
     """Execute task with agent."""
     from agentpool import AgentPool
-    from agentpool.prompts.prompts import BasePrompt
+    from agentpool.agents.native_agent import Agent
+    from agentpool.delegation.pool import SupportsStructuredOutput
 
     async with AgentPool(config) as pool:
         # Get both agent and task
-        agent = pool.get_agent(agent_name)
         task = pool.get_job(task_name)
+        if task.required_output_type is not str:
+            agent = pool.get_agent(agent_name, output_type=task.required_output_type)
+            if not isinstance(agent, SupportsStructuredOutput):
+                msg = (
+                    f"Agent {agent_name!r} does not support structured output type "
+                    f"{task.required_output_type!r} required by job {task_name!r}"
+                )
+                raise ValueError(msg)
+        else:
+            agent = pool.get_agent(agent_name)
+
+        if isinstance(agent, Agent) and not await task.can_be_executed_by(agent):
+            msg = f"Agent {agent_name!r} does not meet requirements for job {task_name!r}"
+            raise ValueError(msg)
 
         # Create final prompt from task and additional input
-        raw_prompt = task.prompt
-        if isinstance(raw_prompt, BasePrompt):
-            msgs = await raw_prompt.format()
-            task_prompt = "\n".join(msg.get_text_content() for msg in msgs)
-        else:
-            task_prompt = raw_prompt
+        task_prompt = await task.get_prompt()
         if prompt:
             task_prompt = f"{task_prompt}\n\nAdditional instructions:\n{prompt}"
 
-        result = await agent.run(task_prompt)
-        return result.data
+        async with AsyncExitStack() as stack:
+            if job_tools := task.get_tools():
+                await stack.enter_async_context(agent.tools.temporary_tools(job_tools))
+            if task.knowledge is not None:
+                for source in task.knowledge.get_resources():
+                    if isinstance(source, str):
+                        await agent.conversation.add_context_from_path(
+                            source,
+                            convert_to_md=task.knowledge.convert_to_markdown,
+                        )
+                    else:
+                        await agent.conversation.add_context_from_prompt(source)
+
+            result = await agent.run(task_prompt)
+            return result.data
 
 
 def task_command(
