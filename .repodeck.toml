@@ -20,9 +20,12 @@ code = ["src/agentpool_server/mcp_server/", "src/agentpool/mcp_server/"]
 
 [[watch]]
 name = "MCP Events extension (SEP-3415)"
-type = "github-pr"
-repo = "modelcontextprotocol/modelcontextprotocol"
-number = 3415
+type = "github-commits"
+repo = "modelcontextprotocol/ext-events"
+branch = "main"
+paths = ["specification/beta/events", "schema/beta"]
+pin = "537c03d0815f422ce2b347651185164d53abbd32"
+url = "https://modelcontextprotocol.io/extensions/events/overview"
 code = ["src/agentpool/talk/mcp_events.py", "src/agentpool_server/mcp_server/"]
 
 [[watch]]
