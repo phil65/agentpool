@@ -124,6 +124,7 @@ async def _stream_task(
     source_type: SubAgentType,
     stream: AsyncIterator[RichAgentStreamEvent[Any]],
     *,
+    team_results: list[Any],
     batch_deltas: bool = False,
     depth: int = 1,
     parent_tool_call_id: str | None = None,
@@ -135,6 +136,7 @@ async def _stream_task(
         source_name: Name of the agent/team executing the task
         source_type: Whether source is "agent" or "team"
         stream: Async iterator of stream events from agent.run_stream()
+        team_results: Populated by a team's stream once all its members finish
         batch_deltas: If True, batch consecutive text/thinking deltas for fewer UI updates
         depth: Nesting depth for nested task delegation
         parent_tool_call_id: Tool call ID of the parent task that spawned this subagent
@@ -174,7 +176,7 @@ async def _stream_task(
                     content = event.message.content
                     final_content = str(content) if content else ""
 
-    return final_content
+    return "\n\n".join(map(str, team_results)) if team_results else final_content
 
 
 async def _stream_task_to_fs(
@@ -184,6 +186,7 @@ async def _stream_task_to_fs(
     source_name: str,
     stream: AsyncIterator[RichAgentStreamEvent[Any]],
     *,
+    team_results: list[Any],
     parent_tool_call_id: str | None = None,
 ) -> bool:
     """Stream a task's output to internal filesystem; returns whether it succeeded.
@@ -198,6 +201,7 @@ async def _stream_task_to_fs(
         task_id: Unique identifier for this task
         source_name: Name of the agent/team executing the task
         stream: Async iterator of stream events from agent.run_stream()
+        team_results: Populated by a team's stream once all its members finish
         parent_tool_call_id: Tool call ID of the parent task that spawned this subagent
     """
     output_path = f"/tasks/{task_id}/output.md"
@@ -224,6 +228,10 @@ async def _stream_task_to_fs(
                         case StreamCompleteEvent(message=msg) if msg.content:
                             final_output = str(msg.content)
                             await fs._pipe(output_path, final_output.encode("utf-8"))
+
+        if team_results:
+            final_output = "\n\n".join(map(str, team_results))
+            await fs._pipe(output_path, final_output.encode("utf-8"))
 
         logger.info(
             "Async task completed",
@@ -277,6 +285,7 @@ async def _start_in_background(
     *,
     session_id: str | None = None,
     started: dict[str, _BackgroundTask],
+    team_results: list[Any],
 ) -> str:
     """Run a subagent task in the background, its output streamed to the internal fs.
 
@@ -308,6 +317,7 @@ async def _start_in_background(
                 task_id=task_id,
                 source_name=source_name,
                 stream=stream,
+                team_results=team_results,
                 parent_tool_call_id=ctx.tool_call_id,
             ),
             name=f"async_task_{task_id}",
@@ -594,11 +604,17 @@ class SubagentTools(StaticResourceProvider):
         )
         # The subagent asks (approvals, input) whoever its parent's turn asks
         asks = ctx.input_provider
-        run_stream = (
-            node.run_stream(prompt, session=child_session, input_provider=asks)
-            if isinstance(node, BaseAgent) and child_session is not None
-            else node.run_stream(prompt, input_provider=asks)
-        )
+        # A team's stream carries member events only. The turn collects the results
+        # in member order for a parallel team and keeps the last step for a chain.
+        team_results: list[Any] = []
+        if isinstance(node, Team | TeamRun):
+            run_stream = node.stream_turn(
+                prompt, session=None, results=team_results, input_provider=asks
+            )
+        elif child_session is not None:
+            run_stream = node.run_stream(prompt, session=child_session, input_provider=asks)
+        else:
+            run_stream = node.run_stream(prompt, input_provider=asks)
         continue_note = (
             f"\n\nSession ID: {child_session.session_id} (pass it as session_id to continue)"
             if child_session is not None
@@ -621,6 +637,7 @@ class SubagentTools(StaticResourceProvider):
                 run_stream,
                 session_id=child_session.session_id if child_session else None,
                 started=self._started,
+                team_results=team_results,
             )
             return f"{started}{continue_note}"
 
@@ -642,6 +659,7 @@ class SubagentTools(StaticResourceProvider):
                 source_name=agent_or_team,
                 source_type=source_type,
                 stream=run_stream,
+                team_results=team_results,
                 batch_deltas=self._batch_stream_deltas,
                 parent_tool_call_id=ctx.tool_call_id,
             )
