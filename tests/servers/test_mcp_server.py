@@ -139,6 +139,23 @@ async def test_prompt_library_with_variables_exposes_arguments_and_renders() -> 
     assert review_res.messages[0].content.text == "Review this Go code: x"
 
 
+async def test_a_broken_prompt_template_does_not_hide_the_other_prompts() -> None:
+    """Listing the prompts parses their templates: an invalid one is served without arguments."""
+    from agentpool import AgentsManifest
+
+    prompts = {
+        "broken": {"content": "Use {{ in templates", "category": "role"},
+        "plain": {"content": "Be brief.", "category": "role"},
+    }
+    pool = AgentPool(AgentsManifest.model_validate({"prompts": {"system_prompts": prompts}}))
+    server = MCPServer(pool, MCPPoolServerConfig(serve_prompts=True))
+    async with pool, Client(server.fastmcp) as client:
+        assert {prompt.name for prompt in await client.list_prompts()} == {"broken", "plain"}
+        answer = await client.get_prompt("plain")
+    assert isinstance(answer.messages[0].content, types.TextContent)
+    assert answer.messages[0].content.text == "Be brief."
+
+
 @pytest.mark.parametrize(
     ("cors_origins", "origin", "allowed"),
     [

@@ -89,3 +89,20 @@ async def test_list_prompts_reads_all_pages(monkeypatch: pytest.MonkeyPatch) -> 
     assert prompts[0] == "p0"
     assert prompts[-1] == "p119"
     assert list_pages == [1, 2, 3]
+
+
+async def test_list_prompts_keeps_the_pages_read_before_an_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A page that fails doesn't hide the prompts of the pages before it."""
+    hub, _, _ = _make_hub(monkeypatch)
+    read_page = hub._api_client.prompts.list
+
+    def failing(*, page: int | None = None, **kwargs: Any) -> Any:
+        if page == 2:
+            msg = "too many requests"
+            raise RuntimeError(msg)
+        return read_page(page=page, **kwargs)
+
+    monkeypatch.setattr(hub._api_client.prompts, "list", failing)
+    assert await hub.list_prompts() == [f"p{i}" for i in range(50)]

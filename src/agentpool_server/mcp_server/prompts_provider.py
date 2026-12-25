@@ -86,8 +86,7 @@ class PoolPromptsProvider(Provider):
                 arguments: list[PromptArgument] | None = None
                 if provider == BUILTIN and (config := builtin.get(identifier)) is not None:
                     description = f"{config.category.capitalize()} prompt from the pool's library"
-                    variables = sorted(self._prompts.get_builtin_prompt_variables(identifier))
-                    arguments = [PromptArgument(name=var, required=True) for var in variables]
+                    arguments = self._arguments(identifier)
                 else:
                     description = f"Prompt {identifier!r} from the {provider} prompt hub"
                 served.append(
@@ -101,3 +100,12 @@ class PoolPromptsProvider(Provider):
                     )
                 )
         return served
+
+    def _arguments(self, identifier: str) -> list[PromptArgument]:
+        """The variables of a library prompt's template, as required arguments."""
+        try:
+            variables = self._prompts.get_builtin_prompt_variables(identifier)
+        except Exception as e:  # noqa: BLE001  # A broken template: the others are still served
+            logger.warning("Prompt has an invalid template", prompt=identifier, error=str(e))
+            return []
+        return [PromptArgument(name=name, required=True) for name in sorted(variables)]

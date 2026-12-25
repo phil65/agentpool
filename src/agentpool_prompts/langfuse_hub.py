@@ -4,11 +4,15 @@ from typing import TYPE_CHECKING, Any
 
 from langfuse import Langfuse
 
+from agentpool.log import get_logger
 from agentpool.prompts.base import BasePromptProvider
 
 
 if TYPE_CHECKING:
     from agentpool_config.prompt_hubs import LangfuseConfig
+
+
+logger = get_logger(__name__)
 
 
 class LangfusePromptHub(BasePromptProvider):
@@ -43,7 +47,7 @@ class LangfusePromptHub(BasePromptProvider):
         label: str | None = None
         if version:
             stripped = version[1:] if version.startswith(("v", "V")) else version
-            if stripped.isdigit():
+            if stripped.isdecimal():
                 version_num = int(stripped)
             else:
                 label = version
@@ -62,20 +66,17 @@ class LangfusePromptHub(BasePromptProvider):
 
     async def list_prompts(self) -> list[str]:
         """List available prompts from Langfuse."""
+        names: list[str] = []
+        page = total_pages = 1
         try:
-            names: list[str] = []
-            page = 1
-            while True:
+            while page <= total_pages:
                 response = self._api_client.prompts.list(page=page)
                 names.extend(prompt_meta.name for prompt_meta in response.data)
-                if page >= response.meta.total_pages or not response.data:
-                    break
+                total_pages = response.meta.total_pages
                 page += 1
-        except Exception:  # noqa: BLE001
-            # Fallback to empty list if listing fails
-            return []
-        else:
-            return names
+        except Exception:  # The pages read so far still count
+            logger.exception("Failed to list Langfuse prompts", page=page)
+        return names
 
 
 if __name__ == "__main__":
