@@ -4,7 +4,7 @@ from collections import defaultdict
 from collections.abc import Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, Self, overload
+from typing import TYPE_CHECKING, Any, Self, cast, overload
 
 from anyenv.signals import Signal
 
@@ -488,7 +488,7 @@ class Talk[TTransmittedData = Any]:
             description: Optional description
 
         Returns:
-            New Talk instance with chained transformation
+            This connection, with the transformation added
 
         Example:
             ```python
@@ -497,27 +497,15 @@ class Talk[TTransmittedData = Any]:
                 .transform(extract_values)  # dict -> list
             ```
         """
-        new_talk = Talk[TNewData](
-            source=self.source,
-            targets=self.targets,
-            connection_type=self.connection_type,
-            session=self.session_policy,
-        )
-
-        if self.transform_fn is not None:
-            oldtransform_fn = self.transform_fn
-
-            async def chainedtransform_fn(
-                data: ChatMessage[TTransmittedData],
-            ) -> ChatMessage[TNewData]:
-                intermediate = await execute(oldtransform_fn, data)
-                return await execute(transformer, intermediate)
-
-            new_talk.transform_fn = chainedtransform_fn  # type: ignore[assignment]  # ty:ignore[invalid-assignment]
+        if (previous := self.transform_fn) is None:
+            self.transform_fn = transformer
         else:
-            new_talk.transform_fn = transformer  # type: ignore[assignment]  # ty:ignore[invalid-assignment]
 
-        return new_talk
+            async def chained(message: ChatMessage[Any]) -> ChatMessage[Any]:
+                return await execute(transformer, await execute(previous, message))
+
+            self.transform_fn = chained
+        return cast("Talk[TNewData]", self)
 
     @asynccontextmanager
     async def paused(self) -> AsyncGenerator[Self]:
