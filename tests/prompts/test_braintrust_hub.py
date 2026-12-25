@@ -69,3 +69,27 @@ async def test_list_prompts_reads_a_successful_answer(monkeypatch: pytest.Monkey
     hub = _hub(monkeypatch, "")
     hub.api_key = "key"
     assert await hub.list_prompts() == ["greet"]
+
+
+async def test_list_prompts_returns_slugs_for_get_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    """list_prompts returns slugs (what get_prompt passes to load_prompt), not display names."""
+    import httpx2
+
+    obj = {
+        "id": "1",
+        "name": "Code Review",
+        "slug": "code-review",
+        "project_id": "p",
+        "org_id": "o",
+    }
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"objects": [obj]})
+
+    client_type = httpx2.AsyncClient
+    transport = httpx2.MockTransport(answer)
+    monkeypatch.setattr(httpx2, "AsyncClient", lambda: client_type(transport=transport))
+    hub = _hub(monkeypatch, "")
+    hub.api_key = "key"
+    assert await hub.list_prompts() == ["code-review"]
+    assert hub.get_prompt_metadata("code-review") is not None
