@@ -16,6 +16,7 @@ import asyncio
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import batched
 from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Any
@@ -241,6 +242,7 @@ def _parse_session_full(session_id: str, session_path: Path) -> ParsedSession | 
     messages: list[ChatMessage[str]] = []
     first_timestamp: datetime | None = None
     usage = RunUsage()
+    response_usage: dict[str, RunUsage] = {}
 
     for entry in entries:
         msg = entry_to_chat_message(entry, session_id, tool_mapping)
@@ -249,7 +251,13 @@ def _parse_session_full(session_id: str, session_path: Path) -> ParsedSession | 
         messages.append(msg)
         if first_timestamp is None and msg.timestamp:
             first_timestamp = msg.timestamp
-        usage.incr(msg.usage)
+        if isinstance(entry, ClaudeAssistantEntry) and entry.message.id:
+            # Claude repeats the response usage on each content block. Keep the final counts.
+            response_usage[entry.message.id] = msg.usage
+        else:
+            usage.incr(msg.usage)
+    for counts in response_usage.values():
+        usage.incr(counts)
     if not messages:
         return None
 
@@ -275,59 +283,67 @@ async def _parse_sessions(sessions: list[tuple[str, Path]]) -> list[ParsedSessio
     )
 
 
-def _session_stats(paths: list[Path], filters: StatsFilters) -> dict[str, dict[str, Any]]:
-    """Usage statistics of the assistant entries of ``paths`` (other lines aren't parsed).
-
-    jsonlscan filters and sums by raw model (and hour or day) in one parallel pass; Python only
-    normalizes the model names and merges what they map to. Timestamps are compared and
-    bucketed by their text, to the second: Claude Code writes them with JavaScript's
-    ``toISOString()`` and agentpool with ``isoformat()``, both in UTC with a ``Z``.
-    """
-    if not paths:
-        return {}
+def _response_rows(paths: tuple[Path, ...], cutoff: str) -> Iterable[tuple[Any, ...]]:
+    """Select the final usage of each response without loading the content of the blocks."""
     timestamp = jsonlscan.field("timestamp")
-    cutoff = filters.cutoff.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S")
-    match filters.group_by:
-        case "hour":
-            bucket: dict[str, jsonlscan.ExprLike] = {"bucket": timestamp.slice(0, 13)}
-        case "day":
-            bucket = {"bucket": timestamp.slice(0, 10)}
-        case _:
-            bucket = {}
-    table = jsonlscan.aggregate(
+    table = jsonlscan.scan(
         [str(path) for path in paths],
         {
-            "messages": jsonlscan.count(),
-            **{name: jsonlscan.sum(f"message.usage.{key}") for name, key in _USAGE_FIELDS.items()},
+            "file": jsonlscan.file(),
+            "id": "message.id",
+            "model": "message.model",
+            "time": timestamp.slice(0, 13),
+            **{name: f"message.usage.{key}" for name, key in _USAGE_FIELDS.items()},
         },
-        group_by={**bucket, "model": "message.model"},
         where=jsonlscan.field("type").eq("assistant")
         & jsonlscan.field("message.type").eq("message")
         & timestamp.slice(0, 19).ge(cutoff),
     )
+    # File order matters: later blocks can update the usage or cross an hour/day boundary.
+    # Entries without a response ID are independent, even within the same file.
+    responses: dict[tuple[str, str] | int, tuple[Any, ...]] = {}
+    for index, row in enumerate(table.rows):
+        path, message_id = row[:2]
+        key = (path, message_id) if isinstance(message_id, str) and message_id else index
+        responses[key] = row
+    return responses.values()
+
+
+def _session_stats(paths: list[Path], filters: StatsFilters) -> dict[str, dict[str, Any]]:
+    """Count each Claude response once, in the time bucket of its last content block."""
+    if not paths:
+        return {}
+    cutoff = filters.cutoff.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S")
+    # Keep parallel scans, but bound the number of transcripts held in memory at once.
+    rows = (
+        row for batch in batched(paths, 32, strict=False) for row in _response_rows(batch, cutoff)
+    )
     stats: dict[str, dict[str, Any]] = defaultdict(
         lambda: {"usage": RunUsage(), "messages": 0, "models": set()}
     )
-    for row in table.dicts():
-        raw_model = row["model"]
+    for _, _, raw_model, time, *tokens in rows:
+        # Missing or non-numeric counters contributed zero to jsonlscan.sum.
+        inputs, outputs, reads, writes = (
+            int(t) if isinstance(t, int | float) else 0 for t in tokens
+        )
         model = normalize_model_name(raw_model if isinstance(raw_model, str) else "unknown")
         match filters.group_by:
             case "model":
                 key = model or "unknown"
             case "hour":
-                key = f"{str(row['bucket']).replace('T', ' ')}:00"
+                key = f"{time.replace('T', ' ')}:00"
             case "day":
-                key = str(row["bucket"])
+                key = time[:10]
             case _:
                 key = "claude"  # Default agent grouping
         entry = stats[key]
-        entry["messages"] += int(row["messages"])
+        entry["messages"] += 1
         entry["usage"] += RunUsage(
             # pydantic-ai's input_tokens includes the cache reads and writes, Anthropic's doesn't
-            input_tokens=int(row["input"]) + int(row["cache_read"]) + int(row["cache_write"]),
-            output_tokens=int(row["output"]),
-            cache_read_tokens=int(row["cache_read"]),
-            cache_write_tokens=int(row["cache_write"]),
+            input_tokens=inputs + reads + writes,
+            output_tokens=outputs,
+            cache_read_tokens=reads,
+            cache_write_tokens=writes,
         )
         entry["models"].add(model)
     # Sets to lists, for JSON

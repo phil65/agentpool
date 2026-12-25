@@ -8,11 +8,13 @@ import pytest
 
 from agentpool_config.storage import ClaudeStorageConfig
 from agentpool_storage.claude_provider.provider import ClaudeStorageProvider
-from agentpool_storage.models import StatsFilters
+from agentpool_storage.models import QueryFilters, StatsFilters
 
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from agentpool_storage.models import GroupBy
 
 
 def _user(
@@ -150,6 +152,64 @@ async def test_stats_grouped_by_time(
     filters = StatsFilters(cutoff=datetime(2000, 1, 1, tzinfo=UTC), group_by=group_by)  # type: ignore[arg-type]
     stats = await provider.get_session_stats(filters)
     assert {k: v["messages"] for k, v in stats.items()} == expected
+
+
+@pytest.mark.parametrize(
+    ("group_by", "key"),
+    [("hour", "2026-12-02 00:00"), ("day", "2026-12-02"), ("model", "opus")],
+)
+async def test_response_usage_across_midnight(tmp_path: Path, group_by: GroupBy, key: str) -> None:
+    project = tmp_path / "projects" / "-work"
+    project.mkdir(parents=True)
+    first = _assistant("a", "2026-12-01T23:59:59Z", "opus", (10, 3, 100, 7))
+    last = _assistant("b", "2026-12-02T00:00:01Z", "opus", (10, 8, 100, 7))
+    last["message"]["id"] = first["message"]["id"]
+    _write(project, "session", [first, last])
+    provider = ClaudeStorageProvider(ClaudeStorageConfig(path=str(tmp_path)))
+
+    filters = StatsFilters(cutoff=datetime(2026, 12, 1, tzinfo=UTC), group_by=group_by)
+    stats = await provider.get_session_stats(filters)
+    assert list(stats) == [key]
+    assert stats[key]["messages"] == 1
+    usage = stats[key]["usage"]
+    assert (usage.input_tokens, usage.output_tokens) == (117, 8)
+    assert (usage.cache_read_tokens, usage.cache_write_tokens) == (100, 7)
+
+
+async def test_session_keeps_blocks_but_counts_usage_once(tmp_path: Path) -> None:
+    project = tmp_path / "projects" / "-work"
+    project.mkdir(parents=True)
+    first = _assistant("a", "2026-12-01T10:00:01Z", "opus", (10, 3, 100, 7))
+    other = _assistant("b", "2026-12-01T10:00:02Z", "opus", (1, 1, 0, 0))
+    last = _assistant("c", "2026-12-01T10:00:03Z", "opus", (10, 8, 100, 7))
+    last["message"]["id"] = first["message"]["id"]
+    _write(project, "session", [dict(e, sessionId="session") for e in (first, other, last)])
+    provider = ClaudeStorageProvider(ClaudeStorageConfig(path=str(tmp_path)))
+
+    (session,) = await provider.get_sessions(QueryFilters())
+    assert [m.message_id for m in session["messages"]] == ["a", "b", "c"]
+    usage = session["token_usage"]
+    assert usage is not None
+    assert (usage.input_tokens, usage.output_tokens) == (118, 9)
+
+
+async def test_stats_keep_unidentified_entries_and_separate_files(tmp_path: Path) -> None:
+    project = tmp_path / "projects" / "-work"
+    project.mkdir(parents=True)
+    block = _assistant("a", "2026-12-01T10:00:00Z", "opus", (1, 2, 0, 0))
+    no_id = _assistant("b", "2026-12-01T10:00:01Z", "opus", (1, 2, 0, 0))
+    del no_id["message"]["id"]
+    _write(project, "one", [block, no_id, no_id])
+    partial = _assistant("c", "2026-12-01T10:00:02Z", "opus", (1, 0, 0, 0))
+    partial["message"]["usage"] = {"input_tokens": 1, "output_tokens": None}
+    _write(project, "two", [block, partial])
+    provider = ClaudeStorageProvider(ClaudeStorageConfig(path=str(tmp_path)))
+
+    filters = StatsFilters(cutoff=datetime(2026, 12, 1, tzinfo=UTC), group_by="agent")
+    stats = await provider.get_session_stats(filters)
+    assert stats["claude"]["messages"] == 5
+    assert stats["claude"]["usage"].input_tokens == 5
+    assert stats["claude"]["usage"].output_tokens == 8
 
 
 async def test_stats_cutoff(provider: ClaudeStorageProvider) -> None:
