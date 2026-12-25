@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+from contextvars import copy_context
 from dataclasses import dataclass
 from datetime import UTC, datetime
 import secrets
@@ -17,6 +18,7 @@ from agentpool.utils.network import BearerAuth, wait_until_started
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Sequence
+    from contextvars import Context
     import socket
     from types import TracebackType
 
@@ -47,9 +49,13 @@ def _tool_server_client():
 
 
 class _ExecutionContextMiddleware:
-    """ASGI middleware binding the active ``AgentContext`` for an execution token."""
+    """ASGI middleware running requests in the context of the execution they belong to.
 
-    def __init__(self, app: ASGIApp, contexts: dict[str, AgentContext]) -> None:
+    The server's own context is the one of the turn that started it: other turns have
+    another session, with its own environment (``use_session_environment``).
+    """
+
+    def __init__(self, app: ASGIApp, contexts: dict[str, Context]) -> None:
         self.app = app
         self._contexts = contexts
 
@@ -57,14 +63,14 @@ class _ExecutionContextMiddleware:
         if scope["type"] == "http":
             raw = dict(scope["headers"]).get(_EXECUTION_ID_HEADER_BYTES)
             exec_id = raw.decode("ascii", errors="ignore") if raw else None
-            ctx = self._contexts.get(exec_id) if exec_id else None
-            if ctx is not None:
-                token = _current_agent_ctx.set(ctx)
-                try:
-                    await self.app(scope, receive, send)
-                finally:
-                    _current_agent_ctx.reset(token)
+            if exec_id and (context := self._contexts.get(exec_id)) is not None:
+                request = self._handle(scope, receive, send)
+                # A copy for each request: a script's tool calls can overlap
+                await asyncio.create_task(request, context=context.copy())
                 return
+        await self._handle(scope, receive, send)
+
+    async def _handle(self, scope: Scope, receive: Receive, send: Send) -> None:
         await self.app(scope, receive, send)
 
 
@@ -241,7 +247,7 @@ class ToolServerLifecycleHandler:
         self._socket: socket.socket | None = None
         self.token = secrets.token_urlsafe(32)
         """Bearer token a caller must send."""
-        self._contexts: dict[str, AgentContext] = {}
+        self._contexts: dict[str, Context] = {}
 
     @property
     def url(self) -> str:
@@ -249,9 +255,14 @@ class ToolServerLifecycleHandler:
 
     @contextlib.contextmanager
     def register_context(self, ctx: AgentContext) -> Generator[str]:
-        """Register an ``AgentContext`` for one execution and yield its token."""
+        """Have the tool calls of one execution run with ``ctx``, in the caller's context.
+
+        Yields the token the execution's requests are recognized by.
+        """
         execution_id = secrets.token_urlsafe(24)
-        self._contexts[execution_id] = ctx
+        context = copy_context()
+        context.run(_current_agent_ctx.set, ctx)
+        self._contexts[execution_id] = context
         try:
             yield execution_id
         finally:
