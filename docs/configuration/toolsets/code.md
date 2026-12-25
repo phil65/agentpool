@@ -28,14 +28,33 @@ toolset = CodeTools()
 print(generate_tool_docs(toolset))
 ```
 
+## Formatting
+
+`format_code` runs the formatter and linter of the file's language on the file itself, in the
+agent's execution environment and with the settings of the project. The tool has to be installed
+there:
+
+| Files | Tool |
+|-------|------|
+| Python | `uv` with `ruff` |
+| JavaScript, TypeScript, JSON | `biome` |
+| HTML, CSS, Markdown, YAML, GraphQL | `prettier` |
+| TOML | `uv` with `tombi` |
+| C, C++ | `clang-format` |
+| Go | `gofmt` and `go` |
+| Rust | `rustfmt` (also formats the modules the file declares) |
+
+Safe fixes of the linter are saved too (e.g. removed unused imports), the issues it can't fix are
+part of the answer. If a tool fails, the file stays as it was.
+
 ## Security notes
 
-- `run_diagnostics` runs external checkers (ty, pyright, mypy, biome, oxlint, ...) in the
-  agent's execution environment. These programs read project configuration and may load
-  plugins, so the tool is an `execute` tool that requires confirmation when the agent uses
+- `format_code` and `run_diagnostics` run external programs (ruff, biome, prettier, ty, mypy,
+  oxlint, ...) in the agent's execution environment. These programs read project configuration
+  and may load plugins, so both are `execute` tools that require confirmation when the agent uses
   `requires_tool_confirmation: per_tool` (the default). Use `requires_tool_confirmation: never`
   only for trusted workspaces.
-- File names are passed to the checkers as separately quoted arguments, so names containing
+- File names are passed to the programs as separately quoted arguments, so names containing
   spaces or shell metacharacters (`;`, `$(...)`, backticks) are never interpreted by a shell.
 
 ## Configuration Reference
