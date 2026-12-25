@@ -320,6 +320,8 @@ class StorageManager:
 
         # For short prompts, use them directly as title (like Claude Code)
         if prompt_length < 60:  # noqa: PLR2004
+            if await self._has_title(session_id):  # Set by the user, say
+                return
             logger.info("Using short prompt as title", session_id=session_id, title=initial_prompt)
             await self.update_session_title(session_id, initial_prompt)
         # For longer prompts, generate semantic title if model configured
@@ -415,6 +417,13 @@ class StorageManager:
             limit=limit,
             current_session_only=current_session_only,
         )
+
+    async def _has_title(self, session_id: str) -> bool:
+        """Whether the session has a title already (not if none can be looked up)."""
+        try:
+            return bool(await self.get_session_title(session_id))
+        except Exception:  # noqa: BLE001
+            return False
 
     async def update_session_title(self, session_id: str, title: str) -> None:
         """Update conversation title in all providers.
@@ -937,7 +946,10 @@ class StorageManager:
 
     @method_spawner
     async def load_session(self, session_id: str) -> SessionData | None:
-        """Load session data by ID from the first provider that stores sessions.
+        """Load session data by ID from the first provider that has the session.
+
+        Besides the first one with this method only those that sessions are saved to are
+        asked: the session can be from before another provider was put first.
 
         Args:
             session_id: Session identifier
@@ -945,9 +957,16 @@ class StorageManager:
         Returns:
             Session data if found, None otherwise (also without such a provider)
         """
-        if (provider := self._session_provider("load_session")) is None:
-            return None
-        return await provider.load_session(session_id)
+        from agentpool_storage.base import StorageProvider
+
+        first = self._session_provider("load_session")
+        for provider in self.providers:
+            saves = type(provider).save_session is not StorageProvider.save_session
+            if not saves and provider is not first:
+                continue
+            if (data := await provider.load_session(session_id)) is not None:
+                return data
+        return None
 
     @method_spawner
     async def delete_session(self, session_id: str) -> bool:
