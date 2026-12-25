@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from fnmatch import fnmatch
+import glob
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
@@ -124,7 +125,7 @@ class ListDirectoryTool(Tool[ToolResult]):
                 )
 
             # Build glob path
-            glob_pattern = f"{path.rstrip('/')}/{pattern}"
+            glob_pattern = f"{glob.escape(path.rstrip('/'))}/{pattern}"
             paths = await fs._glob(glob_pattern, maxdepth=max_depth, detail=True)
             paths = await filter_listing_detail(fs, path, paths)
 
