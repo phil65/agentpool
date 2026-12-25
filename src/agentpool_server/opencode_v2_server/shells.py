@@ -98,6 +98,8 @@ class ShellProcess:
     process: asyncio.subprocess.Process | None = None
     done: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task[None] | None = None
+    ending: bool = False
+    """``task`` stopped waiting for the output. Cancelling it now would lose the end."""
 
     @property
     def size(self) -> int:
@@ -237,9 +239,11 @@ class ShellManager:
             await process.wait()
         except TimeoutError:
             status = "timeout"
+            entry.ending = True
             await _end(process)
         except asyncio.CancelledError:
             status = "killed"
+            entry.ending = True
             await _end(process)
         if entry.info.status == "killed":
             status = "killed"
@@ -286,7 +290,9 @@ class ShellManager:
             return
         _, pending = await asyncio.wait({entry.task}, timeout=END_GRACE_SECONDS)
         if pending:  # The output is still open, see _end
-            entry.task.cancel()
+            if not entry.ending:
+                entry.ending = True
+                entry.task.cancel()
             await asyncio.wait(pending, timeout=5)
 
     async def remove(self, shell_id: str) -> bool:
