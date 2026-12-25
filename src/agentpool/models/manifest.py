@@ -309,7 +309,7 @@ class AgentsManifest(Schema):
         ```
     """
 
-    jobs: dict[str, Job[Any]] = Field(default_factory=dict)
+    jobs: dict[str, Job[Any, Any]] = Field(default_factory=dict)
     """Pre-defined jobs, ready to be used by nodes."""
 
     mcp_servers: list[str | MCPServerConfig] = Field(
