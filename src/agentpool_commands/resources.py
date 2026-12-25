@@ -50,11 +50,11 @@ class ListResourcesCommand(NodeCommand):
 
             rows = []
             for entry in root:
-                protocol = entry["name"].removesuffix("://")
-                info = await fs._info(f"{protocol}://")
+                name = entry["name"].strip("/")
+                info = await fs._info(name)
 
                 rows.append({
-                    "Resource": protocol,
+                    "Resource": name,
                     "Type": info.get("type", "unknown"),
                     "URI": info.get("uri", ""),
                     "Description": info.get("description", ""),
@@ -68,25 +68,15 @@ class ListResourcesCommand(NodeCommand):
 
 
 class ShowResourceCommand(NodeCommand):
-    """Display detailed information and content of a specific resource.
+    """Display a resource, or a folder of one, and the files in it.
 
     Shows:
     - Resource metadata (type, URI, description)
-    - MIME type information
-    - Parameter support status
-    - Resource content (if loadable)
-
-    For resources that support parameters:
-    - Pass parameters as --param arguments
-    - Parameters are passed to resource loader
+    - Its files and folders
 
     Examples:
-      /show-resource config.yml               # Show configuration file
-      /show-resource template --date today    # Template with parameters
-      /show-resource image.png               # Show image details
-      /show-resource api --key value         # API with parameters
-
-    Note: Some resources might require parameters to be viewed.
+      /show-resource docs
+      /show-resource docs/guides
     """
 
     name = "show-resource"
@@ -102,7 +92,7 @@ class ShowResourceCommand(NodeCommand):
 
         Args:
             ctx: Command context
-            name: Resource name to show
+            name: Resource name to show (or resource/folder)
             **kwargs: Additional parameters for the resource
         """
         if ctx.context.pool is None:
@@ -112,7 +102,7 @@ class ShowResourceCommand(NodeCommand):
 
             # Get resource info
             try:
-                info = await fs._info(f"{name}://")
+                info = await fs._info(name)
             except Exception as e:  # noqa: BLE001
                 await ctx.print(f"❌ **Resource** `{name}` **not found:** {e}")
                 return
@@ -129,7 +119,7 @@ class ShowResourceCommand(NodeCommand):
 
             # Try to list contents
             try:
-                listing = await fs._ls(f"{name}://", detail=False)
+                listing = await fs._ls(name, detail=False)
                 if listing:
                     sections.extend(["\n# Contents:", "```", *listing, "```"])
             except Exception as e:  # noqa: BLE001
@@ -143,12 +133,11 @@ class ShowResourceCommand(NodeCommand):
 class AddResourceCommand(AgentCommand):
     """Add content from a resource to the next message.
 
-    Parameters are passed to the resource loader if supported.
-
     Examples:
-    /add-resource config.yml
-    /add-resource template --date today
-    /add-resource api_data --key value
+      /add-resource docs                   # All its files
+      /add-resource docs --pattern "*.md"  # Some of them
+      /add-resource docs/guide.md          # A file or folder
+      /add-resource docs/guides/*.md
     """
 
     name = "add-resource"
@@ -181,28 +170,30 @@ class AddResourceCommand(AgentCommand):
             registry = ctx.context.pool.vfs_registry
             history = ctx.context.agent.active_session.history
 
-            if path:
-                if "*" in path:
-                    # It's a pattern - use query
-                    files = await registry.query(resource_name, pattern=path)
-                    for file in files:
-                        content = await registry.get_content(resource_name, file)
-                        history.add_context_message(
-                            content, source=f"{resource_name}/{file}", **kwargs
-                        )
-                    msg = f"Added {len(files)} files from {resource_name!r} matching {path!r}"
-                else:
-                    # Specific file
-                    content = await registry.get_content(resource_name, path)
-                    history.add_context_message(content, source=f"{resource_name}/{path}", **kwargs)
-                    msg = f"Added '{resource_name}/{path}' to context"
+            if path and "*" not in path:  # A file or folder
+                files = [resource_path]
+            else:  # Those of the whole resource, or the ones matching the path
+                found = await registry.query(resource_name, pattern=path or pattern or "**/*")
+                files = [file.removeprefix("union://") for file in found]
+            contents: dict[str, str] = {}
+            skipped: list[str] = []
+            for file in files:
+                try:
+                    contents[file] = await registry.get_content(file)
+                except UnicodeDecodeError:
+                    if len(files) == 1:
+                        raise
+                    skipped.append(file)
+            for file, content in contents.items():  # Once all are read: all or none
+                history.add_context_message(content, source=file, **kwargs)
+            if path and "*" not in path:
+                msg = f"Added {resource_path!r} to context"
+            elif path:
+                msg = f"Added {len(contents)} files from {resource_name!r} matching {path!r}"
             else:
-                # Add all content from resource root
-                files = await registry.query(resource_name, pattern=pattern or "**/*")
-                for file in files:
-                    content = await registry.get_content(resource_name, file)
-                    history.add_context_message(content, source=f"{resource_name}/{file}", **kwargs)
-                msg = f"✅ **Added {len(files)} files from** `{resource_name}`"
+                msg = f"✅ **Added {len(contents)} files from** `{resource_name}`"
+            if skipped:
+                msg += f" (not text, left out: {', '.join(skipped)})"
 
             await ctx.print(msg)
 
