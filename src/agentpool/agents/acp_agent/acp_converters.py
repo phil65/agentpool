@@ -9,6 +9,7 @@ into ChatMessage objects.
 
 import base64
 from dataclasses import dataclass, field
+import re
 from typing import TYPE_CHECKING, Any, Literal, assert_never, overload
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -79,6 +80,7 @@ from agentpool.agents.events import (
     LocationContentItem,
     NoticeEvent,
     PartDeltaEvent,
+    PatchContentItem,
     PlanUpdateEvent,
     PromptSuggestionEvent,
     TerminalContentItem,
@@ -324,6 +326,73 @@ def convert_acp_locations(
     ]
 
 
+_PATCH_SECTION = re.compile(r"^diff --git .* (?:b/|(?=/))(.+)$", re.MULTILINE)
+"""Where the changes of a file begin in a git patch."""
+
+
+def _split_patch(patch: str, paths: Sequence[str]) -> list[str]:
+    """The part of a git patch that is about each of ``paths`` (empty: none).
+
+    The paths are absolute, those in the patch may be relative to any directory.
+    """
+    if len(paths) == 1:
+        return [patch]
+    headers = list(_PATCH_SECTION.finditer(patch))
+    ends = [*(header.start() for header in headers[1:]), len(patch)]
+    sections = {
+        header[1].rstrip("\r"): patch[header.start() : end]
+        for header, end in zip(headers, ends, strict=False)
+    }
+    parts = []
+    for path in paths:
+        full = "/" + path.replace("\\", "/").lstrip("/")
+        names = [name for name in sections if full.endswith("/" + name.lstrip("/"))]
+        parts.append(sections.pop(max(names, key=len)) if names else "")
+    return parts
+
+
+def _added_text(patch: str) -> str:
+    """The content of a file from the patch that adds it."""
+    lines: list[str] = []
+    in_hunk = False
+    for line in patch.split("\n"):  # Not splitlines: a line may have a form feed
+        if line.startswith("@@"):
+            in_hunk = True
+        elif in_hunk and line.startswith("+"):
+            lines.append(line[1:] + "\n")
+        elif in_hunk and line.startswith("\\") and lines:  # No newline at end of file
+            lines[-1] = lines[-1].removesuffix("\n")
+    return "".join(lines)
+
+
+def _convert_diff(diff: Diff) -> list[DiffContentItem | PatchContentItem]:
+    """The changed files of a diff.
+
+    Only an added file's content is known. The others must not look like it is, or a revert
+    would write something else into the file.
+    """
+    changes = [
+        change
+        for change in diff.changes
+        if isinstance(
+            change,
+            AddDiffChange | DeleteDiffChange | ModifyDiffChange | MoveDiffChange | CopyDiffChange,
+        )
+    ]
+    text = diff.patch.text if is_set(diff.patch) and diff.patch is not None else ""
+    patches = _split_patch(text, [change.path for change in changes])
+    items: list[DiffContentItem | PatchContentItem] = []
+    for change, patch in zip(changes, patches, strict=True):
+        match change:
+            case AddDiffChange(path=path):
+                items.append(DiffContentItem(path=path, new_text=_added_text(patch)))
+            case DeleteDiffChange(path=path):
+                items.append(PatchContentItem(path=path, patch=patch, status="deleted"))
+            case _:
+                items.append(PatchContentItem(path=change.path, patch=patch))
+    return items
+
+
 def convert_acp_content(content: Sequence[ToolCallContent] | None) -> list[ToolCallContentItem]:
     """Convert ACP v2 ToolCallContent list to native ToolCallContentItem list."""
     if not content:
@@ -334,24 +403,8 @@ def convert_acp_content(content: Sequence[ToolCallContent] | None) -> list[ToolC
         match item:
             case Terminal(terminal_id=terminal_id):
                 result.append(TerminalContentItem(terminal_id=terminal_id))
-            case Diff(changes=changes, patch=patch):
-                patch_text = patch.text if is_set(patch) and patch is not None else ""
-                for idx, change in enumerate(changes):
-                    if isinstance(
-                        change,
-                        AddDiffChange
-                        | DeleteDiffChange
-                        | ModifyDiffChange
-                        | MoveDiffChange
-                        | CopyDiffChange,
-                    ):
-                        result.append(
-                            DiffContentItem(
-                                path=change.path,
-                                old_text=None if isinstance(change, AddDiffChange) else "",
-                                new_text=patch_text if idx == 0 else "",
-                            )
-                        )
+            case Diff() as diff:
+                result.extend(_convert_diff(diff))
             case Content(content=TextContent(text=text)):
                 result.append(TextContentItem(text=text))
             case _:

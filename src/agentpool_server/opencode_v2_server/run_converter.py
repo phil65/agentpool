@@ -859,6 +859,8 @@ class RunEventConverter:
             tool.output = text
         elif text:
             tool.output += text
+        if event.replace_content and any(isinstance(i, PatchContentItem) for i in event.items):
+            tool.patches.clear()
         for item in event.items:
             match item:
                 case DiffContentItem():

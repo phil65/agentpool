@@ -9,6 +9,7 @@ import pytest
 from agentpool.agents.events import (
     AnswersContentItem,
     DiffContentItem,
+    PatchContentItem,
     PlanUpdateEvent,
     StatsContentItem,
     TextContentItem,
@@ -116,6 +117,22 @@ def test_repeated_diffs_of_a_file_are_one_diff_from_first_to_last() -> None:
     (file,) = (_success(emitted).metadata or {})["files"]
     assert (file["status"], file["additions"], file["deletions"]) == ("added", 1, 0)
     assert "+b" in file["patch"]
+
+
+def test_a_patch_that_is_sent_again_counts_once() -> None:
+    """ACP agents send a call's whole content with each update."""
+    converter, emitted = _converter()
+    first = PatchContentItem(path="/w/a.py", patch="@@ -1 +1 @@\n-1\n+2\n")
+    second = PatchContentItem(path="/w/a.py", patch="@@ -9 +9 @@\n-8\n+9\n")
+    updates = [
+        ToolCallProgressEvent(tool_call_id="c1", items=items, replace_content=True)
+        for items in ([first], [first, second], [])
+    ]
+    _run_tool(converter, "edit", {"path": "/w/a.py"}, *updates)
+    converter.finish()
+
+    files = (_success(emitted).metadata or {})["files"]
+    assert [file["patch"] for file in files] == [first.patch, second.patch]
 
 
 def test_a_shell_call_reports_its_exit_code() -> None:
