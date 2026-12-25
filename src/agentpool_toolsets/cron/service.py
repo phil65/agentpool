@@ -103,6 +103,8 @@ class CronService:
         """IDs of ours that were in the store file: one missing there was removed elsewhere."""
         self._unsaved: set[str] = set()
         """IDs of the jobs that changed since the store file was written."""
+        self._switched: set[str] = set()
+        """IDs of those that were enabled or disabled here (else the file's word counts)."""
         self._removed: set[str] = set()
         """IDs of the jobs removed since the store file was written."""
         self._elsewhere: set[str] = set()
@@ -183,6 +185,11 @@ class CronService:
             return
         self._drop_removed(stored)
         changed = {job.id: job for job in self._jobs if job.id in self._unsaved}
+        for job in stored:
+            mine = changed.get(job.id)
+            if mine and mine.enabled != job.enabled and job.id not in self._switched:
+                mine.enabled = job.enabled  # Another process switched it, maybe while it ran
+                mine.state.next_run_at = job.state.next_run_at
         jobs = [changed.get(job.id, job) for job in stored if job.id not in self._removed]
         known = {job.id for job in stored}
         jobs.extend(job for job in self._jobs if job.id not in known)
@@ -193,6 +200,7 @@ class CronService:
             return
         self._stored = {job.id for job in self._jobs}
         self._unsaved.clear()
+        self._switched.clear()
         self._removed.clear()
 
     # --- Lifecycle --------------------------------------------------------------------
@@ -349,6 +357,7 @@ class CronService:
         if job.schedule.kind == "at":
             job.state.next_run_at = None
             job.enabled = False
+            self._switched.add(job.id)
             self._clean_up(job)
         else:
             job.state.next_run_at = job.schedule.next_run(_now())
@@ -458,11 +467,18 @@ class CronService:
         """Enable or disable a job (None: no such job)."""
         if (job := self.get_job(job_id)) is None:
             return None
-        job.enabled = enabled
-        job.updated_at = _now()
-        job.state.next_run_at = job.schedule.next_run(_now()) if enabled else None
-        self._unsaved.add(job.id)
-        self._jobs_changed()
+        with file_lock(self.store_path):
+            with suppress(StoreUnreadableError):  # Saving logs it
+                other = next((j for j in self._read_store().jobs if j.id == job_id), None)
+                if other is not None and job_id not in self._unsaved:
+                    job.state = other.state  # Another process may run it now: keep its claim
+            job.enabled = enabled
+            job.updated_at = _now()
+            job.state.next_run_at = job.schedule.next_run(_now()) if enabled else None
+            self._unsaved.add(job_id)
+            self._switched.add(job_id)
+            self._write()
+        self._changed.set()
         return job
 
     async def run_job(self, job_id: str, *, force: bool = False) -> bool:

@@ -315,6 +315,33 @@ async def test_a_running_job_is_left_to_its_process(tmp_path: Path, kind: str):
 
 
 @pytest.mark.usefixtures("quick_looks")
+async def test_a_job_disabled_while_another_process_runs_it_stays_disabled(tmp_path: Path):
+    log: list[str] = []
+    a, b = windows = [Window(name, tmp_path / "s.json", log) for name in "ab"]
+    await a.service.start()
+    often = CronSchedule(kind="every", every=timedelta(milliseconds=50))
+    job = a.service.add_job("job", often, "x")
+    await b.service.start()
+    try:
+        await _wait_for(lambda: log)
+        other = b if log[0].startswith("a") else a
+        assert other.service.enable_job(job.id, enabled=False)
+        [stored] = CronStore.model_validate_json((tmp_path / "s.json").read_text()).jobs
+        assert stored.state.claimed_until is not None  # Still the other one's
+        for window in windows:
+            window.release.set()
+        await _wait_for(lambda: len(log) >= 2)
+        await asyncio.sleep(0.3)
+    finally:
+        for window in windows:
+            await window.service.stop()
+    assert len(log) == 2  # One run
+    [stored] = CronStore.model_validate_json((tmp_path / "s.json").read_text()).jobs
+    assert not stored.enabled
+    assert stored.state.last_run_at is not None
+
+
+@pytest.mark.usefixtures("quick_looks")
 @pytest.mark.parametrize("schedule", [None, DAILY], ids=["at", "cron"])
 async def test_a_process_goes_on_with_a_job_another_one_was_stopped_in(
     tmp_path: Path, schedule: CronSchedule | None
