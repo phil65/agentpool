@@ -62,6 +62,33 @@ async def _pool(worker: Agent[Any, str], tools: SubagentTools) -> AgentPool[None
     return pool
 
 
+@pytest.mark.parametrize("background", [False, True])
+@pytest.mark.parametrize(
+    ("team", "expected"), [("parallel", "first\n\nsecond"), ("chain", "second")]
+)
+async def test_team_task_results(team: str, expected: str, *, background: bool) -> None:
+    tools = SubagentTools()
+    first = Agent(name="worker", model=TestModel(custom_output_text="first"))
+    second = Agent(name="other", model=TestModel(custom_output_text="second"))
+    async with await _pool(first, tools) as pool:
+        await pool.add_agent(second)
+        pool.create_team([first, second], name="parallel")
+        pool.create_team_run([first, second], name="chain")
+        boss = pool.get_agent("boss")
+        assert isinstance(boss, Agent)
+        ctx = _context(boss, pool.sessions.create("boss"))
+        result = await tools.task(ctx, team, "work", "Team job", async_mode=background)
+        if background:
+            match = re.search(r"Task ID: (\S+)", result)
+            assert match is not None
+            task_id = match[1]
+            await asyncio.wait_for(tools._started[task_id].task, timeout=5)
+            output = await tools.read_task_output(ctx, task_id)
+            assert output == f"Status: completed\n\n{expected}"
+        else:
+            assert result == expected
+
+
 async def test_list_and_read_while_it_runs_and_after() -> None:
     release, tools = asyncio.Event(), SubagentTools()
     async with await _pool(_worker(release), tools) as pool:
