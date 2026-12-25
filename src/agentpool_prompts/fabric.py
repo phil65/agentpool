@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 class FabricPromptHub(BasePromptProvider):
     """Provider for prompts from Fabric GitHub repository."""
 
+    name = "fabric"
     _BASE_URL = "https://raw.githubusercontent.com/danielmiessler/fabric/main"
     _API_URL = "https://api.github.com/repos/danielmiessler/fabric/contents/data/patterns"
 

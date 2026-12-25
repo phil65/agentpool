@@ -106,6 +106,39 @@ async def test_serve_prompts_picks_the_served_prompts(
         assert sorted(prompt.name for prompt in await client.list_prompts()) == expected
 
 
+async def test_prompt_library_with_variables_exposes_arguments_and_renders() -> None:
+    from agentpool import AgentsManifest
+
+    manifest = AgentsManifest.model_validate({
+        "prompts": {
+            "system_prompts": {
+                "plain": {"content": "Be brief.", "category": "role"},
+                "review": {
+                    "content": "Review this {{ language }} code: {{ code }}",
+                    "category": "role",
+                },
+            }
+        }
+    })
+    pool = AgentPool(manifest)
+    server = MCPServer(pool, MCPPoolServerConfig(serve_prompts=True))
+    async with pool, Client(server.fastmcp) as client:
+        listed = {prompt.name: prompt for prompt in await client.list_prompts()}
+        plain_args = listed["plain"].arguments or []
+        review_args = listed["review"].arguments or []
+        assert plain_args == []
+        assert [(arg.name, arg.required) for arg in review_args] == [
+            ("code", True),
+            ("language", True),
+        ]
+        plain_res = await client.get_prompt("plain")
+        review_res = await client.get_prompt("review", {"language": "Go", "code": "x"})
+    assert isinstance(plain_res.messages[0].content, types.TextContent)
+    assert plain_res.messages[0].content.text == "Be brief."
+    assert isinstance(review_res.messages[0].content, types.TextContent)
+    assert review_res.messages[0].content.text == "Review this Go code: x"
+
+
 @pytest.mark.parametrize(
     ("cors_origins", "origin", "allowed"),
     [

@@ -39,10 +39,19 @@ class LangfusePromptHub(BasePromptProvider):
         variables: dict[str, Any] | None = None,
     ) -> str:
         """Get and optionally compile a prompt from Langfuse."""
+        version_num: int | None = None
+        label: str | None = None
+        if version:
+            stripped = version[1:] if version.startswith(("v", "V")) else version
+            if stripped.isdigit():
+                version_num = int(stripped)
+            else:
+                label = version
         prompt = self._client.get_prompt(
             name,
             type="text",
-            version=int(version) if version else None,
+            version=version_num,
+            label=label,
             cache_ttl_seconds=self.config.cache_ttl_seconds,
             max_retries=self.config.max_retries,
             fetch_timeout_seconds=self.config.fetch_timeout_seconds,
@@ -54,11 +63,19 @@ class LangfusePromptHub(BasePromptProvider):
     async def list_prompts(self) -> list[str]:
         """List available prompts from Langfuse."""
         try:
-            response = self._api_client.prompts.list()
-            return [prompt_meta.name for prompt_meta in response.data]
+            names: list[str] = []
+            page = 1
+            while True:
+                response = self._api_client.prompts.list(page=page)
+                names.extend(prompt_meta.name for prompt_meta in response.data)
+                if page >= response.meta.total_pages or not response.data:
+                    break
+                page += 1
         except Exception:  # noqa: BLE001
             # Fallback to empty list if listing fails
             return []
+        else:
+            return names
 
 
 if __name__ == "__main__":
