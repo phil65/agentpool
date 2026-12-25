@@ -18,6 +18,7 @@ import pytest
 
 from agentpool.agents.events import (
     AnswersContentItem,
+    ProgramCallsContentItem,
     StatsContentItem,
     TextContentItem,
     ToolCallProgressEvent,
@@ -205,3 +206,18 @@ async def test_question_answers_are_not_shown_in_acp() -> None:
     updates = await collect_updates(converter, answered)
     assert all(u.content is MISSING for u in updates if isinstance(u, v2.ToolCallSessionUpdate))
     assert not converter._tool_states["q1"].has_content
+
+
+@pytest.mark.anyio
+async def test_calls_of_a_program_are_shown_once_in_acp() -> None:
+    """They come as text too: the calls item adds no ACP content."""
+    converter = ACPEventConverter()
+    start = ToolCallStartEvent(tool_call_id="x1", tool_name="execute", title="x", raw_input={})
+    calls = ProgramCallsContentItem(calls=[{"tool": "read", "status": "completed"}])
+    progress = ToolCallProgressEvent(
+        tool_call_id="x1", items=[calls, TextContentItem(text="- read")]
+    )
+    await collect_updates(converter, start)
+    [update] = await collect_updates(converter, progress)
+    assert isinstance(update, v2.ToolCallSessionUpdate)
+    assert update.content == [v2.Content(content=v2.TextContent(text="- read"))]

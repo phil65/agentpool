@@ -10,6 +10,7 @@ from agentpool.agents.events import (
     AnswersContentItem,
     DiffContentItem,
     PlanUpdateEvent,
+    ProgramCallsContentItem,
     StatsContentItem,
     TextContentItem,
     ToolCallCompleteEvent,
@@ -459,3 +460,23 @@ def test_question_answers_go_to_the_question_renderer(tool: str) -> None:
     success = _success(emitted)
     assert success.metadata is not None
     assert success.metadata["answers"] == [["MariaDB"]]
+
+
+def test_the_calls_of_a_program_go_to_the_execute_renderer() -> None:
+    """#148.1: OpenCode's execute part draws the calls in ``metadata.toolCalls``."""
+    converter, emitted = _converter()
+    calls = [
+        {"tool": "read", "status": "completed", "input": {"path": "a.py"}},
+        {"tool": "shell", "status": "running", "input": {"command": "ls"}},
+    ]
+    first, both = (
+        ToolCallProgressEvent(tool_call_id="c1", items=[ProgramCallsContentItem(calls=made)])
+        for made in (calls[:1], calls)
+    )
+    _run_tool(converter, "execute", {"code": "..."}, first, both)
+
+    progress = [d.metadata.get("toolCalls") for c, d in emitted if c is models.SessionToolProgress]
+    assert progress[-2:] == [calls[:1], calls]  # Listed while the program runs
+    success = _success(emitted)
+    assert success.metadata is not None
+    assert success.metadata["toolCalls"] == calls

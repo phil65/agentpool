@@ -9,6 +9,7 @@ from agentpool.agents.events import (
     DiffContentItem,
     PatchContentItem,
     PlanUpdateEvent,
+    ProgramCallsContentItem,
     StatsContentItem,
     TextContentItem,
     ToolCallProgressEvent,
@@ -161,7 +162,8 @@ def test_execute_shows_its_programs_calls_files_and_output() -> None:
     [event] = tool_metadata_events("t", "execute", {"code": "..."}, metadata, output="done")
     assert isinstance(event, ToolCallProgressEvent)
     assert event.title == "4 tool calls: shell, grep, edit, agentpool-tools.whoami"
-    [listed, patch, output] = event.items
+    [program, listed, patch, output] = event.items
+    assert program == ProgramCallsContentItem(calls=calls)
     assert listed == TextContentItem(
         text="- `ls -la`\n- grep: foo\n- edit: a.py (failed)\n"
         "- agentpool-tools.whoami (interrupted)"

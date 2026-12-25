@@ -18,6 +18,7 @@ they do through events while they run, and the V2 server derives OpenCode's tool
 | `PlanUpdateEvent` of the call | `metadata.todos`; for a tool not shown as `todowrite`, also an extra `todowrite` part after it |
 | `StatsContentItem` (latest of the call) | `metadata.matches` (matching lines), `metadata.count` (files / entries), `metadata.truncated`: the grep and glob renderers show "(N matches)" |
 | `AnswersContentItem` (question tool, Claude Code `AskUserQuestion`, OpenCode V2 agent's `question`) | `metadata.answers` (one list per question): the question renderer lists the answers ("# Questions") instead of "Asked N questions" |
+| `ProgramCallsContentItem` (OpenCode V2 agent's `execute`; latest of the call) | `metadata.toolCalls` (`tool`, `status`, `input`, `metadata`): the execute renderer lists the calls its program made; the context breakdown sorts the call by them |
 | text items, process output | `metadata.output` (the web client shows it while the call runs) |
 | progress title | `metadata.title` (V2 has no title field; kept for other readers) |
 | `TaskStartedEvent` / `SubAgentEvent` of the call | `metadata.sessionID`, `metadata.status` (`running`, then `completed`, `error` or `cancelled`; a background task's stays `running`) |
@@ -76,6 +77,7 @@ shown as `read` (as OpenCode itself does since its list tool went in 2026-04).
 | `write` | `input.path`, `input.content`; `metadata.diagnostics` | `write`, `Write` |
 | `grep` / `glob` | `input.pattern/path/include`; `metadata.matches` / `metadata.count` (0 is not shown) | `grep` (matches), `Grep` (matches in content and count mode; its default files mode has only a file count, which the grep renderer doesn't show), `Glob` (count) |
 | `todowrite` | `input.todos` (`{content, status}`): checklist, TUI sidebar, web todo dock (the latest completed `todowrite`) | `set_plan` (`entries` -> `todos`), Claude Code `TodoWrite`. Other tools that change the plan (the step plan tools `add_plan_entry`, `update_plan_entry`, `remove_plan_entry`) keep their own line and are followed by a `todowrite` part (`<call id>-plan`) with the whole plan |
+| `execute` | `metadata.toolCalls`, `metadata.files`, `metadata.error` (not sent) | OpenCode V2 agent's `execute`; `execute_code` (no calls listed) |
 | `skill` | `metadata.name` or `input.id` | `load_skill`, `Skill` |
 | `subagent` | `input.agent/description`; `metadata.sessionID` (child session link, click to open), `metadata.status` | `task`, `Task`, `Agent` |
 | `webfetch` / `websearch` | `input.url` / `input.query`; `metadata.provider` | `WebFetch`, `WebSearch`, Codex `web_search` |

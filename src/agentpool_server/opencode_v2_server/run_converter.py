@@ -41,6 +41,7 @@ from agentpool.agents.events import (
     NoticeEvent,
     PatchContentItem,
     PlanUpdateEvent,
+    ProgramCallsContentItem,
     RetryEvent,
     RunErrorEvent,
     StatsContentItem,
@@ -212,6 +213,7 @@ def _content_item_text(item: ToolCallContentItem) -> str:
             | TerminalContentItem()
             | StatsContentItem()
             | AnswersContentItem()
+            | ProgramCallsContentItem()
         ):
             return ""
 
@@ -242,6 +244,8 @@ class _ToolState:
     """The latest result stats (OpenCode's grep / glob counts)."""
     answers: list[list[str]] | None = None
     """The user's answers to the call's questions (OpenCode's question renderer)."""
+    program_calls: list[dict[str, Any]] | None = None
+    """The calls made by the program the call runs (OpenCode's execute renderer)."""
 
 
 @dataclass
@@ -598,6 +602,8 @@ class RunEventConverter:
             metadata["truncated"] = stats.truncated
         if tool.answers is not None:
             metadata["answers"] = tool.answers
+        if tool.program_calls is not None:
+            metadata["toolCalls"] = tool.program_calls
         if (link := self.child_links.get(tool.call_id)) is not None:
             metadata.update(link)
         return metadata
@@ -869,6 +875,8 @@ class RunEventConverter:
                     tool.stats = item
                 case AnswersContentItem(answers=answers):
                     tool.answers = answers
+                case ProgramCallsContentItem(calls=calls):
+                    tool.program_calls = calls
         if (process := event.process) is not None:
             if process.exit_code is not None:
                 tool.exit = process.exit_code
