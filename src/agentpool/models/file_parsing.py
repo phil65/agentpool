@@ -37,6 +37,18 @@ PERMISSION_MODE_MAP: dict[str, Literal["always", "never", "per_tool"]] = {
     # 'plan' and 'ignore' don't map well, default to per_tool
 }
 
+# NativeAgentConfig fields which the other formats neither define nor pass through
+NATIVE_ONLY_FIELDS = {
+    "requires_tool_confirmation",
+    "mcp_servers",
+    "environment",
+    "system_prompt",
+    "capabilities",
+    "capability_types",
+    "connections",
+    "model_providers",
+}
+
 # Fields that pass through directly to NativeAgentConfig
 PASSTHROUGH_FIELDS = {
     "toolsets",
@@ -95,7 +107,7 @@ def detect_format(metadata: dict[str, Any]) -> AgentFileFormat:
         metadata: Parsed YAML frontmatter
 
     Returns:
-        Detected format: "claude", "opencode", or "agentpool"
+        Detected format: "claude", "opencode", or "native"
     """
     # OpenCode indicators
     is_opencode = (
@@ -109,6 +121,22 @@ def detect_format(metadata: dict[str, Any]) -> AgentFileFormat:
     # Native format indicators (agentpool specific fields)
     native_fields = {"toolsets", "session", "knowledge", "workers", "triggers"}
     if any(field in metadata for field in native_fields):
+        return "native"
+
+    # The native parser does not translate Claude Code syntax, so such files stay "claude"
+    model = metadata.get("model")
+    if "permissionMode" in metadata or model == "inherit" or model in CLAUDE_MODEL_ALIASES:
+        return "claude"
+
+    # Native tools are mappings (Claude Code lists tool names), native hook events are
+    # snake_case (Claude Code uses PascalCase)
+    tools = metadata.get("tools")
+    hooks = metadata.get("hooks")
+    if (
+        any(field in metadata for field in NATIVE_ONLY_FIELDS)
+        or (isinstance(tools, list) and any(isinstance(tool, dict) for tool in tools))
+        or (isinstance(hooks, dict) and any("_" in str(event) for event in hooks))
+    ):
         return "native"
 
     # Default to Claude Code format

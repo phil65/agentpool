@@ -393,3 +393,30 @@ async def test_opencode_permission_rules_become_hooks():
     assert await decide("write") == "deny"
     assert await decide("bash") == "ask"
     assert await decide("read") in (None, "allow")
+
+
+@pytest.mark.parametrize(
+    "frontmatter",
+    [
+        "tools:\n  - type: file_access",
+        "requires_tool_confirmation: always\ntools:\n  - type: file_access",
+        "requires_tool_confirmation: always",
+        "hooks:\n  pre_tool_use:\n    - {type: command, command: 'true'}",
+    ],
+)
+def test_auto_detected_native_agent_keeps_its_settings(tmp_path, frontmatter):
+    """A native file without `session` etc. must not be read as Claude Code (#160)."""
+    path = tmp_path / "worker.md"
+    path.write_text(f"---\nmodel: test\n{frontmatter}\n---\nYou are a worker.\n", "utf-8")
+
+    assert parse_agent_file(str(path)) == parse_agent_file(str(path), file_format="native")
+
+
+@pytest.mark.parametrize("frontmatter", ["model: sonnet", "model: test\npermissionMode: default"])
+def test_claude_syntax_is_still_read_as_claude(tmp_path, frontmatter):
+    path = tmp_path / "reviewer.md"
+    path.write_text(f"---\n{frontmatter}\nmcp_servers: []\n---\nReview.\n", "utf-8")
+
+    config = parse_agent_file(str(path))
+
+    assert config == parse_agent_file(str(path), file_format="claude")
