@@ -217,6 +217,31 @@ def _sessions_metadata(paths: Sequence[Path]) -> list[SessionMetadata]:
     return result
 
 
+def _session_data(meta: SessionMetadata) -> SessionData:
+    """A transcript's metadata as session data."""
+    from agentpool.sessions.models import SessionData
+
+    now = get_now()
+    created_at = (
+        parse_iso_timestamp(meta.first_timestamp, fallback=now) if meta.first_timestamp else now
+    )
+    last_active = (
+        parse_iso_timestamp(meta.last_timestamp, fallback=created_at)
+        if meta.last_timestamp
+        else created_at
+    )
+    return SessionData(
+        session_id=meta.session_id,
+        agent_name="claude_code",
+        cwd=meta.cwd or "",
+        created_at=created_at,
+        last_active=last_active,
+        metadata={"title": meta.title, "message_count": meta.message_count}
+        if meta.title
+        else {"message_count": meta.message_count},
+    )
+
+
 def _parse_session_full(session_id: str, session_path: Path) -> ParsedSession | None:
     """Parse a session file fully, including message conversion.
 
@@ -492,36 +517,30 @@ class ClaudeStorageProvider(StorageProvider):
         """List session IDs from Claude storage."""
         return [sid for sid, _ in self._list_sessions()]
 
+    async def list_sessions(
+        self,
+        *,
+        agent_name: str | None = None,
+        cwd: str | None = None,
+        limit: int | None = None,
+    ) -> list[SessionData]:
+        """Claude Code's sessions, the last active first (in one pass over the transcripts).
+
+        They are the CLI's, of no agent in particular: ``agent_name`` doesn't matter.
+        """
+        paths = [path for _, path in self._list_sessions()]
+        found = await asyncio.to_thread(_sessions_metadata, paths)  # Can be 100s of MB
+        sessions = [_session_data(meta) for meta in found]
+        sessions.sort(key=lambda data: data.last_active, reverse=True)
+        return [data for data in sessions if cwd is None or data.cwd == cwd][:limit]
+
     async def load_session(self, session_id: str) -> SessionData | None:
         """Load session data from Claude storage metadata."""
-        from agentpool.sessions.models import SessionData
-
         session_path = self._find_session_path(session_id)
         if not session_path:
             return None
         found = await asyncio.to_thread(_sessions_metadata, [session_path])  # Can be 100s of MB
-        if not found:
-            return None
-        meta = found[0]
-        now = get_now()
-        created_at = (
-            parse_iso_timestamp(meta.first_timestamp, fallback=now) if meta.first_timestamp else now
-        )
-        last_active = (
-            parse_iso_timestamp(meta.last_timestamp, fallback=created_at)
-            if meta.last_timestamp
-            else created_at
-        )
-        return SessionData(
-            session_id=meta.session_id,
-            agent_name="claude_code",
-            cwd=meta.cwd or "",
-            created_at=created_at,
-            last_active=last_active,
-            metadata={"title": meta.title, "message_count": meta.message_count}
-            if meta.title
-            else {"message_count": meta.message_count},
-        )
+        return _session_data(found[0]) if found else None
 
     async def filter_messages(self, query: SessionQuery) -> list[ChatMessage[str]]:
         """Filter messages based on query.

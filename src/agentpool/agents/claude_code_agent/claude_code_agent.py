@@ -1742,20 +1742,12 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         limit: int | None = None,
     ) -> list[SessionData]:
         """List sessions from Claude storage (~/.claude/projects/)."""
-        storage = self._claude_history
-        result: list[SessionData] = []
         default_cwd = str(self.env.cwd or Path.cwd())
-        for session_id in await storage.list_session_ids(agent_name=self.name):
-            if session_data := await storage.load_session(session_id):
-                if not session_data.cwd:
-                    session_data = session_data.model_copy(update={"cwd": default_cwd})
-                if cwd is not None and session_data.cwd != cwd:
-                    continue
-                result.append(session_data)
-                if limit is not None and len(result) >= limit:
-                    break
-        result.sort(key=lambda s: s.updated_at or "", reverse=True)
-        return result
+        result = [
+            data if data.cwd else data.model_copy(update={"cwd": default_cwd})
+            for data in await self._claude_history.list_sessions()  # Newest first
+        ]
+        return [data for data in result if cwd is None or data.cwd == cwd][:limit]
 
     async def start_new_session(self) -> None:
         """Start a fresh Claude Code session instead of resuming the current one."""
