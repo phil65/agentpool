@@ -52,6 +52,9 @@ class ResolvedConfig:
     primary_path: str | None = None
     """The primary config path (explicit or project, used for relative path resolution)."""
 
+    warnings: list[str] = field(default_factory=list)
+    """Problems that didn't prevent the resolution, for the user to see."""
+
     @property
     def source_paths(self) -> list[str]:
         """Get list of all config file paths that contributed."""
@@ -216,6 +219,10 @@ def resolve_config(  # noqa: PLR0915
     This allows built-in defaults to provide a working configuration when
     the user hasn't configured anything, without polluting user configs.
 
+    A config that can't be loaded is an error. Only a broken global config, which other
+    layers may do without, is skipped with a warning, unless the fallback would then replace
+    the agents it may define.
+
     Args:
         explicit_path: Explicit config path (highest precedence)
         fallback_config: Fallback config used ONLY if no agents defined elsewhere
@@ -227,8 +234,9 @@ def resolve_config(  # noqa: PLR0915
         ResolvedConfig with merged data and layer information
 
     Raises:
-        ValueError: If explicit_path is provided but cannot be loaded
+        ValueError: If a config cannot be loaded
     """
+    global_error: ValueError | None = None
     layers: list[ConfigLayer] = []
     merged_data: dict[str, Any] = {}
     primary_path: str | None = None
@@ -248,51 +256,50 @@ def resolve_config(  # noqa: PLR0915
                 layer = ConfigLayer("global", str(global_path), data)
                 layers.append(layer)
                 merged_data = _deep_merge(merged_data, data)
-            except ValueError:
-                pass  # Global config errors are non-fatal
+            except ValueError as e:
+                global_error = e
 
     # 2. Custom config from environment variable
     custom_path = os.environ.get(ENV_CONFIG_PATH)
     if custom_path:
         try:
             data = _load_yaml_data(custom_path)
-            layer = ConfigLayer("custom", custom_path, data)
-            layers.append(layer)
-            merged_data = _deep_merge(merged_data, data)
-            primary_path = custom_path  # Custom config can be primary
-        except ValueError:
-            pass  # Custom config errors are non-fatal
+        except ValueError as e:
+            raise ValueError(f"{ENV_CONFIG_PATH}: {e}") from e
+        layer = ConfigLayer("custom", custom_path, data)
+        layers.append(layer)
+        merged_data = _deep_merge(merged_data, data)
+        primary_path = custom_path  # Custom config can be primary
 
     # 2b. Inline config from environment variable (highest custom precedence)
     inline_content = os.environ.get(ENV_CONFIG_CONTENT)
     if inline_content:
-        try:
-            import yaml
+        import yaml
 
+        try:
             data = yaml.safe_load(inline_content)
-            if isinstance(data, dict):
-                layer = ConfigLayer("custom", None, data)
-                layers.append(layer)
-                merged_data = _deep_merge(merged_data, data)
-        except yaml.YAMLError, TypeError, ValueError:
-            pass  # Inline config errors are non-fatal
+        except (yaml.YAMLError, TypeError, ValueError) as e:
+            raise ValueError(f"Failed to load config from {ENV_CONFIG_CONTENT}: {e}") from e
+        if data is not None:
+            if not isinstance(data, dict):
+                msg = f"{ENV_CONFIG_CONTENT} must be a mapping, got {type(data).__name__}"
+                raise ValueError(msg)
+            layer = ConfigLayer("custom", None, data)
+            layers.append(layer)
+            merged_data = _deep_merge(merged_data, data)
 
     # 3. Project config
     if include_project and explicit_path is None:
         project_path = find_project_config(project_dir)
         if project_path is not None:
-            try:
-                data = _load_yaml_data(project_path)
-                layer = ConfigLayer("project", str(project_path), data)
-                layers.append(layer)
-                merged_data = _deep_merge(merged_data, data)
-                primary_path = str(project_path)
-            except ValueError:
-                pass  # Project config errors are non-fatal
+            data = _load_yaml_data(project_path)
+            layer = ConfigLayer("project", str(project_path), data)
+            layers.append(layer)
+            merged_data = _deep_merge(merged_data, data)
+            primary_path = str(project_path)
 
     # 4. Explicit config (highest precedence)
     if explicit_path is not None:
-        # Explicit config MUST load successfully
         data = _load_yaml_data(explicit_path)
         layer = ConfigLayer("explicit", str(explicit_path), data)
         layers.append(layer)
@@ -302,6 +309,8 @@ def resolve_config(  # noqa: PLR0915
     # 5. Fallback config - ONLY if no agents defined in any layer
     # This ensures built-in defaults don't pollute user configurations
     has_agents = bool(merged_data.get("agents")) or bool(merged_data.get("file_agents"))
+    if global_error is not None and not has_agents and fallback_config is not None:
+        raise global_error  # The user's agents may be in there
     if not has_agents and fallback_config is not None:
         try:
             data = _load_yaml_data(fallback_config)
@@ -315,10 +324,12 @@ def resolve_config(  # noqa: PLR0915
         except ValueError:
             pass  # Fallback config errors are non-fatal
 
+    warnings = [f"Ignoring the global config: {global_error}"] if global_error else []
     return ResolvedConfig(
         data=merged_data,
         layers=layers,
         primary_path=primary_path,
+        warnings=warnings,
     )
 
 
@@ -342,6 +353,9 @@ def resolve_config_for_server(
 
     Returns:
         ResolvedConfig with merged data
+
+    Raises:
+        ValueError: If a config cannot be loaded
     """
     return resolve_config(
         explicit_path=explicit_path,
