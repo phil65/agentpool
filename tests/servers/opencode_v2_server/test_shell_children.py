@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from agentpool_server.opencode_v2_server import shells
 from agentpool_server.opencode_v2_server.shells import ShellManager
 
 from .conftest import create_session, messages, wait_for
@@ -110,6 +111,45 @@ async def test_a_child_that_gets_away_does_not_hold_up_the_end(tmp_path: Path, h
             await getattr(manager, how)(entry.info.id)
         assert entry.done.is_set()
         assert entry.info.status == ("timeout" if how == "timeout" else "killed")
+        assert kinds.count("shell.exited") == 1
+    finally:
+        os.kill(int(entry.output), signal.SIGKILL)
+
+
+@pytest.mark.skipif(shutil.which("setsid") is None, reason="needs setsid")
+@pytest.mark.parametrize("timeout", [None, 1000])
+async def test_ending_twice_does_not_lose_the_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, timeout: int | None
+) -> None:
+    """The second request comes while the first (or the timeout) still kills, as on Windows."""
+    kinds: list[str] = []
+    manager = ShellManager(publish=lambda event, kind, directory: kinds.append(kind))
+    ending, killed = asyncio.Event(), asyncio.Event()
+
+    async def slow_kill(process: asyncio.subprocess.Process) -> None:
+        await kill_tree(process)
+        if asyncio.current_task() is entry.task:
+            ending.set()
+            await killed.wait()
+
+    kill_tree = shells._kill_tree
+    monkeypatch.setattr(shells, "_kill_tree", slow_kill)
+    monkeypatch.setattr(shells, "END_GRACE_SECONDS", 0.05)
+    command = "setsid sh -c 'echo $$; exec sleep 30' & sleep 30"
+    entry = await manager.start(command, directory=str(tmp_path), timeout=timeout)
+
+    async def child_runs() -> bool:
+        return entry.output.endswith(b"\n")
+
+    await wait_for(child_runs)
+    try:
+        requests = [] if timeout else [asyncio.create_task(manager.kill(entry.info.id))]
+        await asyncio.wait_for(ending.wait(), 10)
+        requests.append(asyncio.create_task(manager.remove(entry.info.id)))
+        await asyncio.sleep(0.3)  # Longer than the second one waits for the output
+        killed.set()
+        await asyncio.wait_for(asyncio.gather(*requests), 10)
+        assert entry.done.is_set()
         assert kinds.count("shell.exited") == 1
     finally:
         os.kill(int(entry.output), signal.SIGKILL)
