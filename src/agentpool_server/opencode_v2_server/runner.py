@@ -61,6 +61,8 @@ from opencode_v2_sdk.models import (
     SessionExecutionSucceededData,
     SessionIdle,
     SessionIdleData,
+    SessionInboxCancelled,
+    SessionInboxCancelledData,
     SessionInboxCompaction,
     SessionInboxDelivered,
     SessionInboxDeliveredData,
@@ -221,6 +223,8 @@ class SessionRunner:
     _turns_ended: int = 0
     _pending_steers: dict[str, SteerHandle] = field(default_factory=dict)
     _steer_to_inbox: dict[str, str] = field(default_factory=dict)
+    _cancelled_steers: set[str] = field(default_factory=set)
+    """Inbox IDs of steers to cancel that the backend can't give back."""
     compaction_pipeline: CompactionPipeline | None = None
     """Pipeline for manual compaction (defaults to a summarizing pipeline)."""
     environment: dict[str, str] = field(default_factory=dict)
@@ -385,6 +389,26 @@ class SessionRunner:
                 SessionInboxDeliveredData(session_id=self.session.id, inbox_id=inbox_id),
             )
 
+    def _cancel_inbox(self, inbox_id: str) -> None:
+        """Mark ``inbox_id`` cancelled if it is still pending in the session inbox."""
+        if inbox_id in self.session.projection.inbox:
+            self.session.emit(
+                SessionInboxCancelled,
+                SessionInboxCancelledData(session_id=self.session.id, inbox_id=inbox_id),
+            )
+
+    async def cancel_input(self, inbox_id: str) -> None:
+        """Cancel a pending input.
+
+        A steer the backend can't give back (Codex) stays in the inbox: it is delivered if
+        the turn still takes it in, else cancelled when the turn ends.
+        """
+        await self.withdraw_steer(inbox_id)
+        if inbox_id in self._pending_steers:
+            self._cancelled_steers.add(inbox_id)
+        else:
+            self._cancel_inbox(inbox_id)
+
     def _on_steer_inserted(self, steer_id: str) -> None:
         """Emit ``SessionInboxDelivered`` once the backend actually inserted the steer."""
         inbox_id = self._steer_to_inbox.pop(steer_id, None)
@@ -398,9 +422,12 @@ class SessionRunner:
         pending = list(self._pending_steers.items())
         self._pending_steers.clear()
         self._steer_to_inbox.clear()
+        cancelled, self._cancelled_steers = self._cancelled_steers, set()
         for inbox_id, handle in pending:
             if handle.outcome == "inserted":
                 self._deliver_inbox(inbox_id)
+            elif inbox_id in cancelled:
+                self._cancel_inbox(inbox_id)
 
     async def withdraw_steer(self, inbox_id: str) -> bool:
         """Best-effort revoke an in-flight steer (cancelled or changed back to queued)."""

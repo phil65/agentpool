@@ -48,8 +48,6 @@ from opencode_v2_sdk.models import (
     SessionCreateBody,
     SessionCreateResponse,
     SessionGetResponse,
-    SessionInboxCancelled,
-    SessionInboxCancelledData,
     SessionInboxDeliveryChanged,
     SessionInboxDeliveryChangedData,
     SessionInboxEnqueued,
@@ -423,13 +421,7 @@ async def session_inbox_cancel(session: SessionDep, inbox_id: str, state: StateD
     """Cancel a pending input."""
     if inbox_id not in session.projection.inbox:
         raise message_not_found(session.id, inbox_id)
-    if (runner := state.runners.get(session.id)) is not None:
-        await runner.withdraw_steer(inbox_id)
-    if inbox_id in session.projection.inbox:
-        session.emit(
-            SessionInboxCancelled,
-            SessionInboxCancelledData(session_id=session.id, inbox_id=inbox_id),
-        )
+    await state.runner(session).cancel_input(inbox_id)
     return _no_content()
 
 

@@ -5,7 +5,8 @@ import base64
 from typing import TYPE_CHECKING, Any
 
 from pydantic_ai import ModelRequest, UserPromptPart
-from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
+import pytest
 
 from agentpool import Agent
 from agentpool_server.opencode_v2_server.interactions import PermissionRegistry
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
     from httpx2 import AsyncClient
     from pydantic_ai import ModelMessage
 
+    from agentpool.agents.prompt_injection import SteerHandle
     from agentpool_server.opencode_v2_server.state import ServerState
 
 
@@ -400,8 +402,6 @@ async def test_steered_prompt_inserted_mid_turn_delivers_once(
     client: AsyncClient, pool: Any
 ) -> None:
     """#116: a steer inserted at a safe point delivers in the same turn and does not replay."""
-    from pydantic_ai.models.function import DeltaToolCall
-
     tool_started = asyncio.Event()
     release_tool = asyncio.Event()
     seen: list[list[str]] = []
@@ -496,3 +496,55 @@ async def test_patch_delivery_to_steer_keeps_uninserted_item_on_interrupt(
     release.set()
     await prompt_and_wait(client, sid, "AFTER")
     assert any(any("PROMOTED" in t for t in call) for call in seen)
+
+
+@pytest.mark.parametrize("taken_in", [True, False])
+async def test_cancelling_a_steer_the_backend_keeps(
+    client: AsyncClient, pool: Any, monkeypatch: pytest.MonkeyPatch, taken_in: bool
+) -> None:
+    """Codex can't give back a steer: it is only cancelled if the turn ends without it."""
+    started, release = asyncio.Event(), asyncio.Event()
+    seen: list[str] = []
+
+    async def slow_tool() -> str:
+        """Take until released."""
+        started.set()
+        await release.wait()
+        return "tool-done"
+
+    async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        parts = [p for m in messages for p in m.parts if isinstance(p, UserPromptPart)]
+        seen.append(" ".join(str(p.content) for p in parts))
+        if taken_in and len(seen) == 1:
+            yield {0: DeltaToolCall(name="slow_tool", json_args="{}", tool_call_id="c1")}
+        elif len(seen) == 1:
+            await slow_tool()
+            yield "ok"
+        else:
+            yield "ok"
+
+    agent = pool.all_agents["helper"]
+    assert isinstance(agent, Agent)
+    agent.tools.register_tool(slow_tool)
+    agent._model = FunctionModel(stream_function=stream)
+    steer = agent.steer
+
+    async def steer_like_codex(*args: Any, **kwargs: Any) -> SteerHandle:
+        handle = await steer(*args, **kwargs)
+        handle._withdraw = None
+        return handle
+
+    monkeypatch.setattr(agent, "steer", steer_like_codex)
+    sid = await create_session(client, agent="helper")
+    await client.post(f"/api/session/{sid}/prompt", json={"text": "TASK"})
+    await asyncio.wait_for(started.wait(), 5)
+    steered = await client.post(f"/api/session/{sid}/prompt", json={"text": "USE TABS"})
+    inbox_id = steered.json()["data"]["id"]
+    assert (await client.delete(f"/api/session/{sid}/inbox/{inbox_id}")).status_code == 204
+    release.set()
+    await client.post(f"/api/experimental/session/{sid}/wait")
+
+    assert (await client.get(f"/api/session/{sid}/inbox")).json()["data"] == []
+    texts = [m["text"] for m in await messages(client, sid) if m["type"] == "user"]
+    assert texts == (["TASK", "USE TABS"] if taken_in else ["TASK"])
+    assert ("USE TABS" in seen[-1]) is taken_in  # The transcript is what the model got
