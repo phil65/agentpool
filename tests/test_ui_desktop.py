@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import socket
+import sys
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
@@ -92,7 +93,8 @@ def test_server_entry_is_added_to_existing_config(
         "model": "m",
         "server": {"hostname": "127.0.0.1", "port": port},
     }
-    assert config_file.stat().st_mode & 0o777 == 0o640
+    if sys.platform != "win32":  # Windows has no group or other permission bits
+        assert config_file.stat().st_mode & 0o777 == 0o640
     assert list(config_file.parent.iterdir()) == [config_file]
 
 
