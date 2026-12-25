@@ -1,7 +1,9 @@
 """Tests for NotificationsTools provider."""
 
-from unittest.mock import MagicMock
+import asyncio
+from typing import Any
 
+import apprise
 import pytest
 
 from agentpool_config.toolsets import NotificationsToolsetConfig
@@ -54,29 +56,76 @@ async def test_tool_schema_no_tag_property(notifications_provider: Notifications
     assert "tag" not in schema["parameters"]["properties"]
 
 
-async def test_send_notification_to_channel(notifications_provider: NotificationsTools):
-    """Test sending notification to specific channel."""
-    mock_apprise = MagicMock()
-    mock_apprise.notify.return_value = True
-    notifications_provider._apprise = mock_apprise
-    call = {"message": "Test message", "title": "Test Title", "channel": "team_slack"}
-    result = await notifications_provider.send_notification(**call)
+class _Outbox:
+    """Takes the place of the services: ``(host of the URL, title, body)`` of what was sent."""
+
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, str, str]] = []
+        self.outcomes: dict[str, bool | Exception] = {}
+        """What sending to a host does, if not succeed."""
+
+
+@pytest.fixture
+def outbox(monkeypatch: pytest.MonkeyPatch) -> _Outbox:
+    outbox = _Outbox()
+
+    async def async_notify(self: Any, body: str, title: str = "", **kwargs: Any) -> bool:
+        await asyncio.sleep(0)
+        outbox.sent.append((self.host, title, body))
+        outcome = outbox.outcomes.get(self.host, True)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(apprise.NotifyBase, "async_notify", async_notify)
+    return outbox
+
+
+@pytest.mark.parametrize(
+    ("channel", "other"),
+    [
+        ("ops alerts", "dev alerts"),
+        ("ops,alerts", "alerts"),
+        ("ops", "always"),
+        ("all", "private"),
+        ("ops", "dev"),
+    ],
+)
+async def test_a_channel_gets_only_its_own_messages(
+    outbox: _Outbox, channel: str, other: str
+) -> None:
+    urls: dict[str, str | list[str]] = {
+        channel: ["json://one", "json://two"],
+        other: "json://other",
+    }
+    provider = NotificationsTools(urls)
+    result = await provider.send_notification("Body", title="Title", channel=channel)
     assert result["success"] is True
-    assert "team_slack" in result["target"]
-    mock_apprise.notify.assert_called_once_with(
-        body="Test message", title="Test Title", tag="team_slack"
-    )
+    assert channel in result["target"]
+    assert sorted(outbox.sent) == [("one", "Title", "Body"), ("two", "Title", "Body")]
 
 
-async def test_send_notification_to_all(notifications_provider: NotificationsTools):
-    """Test sending notification to all channels."""
-    mock_apprise = MagicMock()
-    mock_apprise.notify.return_value = True
-    notifications_provider._apprise = mock_apprise
-    result = await notifications_provider.send_notification(message="Broadcast message")
+async def test_send_notification_to_all(outbox: _Outbox) -> None:
+    provider = NotificationsTools({"a b": "json://one", "all": "json://two", "none": []})
+    result = await provider.send_notification("Body")
     assert result["success"] is True
     assert "all" in result["target"]
-    mock_apprise.notify.assert_called_once_with(body="Broadcast message", title="", tag="all")
+    assert sorted(outbox.sent) == [("one", "", "Body"), ("two", "", "Body")]
+
+
+async def test_an_invalid_url_is_reported(
+    outbox: _Outbox, caplog: pytest.LogCaptureFixture
+) -> None:
+    provider = NotificationsTools({"ops": "json://one", "typo": ["slak://secret/b", "json://two"]})
+    [record] = [r for r in caplog.records if r.name != "apprise"]
+    assert "typo" in record.getMessage()
+    assert "secret" not in record.getMessage()
+    result = await provider.send_notification("Body")
+    assert result["success"] is False
+    assert result["channels_with_an_invalid_url"] == ["typo"]
+    assert "failed_channels" not in result
+    assert sorted(host for host, *_ in outbox.sent) == ["one", "two"]
+    assert (await provider.send_notification("Body", channel="ops"))["success"] is True
 
 
 async def test_send_notification_unknown_channel(notifications_provider: NotificationsTools):
@@ -87,24 +136,43 @@ async def test_send_notification_unknown_channel(notifications_provider: Notific
     assert "available_channels" in result
 
 
-async def test_send_notification_failure(notifications_provider: NotificationsTools):
-    """Test handling of notification failure."""
-    mock_apprise = MagicMock()
-    mock_apprise.notify.return_value = False
-    notifications_provider._apprise = mock_apprise
-    result = await notifications_provider.send_notification(message="This will fail")
+@pytest.mark.parametrize("outcome", [False, OSError("Network error")], ids=["refused", "raises"])
+async def test_send_notification_failure(outbox: _Outbox, outcome: bool | Exception) -> None:
+    """The others still get it, and the result names the channel."""
+    outbox.outcomes["down"] = outcome
+    provider = NotificationsTools({"a": "json://down", "b": "json://up"})
+    result = await provider.send_notification("Body")
     assert result["success"] is False
+    assert result["failed_channels"] == ["a"]
+    assert sorted(host for host, *_ in outbox.sent) == ["down", "up"]
 
 
-async def test_send_notification_exception(notifications_provider: NotificationsTools):
-    """Test handling of exception during notification."""
-    mock_apprise = MagicMock()
-    mock_apprise.notify.side_effect = Exception("Network error")
-    notifications_provider._apprise = mock_apprise
-    result = await notifications_provider.send_notification(message="This will raise")
+async def test_sending_does_not_block_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Apprise's services block: they have to run in threads."""
+    import threading
+
+    threads: list[threading.Thread] = []
+
+    def send(self: Any, *args: Any, **kwargs: Any) -> bool:
+        threads.append(threading.current_thread())
+        return True
+
+    service = apprise.Apprise.instantiate("json://one")
+    monkeypatch.setattr(type(service), "send", send)
+    provider = NotificationsTools({"a": "json://one", "b": "json://two"})
+    assert (await provider.send_notification("Body"))["success"] is True
+    assert len(threads) == 2
+    assert threading.current_thread() not in threads
+
+
+async def test_an_error_of_apprise_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def async_notify(self: Any, **kwargs: Any) -> bool:
+        raise TypeError("No such type")
+
+    monkeypatch.setattr(apprise.Apprise, "async_notify", async_notify)
+    result = await NotificationsTools({"a": "json://one"}).send_notification("Body")
     assert result["success"] is False
-    assert "error" in result
-    assert "Network error" in result["error"]
+    assert result["error"] == "No such type"
 
 
 def test_config_creates_provider(sample_channels: dict[str, str | list[str]]):

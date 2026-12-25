@@ -1,5 +1,6 @@
 """Apprise-based notifications toolset implementation."""
 
+import asyncio
 from typing import TYPE_CHECKING, Any
 
 from schemez.functionschema.typedefs import OpenAIFunctionDefinition
@@ -71,14 +72,22 @@ class NotificationsTools(ResourceProvider):
         super().__init__(name=name)
         self.channels = channels
         self._tools: list[Tool] | None = None
-        self._apprise = apprise.Apprise()
+        # One for each channel: a channel's name is no Apprise tag (these are split into words,
+        # and "all" and "always" have a meaning)
+        self._apprise: dict[str, apprise.Apprise] = {}
+        self._invalid: list[str] = []
+        """Channels with a URL that Apprise doesn't take."""
         for channel_name, urls in self.channels.items():
             # Normalize to list
             url_list = [urls] if isinstance(urls, str) else urls
-            for url in url_list:
-                # Tag each URL with the channel name for filtering
-                self._apprise.add(url, tag=channel_name)
-                logger.debug("Added notification URL", channel=channel_name, url=url[:30] + "...")
+            self._apprise[channel_name] = targets = apprise.Apprise()
+            # Not a loop with `all()`: the valid ones are added in any case
+            added = [targets.add(url) for url in url_list]
+            if not all(added):
+                self._invalid.append(channel_name)
+                numbers = [number for number, ok in enumerate(added, 1) if not ok]
+                # Without the URL: it can hold a password
+                logger.error("Invalid notification URL", channel=channel_name, numbers=numbers)
 
     async def get_tools(self) -> Sequence[Tool]:
         """Get notification tools with dynamic schema based on configured channels."""
@@ -114,21 +123,28 @@ class NotificationsTools(ResourceProvider):
                     "error": f"Unknown channel: {channel}",
                     "available_channels": list(self.channels.keys()),
                 }
-            notify_tag = channel
+            names = [channel]
             target_desc = f"channel '{channel}'"
         else:
-            notify_tag = "all"
+            names = [n for n, targets in self._apprise.items() if targets or n in self._invalid]
             target_desc = "all channels"
 
         logger.info("Sending notification", target=target_desc, title=title, length=len(message))
 
-        try:
-            success = self._apprise.notify(body=message, title=title or "", tag=notify_tag)
-        except Exception as e:
-            logger.exception("Failed to send notification")
-            return {"success": False, "error": str(e), "target": target_desc}
-
-        if success:
+        sent = await asyncio.gather(
+            *(self._apprise[n].async_notify(body=message, title=title or "") for n in names),
+            return_exceptions=True,
+        )
+        errors = [result for result in sent if isinstance(result, BaseException)]
+        for error in errors:
+            logger.error("Failed to send notification", target=target_desc, exc_info=error)
+        failed = [
+            name
+            for name, result in zip(names, sent, strict=True)
+            if isinstance(result, BaseException) or not result
+        ]
+        invalid = [n for n in names if n in self._invalid]
+        if names and not failed and not invalid:
             logger.info("Notification sent successfully", target=target_desc)
             return {
                 "success": True,
@@ -136,8 +152,15 @@ class NotificationsTools(ResourceProvider):
                 "message": "Notification sent successfully",
             }
         logger.warning("Notification may have partially failed", target=target_desc)
-        return {
+        report: dict[str, Any] = {
             "success": False,
             "target": target_desc,
             "message": "Notification delivery may have failed for some channels",
         }
+        if failed:
+            report["failed_channels"] = failed
+        if invalid:
+            report["channels_with_an_invalid_url"] = invalid
+        if errors:
+            report["error"] = "; ".join(str(error) for error in errors)
+        return report
