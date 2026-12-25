@@ -113,6 +113,9 @@ connections:
     wait_for_completion: true  # The source's run returns once the worker is done
 ```
 
+In a ring with a delay (two agents that keep each other going), the run waits for one round:
+until the source has run again, but not for what follows from that.
+
 ### Target Session
 
 Which session of the target the messages run in (for `run` and `context` connections):
