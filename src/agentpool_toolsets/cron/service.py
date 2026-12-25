@@ -1,8 +1,9 @@
 """Runs one agent's scheduled jobs and keeps them in a store file."""
 
 import asyncio
+from collections import Counter
 from contextlib import suppress
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 import uuid
 
@@ -26,6 +27,16 @@ if TYPE_CHECKING:
 
 
 logger = get_logger(__name__)
+
+CLAIM = timedelta(minutes=2)
+"""How long a process has a job to itself unless it renews its claim (it does while it runs it)."""
+RENEW_SECONDS = CLAIM.total_seconds() / 4
+LOOK_AGAIN = timedelta(seconds=5)
+"""When to look again whether another process is done with a due job."""
+DELIVER_AGAIN = timedelta(seconds=30)
+"""When to try again to deliver a result."""
+MAX_DELIVERIES = 10
+"""How often a process tries to deliver a result (another one, or the next start, goes on)."""
 
 
 class StoreUnreadableError(RuntimeError):
@@ -52,11 +63,19 @@ class CronService:
     (a shared ``store_path``): each service loads and runs only its agent's jobs and
     keeps the others' as they are when it saves. Version 1 jobs (no agent) are claimed
     by the first agent that loads the file. Another process can run an agent of the same
-    name on the same file: a service only writes its changes, keeps the jobs that the
-    other one added, and claims a due job in the file before it runs it.
+    name on the same file: a service only writes its changes and keeps the jobs that the
+    other one added.
+
+    A process runs each job that is due, unless the file says that another one runs it now
+    (``claimed_until``, renewed while it runs) or ran it since (another ``last_run_at``).
+    Nothing else counts, a later ``next_run_at`` least of all: a process that starts skips
+    missed runs, but others may still have them to do. A run that ended without its
+    process saying so (a crash, a stop) is made up for. In doubt a job runs twice: when
+    the file can't be locked or written, or a process was asleep for longer than its claim.
 
     One task waits for the next due job (or a change of the jobs) and runs due jobs one
-    after another through ``on_job``.
+    after another through ``on_job``. ``deliver`` sends the results that wait for a chat
+    (``undelivered``), which only the process with that chat can do.
     """
 
     def __init__(
@@ -64,10 +83,21 @@ class CronService:
         store_path: UPath,
         agent_name: str,
         on_job: Callable[[CronJob], Awaitable[None]],
+        deliver: Callable[[CronJob], Awaitable[bool | None]] | None = None,
     ) -> None:
+        """Set up the service.
+
+        Args:
+            store_path: The store file
+            agent_name: The agent whose jobs it runs
+            on_job: Runs a job. A result it can't deliver goes to ``job.state.undelivered``
+            deliver: Tries to deliver that result: True if it did (it is cleared then),
+                False if it failed, None if this process doesn't have the chat
+        """
         self.store_path = store_path
         self.agent_name = agent_name
         self.on_job = on_job
+        self.deliver = deliver
         self._jobs: list[CronJob] = []
         self._stored: set[str] = set()
         """IDs of ours that were in the store file: one missing there was removed elsewhere."""
@@ -75,6 +105,10 @@ class CronService:
         """IDs of the jobs that changed since the store file was written."""
         self._removed: set[str] = set()
         """IDs of the jobs removed since the store file was written."""
+        self._elsewhere: set[str] = set()
+        """IDs of the due jobs that another process runs now."""
+        self._deliveries: Counter[tuple[str, datetime | None]] = Counter()
+        """How often delivering a result failed here (job ID, its run)."""
         self._changed = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
 
@@ -140,7 +174,7 @@ class CronService:
         Written atomically (temporary file + replace). If the file can't be read now (it
         is never written half, so another program changed it), nothing is written: the
         jobs stay in memory and the next save tries again, instead of dropping the other
-        agents' jobs.
+        agents' jobs. The same if it can't be written.
         """
         try:
             stored = self._read_store().jobs
@@ -152,7 +186,11 @@ class CronService:
         jobs = [changed.get(job.id, job) for job in stored if job.id not in self._removed]
         known = {job.id for job in stored}
         jobs.extend(job for job in self._jobs if job.id not in known)
-        atomic_write_text(self.store_path, CronStore(jobs=jobs).model_dump_json(indent=2))
+        try:
+            atomic_write_text(self.store_path, CronStore(jobs=jobs).model_dump_json(indent=2))
+        except OSError:
+            logger.exception("Cron jobs not saved", agent=self.agent_name)
+            return
         self._stored = {job.id for job in self._jobs}
         self._unsaved.clear()
         self._removed.clear()
@@ -166,8 +204,8 @@ class CronService:
     async def start(self) -> None:
         """Load the jobs, schedule their next runs and start waiting for them.
 
-        A one-shot job whose time passed while nothing ran it runs now; recurring jobs
-        continue (missed runs are skipped).
+        A one-shot job whose time passed while nothing ran it runs now, and so does a job
+        whose last run was interrupted; recurring jobs continue (missed runs are skipped).
         """
         if self.running:
             return
@@ -176,6 +214,9 @@ class CronService:
             now = _now()
             for job in self._jobs:
                 if not job.enabled:
+                    continue
+                if job.state.claimed_until is not None:
+                    job.state.next_run_at = now  # Not finished: ours if nobody runs it now
                     continue
                 match job.schedule.kind:
                     case "at" if job.state.last_run_at is None and job.schedule.at is not None:
@@ -206,6 +247,7 @@ class CronService:
     async def _loop(self) -> None:
         while True:
             self._changed.clear()
+            self._elsewhere.clear()
             now = _now()
             due = [job for job in self._jobs if self._is_due(job, now)]
             for job in due:
@@ -213,14 +255,32 @@ class CronService:
                     continue  # Removed or disabled by an earlier job of the batch
                 if not self._claim(job):
                     continue  # Removed, disabled or run by another process
+                renewing = asyncio.create_task(self._renew(job))
                 try:
                     await self._execute(job)
                 finally:  # Also when stopped during a later job: no job runs twice
+                    renewing.cancel()
+                    if job.state.claimed_until is not None:  # Stopped: free for the others
+                        job.state.claimed_until = _now()
+                    self._unsaved.add(job.id)
                     self._save()
-            wake = self.next_wake()
+            await self._deliver_waiting()
+            wake = self._next_look()
             timeout = None if wake is None else max(0.0, (wake - _now()).total_seconds())
             with suppress(TimeoutError):
                 await asyncio.wait_for(self._changed.wait(), timeout)
+
+    def _next_look(self) -> datetime | None:
+        """When there is something to do next (None: nothing without a change)."""
+        now = _now()
+        times = [
+            now + LOOK_AGAIN if job.id in self._elsewhere else job.state.next_run_at
+            for job in self._jobs
+            if job.enabled and job.state.next_run_at
+        ]
+        if any(self._waits_for_delivery(job) for job in self._jobs):
+            times.append(now + DELIVER_AGAIN)
+        return min(times, default=None)
 
     @staticmethod
     def _is_due(job: CronJob, now: datetime) -> bool:
@@ -232,10 +292,9 @@ class CronService:
         return min(times, default=None)
 
     def _claim(self, job: CronJob) -> bool:
-        """Whether to run a due job here: move its next run on, unless another process did.
+        """Whether to run a due job here: not if another process runs it, or did since.
 
-        A one-shot job has no next run then, but no last one either until it is done: if
-        it is interrupted, the next start runs it.
+        The file then says so for the others, until the run ended or the claim ran out.
         """
         with file_lock(self.store_path):
             try:
@@ -247,18 +306,33 @@ class CronService:
                 return False
             now = _now()
             other = next((j for j in stored if j.id == job.id), None)
-            if other is not None and job.id not in self._unsaved and not self._is_due(other, now):
-                job.enabled, job.state = other.enabled, other.state
-                return False
-            once = job.schedule.kind == "at"
-            job.state.next_run_at = None if once else job.schedule.next_run(now)
+            if other is not None:
+                claimed = other.state.claimed_until
+                # One far ahead is no claim of a running process: a clock was set back
+                if claimed is not None and now < claimed <= now + 2 * CLAIM:
+                    self._elsewhere.add(job.id)
+                    return False
+                if job.id not in self._unsaved:
+                    ran = other.state.last_run_at != job.state.last_run_at
+                    job.enabled, job.state = other.enabled, other.state
+                    done = ran and claimed is None and not self._is_due(job, now)
+                    if done or not job.enabled:
+                        return False
+            job.state.claimed_until = now + CLAIM
             self._unsaved.add(job.id)
             self._write()
         return True
 
+    async def _renew(self, job: CronJob) -> None:
+        """Keep the claim on a job while it runs."""
+        while True:
+            await asyncio.sleep(RENEW_SECONDS)
+            job.state.claimed_until = _now() + CLAIM
+            self._unsaved.add(job.id)
+            self._save()
+
     async def _execute(self, job: CronJob) -> None:
         started = _now()
-        self._unsaved.add(job.id)
         logger.info("Cron: running job", job_name=job.name, job_id=job.id)
         try:
             await self.on_job(job)
@@ -270,16 +344,56 @@ class CronService:
             job.state.last_status = "ok"
             job.state.last_error = None
         job.state.last_run_at = started
+        job.state.claimed_until = None
         job.updated_at = _now()
         if job.schedule.kind == "at":
             job.state.next_run_at = None
-            if job.delete_after_run:
-                self._jobs = [j for j in self._jobs if j.id != job.id]
-                self._removed.add(job.id)
-            else:
-                job.enabled = False
+            job.enabled = False
+            self._clean_up(job)
         else:
             job.state.next_run_at = job.schedule.next_run(_now())
+        self._unsaved.add(job.id)  # Not before: it may have been saved during the run
+
+    def _clean_up(self, job: CronJob) -> None:
+        """Remove a one-shot job that is done, its result delivered."""
+        done = job.schedule.kind == "at" and not job.enabled and job.state.undelivered is None
+        if done and job.delete_after_run:
+            self._jobs = [j for j in self._jobs if j.id != job.id]
+            self._removed.add(job.id)
+
+    def _waits_for_delivery(self, job: CronJob) -> bool:
+        """Whether to try (again) to deliver a job's result."""
+        return (
+            self.deliver is not None
+            and job.state.undelivered is not None
+            and self._deliveries[job.id, job.state.last_run_at] < MAX_DELIVERIES
+        )
+
+    async def _deliver_waiting(self) -> None:
+        """Deliver the results that no process could deliver when they were made."""
+        for job in [job for job in self._jobs if self._waits_for_delivery(job)]:
+            assert self.deliver is not None
+            match await self.deliver(job):
+                case True:
+                    self._save_delivered(job)
+                case False:
+                    self._deliveries[job.id, job.state.last_run_at] += 1
+
+    def _save_delivered(self, job: CronJob) -> None:
+        """Note in the file that a job's result was delivered.
+
+        Only that: another process may run the job now, or have left the next result.
+        """
+        with file_lock(self.store_path):
+            with suppress(StoreUnreadableError):  # Saving logs it
+                other = next((j for j in self._read_store().jobs if j.id == job.id), None)
+                if other is not None and job.id not in self._unsaved:
+                    if other.state.last_run_at == job.state.last_run_at:
+                        other.state.undelivered = other.state.last_delivery_error = None
+                    job.enabled, job.state = other.enabled, other.state
+            self._clean_up(job)
+            self._unsaved.add(job.id)
+            self._write()
 
     def _jobs_changed(self) -> None:
         self._save()

@@ -27,6 +27,7 @@ from agentpool_toolsets.cron import (
     CronTools,
     default_store_path,
     job_session_id,
+    service as cron_service,
 )
 from agentpool_toolsets.cron.toolset import parse_schedule
 
@@ -62,6 +63,41 @@ async def _wait_for(predicate: Any, timeout: float = 5.0) -> None:
             await asyncio.sleep(0.01)
 
 
+@pytest.fixture
+def quick_looks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Look soon whether another process is done, and try soon to deliver a result."""
+    monkeypatch.setattr(cron_service, "LOOK_AGAIN", timedelta(milliseconds=20))
+    monkeypatch.setattr(cron_service, "DELIVER_AGAIN", timedelta(milliseconds=20))
+
+
+class Window:
+    """One of several processes with the same agent and store; its jobs run until released."""
+
+    def __init__(self, name: str, store: Path, log: list[str], deliver: Any = None) -> None:
+        self.name = name
+        self.log = log
+        self.release = asyncio.Event()
+        self.service = CronService(to_upath(store), "agent", on_job=self._run, deliver=deliver)
+
+    async def _run(self, job: CronJob) -> None:
+        self.log.append(f"{self.name} starts {job.name}")
+        await self.release.wait()
+        self.log.append(f"{self.name} ends {job.name}")
+        if job.deliver_to is not None:
+            job.state.undelivered = f"result of {self.name}"
+
+    def make_due(self, *names: str) -> None:
+        """Let the time of these jobs come."""
+        for job in self.service.list_jobs():
+            if job.name in names:
+                job.state.next_run_at = datetime.now(UTC)
+                self.service._unsaved.add(job.id)
+        self.service._jobs_changed()
+
+
+DAILY = CronSchedule(kind="cron", expr="0 9 * * *")
+
+
 async def test_a_job_adding_a_job_is_not_cancelled(tmp_path: Path):
     """A job that adds a job while it runs keeps running; the new job is scheduled."""
     events: list[tuple[str, str]] = []
@@ -91,6 +127,8 @@ async def test_a_job_adding_a_job_is_not_cancelled(tmp_path: Path):
     job_a = next(j for j in jobs if j.name == "a")
     assert job_a.state.last_status == "ok"
     assert not job_a.enabled
+    [stored_a, _] = CronStore.model_validate_json((tmp_path / "store.json").read_text()).jobs
+    assert stored_a.state == job_a.state  # Saved, though adding "b" saved it before
     assert job_a.state.last_run_at is not None
     assert job_a.state.last_run_at.tzinfo is not None
 
@@ -194,6 +232,7 @@ async def test_a_job_removed_by_another_process_does_not_run(tmp_path: Path):
     assert ran == ["kept"]
 
 
+@pytest.mark.usefixtures("quick_looks")
 @pytest.mark.parametrize("kind", ["at", "every"])
 async def test_a_job_runs_in_one_of_the_processes_sharing_it(tmp_path: Path, kind: str):
     ran: list[str] = []
@@ -226,6 +265,261 @@ async def test_a_job_runs_in_one_of_the_processes_sharing_it(tmp_path: Path, kin
     assert ran == ["shared"]
     [stored] = CronStore.model_validate_json(path.read_text()).jobs
     assert stored.state.last_status == "ok"
+
+
+async def test_a_job_that_waits_its_turn_runs_though_another_process_starts(tmp_path: Path):
+    """The start skips the missed run for itself, not for the process that has it to do."""
+    log: list[str] = []
+    a, b = (Window(name, tmp_path / "s.json", log) for name in "ab")
+    await a.service.start()
+    for name in ("long", "report"):
+        a.service.add_job(name, DAILY.model_copy(), "x")
+    try:
+        a.make_due("long", "report")
+        await _wait_for(lambda: log)
+        await b.service.start()
+        a.release.set()
+        await _wait_for(lambda: "a ends report" in log)
+    finally:
+        await a.service.stop()
+        await b.service.stop()
+    assert log == ["a starts long", "a ends long", "a starts report", "a ends report"]
+
+
+@pytest.mark.usefixtures("quick_looks")
+@pytest.mark.parametrize("kind", ["at", "every"])
+async def test_a_running_job_is_left_to_its_process(tmp_path: Path, kind: str):
+    """Also by one that starts meanwhile, and longer than the job's interval."""
+    log: list[str] = []
+    a, b, c = windows = [Window(name, tmp_path / "s.json", log) for name in "abc"]
+    every = CronSchedule(kind="every", every=timedelta(milliseconds=50))
+    await a.service.start()
+    a.service.add_job("job", _soon() if kind == "at" else every, "x")
+    await b.service.start()
+    try:
+        await _wait_for(lambda: log)
+        await c.service.start()
+        await asyncio.sleep(0.3)
+        assert len(log) == 1
+        for window in windows:
+            window.release.set()
+        await _wait_for(lambda: len(log) >= (2 if kind == "at" else 4))
+        await asyncio.sleep(0.1)
+    finally:
+        for window in windows:
+            await window.service.stop()
+    starts, ends = log[::2], log[1::2]
+    assert [x.replace("starts", "ends") for x in starts[: len(ends)]] == ends  # One at a time
+    if kind == "at":
+        assert len(starts) == 1
+
+
+@pytest.mark.usefixtures("quick_looks")
+@pytest.mark.parametrize("schedule", [None, DAILY], ids=["at", "cron"])
+async def test_a_process_goes_on_with_a_job_another_one_was_stopped_in(
+    tmp_path: Path, schedule: CronSchedule | None
+):
+    log: list[str] = []
+    a, b, c = (Window(name, tmp_path / "s.json", log) for name in "abc")
+    await a.service.start()
+    a.service.add_job("job", schedule.model_copy() if schedule else _soon(), "x")
+    if schedule is not None:
+        a.make_due("job")
+    await _wait_for(lambda: log)
+    await b.service.start()
+    b.release.set()
+    await a.service.stop()
+    try:
+        await _wait_for(lambda: "b ends job" in log)
+        await c.service.start()
+        await asyncio.sleep(0.1)
+    finally:
+        await b.service.stop()
+        await c.service.stop()
+    assert log == ["a starts job", "b starts job", "b ends job"]
+
+
+@pytest.mark.usefixtures("quick_looks")
+async def test_a_job_of_a_crashed_process_runs_once_its_claim_ran_out(tmp_path: Path):
+    store = tmp_path / "s.json"
+    log: list[str] = []
+    until = datetime.now(UTC) + timedelta(milliseconds=300)
+    job = CronJob(id="j", name="job", agent="agent", prompt="x", schedule=DAILY)
+    job.state.claimed_until = until
+    store.write_text(CronStore(jobs=[job]).model_dump_json())
+    window = Window("a", store, log)
+    window.release.set()
+    await window.service.start()
+    try:
+        await _wait_for(lambda: len(log) == 2)
+        assert datetime.now(UTC) >= until
+    finally:
+        await window.service.stop()
+    [stored] = CronStore.model_validate_json(store.read_text()).jobs
+    assert stored.state.claimed_until is None
+    assert stored.state.last_status == "ok"
+
+
+@pytest.mark.usefixtures("quick_looks")
+async def test_the_claim_on_a_long_job_is_renewed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(cron_service, "RENEW_SECONDS", 0.02)
+    store = tmp_path / "s.json"
+    log: list[str] = []
+    window = Window("a", store, log)
+    await window.service.start()
+    window.service.add_job("job", _soon(), "x")
+
+    def claimed_until() -> datetime:
+        [job] = CronStore.model_validate_json(store.read_text()).jobs
+        assert job.state.claimed_until is not None
+        return job.state.claimed_until
+
+    try:
+        await _wait_for(lambda: log)
+        first = claimed_until()
+        await _wait_for(lambda: claimed_until() > first)
+    finally:
+        await window.service.stop()
+    assert claimed_until() <= datetime.now(UTC)  # Free for others, and still to be done
+
+
+@pytest.mark.usefixtures("quick_looks")
+async def test_the_process_with_the_chat_delivers_a_result_made_elsewhere(tmp_path: Path):
+    """An editor that runs the same agent has no chat: the reminder must not get lost."""
+    store = tmp_path / "s.json"
+    log: list[str] = []
+
+    async def deliver(job: CronJob) -> bool:
+        log.append(f"delivered: {job.state.undelivered}")
+        job.state.undelivered = None
+        return True
+
+    async def no_chat(job: CronJob) -> None:
+        return None
+
+    editor = Window("editor", store, log, deliver=no_chat)
+    chat = Window("chat", store, log, deliver=deliver)
+    job = CronJob(id="j", name="job", agent="agent", prompt="x", schedule=_soon())
+    job.deliver_to = ChatAddress("tg", "42")
+    job.delete_after_run = True
+    store.write_text(CronStore(jobs=[job]).model_dump_json())
+    await editor.service.start()
+    try:
+        await _wait_for(lambda: log)
+        await chat.service.start()
+        editor.release.set()
+        await _wait_for(lambda: len(log) == 3)
+    finally:
+        await editor.service.stop()
+        await chat.service.stop()
+    assert log == ["editor starts job", "editor ends job", "delivered: result of editor"]
+    assert CronStore.model_validate_json(store.read_text()).jobs == []
+
+
+@pytest.mark.usefixtures("quick_looks")
+async def test_a_result_waits_for_its_chat(tmp_path: Path):
+    """The chat server starts later, and its connection isn't up yet at first."""
+
+    class NotConnected(FakeChat):
+        failures = 0
+
+        async def send_text(self, chat_id: str, text: str) -> None:
+            if self.failures < 2:
+                self.failures += 1
+                raise RuntimeError("not connected")
+            await super().send_text(chat_id, text)
+
+    store = tmp_path / "s.json"
+    job = CronJob(id="j", name="job", prompt="x", schedule=_soon(), delete_after_run=True)
+    job.deliver_to = ChatAddress("tg", "42")
+    store.write_text(CronStore(jobs=[job]).model_dump_json())
+    agent = Agent("a", model=TestModel(call_tools=[], custom_output_text="reminder!"))
+    cron = CronTools(store_path=str(store))
+    chat = NotConnected()
+
+    def stored() -> list[CronJob]:
+        return CronStore.model_validate_json(store.read_text()).jobs
+
+    async with AgentPool() as pool:
+        await pool.add_agent(agent)
+        await agent._enter_toolsets([cron])
+        await _wait_for(lambda: stored()[0].state.undelivered == "reminder!")
+        assert stored()[0].state.last_delivery_error == "No chat channel 'tg' runs in this process"
+        register_chat_channel("tg", chat)
+        try:
+            await asyncio.wait_for(chat.sent.wait(), 5)
+            await _wait_for(lambda: not stored())
+        finally:
+            unregister_chat_channel("tg", chat)
+    assert chat.texts == [("42", "reminder!")]
+
+
+@pytest.mark.usefixtures("quick_looks")
+async def test_delivering_leaves_the_next_run_of_another_process_alone(tmp_path: Path):
+    """While a result is sent, another process may run the job again."""
+    store = tmp_path / "s.json"
+    job = CronJob(id="j", name="job", agent="agent", prompt="x", schedule=DAILY)
+    job.state.last_run_at = datetime(2026, 3, 1, tzinfo=UTC)
+    job.state.undelivered = "first"
+    store.write_text(CronStore(jobs=[job]).model_dump_json())
+    sent: list[str | None] = []
+
+    async def deliver(delivered: CronJob) -> bool:
+        sent.append(delivered.state.undelivered)
+        delivered.state.undelivered = None
+        if len(sent) == 1:
+            job.state.last_run_at = datetime(2026, 3, 2, tzinfo=UTC)
+            job.state.undelivered = "second"
+            store.write_text(CronStore(jobs=[job]).model_dump_json())
+        return True
+
+    service = CronService(to_upath(store), "agent", on_job=AsyncMock(), deliver=deliver)
+    await service.start()
+    try:
+        await _wait_for(lambda: len(sent) == 2)
+        await asyncio.sleep(0.1)
+    finally:
+        await service.stop()
+    assert sent == ["first", "second"]
+    [stored] = CronStore.model_validate_json(store.read_text()).jobs
+    assert stored.state.undelivered is None
+    assert stored.state.last_run_at == datetime(2026, 3, 2, tzinfo=UTC)
+
+
+@pytest.mark.usefixtures("quick_looks")
+async def test_a_result_that_cannot_be_delivered_is_kept(tmp_path: Path):
+    """After some failures it is left for the next start."""
+    store = tmp_path / "s.json"
+    job = CronJob(id="j", name="job", agent="agent", prompt="x", schedule=DAILY)
+    job.state.undelivered = "result"
+    store.write_text(CronStore(jobs=[job]).model_dump_json())
+    for _ in range(2):
+        deliver = AsyncMock(return_value=False)
+        service = CronService(to_upath(store), "agent", on_job=AsyncMock(), deliver=deliver)
+        await service.start()
+        try:
+            await _wait_for(lambda mock=deliver: mock.await_count == cron_service.MAX_DELIVERIES)
+            await asyncio.sleep(0.1)
+        finally:
+            await service.stop()
+        assert deliver.await_count == cron_service.MAX_DELIVERIES
+    [stored] = CronStore.model_validate_json(store.read_text()).jobs
+    assert stored.state.undelivered == "result"
+
+
+async def test_jobs_run_though_the_store_cannot_be_written(tmp_path: Path):
+    (tmp_path / "file").write_text("")
+    log: list[str] = []
+    window = Window("a", tmp_path / "file" / "s.json", log)
+    window.release.set()
+    await window.service.start()
+    try:
+        window.service.add_job("job", _soon(), "x")
+        await _wait_for(lambda: len(log) == 2)
+        await asyncio.sleep(0.05)
+        assert window.service.running
+    finally:
+        await window.service.stop()
 
 
 async def test_an_interrupted_one_shot_job_runs_at_the_next_start(tmp_path: Path):

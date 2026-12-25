@@ -25,21 +25,31 @@ def file_lock(path: UPath) -> Generator[None]:
     For reading a file, changing it and writing it back: waiting for the lock blocks, so
     hold it only that long. It is on a file next to ``path`` (``.<name>.lock``, which
     stays), as :func:`atomic_write_text` replaces ``path`` itself. Files that are not
-    local, or on a file system without locks, are not locked.
+    local are not locked, nor (with a warning) those where it isn't possible: the lock file
+    can't be opened, or the file system has no locks.
     """
     if path.protocol not in {"", "file", "local"}:
         yield
         return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path.with_name(f".{path.name}.lock").path, os.O_RDWR | os.O_CREAT, 0o600)
+    fd = None
     try:
-        try:
-            _lock(fd)
-        except OSError as e:
-            logger.warning("Could not lock file", path=str(path), error=str(e))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = _open_lock_file(path.with_name(f".{path.name}.lock").path)
+        _lock(fd)
+    except OSError as e:
+        logger.warning("Could not lock file", path=str(path), error=str(e))
+    try:
         yield
     finally:
-        os.close(fd)  # Releases the lock
+        if fd is not None:
+            os.close(fd)  # Releases the lock
+
+
+def _open_lock_file(path: str) -> int:
+    try:
+        return os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+    except PermissionError:  # Another user's: reading is enough to lock it (not on Windows)
+        return os.open(path, os.O_RDONLY)
 
 
 def _lock(fd: int) -> None:

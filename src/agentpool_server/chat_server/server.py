@@ -188,7 +188,7 @@ class ChatServer(BaseServer):
             self.log.exception("Chat channel stopped", channel=channel.name)
         else:
             self.log.info("Chat channel ended", channel=channel.name)
-        finally:  # Nothing is delivered to it anymore (cron results stay in their sessions)
+        finally:  # Nothing is delivered to it anymore (cron results wait for the next run)
             unregister_chat_channel(channel.name, channel)
 
     # --- Messages ---------------------------------------------------------------------
