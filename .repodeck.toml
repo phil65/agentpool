@@ -30,8 +30,8 @@ name = "Agent2Agent (A2A)"
 type = "github-release"
 repo = "a2aproject/A2A"
 prefix = "v"
-pin = "v1.0.0"
-url = "https://a2a-protocol.org/v1.0.0/specification/"
+pin = "v1.0.1"
+url = "https://a2a-protocol.org/v1.0.1/specification/"
 code = ["src/agentpool_server/a2a_server/"]
 
 [[watch]]
