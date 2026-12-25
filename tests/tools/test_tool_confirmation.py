@@ -205,6 +205,24 @@ async def test_the_terminal_offers_the_proposed_rules(
     assert "Choice [y/1/n/never/stop]" in shown  # A rule for the session replaces the tool's
 
 
+async def test_nobody_at_the_terminal_denies_the_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A scheduled run of a service: the model is told, the run goes on."""
+    from agentpool.ui.stdlib_provider import StdlibInputProvider
+
+    def closed() -> str:
+        raise EOFError
+
+    calls: list[str] = []
+    model = TestModel(call_tools=["delete_files"], custom_output_text="done")
+    agent = Agent("cleaner", model=model, input_provider=StdlibInputProvider())
+    agent.tools.register_tool(_tool(calls))
+    monkeypatch.setattr("builtins.input", closed)
+    result = await agent.run("clean up")
+    assert calls == []
+    assert result.content == "done"
+    assert "Nobody is there" in str(_returns(result)[0].content)
+
+
 async def test_a_rule_never_keeps_the_whole_tool_for_the_session() -> None:
     """An approval naming a rule (an AG-UI client may send a scope with it) is the rule."""
     from agentpool.tools.decisions import PermissionRule
