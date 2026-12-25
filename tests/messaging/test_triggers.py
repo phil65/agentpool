@@ -8,7 +8,7 @@ from pydantic_ai.models.test import TestModel
 from agentpool import Agent, AgentPool
 from agentpool.models.manifest import AgentsManifest
 from agentpool.talk.event_sources import EventData, EventSource
-from agentpool_config.events import TimeTriggerConfig
+from agentpool_config.events import FunctionTriggerConfig, TimeTriggerConfig
 
 
 if TYPE_CHECKING:
@@ -152,6 +152,22 @@ async def test_stopping_while_a_triggered_run_runs_ends_the_trigger(
     async with agent:
         await asyncio.wait_for(running.wait(), timeout=10)
     # Leaving the context stopped the trigger even though the run swallowed the cancel
+
+
+async def test_an_event_the_prompt_cannot_show_is_skipped() -> None:
+    """The template's error ended the trigger, all later events were lost (#169)."""
+
+    async def values() -> Any:
+        for value in (5, "n/a", 7):
+            yield value
+
+    prompt = "{{ 100 - event.data }} left"
+    trigger = FunctionTriggerConfig(name="disk", function=values, prompt=prompt)
+    async with AgentPool() as pool:
+        agent = Agent("a", model=TestModel(custom_output_text="ok"))
+        await pool.add_agent(agent)
+        pool.router.triggers.add(agent, trigger)
+        assert await _received(agent, 2) == ["95 left", "93 left"]
 
 
 async def test_a_removed_trigger_runs_no_more(monkeypatch: pytest.MonkeyPatch) -> None:

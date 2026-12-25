@@ -184,9 +184,9 @@ class Triggers:
         config: EventConfig,
         event: EventData | ConnectionEventData[Any],
     ) -> None:
-        if not (prompt := event.to_prompt()):
-            return
         try:
+            if not (prompt := event.to_prompt()):
+                return
             if (session := await self._session(node, config)) is None:
                 await node.run(prompt)
             else:

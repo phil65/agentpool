@@ -112,8 +112,8 @@ for progress on long tasks or to send files. Files are read through the agent's 
 environment, like the `read` tool, and only from below its working directory (symlinks are
 resolved first), or files people sent in the chat; URLs and other protocols are refused, and
 files larger than `max_media_bytes` too. If one file is refused, nothing is sent. Jobs of the [cron toolset](../configuration/toolsets/more.md#cron)
-created in a chat send their results to that chat while `serve-chat` runs in the same process;
-otherwise they stay in the job's session.
+created in a chat send their results to that chat. The last result of a job that ran while
+`serve-chat` didn't (in an editor with the same config) is sent when it runs again.
 
 ## Platforms
 
