@@ -484,8 +484,10 @@ class ZedTokenUsage(ZedBaseModel):
     cache_read_input_tokens: int = 0
 
     def to_run_usage(self) -> RunUsage:
+        # pydantic-ai's input_tokens includes the cache reads and writes, Zed's doesn't
+        cached = self.cache_creation_input_tokens + self.cache_read_input_tokens
         return RunUsage(
-            input_tokens=self.input_tokens,
+            input_tokens=self.input_tokens + cached,
             output_tokens=self.output_tokens,
             cache_write_tokens=self.cache_creation_input_tokens,
             cache_read_tokens=self.cache_read_input_tokens,
