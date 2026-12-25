@@ -310,6 +310,8 @@ class StorageManager:
         # Skip during tests to avoid external API calls
         if not initial_prompt or os.environ.get("PYTEST_CURRENT_TEST"):
             return
+        if await self.get_session_title(session_id):
+            return
         prompt_length = len(initial_prompt)
         logger.info(
             "log_session title decision",

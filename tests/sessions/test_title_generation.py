@@ -119,6 +119,23 @@ class TestStorageManagerTitleGeneration:
             title = await manager.get_session_title(conv_id)
             assert title == "My Title"
 
+    async def test_log_session_preserves_existing_title(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Short and long first prompts must not overwrite a title the user already set."""
+        config = StorageConfig(providers=[MemoryStorageConfig()], title_generation_model=None)
+        async with StorageManager(config) as manager:
+            conv_id = "test_conv_preset_title"
+            await manager.log_session(session_id=conv_id, node_name="test_agent")
+            await manager.update_session_title(conv_id, "Release planning")
+            monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+            await manager.log_session(
+                session_id=conv_id,
+                node_name="test_agent",
+                initial_prompt="hi there",
+            )
+            assert await manager.get_session_title(conv_id) == "Release planning"
+
     async def test_generate_session_title_from_messages(self) -> None:
         """Test the generate_session_title method with messages."""
         config = StorageConfig(providers=[MemoryStorageConfig()], title_generation_model="test")
