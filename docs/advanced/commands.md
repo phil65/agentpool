@@ -29,14 +29,14 @@ Exit the current chat session cleanly.
 /disable-tool <name>
 
 # Show detailed tool information
-/tool-info <name>
+/show-tool <name>
 
 # Register new tools
 /register-tool <import_path> [--name custom_name] [--description "Tool description"]
 Example: /register-tool json.dumps --name format_json --description "Format JSON data"
 
-# Write and register tools directly in chat
-/write-tool
+# Register a tool from Python code
+/register-code-tool <code> [--name custom_name] [--description "Tool description"]
 ```
 
 ### Resource Management
@@ -45,10 +45,14 @@ Example: /register-tool json.dumps --name format_json --description "Format JSON
 # List available resources
 /list-resources
 
-# Show resource content
-/show-resource <name> [--param1 value1] [--param2 value2]
-Example: /show-resource config.yml
-Example: /show-resource template --date today
+# Show a resource and its files
+/show-resource <name>
+Example: /show-resource docs
+
+# Add files of a resource to the next message
+/add-resource <name>[/<path or pattern>]
+Example: /add-resource docs/guide.md
+Example: /add-resource docs/*.md
 ```
 
 ### Agent Configuration
@@ -56,9 +60,6 @@ Example: /show-resource template --date today
 ```bash
 # Show current agent configuration
 /show-agent
-
-# Switch to different agent
-/switch-agent <name>
 
 # List available agents
 /list-agents
@@ -70,17 +71,7 @@ Example: /set-model gpt-5
 
 ## Additional Commands
 
-### Environment
-
-```bash
-# Change environment file
-/set-env <path>
-
-# Open environment configuration
-/open-env-file
-```
-
-### History and Stats
+### History
 
 ```bash
 # Clear chat history
@@ -91,10 +82,9 @@ Example: /set-model gpt-5
 
 # Search conversation history
 /search-history [query] [--hours N] [--limit N]
-
-# Show usage statistics
-/show-statistics [--group-by model|agent|hour|day] [--hours N]
 ```
+
+Usage statistics are on the command line: `agentpool history stats`.
 
 ### Utility Commands
 
@@ -123,31 +113,25 @@ Example: /set-model gpt-5
 - `/list-tools` - List available tools
 - `/enable-tool` - Enable a tool
 - `/disable-tool` - Disable a tool
-- `/tool-info` - Show tool details
+- `/show-tool` - Show tool details
 - `/register-tool` - Register new tool
-- `/write-tool` - Create new tool interactively
+- `/register-code-tool` - Register a tool from Python code
 
 ### Resource Management
 
 - `/list-resources` - List available resources
-- `/show-resource` - Show resource content
+- `/show-resource` - Show a resource and its files
+- `/add-resource` - Add files of a resource to the next message
 
 ### Agent Management
 
 - `/show-agent` - Show current configuration
-- `/switch-agent` - Switch to different agent
 - `/list-agents` - List available agents
 - `/set-model` - Change model
 
-### Environment
-
-- `/set-env` - Change environment file
-- `/open-env-file` - Open environment config
-
-### History and Analysis
+### History
 
 - `/search-history` - Search conversation history
-- `/show-statistics` - Show usage statistics
 
 ### Utilities
 

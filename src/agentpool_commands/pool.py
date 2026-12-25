@@ -72,7 +72,7 @@ class ListPoolsCommand(NodeCommand):
                     output_lines.append(f"| {name_col} | `{path}` |")
 
             output_lines.append("")
-            output_lines.append("*Use `/set-pool <name>` or `/set-pool <path>` to switch pools.*")
+            output_lines.append("*Use `agentpool set <name>` in a shell to change the default.*")
 
             await ctx.output.print("\n".join(output_lines))
 
