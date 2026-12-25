@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from agentpool.log import get_logger
 from agentpool.messaging import ChatMessage
+from agentpool.messaging.spoken import content_text, with_prompts
 from agentpool.utils.tasks import TaskManager
 from agentpool_config.session import SessionQuery
 from agentpool_config.storage import StorageConfig
@@ -213,7 +214,17 @@ class StorageManager:
             preferred_provider: Optional preferred provider to use
         """
         provider = self.get_history_provider(preferred_provider)
-        return await provider.filter_messages(query)
+        if query.roles != {"user"}:
+            return await provider.filter_messages(query)
+        # Most prompts are stored with their answers
+        everything = query.model_copy(update={"roles": None, "contains": None, "limit": None})
+        prompts = [
+            message
+            for message in with_prompts(await provider.filter_messages(everything))
+            if message.role == "user"
+            and (not query.contains or query.contains in content_text(message.content))
+        ]
+        return prompts[-query.limit :] if query.limit else prompts
 
     async def _write_each(
         self,

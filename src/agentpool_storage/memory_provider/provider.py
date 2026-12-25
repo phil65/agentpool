@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic_ai import RunUsage
 
+from agentpool.messaging.spoken import mentions
 from agentpool.utils.time_utils import get_now
 from agentpool_config.storage import MemoryStorageConfig
 from agentpool_storage.base import StorageProvider
@@ -284,7 +285,7 @@ class MemoryStorageProvider(StorageProvider):
                 msg
                 for msg in self.messages
                 if msg.session_id == conv_id
-                and (not filters.query or filters.query in msg.content)
+                and (not filters.query or mentions(msg, filters.query))
                 and (not filters.model or msg.model_name == filters.model)
             ]
 

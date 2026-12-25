@@ -42,6 +42,7 @@ import jsonlscan
 from pydantic_ai import RunUsage
 
 from agentpool.log import get_logger
+from agentpool.messaging.spoken import mentions
 from agentpool.utils.thread_helpers import parallel_map
 from agentpool.utils.time_utils import get_now, parse_iso_timestamp
 from agentpool_config.storage import ClaudeStorageConfig
@@ -672,14 +673,12 @@ class ClaudeStorageProvider(StorageProvider):
         if not sessions:
             return []
 
-        parsed_sessions = await _parse_sessions(sessions)
+        parsed_sessions = [p for p in await _parse_sessions(sessions) if p is not None]
+        parsed_sessions.sort(key=lambda p: p.first_timestamp or get_now(), reverse=True)
 
-        # Filter and build results (fast, sequential)
+        # Filter and build results (fast, sequential), the newest first
         result: list[ConversationData] = []
         for parsed in parsed_sessions:
-            if parsed is None:
-                continue
-
             # Apply filters
             if filters.agent_name and not any(
                 m.name == filters.agent_name for m in parsed.messages
@@ -687,7 +686,7 @@ class ClaudeStorageProvider(StorageProvider):
                 continue
             if filters.since and parsed.first_timestamp and parsed.first_timestamp < filters.since:
                 continue
-            if filters.query and not any(filters.query in m.content for m in parsed.messages):
+            if filters.query and not any(mentions(m, filters.query) for m in parsed.messages):
                 continue
 
             conv_data = ConversationData(

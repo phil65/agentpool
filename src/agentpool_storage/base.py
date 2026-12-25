@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Self, assert_never
 from pydantic_ai import RunUsage
 
 from agentpool.utils.tasks import TaskManager
+from agentpool.utils.time_utils import get_now, parse_time_period
 
 
 if TYPE_CHECKING:
@@ -87,6 +88,11 @@ class StorageProvider:
 
     def cleanup(self) -> None:
         """Clean up resources."""
+
+    @property
+    def is_connected(self) -> bool:
+        """Whether the provider can read (some ask an agent, which has to run)."""
+        return True
 
     def should_log_agent(self, agent_name: str) -> bool:
         """Check if this provider should log the given agent."""
@@ -266,20 +272,43 @@ class StorageProvider:
         compact: bool = False,
         include_tokens: bool = False,
     ) -> list[ConversationData]:
-        """Get filtered conversations with formatted output.
+        """Get filtered conversations for display, the prompts as messages of their own.
 
         Args:
             agent_name: Filter by agent name
             period: Time period to include (e.g. "1h", "2d")
-            since: Only show conversations after this time
-            query: Search in message content
+            since: Only show conversations after this time (without time zone: local time)
+            query: Search in prompts and answers
             model: Filter by model used
             limit: Maximum number of conversations
             compact: Only show first/last message of each conversation
             include_tokens: Include token usage statistics
         """
-        msg = f"{self.__class__.__name__} does not support filtered conversations"
-        raise NotImplementedError(msg)
+        from agentpool.messaging.spoken import with_prompts
+        from agentpool_storage.models import ConversationData, QueryFilters
+
+        if not self.is_connected:
+            msg = f"{type(self).__name__} reads from its agent, which isn't connected"
+            raise RuntimeError(msg)
+        if period:
+            since = get_now() - parse_time_period(period)
+        elif since and since.tzinfo is None:
+            since = since.astimezone()
+        filters = QueryFilters(
+            agent_name=agent_name, since=since, query=query, model=model, limit=limit
+        )
+        results: list[ConversationData] = []
+        for found in await self.get_sessions(filters):
+            messages = with_prompts(found["messages"])
+            usage = found["token_usage"]
+            if include_tokens and usage is None:
+                usage = sum((message.usage for message in messages), RunUsage())
+            if compact and len(messages) > 1:
+                messages = [messages[0], messages[-1]]
+            results.append(
+                ConversationData(**{**found, "messages": messages, "token_usage": usage})
+            )
+        return results
 
     async def get_session_stats(self, filters: StatsFilters) -> dict[str, dict[str, Any]]:
         """Get conversation statistics grouped by specified criterion.

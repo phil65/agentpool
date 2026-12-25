@@ -28,6 +28,7 @@ from agentpool.agents.exceptions import UnsupportedOperationError
 from agentpool.agents.native_agent import Agent
 from agentpool.log import get_logger
 from agentpool.messaging import ChatMessage
+from agentpool.messaging.spoken import spoken
 from agentpool.sessions.environment import SessionEnvironment, use_session_environment
 from agentpool.utils.identifiers import generate_session_id
 
@@ -130,10 +131,10 @@ class RequestInput:
 
 
 def as_context(messages: Sequence[ChatMessage[Any]]) -> list[ContextMessage]:
-    """Stored messages as context messages (their text)."""
+    """Stored messages as context messages (their text, the prompts included)."""
     return [
-        ContextMessage(role="user" if m.role == "user" else "assistant", text=str(m.content))
-        for m in messages
+        ContextMessage(role="user" if said.role == "user" else "assistant", text=said.text)
+        for said in spoken(messages)
     ]
 
 
