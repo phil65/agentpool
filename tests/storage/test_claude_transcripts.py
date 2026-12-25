@@ -364,6 +364,29 @@ async def _contents(provider: ClaudeStorageProvider, query: SessionQuery) -> lis
     return [message.content for message in await provider.filter_messages(query)]
 
 
+async def test_what_a_compaction_kept_follows_the_summary(tmp_path: Path) -> None:
+    """Claude Code keeps the last messages as they are, and has their IDs in the boundary."""
+    boundary = {
+        **_line("user", "s1", None, "", 5),
+        "type": "system",
+        "subtype": "compact_boundary",
+        "logicalParentUuid": "b2",
+        "compactMetadata": {
+            "trigger": "auto",
+            "preservedSegment": {"headUuid": "a2", "anchorUuid": "s2", "tailUuid": "b2"},
+            "preservedMessages": {"anchorUuid": "s2", "uuids": ["a2", "b1", "b2"]},
+        },
+    }
+    del boundary["message"]
+    summary = _line("user", "s2", "s1", "Summary: a trip", 5) | {"isCompactSummary": True}
+    lines = [*REWOUND[:4], boundary, summary, _line("user", "s3", "s2", "Go on", 6)]
+    _write(tmp_path, lines)
+    provider = ClaudeStorageProvider(ClaudeStorageConfig(path=str(tmp_path)))
+    expected = ["Summary: a trip", "Rome?", "book hotel A", "booked A", "Go on"]
+    assert [m.content for m in await provider.get_session_messages(SESSION)] == expected
+    assert await _contents(provider, SessionQuery(name=SESSION)) == expected
+
+
 async def test_undone_prompts_stay_undone(tmp_path: Path) -> None:
     _write(tmp_path, REWOUND)
     provider = ClaudeStorageProvider(ClaudeStorageConfig(path=str(tmp_path)))

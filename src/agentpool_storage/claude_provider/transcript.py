@@ -496,8 +496,9 @@ def conversation(path: Path, entries: Sequence[ClaudeJSONLEntry]) -> list[Claude
     """The messages of the conversation as it is now, without what the user rewound.
 
     Like in Claude Code: the thread that ends at the last message, which starts with the
-    summary after a compaction. All messages if the thread can't be followed (entries it
-    leads through are missing, or agentpool wrote answers without their prompts).
+    summary after a compaction (then come the last messages before it, if they were kept). All
+    messages if the thread can't be followed (entries it leads through are missing, or
+    agentpool wrote answers without their prompts).
 
     Args:
         path: The transcript
@@ -533,7 +534,28 @@ def conversation(path: Path, entries: Sequence[ClaudeJSONLEntry]) -> list[Claude
     if not thread or thread[0].parent_uuid is not None:
         return messages
     kept = {entry.uuid for entry in thread}
-    return [message for message in messages if message.uuid in kept]
+    said = [message for message in messages if message.uuid in kept]
+    start = next((e for e in reversed(thread) if isinstance(e, ClaudeCompactBoundaryEntry)), None)
+    anchor, uuids = _kept_verbatim(start)
+    index = next((i for i, message in enumerate(said) if message.uuid == anchor), None)
+    if index is not None:
+        before = [m for m in messages if m.uuid in uuids and m.uuid not in kept]
+        said[index + 1 : index + 1] = before
+    return said
+
+
+def _kept_verbatim(boundary: ClaudeCompactBoundaryEntry | None) -> tuple[str | None, set[str]]:
+    """The last messages before a compaction, which Claude Code keeps besides the summary.
+
+    They stay where they are in the file. The boundary has their IDs (``preservedMessages``)
+    and the entry they follow in the conversation now: the summary.
+    """
+    metadata = boundary.compact_metadata if boundary is not None else None
+    match (metadata or {}).get("preservedMessages"):
+        case {"anchorUuid": str(anchor), "uuids": list(uuids)}:
+            return anchor, {uuid for uuid in uuids if isinstance(uuid, str)}
+        case _:
+            return None, set()
 
 
 def _parents(path: Path, types: Iterable[str]) -> dict[str, str | None]:

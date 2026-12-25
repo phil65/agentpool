@@ -244,18 +244,19 @@ def _parse_session_full(session_id: str, session_path: Path) -> ParsedSession | 
         return None
 
     tool_mapping = _build_tool_id_mapping(entries)
-    shown = {entry.uuid for entry in conversation(session_path, entries)}
-    messages: list[ChatMessage[str]] = []
+    messages = [
+        msg
+        for entry in conversation(session_path, entries)
+        if (msg := entry_to_chat_message(entry, session_id, tool_mapping))
+    ]
     first_timestamp: datetime | None = None
     usage = RunUsage()
     response_usage: dict[str, RunUsage] = {}
 
-    for entry in entries:
+    for entry in entries:  # What the user rewound still counts as usage
         msg = entry_to_chat_message(entry, session_id, tool_mapping)
         if msg is None:
             continue
-        if msg.message_id in shown:  # What the user rewound still counts as usage
-            messages.append(msg)
         if first_timestamp is None and msg.timestamp:
             first_timestamp = msg.timestamp
         if isinstance(entry, ClaudeAssistantEntry) and entry.message.id:
@@ -730,9 +731,6 @@ class ClaudeStorageProvider(StorageProvider):
             for entry in conversation(session_path, entries)
             if (m := entry_to_chat_message(entry, session_id, tool_mapping))
         ]
-        # Sort by timestamp
-        now = get_now()
-        messages.sort(key=lambda m: m.timestamp or now)
         if not include_ancestors or not messages:
             return messages
         # Get ancestor chain if first message has parent_id
