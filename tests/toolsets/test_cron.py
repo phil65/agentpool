@@ -23,6 +23,7 @@ from agentpool_toolsets.cron import (
     CronJob,
     CronSchedule,
     CronService,
+    CronStore,
     CronTools,
     default_store_path,
     job_session_id,
@@ -142,6 +143,121 @@ async def test_agents_sharing_a_store_run_only_their_own_jobs(tmp_path: Path):
     assert sorted((j["agent"], j["name"]) for j in stored) == [("a", "ja"), ("b", "jb")]
 
 
+async def test_processes_sharing_a_store_keep_each_others_jobs(tmp_path: Path):
+    """Two processes with an agent of the same name, e.g. of two editor windows (#167)."""
+    store = tmp_path / "agent.json"
+    every = CronSchedule(kind="every", every=timedelta(hours=1))
+
+    def names() -> list[str]:
+        return [j["name"] for j in json.loads(store.read_text())["jobs"]]
+
+    first, second = (CronService(to_upath(store), "agent", on_job=AsyncMock()) for _ in range(2))
+    await first.start()
+    one = first.add_job("one", every, "x")
+    await second.start()
+    first.add_job("two", every, "x")
+    three = second.add_job("three", every, "x")
+    assert names() == ["one", "two", "three"]
+    assert await second.run_job(one.id)
+    assert names() == ["one", "two", "three"]
+    # Removed in one process: the other one neither writes it back nor runs it
+    assert second.remove_job(one.id)
+    first.add_job("four", every, "x")
+    assert names() == ["two", "three", "four"]
+    assert first.get_job(one.id) is None
+    assert first.enable_job(three.id) is None  # The other process's
+    await first.stop()
+    await second.stop()
+    assert names() == ["two", "three", "four"]
+
+
+async def test_a_job_removed_by_another_process_does_not_run(tmp_path: Path):
+    ran: list[str] = []
+
+    async def on_job(job: CronJob) -> None:
+        ran.append(job.name)
+
+    path = to_upath(tmp_path / "agent.json")
+    first = CronService(path, "agent", on_job=on_job)
+    second = CronService(path, "agent", on_job=on_job)
+    await first.start()
+    at = CronSchedule(kind="at", at=datetime.now(UTC) + timedelta(milliseconds=300))
+    removed = first.add_job("removed", at, "x")
+    await second.start()
+    assert second.remove_job(removed.id)
+    first.add_job("kept", at.model_copy(), "x")
+    try:
+        await _wait_for(lambda: "kept" in ran)
+    finally:
+        await first.stop()
+        await second.stop()
+    assert ran == ["kept"]
+
+
+@pytest.mark.parametrize("kind", ["at", "every"])
+async def test_a_job_runs_in_one_of_the_processes_sharing_it(tmp_path: Path, kind: str):
+    ran: list[str] = []
+
+    async def on_job(job: CronJob) -> None:
+        ran.append(job.name)
+        await asyncio.sleep(0.05)
+
+    path = to_upath(tmp_path / "agent.json")
+    services = [CronService(path, "agent", on_job=on_job) for _ in range(3)]
+    schedule = CronSchedule(kind="every", every=timedelta(hours=1))
+    await services[0].start()
+    shared = services[0].add_job("shared", schedule, "x")
+    await services[0].stop()
+    due = datetime.now(UTC) + timedelta(milliseconds=500)
+    if kind == "at":
+        shared.schedule = CronSchedule(kind="at", at=due)
+    shared.state.next_run_at = due
+    path.write_text(CronStore(jobs=[shared]).model_dump_json())
+    try:
+        for service in services:
+            await service.start()
+        assert [s.next_wake() for s in services] == [due] * 3  # Starting put nothing off
+        await _wait_for(lambda: ran)
+        await _wait_for(lambda: due not in [s.next_wake() for s in services])
+        await asyncio.sleep(0.1)
+    finally:
+        for service in services:
+            await service.stop()
+    assert ran == ["shared"]
+    [stored] = CronStore.model_validate_json(path.read_text()).jobs
+    assert stored.state.last_status == "ok"
+
+
+async def test_an_interrupted_one_shot_job_runs_at_the_next_start(tmp_path: Path):
+    started = asyncio.Event()
+
+    async def on_job(job: CronJob) -> None:
+        started.set()
+        await asyncio.sleep(10)
+
+    path = to_upath(tmp_path / "agent.json")
+    for _ in range(2):
+        service = CronService(path, "agent", on_job=on_job)
+        await service.start()
+        if not service.list_jobs():
+            service.add_job("once", _soon(), "x", delete_after_run=True)
+        await asyncio.wait_for(started.wait(), 5)
+        started.clear()
+        await service.stop()
+
+
+async def test_jobs_survive_when_the_store_file_is_deleted(tmp_path: Path):
+    store = tmp_path / "agent.json"
+    every = CronSchedule(kind="every", every=timedelta(hours=1))
+    service = CronService(to_upath(store), "agent", on_job=AsyncMock())
+    await service.start()
+    service.add_job("one", every, "x")
+    store.unlink()
+    service.add_job("two", every, "x")
+    await service.stop()
+    assert [j["name"] for j in json.loads(store.read_text())["jobs"]] == ["one", "two"]
+
+
 async def test_version_1_jobs_are_read_and_claimed_once(tmp_path: Path):
     store = tmp_path / "old.json"
     at_ms = int((datetime.now(UTC) + timedelta(hours=1)).timestamp() * 1000)
@@ -176,7 +292,8 @@ async def test_a_missed_one_shot_job_runs_at_start(tmp_path: Path):
     )
     await service.stop()
     job.schedule.at = datetime.now(UTC) - timedelta(hours=1)  # Passed while nothing ran
-    service._save()
+    store = CronStore(jobs=[job])
+    (tmp_path / "s.json").write_text(store.model_dump_json())
 
     async def on_job(job: CronJob) -> None:
         ran.set()

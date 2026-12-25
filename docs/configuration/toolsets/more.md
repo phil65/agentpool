@@ -37,6 +37,9 @@ default).
   with the agent and stop with it. Each agent keeps its own store file
   (`<user data dir>/agentpool/cron/<agent>.json`); a `store_path` shared by several agents
   (`{agent}` is replaced by the agent's name) keeps their jobs apart, each runs only its own.
+- Several processes can run an agent with one store file (two editor windows, say): each keeps
+  the jobs that the others added, but runs only those that were there when it started and its
+  own. A job that several of them know runs in one of them each time.
 - A job runs in a standing session of its own, `cron/<agent>/<job id>`: its runs share a
   history (in the pool's storage), apart from the agent's other conversations.
 - A job scheduled from a chat of the [chat server](../../servers/chat-server.md) sends its

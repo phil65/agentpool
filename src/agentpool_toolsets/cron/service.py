@@ -11,7 +11,7 @@ from pydantic import ValidationError
 from upathtools import to_upath
 
 from agentpool.log import get_logger
-from agentpool.utils.atomic_files import atomic_write_text
+from agentpool.utils.atomic_files import atomic_write_text, file_lock
 from agentpool.utils.identifiers import safe_segment
 from agentpool_toolsets.cron.models import CronJob, CronJobState, CronStore
 
@@ -51,7 +51,9 @@ class CronService:
     Jobs are kept in a JSON store file. A file can hold the jobs of several agents
     (a shared ``store_path``): each service loads and runs only its agent's jobs and
     keeps the others' as they are when it saves. Version 1 jobs (no agent) are claimed
-    by the first agent that loads the file.
+    by the first agent that loads the file. Another process can run an agent of the same
+    name on the same file: a service only writes its changes, keeps the jobs that the
+    other one added, and claims a due job in the file before it runs it.
 
     One task waits for the next due job (or a change of the jobs) and runs due jobs one
     after another through ``on_job``.
@@ -67,6 +69,12 @@ class CronService:
         self.agent_name = agent_name
         self.on_job = on_job
         self._jobs: list[CronJob] = []
+        self._stored: set[str] = set()
+        """IDs of ours that were in the store file: one missing there was removed elsewhere."""
+        self._unsaved: set[str] = set()
+        """IDs of the jobs that changed since the store file was written."""
+        self._removed: set[str] = set()
+        """IDs of the jobs removed since the store file was written."""
         self._changed = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
 
@@ -105,27 +113,49 @@ class CronService:
         for job in stored:
             if job.agent is None:
                 job.agent = self.agent_name
+                self._unsaved.add(job.id)
             if job.agent == self.agent_name:
                 jobs.append(job)
         self._jobs = jobs
+        self._stored = {job.id for job in jobs}
+
+    def _drop_removed(self, stored: list[CronJob]) -> None:
+        """Forget the jobs that another process removed from the store file.
+
+        Without a file, none was: it was deleted, not the jobs.
+        """
+        if not self.store_path.exists():
+            self._stored.clear()
+        ids = {job.id for job in stored}
+        self._jobs = [job for job in self._jobs if job.id in ids or job.id not in self._stored]
 
     def _save(self) -> None:
-        """Write this agent's jobs, keeping the other agents' jobs in the file.
+        """Write the changed jobs to the store file (see :meth:`_write`)."""
+        with file_lock(self.store_path):
+            self._write()
+
+    def _write(self) -> None:
+        """Write the changed jobs, keeping the others in the file: agents' and processes'.
 
         Written atomically (temporary file + replace). If the file can't be read now (it
         is never written half, so another program changed it), nothing is written: the
         jobs stay in memory and the next save tries again, instead of dropping the other
         agents' jobs.
         """
-        own_ids = {job.id for job in self._jobs}
         try:
             stored = self._read_store().jobs
         except StoreUnreadableError:
             logger.exception("Cron jobs not saved", agent=self.agent_name)
             return
-        others = [j for j in stored if j.agent != self.agent_name and j.id not in own_ids]
-        store = CronStore(jobs=[*others, *self._jobs])
-        atomic_write_text(self.store_path, store.model_dump_json(indent=2))
+        self._drop_removed(stored)
+        changed = {job.id: job for job in self._jobs if job.id in self._unsaved}
+        jobs = [changed.get(job.id, job) for job in stored if job.id not in self._removed]
+        known = {job.id for job in stored}
+        jobs.extend(job for job in self._jobs if job.id not in known)
+        atomic_write_text(self.store_path, CronStore(jobs=jobs).model_dump_json(indent=2))
+        self._stored = {job.id for job in self._jobs}
+        self._unsaved.clear()
+        self._removed.clear()
 
     # --- Lifecycle --------------------------------------------------------------------
 
@@ -137,23 +167,33 @@ class CronService:
         """Load the jobs, schedule their next runs and start waiting for them.
 
         A one-shot job whose time passed while nothing ran it runs now; recurring jobs
-        continue from now on (missed runs are skipped).
+        continue (missed runs are skipped).
         """
         if self.running:
             return
-        self._load()
-        now = _now()
-        for job in self._jobs:
-            if not job.enabled:
-                continue
-            match job.schedule.kind:
-                case "at" if job.state.last_run_at is None and job.schedule.at is not None:
-                    job.state.next_run_at = max(job.schedule.at, now)
-                case _:
-                    job.state.next_run_at = job.schedule.next_run(now)
-        self._save()
+        with file_lock(self.store_path):
+            self._load()
+            now = _now()
+            for job in self._jobs:
+                if not job.enabled:
+                    continue
+                match job.schedule.kind:
+                    case "at" if job.state.last_run_at is None and job.schedule.at is not None:
+                        job.state.next_run_at = max(job.schedule.at, now)
+                    case "every" if self._is_ahead(job, now):
+                        pass  # Another process may wait for it: don't put it off
+                    case _:
+                        job.state.next_run_at = job.schedule.next_run(now)
+                self._unsaved.add(job.id)
+            self._write()
         self._task = asyncio.create_task(self._loop(), name=f"cron-{self.agent_name}")
         logger.info("Cron service started", agent=self.agent_name, jobs=len(self._jobs))
+
+    @staticmethod
+    def _is_ahead(job: CronJob, now: datetime) -> bool:
+        """Whether the stored next run of an ``every`` job is one of its schedule."""
+        upcoming, latest = job.state.next_run_at, job.schedule.next_run(now)
+        return upcoming is not None and latest is not None and now < upcoming <= latest
 
     async def stop(self) -> None:
         """Stop waiting for jobs (a job running now is cancelled)."""
@@ -171,6 +211,8 @@ class CronService:
             for job in due:
                 if not any(j is job for j in self._jobs) or not job.enabled:
                     continue  # Removed or disabled by an earlier job of the batch
+                if not self._claim(job):
+                    continue  # Removed, disabled or run by another process
                 try:
                     await self._execute(job)
                 finally:  # Also when stopped during a later job: no job runs twice
@@ -189,8 +231,34 @@ class CronService:
         times = [j.state.next_run_at for j in self._jobs if j.enabled and j.state.next_run_at]
         return min(times, default=None)
 
+    def _claim(self, job: CronJob) -> bool:
+        """Whether to run a due job here: move its next run on, unless another process did.
+
+        A one-shot job has no next run then, but no last one either until it is done: if
+        it is interrupted, the next start runs it.
+        """
+        with file_lock(self.store_path):
+            try:
+                stored = self._read_store().jobs
+            except StoreUnreadableError:
+                return True  # As without other processes; saving logs the error
+            self._drop_removed(stored)
+            if self.get_job(job.id) is None:
+                return False
+            now = _now()
+            other = next((j for j in stored if j.id == job.id), None)
+            if other is not None and job.id not in self._unsaved and not self._is_due(other, now):
+                job.enabled, job.state = other.enabled, other.state
+                return False
+            once = job.schedule.kind == "at"
+            job.state.next_run_at = None if once else job.schedule.next_run(now)
+            self._unsaved.add(job.id)
+            self._write()
+        return True
+
     async def _execute(self, job: CronJob) -> None:
         started = _now()
+        self._unsaved.add(job.id)
         logger.info("Cron: running job", job_name=job.name, job_id=job.id)
         try:
             await self.on_job(job)
@@ -207,6 +275,7 @@ class CronService:
             job.state.next_run_at = None
             if job.delete_after_run:
                 self._jobs = [j for j in self._jobs if j.id != job.id]
+                self._removed.add(job.id)
             else:
                 job.enabled = False
         else:
@@ -257,6 +326,7 @@ class CronService:
             state=CronJobState(next_run_at=schedule.next_run(_now())),
         )
         self._jobs.append(job)
+        self._unsaved.add(job.id)
         self._jobs_changed()
         logger.info("Cron: added job", job_name=name, job_id=job.id, agent=self.agent_name)
         return job
@@ -266,6 +336,7 @@ class CronService:
         before = len(self._jobs)
         self._jobs = [job for job in self._jobs if job.id != job_id]
         if removed := len(self._jobs) < before:
+            self._removed.add(job_id)
             self._jobs_changed()
         return removed
 
@@ -276,6 +347,7 @@ class CronService:
         job.enabled = enabled
         job.updated_at = _now()
         job.state.next_run_at = job.schedule.next_run(_now()) if enabled else None
+        self._unsaved.add(job.id)
         self._jobs_changed()
         return job
 
