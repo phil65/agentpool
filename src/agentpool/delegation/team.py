@@ -42,7 +42,6 @@ class Team[TDeps = None](BaseTeam[TDeps, Any]):
 
         self._team_talk.clear()
         start_time = get_now()
-        responses: list[AgentResponse[Any]] = []
         errors: dict[str, Exception] = {}
         final_prompt = list(prompts)
         if self.shared_prompt:
@@ -56,21 +55,22 @@ class Team[TDeps = None](BaseTeam[TDeps, Any]):
             execution_talks.append(talk)
             self._team_talk.append(talk)  # Add to base class's TeamTalk
 
-        async def _run(node: MessageNode[TDeps, Any]) -> None:
+        async def _run(node: MessageNode[TDeps, Any]) -> AgentResponse[Any] | None:
             try:
                 start = perf_counter()
                 message = await node.run(*final_prompt, **kwargs)
                 timing = perf_counter() - start
-                r = AgentResponse(agent_name=node.name, message=message, timing=timing)
-                responses.append(r)
                 # Update talk stats for this agent
                 talk = next(t for t in execution_talks if t.source == node)
                 talk._stats.record(message)
+                return AgentResponse(agent_name=node.name, message=message, timing=timing)
             except Exception as e:  # noqa: BLE001
                 errors[node.name] = e
+                return None
 
         # Run all agents in parallel
-        await asyncio.gather(*[_run(node) for node in all_nodes])
+        done = await asyncio.gather(*[_run(node) for node in all_nodes])
+        responses = [response for response in done if response is not None]
         return TeamResponse(responses=responses, start_time=start_time, errors=errors)
 
     async def run_iter(
