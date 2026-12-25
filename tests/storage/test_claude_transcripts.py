@@ -619,3 +619,16 @@ async def test_a_limit_for_the_users_messages_only(tmp_path: Path) -> None:
     for limit, expected in ((1, ["r1"]), (2, ["q", "r1"])):
         query = SessionQuery(name=SESSION, roles={"user"}, limit=limit)
         assert [m.message_id for m in await provider.filter_messages(query)] == expected
+
+
+async def test_a_claude_code_agents_turns_get_no_second_transcript(tmp_path: Path) -> None:
+    """The session has an ID of agentpool's, and the CLI writes its transcript under its own."""
+    path = _write(tmp_path, [_line("user", "a1", None, "hi", 1)])
+    provider = ClaudeStorageProvider(ClaudeStorageConfig(path=str(tmp_path)))
+    response = ModelResponse(parts=[TextPart("done")])
+    for sdk_id in (SESSION, "of-another-backend"):
+        message = _exchange(response, session_id="ses_1", metadata={"sdk_session_id": sdk_id})
+        await provider.log_message(message=message)
+        expected = 1 if sdk_id == SESSION else 2
+        assert len(list(tmp_path.rglob("*.jsonl"))) == expected
+    assert len(_read(path)) == 1

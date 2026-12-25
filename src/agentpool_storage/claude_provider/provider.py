@@ -596,6 +596,13 @@ class ClaudeStorageProvider(StorageProvider):
         the form "project_path:session_id".
         """
         project_path, _, session_id = (message.session_id or "").rpartition(":")
+        cli_session = message.metadata.get("sdk_session_id")
+        if (
+            isinstance(cli_session, str)
+            and cli_session != session_id
+            and self._find_session_path(cli_session)
+        ):
+            return  # A Claude Code agent's, under agentpool's ID: the CLI's transcript has it
         project_path = project_path or str(Path.cwd().resolve())
         path = self._find_session_path(session_id) or self._session_file(
             self._get_project_dir(project_path), session_id
