@@ -184,13 +184,16 @@ async def test_a_triggered_node_with_a_connection_ends_its_run() -> None:
 
 
 @pytest.mark.parametrize("waits", [(True, False), (False, True), (True, True)])
-async def test_a_run_waits_for_one_round_of_a_ring(waits: tuple[bool, bool]) -> None:
+@pytest.mark.parametrize("delays", [(DELAY, DELAY), (None, DELAY), (DELAY, None)])
+async def test_a_run_waits_for_one_round_of_a_ring(
+    waits: tuple[bool, bool], delays: tuple[timedelta | None, timedelta | None]
+) -> None:
     """Two agents that keep each other going never end: the run must."""
     async with AgentPool() as pool:
         a, b = nodes = _agent("a"), _agent("b")
         for node in nodes:
             await pool.add_agent(node)
-        there, back = a.connect_to(b, delay=DELAY), b.connect_to(a, delay=DELAY)
+        there, back = a.connect_to(b, delay=delays[0]), b.connect_to(a, delay=delays[1])
         there.wait_for_connections, back.wait_for_connections = waits
         try:
             await _ends(pool, a.run("hi"))

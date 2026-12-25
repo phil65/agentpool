@@ -167,7 +167,9 @@ class Router:
         started: set[asyncio.Task[Any]] = set()
         outer = background_deliveries.get()
         next_round = source in outer
-        token = background_deliveries.set({**({} if next_round else outer), source: started})
+        if next_round:  # Nobody waits for it, nor may the others of the ring once it is there
+            outer = {node: set() for node in outer}
+        token = background_deliveries.set({**outer, source: started})
         try:
             talks = await self._route(source, message)
         finally:
