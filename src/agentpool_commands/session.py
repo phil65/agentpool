@@ -21,7 +21,7 @@ class ClearCommand(AgentCommand):
         Args:
             ctx: Command context
         """
-        await ctx.context.agent.conversation.clear()
+        await ctx.context.agent.clear_conversation()
         await ctx.print("🧹 **Chat history cleared**")
 
 
@@ -42,5 +42,7 @@ class ResetCommand(AgentCommand):
         Args:
             ctx: Command context
         """
-        await ctx.context.native_agent.reset()
+        agent = ctx.context.native_agent
+        await agent.clear_conversation()
+        await agent.reset()
         await ctx.print("🔄 **Session state reset** - history cleared, tools and settings restored")

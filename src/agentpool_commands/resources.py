@@ -179,6 +179,7 @@ class AddResourceCommand(AgentCommand):
             path = parts[1] if len(parts) > 1 else ""
 
             registry = ctx.context.pool.vfs_registry
+            history = ctx.context.agent.active_session.history
 
             if path:
                 if "*" in path:
@@ -186,25 +187,21 @@ class AddResourceCommand(AgentCommand):
                     files = await registry.query(resource_name, pattern=path)
                     for file in files:
                         content = await registry.get_content(resource_name, file)
-                        ctx.context.agent.conversation.add_context_message(
+                        history.add_context_message(
                             content, source=f"{resource_name}/{file}", **kwargs
                         )
                     msg = f"Added {len(files)} files from {resource_name!r} matching {path!r}"
                 else:
                     # Specific file
                     content = await registry.get_content(resource_name, path)
-                    ctx.context.agent.conversation.add_context_message(
-                        content, source=f"{resource_name}/{path}", **kwargs
-                    )
+                    history.add_context_message(content, source=f"{resource_name}/{path}", **kwargs)
                     msg = f"Added '{resource_name}/{path}' to context"
             else:
                 # Add all content from resource root
                 files = await registry.query(resource_name, pattern=pattern or "**/*")
                 for file in files:
                     content = await registry.get_content(resource_name, file)
-                    ctx.context.agent.conversation.add_context_message(
-                        content, source=f"{resource_name}/{file}", **kwargs
-                    )
+                    history.add_context_message(content, source=f"{resource_name}/{file}", **kwargs)
                 msg = f"✅ **Added {len(files)} files from** `{resource_name}`"
 
             await ctx.print(msg)

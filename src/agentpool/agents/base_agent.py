@@ -800,9 +800,21 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
             layers.append(self.agent_pool.vfs_registry.get_fs())
         return OverlayFileSystem(filesystems=layers)
 
+    async def clear_conversation(self) -> None:
+        """Clear the conversation of the session acting, its stored messages included."""
+        await self._history.clear()
+        if self.enable_db_logging and self.storage and (session_id := self._acting_session_id):
+            await self.storage.delete_session_messages(session_id)
+
     async def reset(self) -> None:
-        """Reset agent state (conversation history and tool states)."""
-        await self.conversation.clear()
+        """Reset agent state (history of the session acting, and tool states).
+
+        What storage has of the conversation stays (see :meth:`clear_conversation`).
+        """
+        await self._reset(self._history)
+
+    async def _reset(self, history: MessageHistory) -> None:
+        await history.clear()
         await self.tools.reset_states()
         event = self.AgentReset(agent_name=self.name)
         await self.agent_reset.emit(event)
@@ -827,7 +839,7 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         from agentpool.sessions import SessionData, SessionOverrides
         from agentpool.utils.identifiers import generate_session_id
 
-        await self.reset()
+        await self._reset(self.conversation)
         self.session_id = None
         self._default_session.data = SessionData(
             session_id=generate_session_id(),

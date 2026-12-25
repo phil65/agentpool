@@ -115,8 +115,8 @@ Example: /set-model gpt-5
 
 - `/help` - Show available commands or help for specific command
 - `/exit` - Exit chat session
-- `/clear` - Clear chat history
-- `/reset` - Reset session state
+- `/clear` - Clear the chat history of the current session, stored messages included
+- `/reset` - Clear the chat history like `/clear` and reset the tools
 
 ### Tool Management
 
