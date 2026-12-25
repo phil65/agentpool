@@ -43,10 +43,11 @@ class ComposioTools(ResourceProvider):
                     slug=tool_slug,
                     arguments=kwargs,
                     user_id=self.user_id,
+                    dangerously_skip_version_check=True,
                 )
-            except Exception:
+            except Exception as e:
                 logger.exception("Error executing tool", name=tool_slug)
-                return {"error": f"Failed to execute tool {tool_slug}"}
+                return {"error": f"Failed to execute tool {tool_slug}: {e}"}
 
         handle_tool_call.__name__ = tool_slug
         return handle_tool_call
@@ -57,10 +58,9 @@ class ComposioTools(ResourceProvider):
         if self._tools is not None:
             return self._tools
 
-        self._tools = []
-
+        loaded: list[Tool] = []
         try:
-            # Get tools for GitHub toolkit using v3 API
+            # Get tools for configured toolkits using v3 API
             tools = self.composio.tools.get(self.user_id, toolkits=self._toolkits)
 
             for tool_def in tools:
@@ -69,14 +69,13 @@ class ComposioTools(ResourceProvider):
                 if tool_slug:
                     fn = self._create_tool_handler(tool_slug)
                     tool = self.create_tool(fn, schema_override=schema)
-                    self._tools.append(tool)
-
+                    loaded.append(tool)
         except Exception:
             logger.exception("Error getting Composio tools")
-            # Return empty list if there's an error
-            self._tools = []
-
-        return self._tools
+            return []
+        else:
+            self._tools = loaded
+            return self._tools
 
 
 if __name__ == "__main__":

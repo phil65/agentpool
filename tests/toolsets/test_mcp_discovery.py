@@ -4,6 +4,7 @@ Tests that the toolset properly wires up elicitation and progress
 reporting through the MCPClient wrapper.
 """
 
+from typing import Self
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from mcp.types import ElicitResult
@@ -60,6 +61,43 @@ async def test_connection_is_created_lazily():
         await toolset._get_connection("test-server")
 
         mock_client_cls.assert_called_once_with(config=mock_config)
+
+
+async def test_parallel_get_connection_opens_only_one_client():
+    """Parallel calls for the same server share one connection without leaking clients."""
+    import asyncio
+
+    toolset = MCPDiscoveryToolset(name="test_discovery")
+    mock_config = MagicMock()
+    created: list[FakeClient] = []
+
+    class FakeClient:
+        def __init__(self, config: object) -> None:
+            self.config = config
+            self.connected = False
+            created.append(self)
+
+        async def __aenter__(self) -> Self:
+            await asyncio.sleep(0.02)
+            self.connected = True
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            self.connected = False
+
+    with (
+        patch.object(toolset, "_get_server_config", return_value=mock_config),
+        patch("agentpool_toolsets.mcp_discovery.toolset.MCPClient", FakeClient),
+    ):
+        clients = await asyncio.gather(
+            toolset._get_connection("shared-server"),
+            toolset._get_connection("shared-server"),
+            toolset._get_connection("shared-server"),
+        )
+        assert len(created) == 1
+        assert all(c is created[0] for c in clients)
+        await toolset.cleanup()
+        assert all(not c.connected for c in created)
 
 
 # Integration tests using local test MCP server
