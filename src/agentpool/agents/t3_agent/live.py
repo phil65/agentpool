@@ -69,9 +69,10 @@ class ThreadFeed:
 
     def tool_call_id(self, approval: TurnItem) -> str:
         """The tool call an approval request is about, or the request's own item."""
-        if (ref := approval.native_item_ref) and (item_id := self._tool_items.get(ref.native_id)):
-            return item_id
-        return approval.item_id
+        ref = approval.native_item_ref
+        if ref is None or ref.native_id is None:
+            return approval.item_id
+        return self._tool_items.get(ref.native_id, approval.item_id)
 
     async def wait(self, timeout: float) -> FeedUpdate | None:
         """The updates since the last call, once there are any; None after `timeout`."""
@@ -98,8 +99,8 @@ class ThreadFeed:
                 waiting.append(item)
             self._update.changed = True
         else:
-            if item.native_item_ref is not None:
-                self._tool_items[item.native_item_ref.native_id] = item.item_id
+            if (ref := item.native_item_ref) is not None and ref.native_id is not None:
+                self._tool_items[ref.native_id] = item.item_id
             self._update.changed = True
         self._signal.set()
 
