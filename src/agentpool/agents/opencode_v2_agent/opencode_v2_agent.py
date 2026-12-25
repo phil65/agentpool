@@ -63,6 +63,7 @@ from opencode_v2_sdk.models import (
     SessionExecutionStarted,
     SessionInboxUser,
     SessionPromptBody,
+    SessionRenamed,
     SessionUpdateBody,
     TuiToastShow,
     V2EventServerConnected,
@@ -971,6 +972,9 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                 if (parent := self._known_parent(created_session.parent_id)) is not None:
                     self._subagents[created_session.session_id] = parent
                 return
+            case SessionRenamed(data=renamed):
+                await self._apply_title(renamed.session_id, renamed.title)
+                return
             case FormCreated(data=created):
                 form = created.form
                 self._start_interaction(
@@ -980,6 +984,20 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         for turn in self._turns.values():  # Each turn's tracker picks its session's events
             turn.queue.put_nowait(event)
         await self._handle_idle_event(event)
+
+    async def _apply_title(self, v2_session_id: str, title: str) -> None:
+        """Give the session of ours on ``v2_session_id`` the title OpenCode gave that one.
+
+        Only an untitled one: a title it has may be the user's. OpenCode titles a session
+        beside its first turn, whose end may come first.
+        """
+        if self.storage is None or (state := self._live_state(v2_session_id)) is None:
+            return
+        with self.use_session(state.owner() if state.owner is not None else None):
+            session_id = self._acting_session_id
+        if session_id is None or await self.storage.get_session_title(session_id):
+            return
+        await self.storage.apply_session_title(session_id, title)
 
     def _start_interaction(
         self,
