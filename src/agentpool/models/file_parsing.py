@@ -8,7 +8,7 @@ Supports loading agents from markdown files with YAML frontmatter in various for
 
 from importlib.util import find_spec
 import re
-from typing import TYPE_CHECKING, Any, Literal, assert_never, get_args
+from typing import TYPE_CHECKING, Any, Literal, assert_never
 
 from upathtools import to_upath
 
@@ -88,13 +88,11 @@ def extract_frontmatter(content: str, file_path: str) -> tuple[dict[str, Any], s
 
 def _is_environment(value: Any) -> bool:
     """Whether ``environment`` is where tools run, not the name or variables of a deployment."""
-    from exxec_config import ExecutionEnvironmentStr
-
     match value:
         case str():  # A directory for AgentPool
             return bool(re.match(r"(~|\.{0,2}|[A-Za-z]:)[/\\]|[~.]$", value))
-        case {"type": str(kind)}:
-            return kind in get_args(ExecutionEnvironmentStr)
+        case {"type": str()}:  # Also an unknown type: its tools must not run locally instead
+            return True
         case _:
             return False
 

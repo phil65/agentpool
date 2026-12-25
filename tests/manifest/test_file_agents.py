@@ -597,6 +597,7 @@ def test_fields_with_agentpools_meaning_are_kept(
     "field",
     [
         "environment: {type: docker, imagee: x}",
+        "environment: {type: dockr}",
         "requires_tool_confirmation: sometimes",
         "hooks: {pre_tool_use: [{type: comand}]}",
         "tools: [{type: file_acces}]",
