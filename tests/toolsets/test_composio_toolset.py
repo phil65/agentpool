@@ -1,8 +1,10 @@
 """Tests for Composio toolset."""
 
+import asyncio
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import threading
+import time
 from typing import Any
 
 import pytest
@@ -41,7 +43,12 @@ _SAMPLE_TOOL: dict[str, Any] = {
 @pytest.fixture
 def composio_api(monkeypatch: pytest.MonkeyPatch) -> Any:
     """Start a local HTTP stand-in for Composio's REST API."""
-    state: dict[str, Any] = {"executed": [], "fail_listing": False, "fail_execute": False}
+    state: dict[str, Any] = {
+        "executed": [],
+        "fail_listing": False,
+        "fail_execute": False,
+        "listing_time": 0,
+    }
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self) -> None:
@@ -59,6 +66,7 @@ def composio_api(monkeypatch: pytest.MonkeyPatch) -> Any:
             elif self.path.split("?")[0].endswith("/GITHUB_CREATE_ISSUE"):
                 out = _SAMPLE_TOOL
             elif state["fail_listing"]:
+                time.sleep(state["listing_time"])
                 status = 400
                 out = {"error": {"message": "temporary listing error"}}
             else:
@@ -131,3 +139,13 @@ async def test_failed_listing_is_not_cached(composio_api: dict[str, Any]) -> Non
     composio_api["fail_listing"] = False
     tools = await toolset.get_tools()
     assert [t.name for t in tools] == ["GITHUB_CREATE_ISSUE"]
+
+
+async def test_listing_does_not_block_the_event_loop(composio_api: dict[str, Any]) -> None:
+    """A failed listing is tried again with every call: others go on meanwhile."""
+    composio_api.update(fail_listing=True, listing_time=0.5)
+    toolset = ComposioTools(user_id="user@example.com", toolsets=["github"], api_key="fake")
+    listing = asyncio.create_task(toolset.get_tools())
+    await asyncio.sleep(0.05)
+    assert not listing.done()
+    assert await listing == []
