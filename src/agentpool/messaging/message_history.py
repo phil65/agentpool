@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Self
 from upathtools import read_path, to_upath
 
 from agentpool.log import get_logger
+from agentpool.messaging.spoken import spoken
 from agentpool.storage import StorageManager
 from agentpool_config.session import SessionQuery
 
@@ -126,20 +127,21 @@ class MessageHistory:
         token_count = 0
 
         # Get messages, optionally limited
-        history: Sequence[ChatMessage[Any]] = self.chat_messages
+        history = spoken(self.chat_messages)
         if num_messages:
             history = history[-num_messages:]
 
         if max_tokens:
             history = list(reversed(history))  # Start from newest when token limited
 
-        for msg in history:
-            name = msg.name or msg.role.title()
-            formatted = template.format(agent=name, content=str(msg.content))
+        for said in history:
+            stored_prompt = said.request is not None
+            name = (None if stored_prompt else said.message.name) or said.role.title()
+            formatted = template.format(agent=name, content=said.text)
 
             if max_tokens:
-                # Count tokens in this message
-                msg_tokens = msg.get_token_count()
+                # Count tokens in this message (an answer's include its prompt)
+                msg_tokens = 0 if stored_prompt else said.message.get_token_count()
                 if token_count + msg_tokens > max_tokens:
                     break
                 token_count += msg_tokens

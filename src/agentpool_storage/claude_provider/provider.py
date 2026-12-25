@@ -623,14 +623,12 @@ class ClaudeStorageProvider(StorageProvider):
         if not sessions:
             return []
 
-        parsed_sessions = await _parse_sessions(sessions)
+        parsed_sessions = [p for p in await _parse_sessions(sessions) if p is not None]
+        parsed_sessions.sort(key=lambda p: p.first_timestamp or get_now(), reverse=True)
 
-        # Filter and build results (fast, sequential)
+        # Filter and build results (fast, sequential), the newest first
         result: list[ConversationData] = []
         for parsed in parsed_sessions:
-            if parsed is None:
-                continue
-
             # Apply filters
             if filters.agent_name and not any(
                 m.name == filters.agent_name for m in parsed.messages

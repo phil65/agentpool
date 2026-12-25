@@ -22,6 +22,12 @@ if TYPE_CHECKING:
 
     from agentpool.sessions.models import ProjectData
     from agentpool_config.session import SessionQuery
+    from agentpool_storage.memory_provider import MemoryStorageProvider
+    from agentpool_storage.models import (
+        ConversationData as HistoryData,
+        QueryFilters,
+        StatsFilters,
+    )
 
 logger = get_logger(__name__)
 
@@ -416,6 +422,26 @@ class FileProvider(StorageProvider):
 
         self._save()
         return conv_count, msg_count
+
+    def _in_memory(self) -> MemoryStorageProvider:
+        """The stored conversations in the provider that queries them."""
+        from agentpool_storage.memory_provider import MemoryStorageProvider
+
+        memory = MemoryStorageProvider()
+        memory.messages = [_to_chat_message(msg) for msg in self._data["messages"]]
+        memory.conversations = [
+            {**conv, "start_time": datetime.fromisoformat(conv["start_time"])}
+            for conv in self._data["conversations"]
+        ]
+        return memory
+
+    async def get_sessions(self, filters: QueryFilters) -> list[HistoryData]:
+        """Get filtered conversations with their messages, the newest first."""
+        return await self._in_memory().get_sessions(filters)
+
+    async def get_session_stats(self, filters: StatsFilters) -> dict[str, dict[str, Any]]:
+        """Get usage statistics."""
+        return await self._in_memory().get_session_stats(filters)
 
     async def get_session_counts(self, *, agent_name: str | None = None) -> tuple[int, int]:
         """Get conversation and message counts."""
