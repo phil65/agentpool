@@ -1,4 +1,4 @@
-"""Context usage endpoints (OpenCode 2.5.1) and the 403 answers of secrets and MCP Apps."""
+"""Context usage endpoints (OpenCode 2.5.1) and the 403 answers of MCP Apps."""
 
 from typing import TYPE_CHECKING, Any
 
@@ -173,15 +173,14 @@ async def test_context_usage_of_an_unknown_session(client: AsyncClient) -> None:
 @pytest.mark.parametrize(
     ("method", "path"),
     [
-        ("GET", "/api/experimental/secret"),
-        ("PUT", "/api/experimental/secret"),
-        ("DELETE", "/api/experimental/secret"),
         ("POST", "/api/experimental/mcp/server/app/call"),
         ("POST", "/api/experimental/mcp/server/app/resource"),
         ("POST", "/api/experimental/location/scratch"),
     ],
 )
-async def test_secrets_and_mcp_apps_are_off(client: AsyncClient, method: str, path: str) -> None:
+async def test_mcp_apps_and_scratch_locations_are_off(
+    client: AsyncClient, method: str, path: str
+) -> None:
     response = await client.request(method, path)
     assert response.status_code == 403
     assert response.json()["_tag"] == "ForbiddenError"

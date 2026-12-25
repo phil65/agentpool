@@ -1,7 +1,7 @@
 # Tool display for OpenCode clients
 
 How AgentPool tool calls reach the OpenCode V2 clients (TUI, web, desktop) of the pinned
-OpenCode version (2.6.0), so they use OpenCode's own renderers. Audit with the real client:
+OpenCode version (2.6.7), so they use OpenCode's own renderers. Audit with the real client:
 `~/dev/oss/reviews/2026-12-12-opencode-metadata.md` (in the owner's workspace).
 
 ## Where the data comes from
@@ -62,7 +62,7 @@ As in OpenCode, write and edit share one rule ("always allow edit" covers both).
 from before 2026-12-12 were keyed by tool name (`bash`, `write`, `Bash`, ...) and no longer
 match: the first call asks again.
 
-## Renderers (OpenCode 2.6.0)
+## Renderers (OpenCode 2.6.7)
 
 The TUI matches `shell, glob, read, grep, webfetch, websearch, write, edit, subagent, execute,
 patch, todowrite, question, skill` (aliases `bash`, `task`, `apply_patch`); anything else gets

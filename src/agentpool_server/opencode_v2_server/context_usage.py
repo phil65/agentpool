@@ -1,6 +1,6 @@
 """Context usage of a session (``/api/experimental/session/{id}/context/usage`` and ``/raw``).
 
-A port of OpenCode's ``session/context-usage.ts`` (2.6.0) onto the projected messages.
+A port of OpenCode's ``session/context-usage.ts`` (2.6.7) onto the projected messages.
 OpenCode attributes the exact request it sends (system prompt slices, tool definitions);
 AgentPool's agents build their own requests, so ``prompt`` stays empty (source
 ``"estimated"``) and the items of the active epoch (from the last completed compaction on)
