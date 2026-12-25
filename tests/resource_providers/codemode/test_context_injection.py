@@ -1,6 +1,7 @@
 """Integration tests for context injection in code execution environment."""
 
 import re
+from typing import TYPE_CHECKING
 
 from pydantic_ai import RunContext  # noqa: TC002
 import pytest
@@ -9,6 +10,10 @@ from agentpool import AgentContext  # noqa: TC001
 from agentpool.resource_providers import StaticResourceProvider
 from agentpool.resource_providers.codemode.provider import CodeModeResourceProvider
 from agentpool.tools.base import FunctionTool
+
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 async def tool_with_run_context(ctx: RunContext[None], message: str) -> str:
@@ -146,6 +151,95 @@ async def test_dual_context_signature_hiding():
     assert "value:" in signature
     assert "run_ctx:" not in signature
     assert "agent_ctx:" not in signature
+
+
+async def test_remote_code_mode_injects_agent_context(tmp_path: Path) -> None:
+    """Remote code mode injects AgentContext into tools regardless of parameter name."""
+    from exxec_config import LocalExecutionEnvironmentConfig
+
+    from agentpool import Agent, AgentPool
+    from agentpool.resource_providers.codemode.remote_provider import (
+        RemoteCodeModeResourceProvider,
+    )
+    from agentpool_toolsets.builtin.execution_environment import ProcessManagementTools
+    from agentpool_toolsets.fsspec_toolset.toolset import FSSpecTools
+
+    sample = tmp_path / "a.txt"
+    sample.write_text("hello remote")
+
+    async def custom_agent_ctx_tool(agent_ctx: AgentContext, label: str) -> str:
+        """Tool taking agent_ctx under a non-standard parameter name."""
+        return f"{label}:{agent_ctx.node_name}"
+
+    custom_provider = StaticResourceProvider(
+        tools=[FunctionTool.from_callable(custom_agent_ctx_tool)]
+    )
+    remote = RemoteCodeModeResourceProvider(
+        providers=[
+            FSSpecTools(),
+            ProcessManagementTools(),
+            custom_provider,
+        ],
+        execution_config=LocalExecutionEnvironmentConfig(),
+        server_port=0,
+    )
+    async with AgentPool() as pool:
+        agent = Agent(name="remote_agent", model="test", toolsets=[remote])
+        await pool.add_agent(agent)
+        ctx = agent.get_context()
+        code = (
+            "async def main():\n"
+            f"    content = await read(path={str(sample)!r})\n"
+            "    procs = await list_processes()\n"
+            "    tagged = await custom_agent_ctx_tool(label='ok')\n"
+            "    return {'content': content, 'procs': procs, 'tagged': tagged}\n"
+        )
+        result = await remote.execute(ctx, code, title="ctx_test")
+    assert result.success, result.error
+    assert result.result["content"] == "hello remote"
+    assert "No active background processes" in result.result["procs"]
+    assert result.result["tagged"] == "ok:remote_agent"
+
+
+async def test_remote_code_mode_isolates_concurrent_contexts() -> None:
+    """Concurrent remote_code_mode executions each receive their own AgentContext."""
+    import asyncio
+
+    from exxec_config import LocalExecutionEnvironmentConfig
+
+    from agentpool import Agent, AgentPool
+    from agentpool.resource_providers.codemode.remote_provider import (
+        RemoteCodeModeResourceProvider,
+    )
+
+    async def who_am_i(ctx: AgentContext) -> str:
+        """Return the calling agent's name after a brief yield."""
+        await asyncio.sleep(0.05)
+        return ctx.node_name
+
+    remote = RemoteCodeModeResourceProvider(
+        providers=[StaticResourceProvider(tools=[FunctionTool.from_callable(who_am_i)])],
+        execution_config=LocalExecutionEnvironmentConfig(),
+        server_port=0,
+    )
+    async with AgentPool() as pool:
+        agent_a = Agent(name="alpha", model="test")
+        agent_b = Agent(name="beta", model="test")
+        await pool.add_agent(agent_a)
+        await pool.add_agent(agent_b)
+        async with remote:
+            code = "async def main():\n    return await who_am_i()\n"
+            res_a, res_b = await asyncio.gather(
+                remote.execute(agent_a.get_context(), code, title="call_a"),
+                remote.execute(agent_b.get_context(), code, title="call_b"),
+            )
+            handler = remote._code_executor.server_handler if remote._code_executor else None
+            assert handler is not None
+            assert handler._contexts == {}
+    assert res_a.success, res_a.error
+    assert res_b.success, res_b.error
+    assert res_a.result == "alpha"
+    assert res_b.result == "beta"
 
 
 if __name__ == "__main__":
