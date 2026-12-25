@@ -1,5 +1,6 @@
 """Filtering resource provider implementation."""
 
+from copy import copy
 from typing import TYPE_CHECKING, Any, Self
 
 from agentpool.resource_providers import ResourceProvider
@@ -26,17 +27,26 @@ class FilteringResourceProvider(ResourceProvider):
     lifecycle, prompts, resources, skills and change signals.
     """
 
-    def __init__(self, provider: ResourceProvider, tool_filter: dict[str, bool]) -> None:
+    def __init__(
+        self,
+        provider: ResourceProvider,
+        tool_filter: dict[str, bool],
+        *,
+        namespace: str | None = None,
+    ) -> None:
         """Initialize filtering wrapper.
 
         Args:
             provider: The provider to wrap
             tool_filter: Dict mapping tool names to enabled state (defaults to True)
+            namespace: Optional prefix for the selected tools
         """
         super().__init__(name=provider.name, owner=provider.owner)
         self.kind = provider.kind
         self._provider = provider
         self._tool_filter = tool_filter
+        self._namespace = namespace
+        self._aliases: dict[str, tuple[Tool, Tool]] = {}
         provider.tools_changed.connect(self._forward_tools_changed)
         provider.prompts_changed.connect(self._forward_prompts_changed)
         provider.resources_changed.connect(self._forward_resources_changed)
@@ -85,7 +95,29 @@ class FilteringResourceProvider(ResourceProvider):
         default to enabled (True).
         """
         tools = await self._provider.get_tools()
-        return [t for t in tools if self._tool_filter.get(t.name, True)]
+        selected = [t for t in tools if self._tool_filter.get(t.name, True)]
+        if not self._namespace:
+            return selected
+
+        # Keep changes made through ToolManager (e.g. disable_tool) for as long
+        # as the provider returns the same tool. Drop stale tools on rediscovery.
+        aliases: dict[str, tuple[Tool, Tool]] = {}
+        prefixed = []
+        for tool in selected:
+            cached = self._aliases.get(tool.name)
+            if cached is not None and cached[0] is tool:
+                renamed = cached[1]
+                renamed.description = tool.description
+                renamed.schema_override = tool.schema_override
+            else:
+                renamed = copy(tool)
+                renamed.name = f"{self._namespace}_{tool.name}"
+            if tool.schema_override is not None:
+                renamed.schema_override = {**tool.schema_override, "name": renamed.name}
+            aliases[tool.name] = (tool, renamed)
+            prefixed.append(renamed)
+        self._aliases = aliases
+        return prefixed
 
     async def get_prompts(self) -> list[BasePrompt]:
         return await self._provider.get_prompts()

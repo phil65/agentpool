@@ -50,12 +50,6 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-VFS_READ_TOOL = "vfs_read"
-"""The tool that reads a background task's output file (vfs toolset)."""
-
-READ_OUTPUT_TOOL = "read_task_output"
-"""The tool that reads a background task's output by the task's ID."""
-
 MAX_OUTPUT_CHARS = 30_000
 """Output ``read_task_output`` returns at most (its end: the latest)."""
 
@@ -284,7 +278,7 @@ async def _start_in_background(
     stream: AsyncIterator[RichAgentStreamEvent[Any]],
     *,
     session_id: str | None = None,
-    started: dict[str, _BackgroundTask],
+    tools: SubagentTools,
     team_results: list[Any],
 ) -> str:
     """Run a subagent task in the background, its output streamed to the internal fs.
@@ -292,6 +286,9 @@ async def _start_in_background(
     The task is stoppable and readable through the agent (``/tasks``) while it runs, and
     is recorded in ``started``. Returns what the model is told.
     """
+    from agentpool.tools.base import FunctionTool
+    from agentpool_toolsets.vfs_toolset import vfs_read
+
     # Several tasks of one description can start in the same second
     task_id = f"{_generate_task_id(description)}-{secrets.token_hex(2)}"
     output_path = f"/tasks/{task_id}/output.md"
@@ -327,6 +324,7 @@ async def _start_in_background(
     ctx.agent.register_local_task(
         task_id, task, functools.partial(_read_task_output, fs, output_path)
     )
+    started = tools._started
     started[task_id] = _BackgroundTask(_session_id(ctx), description, output_path, task)
     finished = [known for known, entry in started.items() if entry.task.done()]
     for known in finished[: max(len(finished) - MAX_FINISHED_TASKS, 0)]:
@@ -334,10 +332,16 @@ async def _start_in_background(
     # The file is in the agent's internal filesystem, not on disk: file tools (agentpool's
     # read, an external agent's own) don't reach it, only read_task_output and the vfs
     # toolset's vfs_read do
-    if await ctx.agent.tools.get_tools(state="enabled", names=READ_OUTPUT_TOOL):
-        how_to_read = f"Use the {READ_OUTPUT_TOOL} tool with the task ID to read it."
-    elif await ctx.agent.tools.get_tools(state="enabled", names=VFS_READ_TOOL):
-        how_to_read = f"Use the {VFS_READ_TOOL} tool to check the output file for results."
+    # Match the bound reader of this task's toolset. A second toolset can
+    # expose the same method under another name with its own task registry.
+    enabled = await ctx.agent.tools.get_tools(state="enabled")
+    functions = [t for t in enabled if isinstance(t, FunctionTool)]
+    reader = next((t.name for t in functions if t.fn == tools.read_task_output), None)
+    vfs = next((t.name for t in functions if t.fn is vfs_read), None)
+    if reader:
+        how_to_read = f"Use the {reader} tool with the task ID to read it."
+    elif vfs:
+        how_to_read = f"Use the {vfs} tool to check the output file for results."
     else:
         how_to_read = (
             "The output file is in the agent's internal filesystem, which your file tools "
@@ -636,7 +640,7 @@ class SubagentTools(StaticResourceProvider):
                 agent_or_team,
                 run_stream,
                 session_id=child_session.session_id if child_session else None,
-                started=self._started,
+                tools=self,
                 team_results=team_results,
             )
             return f"{started}{continue_note}"
