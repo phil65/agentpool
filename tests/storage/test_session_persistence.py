@@ -151,6 +151,17 @@ async def test_file_sessions_survive_a_restart(tmp_path: Path, extension: str) -
     assert await restarted.list_session_ids(pool_id="other") == []
 
 
+async def test_file_sessions_keep_their_fields_next_to_the_id(tmp_path: Path) -> None:
+    path = tmp_path / "history.json"
+    provider = FileProvider(FileStorageConfig(path=str(path)))
+    await provider.log_session(session_id="child", node_name="a", parent_id="s")
+    await provider.save_session(SessionData(session_id="s", agent_name="a", cwd="/work"))
+    await provider.update_sdk_session_id("s", "sdk")
+    child, parent = json.loads(path.read_text())["conversations"]
+    assert child["parent_id"] == "s"
+    assert (parent["cwd"], parent["sdk_session_id"]) == ("/work", "sdk")
+
+
 async def test_file_sessions_from_before_can_be_loaded(tmp_path: Path) -> None:
     """Older files have only a session's agent, title and start, once per process (#173)."""
     path = tmp_path / "history.json"

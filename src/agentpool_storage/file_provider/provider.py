@@ -61,8 +61,17 @@ class ConversationData(TypedDict):
     agent_name: str
     title: str | None
     start_time: str
-    session: NotRequired[dict[str, Any]]
-    """The other fields of its ``SessionData``. Missing in files written before it was stored."""
+    # The other fields of its `SessionData`: missing in files written before they were stored
+    pool_id: NotRequired[str | None]
+    project_id: NotRequired[str | None]
+    parent_id: NotRequired[str | None]
+    version: NotRequired[str]
+    cwd: NotRequired[str | None]
+    agent_type: NotRequired[str | None]
+    sdk_session_id: NotRequired[str | None]
+    definition_version: NotRequired[str | None]
+    last_active: NotRequired[str]
+    metadata: NotRequired[dict[str, Any]]
 
 
 class CommandData(TypedDict):
@@ -216,11 +225,9 @@ class FileProvider(StorageProvider):
             agent_name=node_name,
             title=None,
             start_time=(start_time or get_now()).isoformat(),
-            session={
-                "agent_type": agent_type,
-                "definition_version": definition_version,
-                "parent_id": parent_id,
-            },
+            agent_type=agent_type,
+            definition_version=definition_version,
+            parent_id=parent_id,
         )
         self._data["conversations"].append(conversation)
         self._save()
@@ -590,11 +597,10 @@ class FileProvider(StorageProvider):
                 start_time=data.created_at.isoformat(),
             )
             self._data["conversations"].append(conv)
-        conv["agent_name"] = data.agent_name
-        stored = data.model_dump(mode="json", exclude={"session_id", "agent_name", "created_at"})
+        stored = data.model_dump(mode="json", exclude={"session_id", "created_at"})
         # The conversation's title is canonical; `load_session` re-adds it to the metadata
         stored["metadata"].pop("title", None)
-        conv["session"] = stored
+        conv.update(cast("ConversationData", stored))
         if data.title is not None:
             conv["title"] = data.title
         self._save()
@@ -653,7 +659,7 @@ class FileProvider(StorageProvider):
     async def update_sdk_session_id(self, session_id: str, sdk_session_id: str | None) -> None:
         """Update the external SDK session ID for a session."""
         if (conv := self._conversation(session_id)) is not None:
-            conv["session"] = {**conv.get("session", {}), "sdk_session_id": sdk_session_id}
+            conv["sdk_session_id"] = sdk_session_id
             self._save()
 
 
@@ -664,13 +670,13 @@ def _to_session_data(conv: ConversationData, *, last_message: str | None) -> Ses
     """
     from agentpool.sessions.models import SessionData
 
-    stored = {"last_active": last_message or conv["start_time"], **conv.get("session", {})}
+    stored = {key: value for key, value in conv.items() if key not in {"id", "title", "start_time"}}
     if (title := conv.get("title")) is not None:
-        stored["metadata"] = {**stored.get("metadata", {}), "title": title}
+        stored["metadata"] = {**conv.get("metadata", {}), "title": title}
     return SessionData.model_validate({
+        "last_active": last_message or conv["start_time"],
         **stored,
         "session_id": conv["id"],
-        "agent_name": conv["agent_name"],
         "created_at": conv["start_time"],
     })
 
