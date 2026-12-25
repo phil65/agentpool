@@ -118,6 +118,20 @@ async def test_agentic_edit_forks_current_conversation(memfs, agent, agent_ctx, 
     assert call_ids == {"r1"}
 
 
+@pytest.mark.parametrize(
+    ("old", "reason"), [("return 3", "not found"), ("return", "multiple locations")]
+)
+async def test_edit_batch_names_the_failed_replacement(memfs, agent_ctx, old: str, reason: str):
+    """The model learns which of its replacements to correct, and nothing is written."""
+    toolset = FSSpecTools(memfs)
+    replacements = [("def a", "def c"), (old, "pass")]
+    result = await toolset.edit_batch(agent_ctx, "/mem/code.py", replacements, "rename")
+    assert isinstance(result, str)
+    assert result.startswith(f"Edit failed on replacement {old!r}: ")
+    assert reason in result
+    assert memfs.cat("/mem/code.py").decode() == ORIGINAL
+
+
 async def test_regex_replace_allows_caret_anchor(memfs, agent_ctx):
     """`^` matches once per line, so it is accepted (#52.4a)."""
     toolset = FSSpecTools(memfs)

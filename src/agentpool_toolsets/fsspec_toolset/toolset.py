@@ -20,7 +20,7 @@ from pydantic_ai import (
     ToolCallPart,
     ToolReturnPart,
 )
-from sublime_search import replace_content
+from sublime_search import RetryableError, replace_content
 
 from agentpool.agents.context import AgentContext  # noqa: TC001
 from agentpool.log import get_logger
@@ -450,7 +450,7 @@ class FSSpecTools(ResourceProvider):
                         new_content, old_str, new_str, replace_all, line_hint=hint
                     )
                     new_content = result.content
-                except ValueError as e:
+                except (RetryableError, ValueError) as e:
                     error_msg = f"Edit failed on replacement {old_str!r}: {e}"
                     await agent_ctx.events.file_operation(
                         "edit", path=path, success=False, error=error_msg
