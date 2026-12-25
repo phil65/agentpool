@@ -15,7 +15,6 @@ from agentpool_config.conditions import Condition
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from pydantic_ai.models.function import FunctionModel
     from upathtools import UPath
 
     from agentpool.messaging import ChatMessage, MessageNode
@@ -39,6 +38,36 @@ DEFAULT_MESSAGE_TEMPLATE = (
     "[{{ message.timestamp.strftime('%Y-%m-%d %H:%M:%S') }}] "
     "{{ message.name }}: {{ message.content }}"
 )
+
+
+def _message_handler(
+    name: str, handle: Callable[[ChatMessage[Any]], Awaitable[Any]], *, sender: str
+) -> MessageNode[Any, Any]:
+    """An agent whose answers are what ``handle`` returns for the messages routed to it.
+
+    Args:
+        name: The agent's name
+        handle: Gets the routed message itself, with its name, cost, metadata, ...
+        sender: Name of the messages that aren't routed (the agent run with a prompt)
+    """
+    from agentpool import Agent
+    from agentpool.llm import function_to_model
+    from agentpool.messaging import ChatMessage
+    from agentpool.talk.sessions import routed_message
+
+    async def answer(prompt: str) -> Any:
+        match routed_message.get():
+            case (target, routed) if target is node:
+                message = routed
+            case _:  # Run with a prompt, maybe by another node that got a message
+                message = ChatMessage[str](content=prompt, role="assistant", name=sender)
+        with routed_message.set(None):  # A node that runs itself in here gets a prompt, too
+            result = await handle(message)
+        return "Done" if result is None or result == "" else result  # Must not be empty
+
+    answer.__name__ = name  # In the text of its errors
+    node = Agent(model=function_to_model(answer), name=name)
+    return node
 
 
 class ConnectionConfig(Schema):
@@ -240,11 +269,17 @@ class FileConnectionConfig(ConnectionConfig):
         nodes: Sequence[MessageNode[Any, Any]],
         source: MessageNode[Any, Any] | None = None,
     ) -> MessageNode[Any, Any]:
-        from agentpool import Agent
-
         agent_name = f"file_writer_{Path(self.path).stem}"
         source_name = source.name if source is not None else agent_name
-        return Agent(model=self.get_model(source_name), name=agent_name)
+
+        async def write_message(message: ChatMessage[Any]) -> str:
+            path = self.resolve_path({"agent": source_name})
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding=self.encoding) as file:
+                file.write(self.format_message(message) + "\n")
+            return f"Written to {path}"
+
+        return _message_handler(agent_name, write_message, sender=source_name)
 
     def format_message(self, message: ChatMessage[Any]) -> str:
         """Format a message using the template."""
@@ -262,26 +297,6 @@ class FileConnectionConfig(ConnectionConfig):
         time_ = now.strftime("%H-%M-%S")
         variables = {"date": date, "time": time_, **context}
         return to_upath(self.path.format(**variables))
-
-    def get_model(self, source_name: str = "agent") -> FunctionModel:
-        """A model writing each message it gets to the file (appended, one entry each).
-
-        Args:
-            source_name: The node whose messages these are (``{agent}`` in the path, the
-                message's name in the template)
-        """
-        from agentpool.llm import function_to_model
-        from agentpool.messaging import ChatMessage
-
-        async def write_message(text: str) -> str:
-            message = ChatMessage[str](content=text, role="assistant", name=source_name)
-            path = self.resolve_path({"agent": source_name})
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("a", encoding=self.encoding) as file:
-                file.write(self.format_message(message) + "\n")
-            return f"Written to {path}"  # A model answer must not be empty
-
-        return function_to_model(write_message)
 
 
 class CallableConnectionConfig(ConnectionConfig):
@@ -315,10 +330,11 @@ class CallableConnectionConfig(ConnectionConfig):
         nodes: Sequence[MessageNode[Any, Any]],
         source: MessageNode[Any, Any] | None = None,
     ) -> MessageNode[Any, Any]:
-        from agentpool import Agent
         from agentpool.utils.inspection import get_fn_name
 
-        return Agent(model=self.get_model(), name=get_fn_name(self.callable))
+        name = get_fn_name(self.callable)
+        sender = source.name if source is not None else name
+        return _message_handler(name, self.process_message, sender=sender)
 
     async def process_message(self, message: ChatMessage[Any]) -> Any:
         """Process a message through the callable.
@@ -328,12 +344,6 @@ class CallableConnectionConfig(ConnectionConfig):
         from agentpool.utils.inspection import execute
 
         return await execute(self.callable, message, **self.kw_args)
-
-    def get_model(self) -> FunctionModel:
-        """Get provider for callable."""
-        from agentpool.llm import function_to_model
-
-        return function_to_model(self.callable)
 
 
 ForwardingTarget = Annotated[
