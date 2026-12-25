@@ -1,6 +1,7 @@
 """VFS registry filesystem toolset implementation."""
 
 from fnmatch import fnmatch
+import glob
 
 from agentpool.agents.context import AgentContext  # noqa: TC001
 from agentpool.resource_providers import StaticResourceProvider
@@ -35,7 +36,8 @@ async def vfs_list(  # noqa: D417
     """
     fs = ctx.overlay_fs
     # Patterns below the root are relative ("**/*"): "//**/*" would match nothing
-    base = f"{path.strip('/')}/" if path.strip("/") else ""
+    stripped = path.strip("/")
+    base = f"{glob.escape(stripped)}/" if stripped else ""
     try:
         # List using filesystem directly (not via UPath helpers that lose fs context)
         # Not recursive: the default pattern's top level only
@@ -108,7 +110,7 @@ async def vfs_read(  # noqa: D417
 
             # Get files via glob (relative below the root: "//**/*" matches nothing)
             glob_pattern = "**/*" if recursive else "*"
-            base = "" if norm_path == fs.root_marker else f"{norm_path}/"
+            base = "" if norm_path == fs.root_marker else f"{glob.escape(norm_path)}/"
             glob_result = await fs._glob(f"{base}{glob_pattern}", maxdepth=max_depth, detail=True)
 
             if isinstance(glob_result, dict):
