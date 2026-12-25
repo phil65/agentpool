@@ -610,3 +610,12 @@ async def test_call_ids_that_every_turn_repeats(tmp_path: Path) -> None:
     returned = {p.tool_call_id: p.tool_name for p in parts if isinstance(p, ToolReturnPart)}
     assert called == returned
     assert sorted(called.values()) == ["edit", "grep", "read", "write"]
+
+
+async def test_a_limit_for_the_users_messages_only(tmp_path: Path) -> None:
+    """Tool results count as the user's, but their calls aren't in the result anyway."""
+    _write(tmp_path, [_line("user", "q", None, "q", 1), _use("u1", "q", 2), _result("r1", "u1", 3)])
+    provider = ClaudeStorageProvider(ClaudeStorageConfig(path=str(tmp_path)))
+    for limit, expected in ((1, ["r1"]), (2, ["q", "r1"])):
+        query = SessionQuery(name=SESSION, roles={"user"}, limit=limit)
+        assert [m.message_id for m in await provider.filter_messages(query)] == expected
