@@ -7,6 +7,7 @@ import shutil
 from typing import TYPE_CHECKING, Self
 import uuid
 
+import anyio
 from exxec import ExecutionEnvironment, LocalExecutionEnvironment
 from fsspec.implementations.dirfs import DirFileSystem  # type: ignore[import-untyped]
 
@@ -57,6 +58,9 @@ LANGUAGE_TO_EXTENSION: dict[str, str] = {
 # Clippy only checks whole crates, and its fixes change other files than the given one.
 PROJECT_LINTERS = {"rustfmt"}
 
+# Biome ends with an error if the project's settings exclude the file (or turn a part off)
+NOTHING_DONE = "No files were processed in the specified paths"
+
 BOM = b"\xef\xbb\xbf"
 ANSI_CODES = re.compile(r"\x1b\[[0-9;]*m")
 MAX_OUTPUT = 5000
@@ -64,6 +68,10 @@ MAX_OUTPUT = 5000
 
 class FormattingError(Exception):
     """A tool failed: the file is as it was before."""
+
+
+class NothingWrittenError(FormattingError):
+    """The formatter refused the file, so it hasn't written anything."""
 
 
 class ToolShell(ExecutionEnvironment):
@@ -95,6 +103,8 @@ class ToolShell(ExecutionEnvironment):
         """Run a command of a formatter, quoted for the shell it runs in."""
         # Fixes that may change what the code does are up to the project's settings.
         argv = [arg for arg in shlex.split(command) if arg != "--unsafe-fixes"]
+        if argv[:3] == ["uv", "run", "ruff"]:  # Else it ignores "exclude" for a given file
+            argv.insert(4, "--force-exclude")
         try:
             windows = self._env.os_type == "Windows"
         except RuntimeError:  # environment not entered yet
@@ -199,8 +209,11 @@ class FileFormatter:
             try:
                 result, issues = await self._run(path, formatter)
                 await self._save(path, _keep_encoding(original, result), result)
+            except NothingWrittenError:  # what differs now is somebody else's work
+                raise
             except BaseException:  # also if cancelled: a tool may have been writing
-                await self._save(path, original, None)
+                with anyio.CancelScope(shield=True):
+                    await self._restore(path, original)
                 raise
         else:
             name = PurePosixPath(path.replace("\\", "/")).name
@@ -217,15 +230,28 @@ class FileFormatter:
             except FormattingError as e:
                 raise FormattingError(str(e).replace(copy_name, name)) from None
             finally:
-                await self._remove(copy)
+                with anyio.CancelScope(shield=True):
+                    await self._remove(copy)
             issues = issues and issues.replace(copy_name, name)
             await self._save(path, _keep_encoding(original, result), original)
         return _keep_encoding(original, result) != original, issues
 
+    async def _restore(self, path: str, original: bytes) -> None:
+        try:
+            await self._save(path, original, await self._read(path))
+        except FileNotFoundError:  # somebody removed it meanwhile
+            logger.debug("The file to restore is gone", path=path)
+
     async def _run(self, path: str, formatter: LanguageFormatter) -> tuple[bytes, str | None]:
         """Run the tools on a file. Returns its content and the issues that are left."""
         target = _shell_path(self._env, self._fs, path)
-        await self._format(formatter, target)
+        try:
+            await self._format(formatter, target)
+        except FormattingError as e:
+            run = self._shell.last_result
+            if run and run.exit_code in range(1, 126) and run.error_type != "TimeoutError":
+                raise NothingWrittenError(str(e)) from None  # e.g. a syntax error
+            raise
         formatted = await self._read(path)
         if formatter.command in PROJECT_LINTERS:
             return formatted, None
@@ -239,16 +265,26 @@ class FileFormatter:
     async def _format(self, formatter: LanguageFormatter, target: Path) -> None:
         self._shell.last_result = None
         result = await formatter.format(target)
-        if not result.success:
+        if not result.success and not self._nothing_done():
             msg = f"format: {self._output(result)}"
             raise FormattingError(msg)
 
-    async def _lint(self, formatter: LanguageFormatter, target: Path, *, fix: bool) -> str:
-        """Lint a file. Returns the issues that are left, an empty string if there are none."""
+    def _nothing_done(self) -> bool:
+        """Whether the project's settings kept the tool from working on the file."""
+        run = self._shell.last_result
+        return run is not None and NOTHING_DONE in f"{run.stdout}{run.stderr}"
+
+    async def _lint(self, formatter: LanguageFormatter, target: Path, *, fix: bool) -> str | None:
+        """Lint a file. Returns the issues that are left, an empty string if there are none.
+
+        None if the project's settings exclude it from linting.
+        """
         self._shell.last_result = None
         result = await formatter.lint(target, fix=fix)
         if result.success:
             return ""
+        if self._nothing_done():
+            return None
         run = self._shell.last_result
         if run is not None and run.exit_code != 1:  # 1: issues found. Others: didn't work
             msg = f"lint: {self._output(result)}"
@@ -270,13 +306,8 @@ class FileFormatter:
         content: bytes | str = await self._fs._cat_file(path)
         return content.encode() if isinstance(content, str) else content
 
-    async def _save(self, path: str, content: bytes, current: bytes | None) -> None:
-        """Write a file if it doesn't have this content yet (`current` if known)."""
-        if current is None:
-            try:
-                current = await self._read(path)
-            except Exception:  # noqa: BLE001
-                logger.debug("Can't read the file to restore", path=path)
+    async def _save(self, path: str, content: bytes, current: bytes) -> None:
+        """Write a file if it doesn't have this content yet."""
         if content != current:
             await self._fs._pipe_file(path, content)
 

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Self, cast
 
 from anyenv.language_formatters import LanguageFormatter
+import anyio
 from exxec import ExecutionResult, LocalExecutionEnvironment
 from fsspec.implementations.dirfs import DirFileSystem
 import pytest
@@ -153,7 +154,7 @@ async def test_a_failing_tool_leaves_the_file_as_it_was(tmp_path: Path, name: st
 
     def run(args: list[str], used: Path) -> tuple[int, str]:
         used.write_bytes(b"x =")
-        return (2, "panicked!") if is_formatting(args) == (failing == "format") else CLEAN
+        return (134, "panicked!") if is_formatting(args) == (failing == "format") else CLEAN
 
     result = await format_code(ToolEnv(tmp_path, run), name, "python")
     assert result == f"❌ Failed, {name} is unchanged: {failing}: panicked!"
@@ -183,6 +184,53 @@ async def test_a_cancelled_run_leaves_the_file_as_it_was(tmp_path: Path, name: s
         await task
     assert file.read_bytes() == b"x =  1\n"
     assert list(tmp_path.iterdir()) == [file]
+
+
+@pytest.mark.parametrize("name", ["a.py", "a.txt"])
+@pytest.mark.parametrize("meanwhile", [b"x = 1\n", None])
+async def test_what_others_do_while_a_tool_refuses_the_file_stays(
+    tmp_path: Path, name: str, meanwhile: bytes | None
+):
+    file = tmp_path / name
+    file.write_bytes(b"x =\n")
+
+    def run(args: list[str], used: Path) -> tuple[int, str]:
+        file.write_bytes(meanwhile) if meanwhile else file.unlink()
+        return 2, "a.py:1:4: expected an expression"
+
+    assert "expected an expression" in await format_code(ToolEnv(tmp_path, run), name, "python")
+    assert [path.read_bytes() for path in tmp_path.iterdir()] == ([meanwhile] if meanwhile else [])
+
+
+@pytest.mark.parametrize("name", ["a.py", "a.txt"])
+async def test_a_cancelled_scope_leaves_the_file_as_it_was(tmp_path: Path, name: str):
+    """Anyio (MCP servers, tool timeouts) also cancels what is awaited while cleaning up."""
+    file = tmp_path / name
+    file.write_bytes(b"x =  1\n")
+
+    class HangingEnv(ToolEnv):
+        async def execute_command(self, command: str, *, timeout: float | None = None):
+            await super().execute_command(command)
+            scope.cancel()
+            await anyio.sleep_forever()
+
+    with anyio.CancelScope() as scope:
+        await format_code(HangingEnv(tmp_path, squeeze), name, "python")
+    assert file.read_bytes() == b"x =  1\n"
+    assert list(tmp_path.iterdir()) == [file]
+
+
+@pytest.mark.parametrize("off", ["lint", "format"])
+async def test_a_file_excluded_by_the_settings_of_biome(tmp_path: Path, off: str):
+    def run(args: list[str], used: Path) -> tuple[int, str]:
+        if off == "format" or not is_formatting(args):
+            return 1, "No files were processed in the specified paths."
+        return squeeze(args, used)
+
+    (tmp_path / "a.ts").write_bytes(b"a  = 1\n")
+    result = await format_code(ToolEnv(tmp_path, run), "a.ts")
+    done = "formatted and saved" if off == "lint" else "no changes needed"
+    assert result.startswith(f"✅ a.ts: {done}, not linted")
 
 
 async def test_lint_fixes_are_saved_and_issues_reported(tmp_path: Path):
