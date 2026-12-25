@@ -28,3 +28,12 @@ async def test_a_program_that_cannot_be_started_is_an_invalid_request(
     assert response.json()["_tag"] == "InvalidRequestError"
     assert "missing" in response.json()["message"]
     assert not state.ptys.sessions
+
+
+@pytest.mark.parametrize("wrong", [{"args": ["a\0b"]}, {"env": {"A=B": "x"}}])
+async def test_values_no_program_can_get_are_an_invalid_request(
+    client: AsyncClient, state: ServerState, wrong: dict[str, Any]
+) -> None:
+    response = await client.post("/api/pty", json={"command": "echo", "args": ["x"], **wrong})
+    assert response.status_code == 400
+    assert not state.ptys.sessions

@@ -67,8 +67,9 @@ async def pty_create(body: PtyCreateBody, state: StateDep, directory: DirectoryD
         )
     except PtyLimitError as e:
         raise conflict(str(e), resource="pty") from None
-    except (FileNotFoundError, NotADirectoryError, PermissionError) as e:
-        # The program or the working directory (which one is in the message)
+    except (FileNotFoundError, NotADirectoryError, PermissionError, ValueError) as e:
+        # The program or the working directory (which one is in the message), or an argument
+        # or variable that no program can get (with a null byte, say)
         raise invalid_request(f"Can't open the terminal: {e}") from None
     return ok(PtyCreateResponse(location=public_ref(directory), data=session.info))
 
