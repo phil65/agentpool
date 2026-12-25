@@ -1,6 +1,7 @@
 """Provider for code formatting and linting tools."""
 
-from pathlib import Path
+from pathlib import Path, PurePath
+import time
 from typing import TYPE_CHECKING
 
 from upathtools import is_directory
@@ -26,35 +27,6 @@ if TYPE_CHECKING:
     from agentpool_toolsets.fsspec_toolset.diagnostics import DiagnosticsConfig
 
 logger = get_logger(__name__)
-
-# File extensions and the language names the formatter registry knows them by
-EXTENSION_TO_LANGUAGE: dict[str, str] = {
-    ".py": "python",
-    ".js": "javascript",
-    ".jsx": "javascript",
-    ".ts": "typescript",
-    ".tsx": "tsx",
-    ".rs": "rust",
-    ".go": "go",
-    ".c": "c",
-    ".h": "c",
-    ".cpp": "cpp",
-    ".cc": "cpp",
-    ".cxx": "cpp",
-    ".hpp": "cpp",
-    ".java": "java",
-    ".kt": "kotlin",
-    ".rb": "ruby",
-    ".swift": "swift",
-    ".lua": "lua",
-    ".cs": "csharp",
-}
-
-
-def _detect_language(path: str) -> str | None:
-    """The language of a file, from its extension."""
-    suffix = Path(path).suffix.lower()
-    return EXTENSION_TO_LANGUAGE.get(suffix)
 
 
 class CodeTools(ResourceProvider):
@@ -127,65 +99,51 @@ class CodeTools(ResourceProvider):
     async def format_code(  # noqa: D417
         self, agent_ctx: AgentContext, path: str, language: str | None = None
     ) -> str:
-        """Format and lint a code file, returning a concise summary.
+        """Format and lint a file in place, returning a concise summary.
+
+        Uses the settings of the file's project. Fixes of the linter are saved too, issues
+        it can't fix are listed.
 
         Args:
             path: Path to the file to format
-            language: Programming language (auto-detected from extension if not provided)
+            language: Programming language, for a file whose name doesn't tell it
 
         Returns:
             Short status message about formatting/linting results
         """
-        from anyenv.language_formatters import FormatterRegistry
+        from agentpool_toolsets.builtin.formatting import (
+            FileFormatter,
+            FormattingError,
+            find_formatter,
+        )
 
         resolved = self._resolve_path(path, agent_ctx)
-        fs = self._get_fs(agent_ctx)
+        start = time.perf_counter()
         try:
+            fs = self._get_fs(agent_ctx)
             content = await fs._cat_file(resolved)
-            code = content.decode("utf-8") if isinstance(content, bytes) else content
+            original = content.encode() if isinstance(content, str) else content
+            text = original.decode("utf-8")
+            files = FileFormatter(self._get_env(agent_ctx), fs)
+            found = find_formatter(files.registry, resolved, text, language)
+            if found is None:
+                kind = language or PurePath(path).suffix or "unknown"
+                return f"❌ Unsupported language: {kind}"
+            changed, issues = await files.format_file(resolved, original, *found)
         except FileNotFoundError:
             return f"❌ File not found: {path}"
-
-        registry = FormatterRegistry("local")
-        registry.register_default_formatters()
-        # Get formatter by language or detect from extension/content
-        formatter = None
-        if language:
-            formatter = registry.get_formatter_by_language(language)
-        if not formatter:
-            detected = _detect_language(path)
-            if detected:
-                formatter = registry.get_formatter_by_language(detected)
-        if not formatter:
-            detected = registry.detect_language_from_content(code)
-            if detected:
-                formatter = registry.get_formatter_by_language(detected)
-        if not formatter:
-            return f"❌ Unsupported language: {language or 'unknown'}"
-
-        try:
-            result = await formatter.format_and_lint_string(code, fix=True)
-
-            if result.success:
-                # Write back if formatted
-                if result.format_result.formatted and result.format_result.output:
-                    await fs._pipe_file(resolved, result.format_result.output.encode("utf-8"))
-                    changes = "formatted and saved"
-                else:
-                    changes = "no changes needed"
-                lint_status = "clean" if result.lint_result.success else "has issues"
-                duration = f"{result.total_duration:.2f}s"
-                return f"✅ {path}: {changes}, {lint_status} ({duration})"
-
-            errors = []
-            if not result.format_result.success:
-                errors.append(f"format: {result.format_result.error_type}")
-            if not result.lint_result.success:
-                errors.append(f"lint: {result.lint_result.error_type}")
-            return f"❌ Failed: {', '.join(errors)}"
-
+        except UnicodeDecodeError:
+            return f"❌ Failed: {path} isn't UTF-8 text"
+        except FormattingError as e:
+            return f"❌ Failed, {path} is unchanged: {e}"
         except Exception as e:  # noqa: BLE001
             return f"❌ Error: {type(e).__name__}: {e}"
+
+        changes = "formatted and saved" if changed else "no changes needed"
+        lint_status = "has issues" if issues else "not linted" if issues is None else "clean"
+        duration = f"{time.perf_counter() - start:.2f}s"
+        summary = f"✅ {path}: {changes}, {lint_status} ({duration})"
+        return f"{summary}\n\n{issues}" if issues else summary
 
     async def run_diagnostics(self, agent_ctx: AgentContext, path: str) -> str:  # noqa: D417
         """Run LSP diagnostics (type checking, linting) on files.
