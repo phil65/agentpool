@@ -116,6 +116,25 @@ async def test_a_function_node_run_with_a_prompt() -> None:
     assert (message.name, message.content) == ("src", "typed")
 
 
+async def test_a_function_node_run_by_the_target_of_a_connection() -> None:
+    """It gets its prompt, not the message the other node was sent."""
+    config = CallableConnectionConfig(callable=f"{__name__}:process")  # ty: ignore[invalid-argument-type]
+    node = config.get_node([])
+
+    async def ask() -> str:
+        """Ask the node."""
+        return str((await node.run("nested")).content)
+
+    async with (
+        Agent(name="a", model="test") as source,
+        Agent(name="b", model="test", tools=[ask]) as target,
+    ):
+        source.connect_to(target)
+        await source.run("hi")
+    [(message, _)] = RECEIVED
+    assert message.content == "nested"
+
+
 async def test_a_file_template_can_use_the_whole_message(tmp_path: Path) -> None:
     template = (
         "{{ message.name }}: {{ message.content }} {{ message.model_name }}"

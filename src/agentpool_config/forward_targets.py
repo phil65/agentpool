@@ -56,15 +56,18 @@ def _message_handler(
     from agentpool.talk.sessions import routed_message
 
     async def answer(prompt: str) -> Any:
-        message = routed_message.get()
-        if message is None:
-            message = ChatMessage[str](content=prompt, role="assistant", name=sender)
-        with routed_message.set(None):  # It isn't the message of a node that is run in here
+        match routed_message.get():
+            case (target, routed) if target is node:
+                message = routed
+            case _:  # Run with a prompt, maybe by another node that got a message
+                message = ChatMessage[str](content=prompt, role="assistant", name=sender)
+        with routed_message.set(None):  # A node that runs itself in here gets a prompt, too
             result = await handle(message)
         return "Done" if result is None or result == "" else result  # Must not be empty
 
     answer.__name__ = name  # In the text of its errors
-    return Agent(model=function_to_model(answer), name=name)
+    node = Agent(model=function_to_model(answer), name=name)
+    return node
 
 
 class ConnectionConfig(Schema):

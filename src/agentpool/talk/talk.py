@@ -379,7 +379,7 @@ class Talk[TTransmittedData = Any]:
         from agentpool.talk.sessions import routed_message, run_in
 
         session = await self._target_session(message, target)
-        with routed_message.set(message):
+        with routed_message.set((target, message)):
             if session is None:
                 return await target.run_message(message)
             return await run_in(target, message.content, session, parent_id=message.message_id)

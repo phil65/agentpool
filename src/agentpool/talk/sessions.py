@@ -57,8 +57,13 @@ class SessionPicker:
         )
 
 
-routed_message: ContextVar[ChatMessage[Any] | None] = ContextVar("routed_message", default=None)
-"""The message a connection runs its target on (a prompt has only the message's content)."""
+routed_message: ContextVar[tuple[MessageNode[Any, Any], ChatMessage[Any]] | None] = ContextVar(
+    "routed_message", default=None
+)
+"""The target a connection runs, and the message (a prompt has only the message's content).
+
+Nodes that the target runs, and tasks it starts, see it too: it is for the target only.
+"""
 
 
 async def run_in(
