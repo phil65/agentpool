@@ -242,5 +242,40 @@ async def test_remote_code_mode_isolates_concurrent_contexts() -> None:
     assert res_b.result == "beta"
 
 
+async def test_remote_code_mode_runs_tools_in_the_environment_of_the_session(
+    tmp_path: Path,
+) -> None:
+    """The tool server runs since the first session's turn: the next session has its own files."""
+    from exxec import LocalExecutionEnvironment
+    from exxec_config import LocalExecutionEnvironmentConfig
+
+    from agentpool import Agent, AgentPool
+    from agentpool.resource_providers.codemode.remote_provider import (
+        RemoteCodeModeResourceProvider,
+    )
+    from agentpool.sessions.environment import SessionEnvironment, use_session_environment
+    from agentpool_toolsets.fsspec_toolset.toolset import FSSpecTools
+
+    remote = RemoteCodeModeResourceProvider(
+        providers=[FSSpecTools()],
+        execution_config=LocalExecutionEnvironmentConfig(),
+        server_port=0,
+    )
+    code = "async def main():\n    return await read(path='a.txt')\n"
+    contents = []
+    async with AgentPool() as pool:
+        agent = Agent(name="shared", model="test", toolsets=[remote])
+        await pool.add_agent(agent)
+        for name in ("first", "second"):
+            (tmp_path / name).mkdir()
+            (tmp_path / name / "a.txt").write_text(name)
+            env = LocalExecutionEnvironment(cwd=str(tmp_path / name))
+            with use_session_environment(SessionEnvironment(env=env)):
+                result = await remote.execute(agent.get_context(), code, title=name)
+            assert result.success, result.error
+            contents.append(result.result)
+    assert contents == ["first", "second"]
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
