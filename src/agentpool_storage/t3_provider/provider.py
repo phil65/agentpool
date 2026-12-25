@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any, Self
 
 from agentpool.agents.t3_agent import threads
 from agentpool.log import get_logger
+from agentpool.messaging.spoken import mentions
 from agentpool_config.storage import T3StorageConfig
 from agentpool_storage.base import StorageProvider
 from agentpool_storage.models import ConversationData
@@ -108,7 +109,7 @@ class T3StorageProvider(StorageProvider):
             if not self._matches(thread, filters):
                 continue
             messages = await self.get_session_messages(thread.thread_id)
-            if filters.query and not any(filters.query in m.content for m in messages):
+            if filters.query and not any(mentions(m, filters.query) for m in messages):
                 continue
             result.append(
                 ConversationData(

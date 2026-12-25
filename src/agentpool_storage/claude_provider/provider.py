@@ -43,6 +43,7 @@ import jsonlscan
 from pydantic_ai import RunUsage
 
 from agentpool.log import get_logger
+from agentpool.messaging.spoken import mentions
 from agentpool.utils.thread_helpers import parallel_map
 from agentpool.utils.time_utils import get_now, parse_iso_timestamp
 from agentpool_config.storage import ClaudeStorageConfig
@@ -636,7 +637,7 @@ class ClaudeStorageProvider(StorageProvider):
                 continue
             if filters.since and parsed.first_timestamp and parsed.first_timestamp < filters.since:
                 continue
-            if filters.query and not any(filters.query in m.content for m in parsed.messages):
+            if filters.query and not any(mentions(m, filters.query) for m in parsed.messages):
                 continue
 
             conv_data = ConversationData(
