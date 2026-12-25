@@ -31,6 +31,10 @@ tools:
 You are a file processing worker.
 ```
 
+Files in the other two formats can use native agent fields as well (`requires_tool_confirmation`,
+`mcp_servers`, `hooks`, ...). Fields that have no counterpart in AgentPool, such as Claude Code's
+`disallowedTools`, are ignored with a warning in the log.
+
 The same file can be used for several agents (`worker_1: agents/worker.md`,
 `worker_2: agents/worker.md`).
 

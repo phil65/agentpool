@@ -12,10 +12,13 @@ from agentpool.models.file_parsing import (
     parse_agent_file,
     parse_opencode_format,
 )
+from agentpool_config.model_configs import TestModelConfig
 
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from agentpool.models.agents import NativeAgentConfig
 
 
 def get_model_identifier(model) -> str | None:
@@ -393,3 +396,81 @@ async def test_opencode_permission_rules_become_hooks():
     assert await decide("write") == "deny"
     assert await decide("bash") == "ask"
     assert await decide("read") in (None, "allow")
+
+
+def _parse(tmp_path: Path, frontmatter: str, body: str = "You are a worker.") -> NativeAgentConfig:
+    path = tmp_path / "worker.md"
+    path.write_text(f"---\n{frontmatter}\n---\n{body}\n")
+    return parse_agent_file(str(path))
+
+
+CHECKED_AGENT = """\
+requires_tool_confirmation: always
+mcp_servers: ["some-server"]
+tools:
+  - type: file_access
+hooks:
+  pre_tool_use:
+    - {type: command, command: "exit 2"}"""
+
+
+@pytest.mark.parametrize(
+    "file_format",
+    ["model: test", "model: sonnet\npermissionMode: acceptEdits", "model: test\nmode: subagent"],
+    ids=["plain", "claude", "opencode"],
+)
+def test_native_fields_are_kept_in_every_format(tmp_path: Path, file_format: str) -> None:
+    """#160: tools, MCP servers, hooks and the confirmation mode got lost silently."""
+    config = _parse(tmp_path, f"{file_format}\n{CHECKED_AGENT}")
+    assert config.requires_tool_confirmation == "always"
+    assert len(config.tools) == 1
+    assert len(config.mcp_servers) == 1
+    assert len(config.hooks.pre_tool_use) == 1
+    assert config.system_prompt == "You are a worker."
+
+
+def test_opencode_permissions_and_native_hooks_add_up(tmp_path: Path) -> None:
+    """#160: neither the file's hooks nor the ones of its permissions get lost."""
+    config = _parse(tmp_path, f"model: test\npermission: {{edit: deny}}\n{CHECKED_AGENT}")
+    assert len(config.hooks.pre_tool_use) == 2
+
+
+def test_native_model_configs_and_tool_import_paths(tmp_path: Path) -> None:
+    """#160: the structured forms of `model` and `tools` work without `type: native`."""
+    fields = "model: {type: test, custom_output_text: hi}\ntools: ['os.path:basename']"
+    config = _parse(tmp_path, fields)
+    assert isinstance(config.model, TestModelConfig)
+    assert config.tools == ["os.path:basename"]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        "tools: Read, Bash(git:*)",
+        "tools: [Read, 'Bash(git:*)', mcp__server__tool]",
+        "disallowedTools: Write\nhooks: {PreToolUse: [{matcher: Bash, hooks: []}]}",
+        "mcpServers: [github]\nmaxTurns: 3\ntype: subagent\nsystem_prompt: Not the body",
+        "tools:\nmcp_servers:",
+    ],
+)
+def test_claude_fields_without_a_counterpart_dont_break_the_file(
+    tmp_path: Path, fields: str
+) -> None:
+    """Files that only use Claude Code's fields load as before."""
+    config = _parse(tmp_path, f"name: reviewer\nmodel: sonnet\n{fields}")
+    assert config.model_fields_set == {"model", "system_prompt"}
+    assert config.system_prompt == "You are a worker."
+
+
+def test_a_former_tools_field_is_refused(tmp_path: Path) -> None:
+    """An agent must not lose its tools silently."""
+    with pytest.raises(ValueError, match="toolsets"):
+        _parse(tmp_path, "model: test\npermissionMode: default\ntoolsets: [{type: file_access}]")
+
+
+def test_native_fields_keep_the_name_of_the_entry(tmp_path: Path) -> None:
+    """One file can be used for several agents."""
+    path = tmp_path / "worker.md"
+    path.write_text(f"---\nname: worker\nmodel: test\n{CHECKED_AGENT}\n---\nHi\n")
+    manifest = AgentsManifest(file_agents={"one": str(path), "two": str(path)})
+    assert [config.name for config in manifest._loaded_file_agents.values()] == ["one", "two"]

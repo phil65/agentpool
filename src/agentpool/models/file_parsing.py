@@ -37,23 +37,18 @@ PERMISSION_MODE_MAP: dict[str, Literal["always", "never", "per_tool"]] = {
     # 'plan' and 'ignore' don't map well, default to per_tool
 }
 
-# Fields that pass through directly to NativeAgentConfig
-PASSTHROUGH_FIELDS = {
-    "toolsets",
-    "session",
-    "output_type",
-    "retries",
-    "output_retries",
-    "end_strategy",
-    "avatar",
-    "config_file_path",
-    "knowledge",
-    "workers",
-    "debug",
-    "usage_limits",
-    "tool_mode",
-    "display_name",
-    "triggers",
+# Fields the Claude Code and OpenCode parsers map themselves or have no use for
+_CLAUDE_FIELDS = {"name", "description", "model", "permissionMode", "skills", "color"}
+_OPENCODE_FIELDS = {
+    "name",
+    "description",
+    "model",
+    "mode",
+    "temperature",
+    "maxSteps",
+    "disable",
+    "permission",
+    "color",
 }
 
 
@@ -115,6 +110,64 @@ def detect_format(metadata: dict[str, Any]) -> AgentFileFormat:
     return "claude"
 
 
+def _native_fields(
+    metadata: dict[str, Any],
+    system_prompt: str,
+    file_path: str,
+    *,
+    handled: set[str],
+) -> dict[str, Any]:
+    """Get the AgentPool fields a Claude Code or OpenCode file has in addition to its own.
+
+    ``tools`` and ``hooks`` exist in all formats: they are AgentPool's when they look like
+    it. What neither format has a use for is reported.
+
+    Args:
+        metadata: Parsed YAML frontmatter
+        system_prompt: Markdown body content, wins over a ``system_prompt`` field
+        file_path: Path for logging
+        handled: The fields of the file's own format that need no warning
+
+    Returns:
+        Dict of NativeAgentConfig kwargs
+    """
+    from agentpool.models.agents import NativeAgentConfig
+    from agentpool_config.hooks import HooksConfig
+
+    kwargs: dict[str, Any] = {}
+    ignored: list[str] = []
+    for field, value in metadata.items():
+        if field in handled or value is None:
+            continue
+        match field:
+            case "tools":  # Claude Code: names, OpenCode: {name: bool} (both not supported)
+                native = isinstance(value, list) and any(
+                    isinstance(tool, dict) or re.fullmatch(r"\w+([.:]\w+)+", str(tool))
+                    for tool in value
+                )
+            case "hooks":  # Claude Code: {PreToolUse: ...}
+                native = isinstance(value, dict) and not HooksConfig.model_fields.keys().isdisjoint(
+                    value
+                )
+            case "toolsets":  # Former name of `tools`: refused rather than lost
+                native = True
+            case "type":
+                native = value == "native"
+            case "system_prompt":
+                native = not system_prompt
+            case _:
+                native = field in NativeAgentConfig.model_fields
+        if native:
+            kwargs[field] = value
+        elif field == "tools":
+            logger.debug("Tool names are not supported", tools=value, file_path=file_path)
+        else:
+            ignored.append(field)
+    if ignored:
+        logger.warning("Ignoring unsupported fields", fields=ignored, file_path=file_path)
+    return kwargs
+
+
 def parse_claude_format(
     metadata: dict[str, Any],
     system_prompt: str,
@@ -143,7 +196,7 @@ def parse_claude_format(
     if model := metadata.get("model"):
         if model == "inherit":
             pass  # Leave as None, will use default
-        elif model in CLAUDE_MODEL_ALIASES:
+        elif isinstance(model, str) and model in CLAUDE_MODEL_ALIASES:
             config_kwargs["model"] = CLAUDE_MODEL_ALIASES[model]
         else:
             config_kwargs["model"] = model
@@ -158,10 +211,6 @@ def parse_claude_format(
                 permission_mode=permission_mode,
                 file_path=file_path,
             )
-
-    # Tools string format (comma-separated) - not yet supported
-    if (tools := metadata.get("tools")) and isinstance(tools, str):
-        logger.debug("Claude Code tools string not yet supported", tools=tools, file_path=file_path)
 
     # Skills handling
     if (skills_str := metadata.get("skills")) and skills_registry is not None:
@@ -179,10 +228,7 @@ def parse_claude_format(
         config_kwargs["system_prompt"] = system_prompt
 
     # Pass through agentpool specific fields
-    for field in PASSTHROUGH_FIELDS:
-        if field in metadata:
-            config_kwargs[field] = metadata[field]
-
+    config_kwargs.update(_native_fields(metadata, system_prompt, file_path, handled=_CLAUDE_FIELDS))
     return config_kwargs
 
 
@@ -264,7 +310,7 @@ def parse_opencode_format(
     if model := metadata.get("model"):
         if model == "inherit":
             pass
-        elif model in CLAUDE_MODEL_ALIASES:
+        elif isinstance(model, str) and model in CLAUDE_MODEL_ALIASES:
             config_kwargs["model"] = CLAUDE_MODEL_ALIASES[model]
         else:
             config_kwargs["model"] = model
@@ -299,19 +345,19 @@ def parse_opencode_format(
     if permission and (hooks := _opencode_permission_hooks(permission, file_path)):
         config_kwargs["hooks"] = {"pre_tool_use": hooks}
 
-    # Tools dict format (not yet supported)
-    if (tools := metadata.get("tools")) and isinstance(tools, dict):
-        logger.debug("OpenCode tools dict not yet supported", tools=tools, file_path=file_path)
-
     # System prompt from markdown body
     if system_prompt:
         config_kwargs["system_prompt"] = system_prompt
 
-    # Pass through agentpool specific fields
-    for field in PASSTHROUGH_FIELDS:
-        if field in metadata:
-            config_kwargs[field] = metadata[field]
-
+    # Pass through agentpool specific fields; the permission hooks run before the file's own
+    native = _native_fields(metadata, system_prompt, file_path, handled=_OPENCODE_FIELDS)
+    if "hooks" in config_kwargs and "hooks" in native:
+        own = native["hooks"]
+        permission_hooks = config_kwargs["hooks"]["pre_tool_use"]
+        native["hooks"] = own | {
+            "pre_tool_use": [*permission_hooks, *(own.get("pre_tool_use") or [])]
+        }
+    config_kwargs.update(native)
     return config_kwargs
 
 
