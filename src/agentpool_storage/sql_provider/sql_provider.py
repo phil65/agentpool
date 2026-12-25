@@ -3,16 +3,17 @@
 from collections import Counter
 from typing import TYPE_CHECKING, Any, Self
 
+import anyenv
 from pydantic_ai import RunUsage
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlmodel import SQLModel, desc, select
 
 from agentpool.log import get_logger
-from agentpool.utils.time_utils import get_now, parse_time_period
+from agentpool.messaging.spoken import mentions
+from agentpool.utils.time_utils import get_now
 from agentpool_config.storage import SQLStorageConfig
 from agentpool_storage.base import StorageProvider
-from agentpool_storage.models import QueryFilters
 from agentpool_storage.sql_provider.models import (
     CommandHistory,
     Conversation,
@@ -35,7 +36,7 @@ if TYPE_CHECKING:
     from agentpool.messaging import ChatMessage
     from agentpool.sessions.models import ProjectData, SessionData
     from agentpool_config.session import SessionQuery
-    from agentpool_storage.models import ConversationData, StatsFilters
+    from agentpool_storage.models import ConversationData, QueryFilters, StatsFilters
 
 
 logger = get_logger(__name__)
@@ -372,38 +373,6 @@ class SQLModelProvider(StorageProvider):
             session.add(history)
             await session.commit()
 
-    async def get_filtered_conversations(
-        self,
-        agent_name: str | None = None,
-        period: str | None = None,
-        since: datetime | None = None,
-        query: str | None = None,
-        model: str | None = None,
-        limit: int | None = None,
-        *,
-        compact: bool = False,
-        include_tokens: bool = False,
-    ) -> list[ConversationData]:
-        """Get filtered conversations with formatted output."""
-        # Convert period to since if provided
-        if period:
-            since = get_now() - parse_time_period(period)
-
-        # Create filters
-        filters = QueryFilters(
-            agent_name=agent_name,
-            since=since,
-            query=query,
-            model=model,
-            limit=limit,
-        )
-
-        # Use existing get_sessions method
-        return [
-            format_conversation(i, i["messages"], compact=compact, include_tokens=include_tokens)
-            for i in await self.get_sessions(filters)
-        ]
-
     async def get_commands(
         self,
         agent_name: str,
@@ -432,7 +401,12 @@ class SQLModelProvider(StorageProvider):
         # The messages the conversations are shown with
         matches: list[Any] = []
         if filters.query:
-            matches.append(Message.content.contains(filters.query))  # type: ignore
+            # The prompt is in the serialized exchange, among other things: checked below
+            serialized = anyenv.dump_json(filters.query)[1:-1]
+            matches.append(
+                Message.content.contains(filters.query, autoescape=True)  # type: ignore
+                | Message.messages.contains(serialized, autoescape=True)  # type: ignore
+            )
         if filters.model:
             matches.append(Message.model_name == filters.model)
 
@@ -447,7 +421,7 @@ class SQLModelProvider(StorageProvider):
             if filters.since:
                 conv_query = conv_query.where(Conversation.start_time >= filters.since)
             conv_query = conv_query.order_by(desc(Conversation.start_time))
-            if filters.limit:
+            if filters.limit and not filters.query:
                 conv_query = conv_query.limit(filters.limit)
             conv_result = await session.execute(conv_query)
             for conv in conv_result.scalars().all():
@@ -456,7 +430,13 @@ class SQLModelProvider(StorageProvider):
                 msg_query = msg_query.order_by(Message.timestamp.asc())  # type: ignore
                 msg_result = await session.execute(msg_query)
                 chat_msgs = [to_chat_message(msg) for msg in msg_result.scalars().all()]
+                if filters.query:
+                    chat_msgs = [msg for msg in chat_msgs if mentions(msg, filters.query)]
+                    if not chat_msgs:
+                        continue
                 results.append(format_conversation(conv, chat_msgs))
+                if filters.limit and len(results) >= filters.limit:
+                    break
 
             return results
 

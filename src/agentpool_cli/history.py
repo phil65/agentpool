@@ -21,7 +21,7 @@ history_cli = t.Typer(name="history", help=help_text, no_args_is_help=True)
 
 AGENT_NAME_HELP = "Agent name (shows all if not provided)"
 SINCE_HELP = "Show conversations since (YYYY-MM-DD or YYYY-MM-DD HH:MM)"
-PERIOD_HELP = "Show conversations from last period (1h, 2d, 1w, 1m)"
+PERIOD_HELP = "Show conversations from last period (1h, 2d, 4w)"
 COMPACT_HELP = "Show only first/last message of conversations"
 TOKEN_HELP = "Include token usage statistics"
 CONFIG_HELP = "Override agent config path"
@@ -53,7 +53,7 @@ def show_history(
     period: Annotated[str | None, t.Option("--period", "-p", help=PERIOD_HELP)] = None,
     # Content filtering
     query: Annotated[
-        str | None, t.Option("--query", "-q", help="Search in message content")
+        str | None, t.Option("--query", "-q", help="Search in prompts and answers")
     ] = None,
     model: Annotated[str | None, t.Option("--model", "-m", help="Filter by model used")] = None,
     # Output control
@@ -115,9 +115,7 @@ def show_history(
 def show_stats(
     agent_name: Annotated[str | None, t.Argument(help=AGENT_NAME_HELP)] = None,
     config: Annotated[str | None, t.Option("--config", "-c", help=CONFIG_HELP)] = None,
-    period: Annotated[
-        str, t.Option("--period", "-p", help="Time period (1h, 1d, 1w, 1m, 1y)")
-    ] = "1d",
+    period: Annotated[str, t.Option("--period", "-p", help="Time period (1h, 1d, 4w, 52w)")] = "1d",
     group_by: Annotated[GroupBy, t.Option("--group-by", "-g", help="Group by")] = "agent",
     output_format: OutputFormat = output_format_opt,
 ) -> None:

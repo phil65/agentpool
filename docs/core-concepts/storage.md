@@ -85,12 +85,15 @@ Provides temporary storage without persistence, ideal for testing and developmen
 
 ## Provider Capabilities
 
-History Providers (SQL, File):
+History Providers (SQL, File, Memory):
 
 - Full conversation history
 - Message querying and filtering
 - Session recovery
 - Statistics and analytics
+
+`agentpool history` and `/search-history` also read the native stores of Claude Code, Zed, T3 Code
+and Google Antigravity. The ones that ask an agent (Codex, ACP) need a running one.
 
 
 ## Configuration
