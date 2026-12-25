@@ -175,6 +175,10 @@ class AddResourceCommand(AgentCommand):
             else:  # Those of the whole resource, or the ones matching the path
                 found = await registry.query(resource_name, pattern=path or pattern or "**/*")
                 files = [file.removeprefix("union://") for file in found]
+                if not (files or path or pattern) and not await registry.get_fs()._isdir(
+                    resource_name
+                ):
+                    files = [resource_name]  # The resource is a single file
             contents: dict[str, str] = {}
             skipped: list[str] = []
             for file in files:
@@ -191,7 +195,8 @@ class AddResourceCommand(AgentCommand):
             elif path:
                 msg = f"Added {len(contents)} files from {resource_name!r} matching {path!r}"
             else:
-                msg = f"✅ **Added {len(contents)} files from** `{resource_name}`"
+                mark = "✅ " if contents else ""
+                msg = f"{mark}**Added {len(contents)} files from** `{resource_name}`"
             if skipped:
                 msg += f" (not text, left out: {', '.join(skipped)})"
 

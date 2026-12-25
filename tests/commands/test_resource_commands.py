@@ -51,9 +51,15 @@ async def ctx(tmp_path: Path) -> AsyncIterator[_Context]:
     (docs / "guide.md").write_text("guide text", encoding="utf-8")
     (docs / "notes.txt").write_text("notes text", encoding="utf-8")
     (docs / "more" / "deep.md").write_text("deep text", encoding="utf-8")
+    (tmp_path / "one.yml").write_text("one text", encoding="utf-8")
+    (tmp_path / "empty").mkdir()
     config = {
         "agents": {"main": {"type": "native", "model": "test"}},
-        "resources": {"docs": docs.as_uri()},
+        "resources": {
+            "docs": docs.as_uri(),
+            "one": (tmp_path / "one.yml").as_uri(),
+            "empty": (tmp_path / "empty").as_uri(),
+        },
     }
     async with AgentPool(AgentsManifest.model_validate(config)) as pool:
         yield _Context(pool)
@@ -102,6 +108,18 @@ async def test_added_resources_reach_the_agent(
         assert "docs/" in header
         assert header.rstrip(":").endswith(name)
         assert "union:" not in part
+
+
+async def test_a_resource_that_is_a_file(ctx: _Context) -> None:
+    assert "Added 1 files" in await ctx.run(AddResourceCommand(), "one")
+    [part] = ctx.added()
+    assert "one text" in part
+
+
+async def test_nothing_added_is_no_success(ctx: _Context) -> None:
+    printed = await ctx.run(AddResourceCommand(), "empty")
+    assert "Added 0 files" in printed
+    assert "✅" not in printed
 
 
 async def test_files_that_are_not_text(ctx: _Context, tmp_path: Path) -> None:
