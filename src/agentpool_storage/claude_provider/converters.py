@@ -19,7 +19,6 @@ from clawd_code_sdk.models import (
 from clawd_code_sdk.storage.models import (
     ClaudeApiMessage,
     ClaudeAssistantEntry,
-    ClaudeUsage,
     ClaudeUserEntry,
     ClaudeUserMessage,
 )
@@ -52,58 +51,6 @@ if TYPE_CHECKING:
 
 
 logger = get_logger(__name__)
-
-
-def chat_message_to_entry(
-    message: ChatMessage[str],
-    session_id: str,
-    cwd: str | None = None,
-) -> ClaudeUserEntry | ClaudeAssistantEntry:
-    """Convert a ChatMessage to a Claude JSONL entry."""
-    timestamp = message.timestamp.isoformat().replace("+00:00", "Z")
-    # Build entry based on role
-    if message.role == "user":
-        return ClaudeUserEntry(
-            type="user",
-            uuid=message.message_id,
-            parent_uuid=message.parent_id,
-            session_id=session_id,
-            timestamp=timestamp,
-            message=ClaudeUserMessage(role="user", content=message.content),
-            cwd=cwd or "",
-            version="agentpool",
-            user_type="external",
-            is_sidechain=False,
-        )
-    # Assistant message
-    # pydantic-ai's input_tokens includes the cache reads and writes, Anthropic's doesn't
-    cache_read = message.usage.cache_read_tokens
-    cache_write = message.usage.cache_write_tokens
-    usage = ClaudeUsage(
-        input_tokens=max(message.usage.input_tokens - cache_read - cache_write, 0),
-        output_tokens=message.usage.output_tokens,
-        cache_read_input_tokens=cache_read,
-        cache_creation_input_tokens=cache_write,
-    )
-    assistant_msg = ClaudeApiMessage(
-        model=message.model_name or "unknown",
-        id=f"msg_{message.message_id[:20]}",
-        role="assistant",
-        content=[ClaudeTextBlock(type="text", text=message.content)],
-        usage=usage,
-    )
-    return ClaudeAssistantEntry(
-        type="assistant",
-        uuid=message.message_id,
-        parent_uuid=message.parent_id,
-        session_id=session_id,
-        timestamp=timestamp,
-        message=assistant_msg,
-        cwd=cwd or "",
-        version="agentpool",
-        user_type="external",
-        is_sidechain=False,
-    )
 
 
 def extract_text_content(message: ClaudeApiMessage | ClaudeUserMessage) -> str:
@@ -303,6 +250,7 @@ def build_pydantic_message(
                                 content=_tool_result_content(block),
                                 tool_call_id=block.tool_use_id,
                                 timestamp=timestamp,
+                                outcome="failed" if block.is_error else "success",
                             )
                         )
 
