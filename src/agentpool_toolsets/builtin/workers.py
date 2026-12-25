@@ -11,10 +11,36 @@ from agentpool.tools.exceptions import ToolError
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from agentpool import BaseTeam
+    from agentpool.messaging import ChatMessage
     from agentpool.tools.base import Tool
     from agentpool_config.workers import WorkerConfig
 
 logger = get_logger(__name__)
+
+
+def _team_answers(team: BaseTeam[Any, Any], result: ChatMessage[Any]) -> str:
+    """The answer of ``team`` as text: a parallel team's has a section for each member."""
+    from agentpool import Team
+
+    names, errors = result.metadata.get("agent_names"), result.metadata.get("errors")
+    if not (isinstance(team, Team) and isinstance(names, list) and isinstance(errors, dict)):
+        return _text(result.content)
+    answers = list(zip(names, result.content, strict=True))
+    sections: list[str] = []
+    for node in team.nodes:
+        if answers and answers[0][0] == node.name:  # Both are in member order
+            sections.append(f"## {node.name}\n\n{_text(answers.pop(0)[1])}")
+        elif node.name in errors:
+            sections.append(f"## {node.name}\n\nFailed: {errors[node.name]}")
+    return "\n\n".join(sections)
+
+
+def _text(content: Any) -> str:
+    """An answer as text (a list: the answers of a parallel team in the team)."""
+    if isinstance(content, list):
+        return "\n\n".join(_text(item) for item in content)
+    return str(content)
 
 
 class WorkersTools(ResourceProvider):
@@ -117,7 +143,9 @@ class WorkersTools(ResourceProvider):
             result = await worker.run(prompt, input_provider=ctx.input_provider)
             # Teams get formatted output
             if isinstance(worker, BaseTeam):
-                return result.format(style="detailed", show_costs=True)
+                content = _team_answers(worker, result)
+                variables = {"content": content}
+                return result.format(style="detailed", show_costs=True, variables=variables)
             # Other nodes (ACP, AGUI) just return data as string
             return str(result.data)
 

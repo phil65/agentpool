@@ -77,6 +77,9 @@ tools:
 
 Team workers return formatted output with all team member responses.
 
+A parallel team's has a section for each member (`## <name>`), in the order of the team's `members`,
+a sequential team's is the last member's response.
+
 ### ACP Agent Workers
 
 Use external ACP-compatible agents (Claude Code, Gemini CLI, etc.):
