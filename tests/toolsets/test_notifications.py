@@ -2,11 +2,13 @@
 
 import asyncio
 from typing import Any
+from unittest.mock import Mock
 
 import apprise
 import pytest
 
 from agentpool_config.toolsets import NotificationsToolsetConfig
+from agentpool_toolsets import notifications
 from agentpool_toolsets.notifications import NotificationsTools
 
 
@@ -113,13 +115,13 @@ async def test_send_notification_to_all(outbox: _Outbox) -> None:
     assert sorted(outbox.sent) == [("one", "", "Body"), ("two", "", "Body")]
 
 
-async def test_an_invalid_url_is_reported(
-    outbox: _Outbox, caplog: pytest.LogCaptureFixture
-) -> None:
+async def test_an_invalid_url_is_reported(outbox: _Outbox, monkeypatch: pytest.MonkeyPatch) -> None:
+    error = Mock()
+    monkeypatch.setattr(notifications.logger, "error", error)
     provider = NotificationsTools({"ops": "json://one", "typo": ["slak://secret/b", "json://two"]})
-    [record] = [r for r in caplog.records if r.name != "apprise"]
-    assert "typo" in record.getMessage()
-    assert "secret" not in record.getMessage()
+    error.assert_called_once()
+    assert "typo" in str(error.call_args)
+    assert "secret" not in str(error.call_args)
     result = await provider.send_notification("Body")
     assert result["success"] is False
     assert result["channels_with_an_invalid_url"] == ["typo"]
