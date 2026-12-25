@@ -165,6 +165,21 @@ class TestStorageManagerTitleGeneration:
             stored_title = await manager.get_session_title(conv_id)
             assert stored_title is not None
 
+    async def test_short_first_prompt_keeps_a_title_set_before(self) -> None:
+        """A client can name a session before its first prompt (#172)."""
+        config = StorageConfig(providers=[MemoryStorageConfig()], title_generation_model=None)
+        async with StorageManager(config) as manager:
+            await manager.log_session(session_id="named", node_name="a")
+            await manager.update_session_title("named", "Release planning")
+            with patch.dict(os.environ):
+                os.environ.pop("PYTEST_CURRENT_TEST", None)
+                for session_id in ("named", "unnamed"):
+                    await manager.log_session(
+                        session_id=session_id, node_name="a", initial_prompt="hi there"
+                    )
+            assert await manager.get_session_title("named") == "Release planning"
+            assert await manager.get_session_title("unnamed") == "hi there"
+
 
 class TestMemoryProviderTitleSupport:
     """Tests for MemoryStorageProvider title methods."""

@@ -320,6 +320,8 @@ class StorageManager:
 
         # For short prompts, use them directly as title (like Claude Code)
         if prompt_length < 60:  # noqa: PLR2004
+            if await self._has_title(session_id):  # Set by the user, say
+                return
             logger.info("Using short prompt as title", session_id=session_id, title=initial_prompt)
             await self.update_session_title(session_id, initial_prompt)
         # For longer prompts, generate semantic title if model configured
@@ -415,6 +417,13 @@ class StorageManager:
             limit=limit,
             current_session_only=current_session_only,
         )
+
+    async def _has_title(self, session_id: str) -> bool:
+        """Whether the session has a title already (not if none can be looked up)."""
+        try:
+            return bool(await self.get_session_title(session_id))
+        except Exception:  # noqa: BLE001
+            return False
 
     async def update_session_title(self, session_id: str, title: str) -> None:
         """Update conversation title in all providers.
