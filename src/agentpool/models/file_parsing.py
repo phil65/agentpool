@@ -135,6 +135,17 @@ def _is_tool_list(value: Any) -> bool:
     )
 
 
+def _looks_like_config(tools: Any) -> bool:
+    """Whether ``tools`` that aren't AgentPool's may be meant to be: a tool or import path."""
+    entries = tools if isinstance(tools, list) else [tools]
+    return any(
+        isinstance(entry.get("type"), str)
+        if isinstance(entry, dict)
+        else isinstance(entry, str) and re.fullmatch(r"\w+([.:]\w+)+", entry)
+        for entry in entries
+    )
+
+
 def _is_native(field: str, value: Any, metadata: dict[str, Any]) -> bool:
     """Whether a field has AgentPool's meaning.
 
@@ -237,6 +248,8 @@ def _native_fields(
             ignored.extend(f"{field}: {entry}" for entry in value if entry not in known)
         elif _is_native(field, value, metadata):
             kwargs[field] = value
+        elif field == "tools" and _looks_like_config(value):  # A missing module, say
+            logger.warning("Ignoring tools", tools=value, file_path=file_path)
         elif field == "tools":
             logger.debug("Tool names are not supported", tools=value, file_path=file_path)
         else:
@@ -435,10 +448,10 @@ def parse_opencode_format(
     native = _native_fields(metadata, system_prompt, file_path, handled=_OPENCODE_FIELDS)
     if "hooks" in config_kwargs and "hooks" in native:
         own = native["hooks"]
-        permission_hooks = config_kwargs["hooks"]["pre_tool_use"]
-        native["hooks"] = own | {
-            "pre_tool_use": [*permission_hooks, *(own.get("pre_tool_use") or [])]
-        }
+        before = own.get("pre_tool_use") or []
+        if isinstance(before, list):  # Else refused, like any other mistake
+            before = [*config_kwargs["hooks"]["pre_tool_use"], *before]
+        native["hooks"] = own | {"pre_tool_use": before}
     config_kwargs.update(native)
     return config_kwargs
 

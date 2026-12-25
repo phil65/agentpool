@@ -2,10 +2,12 @@
 
 import tempfile
 from typing import TYPE_CHECKING
+from unittest.mock import Mock
 
 import pytest
 
 from agentpool import AgentsManifest
+from agentpool.models import file_parsing
 from agentpool.models.file_parsing import (
     CLAUDE_MODEL_ALIASES,
     PERMISSION_MODE_MAP,
@@ -466,6 +468,27 @@ def test_a_former_tools_field_is_refused(tmp_path: Path) -> None:
     """An agent must not lose its tools silently."""
     with pytest.raises(ValueError, match="toolsets"):
         _parse(tmp_path, "model: test\npermissionMode: default\ntoolsets: [{type: file_access}]")
+
+
+@pytest.mark.parametrize(
+    "tools", ["['no_such_module.tools:run']", "[Read, 'os.path:basename']", "{type: bash}"]
+)
+def test_tools_that_get_lost_are_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tools: str
+) -> None:
+    """A missing module or a mistake costs the agent its tools: not without a word."""
+    warning = Mock()
+    monkeypatch.setattr(file_parsing.logger, "warning", warning)
+    assert _parse(tmp_path, f"model: test\ntools: {tools}").tools == []
+    warning.assert_called_once()
+    assert _parse(tmp_path, "model: test\ntools: [Read, 'Bash(git:*)']").tools == []
+    warning.assert_called_once()
+
+
+def test_wrong_hooks_next_to_permissions_are_refused(tmp_path: Path) -> None:
+    fields = "model: test\nmode: subagent\npermission: {bash: ask}\nhooks: {pre_tool_use: 5}"
+    with pytest.raises(ValueError, match="pre_tool_use"):
+        _parse(tmp_path, fields)
 
 
 def test_native_fields_keep_the_name_of_the_entry(tmp_path: Path) -> None:
