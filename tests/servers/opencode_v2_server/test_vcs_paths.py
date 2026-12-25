@@ -1,5 +1,6 @@
 """Git's file names reach clients as they are on disk, not quoted for a terminal."""
 
+import os
 import subprocess
 from typing import TYPE_CHECKING, Any
 
@@ -20,8 +21,11 @@ def _git(repo: Path, *args: str) -> None:
 
 
 @pytest.fixture
-def repo(tmp_path: Path) -> Path:
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The server's directory as a repository with changed, renamed and untracked files."""
+    # Drop GIT_DIR & co. that git exports to hooks (pre-push runs this test).
+    for key in [k for k in os.environ if k.startswith("GIT_")]:
+        monkeypatch.delenv(key)
     _git(tmp_path, "init")
     (tmp_path / ".gitignore").write_text("events/\npermissions.json\n")
     for name in ("a.txt", "größe.txt", "my file.txt", "old.txt"):
