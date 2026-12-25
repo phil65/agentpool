@@ -46,6 +46,111 @@ def test_a_job_defaults_to_text_and_takes_imported_tools() -> None:
     assert [tool.name for tool in job.get_tools()] == ["print"]
 
 
+def test_manifest_loads_jobs_with_non_str_required_output_type(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#180: manifest jobs accept dict and custom model classes as required_output_type."""
+    module_file = tmp_path / "job_types_test_mod.py"
+    module_file.write_text(
+        "from pydantic import BaseModel\nclass AuditReport(BaseModel):\n    ok: bool = True\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    manifest = AgentsManifest.from_yaml(
+        """
+        agents:
+          docs: {type: native, model: {type: test}}
+        jobs:
+          dict_job:
+            prompt: Return mapping
+            required_output_type: dict
+          model_job:
+            prompt: Perform audit
+            required_output_type: "job_types_test_mod:AuditReport"
+        """
+    )
+    assert manifest.jobs["dict_job"].required_output_type is dict
+    assert manifest.jobs["model_job"].required_output_type.__name__ == "AuditReport"
+
+
+async def test_execute_job_uses_tools_knowledge_output_type_and_checks_requirements(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#180: execute_job passes job tools, knowledge, output type, and validates requirements."""
+    from unittest.mock import patch
+
+    from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+    from agentpool_cli.task import execute_job
+
+    module_file = tmp_path / "job_exec_test_mod.py"
+    module_file.write_text(
+        "from pydantic import BaseModel\n"
+        "class Report(BaseModel):\n"
+        "    ok: bool = True\n"
+        "class RequiredDeps:\n"
+        "    pass\n"
+        "def scan_repo(path: str) -> str:\n"
+        '    """Scan a path."""\n'
+        '    return "clean"\n'
+    )
+    notes = tmp_path / "notes.md"
+    notes.write_text("Only inspect src/")
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    seen_tools: list[str] = []
+    seen_prompts: list[str] = []
+
+    async def stream(messages: list[Any], info: AgentInfo) -> Any:
+        seen_tools.extend(t.name for t in info.function_tools)
+        seen_prompts.extend(
+            str(p.content) for m in messages for p in m.parts if hasattr(p, "content")
+        )
+        yield "done"
+
+    orig_enter = AgentPool.__aenter__
+
+    async def recording_enter(self: AgentPool[Any]) -> AgentPool[Any]:
+        pool = await orig_enter(self)
+        agent = pool.get_agent("docs")
+        agent._model = FunctionModel(stream_function=stream)  # type: ignore[attr-defined]
+        return pool
+
+    manifest = AgentsManifest.from_yaml(
+        f"""
+        storage: {{title_generation_model: null, providers: [{{type: memory}}]}}
+        agents:
+          docs: {{type: native, model: {{type: test}}}}
+        jobs:
+          audit:
+            prompt: Perform security audit
+            tools: ["job_exec_test_mod:scan_repo"]
+            knowledge:
+              paths: ["{notes}"]
+          structured:
+            prompt: Produce report
+            required_output_type: "job_exec_test_mod:Report"
+          needs_deps:
+            prompt: Needs deps
+            required_dependency: "job_exec_test_mod:RequiredDeps"
+        """
+    )
+
+    with patch.object(AgentPool, "__aenter__", recording_enter):
+        result = await execute_job("docs", "audit", manifest)
+    assert result == "done"
+    assert "scan_repo" in seen_tools
+    assert any("Only inspect src/" in text for text in seen_prompts)
+
+    # Structured output job returns an instance of Report
+    structured_result = await execute_job("docs", "structured", manifest)
+    assert type(structured_result).__name__ == "Report"
+
+    # Unmet dependency requirement raises ValueError instead of silently running
+    with pytest.raises(ValueError, match="does not meet requirements"):
+        await execute_job("docs", "needs_deps", manifest)
+
+
 @pytest.mark.parametrize(
     ("template", "expected"), [("{{ 1 > 10 }}", False), ("{{ 1 < 10 }}", True)]
 )
