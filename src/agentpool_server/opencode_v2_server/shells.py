@@ -41,6 +41,9 @@ logger = get_logger(__name__)
 MAX_OUTPUT_BYTES = 1_000_000
 """Output kept per shell; older output is dropped (and reported as truncated)."""
 
+END_GRACE_SECONDS = 2.0
+"""How long to wait for the output of a killed shell to end."""
+
 type ShellStatus = Literal["running", "exited", "timeout", "killed"]
 
 
@@ -70,6 +73,17 @@ async def _kill_tree(process: asyncio.subprocess.Process) -> None:
     except OSError:  # No taskkill: at least the shell itself
         with contextlib.suppress(ProcessLookupError):
             process.kill()
+
+
+async def _end(process: asyncio.subprocess.Process) -> None:
+    """Kill a shell with what it started and wait for its exit.
+
+    ``process.wait()`` returns once the output ended, too. A child that got away (it has its
+    own session, or taskkill missed it) may hold the output open for as long as it runs.
+    """
+    await _kill_tree(process)
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(process.wait(), END_GRACE_SECONDS)
 
 
 @dataclass
@@ -223,12 +237,10 @@ class ShellManager:
             await process.wait()
         except TimeoutError:
             status = "timeout"
-            await _kill_tree(process)
-            await process.wait()
+            await _end(process)
         except asyncio.CancelledError:
             status = "killed"
-            await _kill_tree(process)
-            await process.wait()
+            await _end(process)
         if entry.info.status == "killed":
             status = "killed"
         exit_code = process.returncode
@@ -263,11 +275,19 @@ class ShellManager:
         entry = self.shells.get(shell_id)
         if entry is None or entry.process is None or entry.done.is_set():
             return False
-        entry.info = entry.info.model_copy(update={"status": "killed"})
-        await _kill_tree(entry.process)
-        if entry.task is not None:
-            await asyncio.wait({entry.task}, timeout=5)
+        await self._stop(entry, entry.process)
         return True
+
+    async def _stop(self, entry: ShellProcess, process: asyncio.subprocess.Process) -> None:
+        """End a running shell with status ``killed`` and wait until that is published."""
+        entry.info = entry.info.model_copy(update={"status": "killed"})
+        await _kill_tree(process)
+        if entry.task is None:
+            return
+        _, pending = await asyncio.wait({entry.task}, timeout=END_GRACE_SECONDS)
+        if pending:  # The output is still open, see _end
+            entry.task.cancel()
+            await asyncio.wait(pending, timeout=5)
 
     async def remove(self, shell_id: str) -> bool:
         """Kill (if running) and forget a shell."""
@@ -275,10 +295,7 @@ class ShellManager:
         if entry is None:
             return False
         if entry.process is not None and not entry.done.is_set():
-            entry.info = entry.info.model_copy(update={"status": "killed"})
-            await _kill_tree(entry.process)
-            if entry.task is not None:
-                await asyncio.wait({entry.task}, timeout=5)
+            await self._stop(entry, entry.process)
         data = ShellDeletedData(id=shell_id)
         self.publish(_event(ShellDeleted, data, entry.directory), "shell.deleted", entry.directory)
         return True

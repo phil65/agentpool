@@ -1,6 +1,9 @@
 """Ending a shell command ends the processes its shell started, too."""
 
 import asyncio
+import os
+import shutil
+import signal
 import sys
 from typing import TYPE_CHECKING
 
@@ -84,6 +87,32 @@ async def test_timeout_ends_the_children(manager: ShellManager, tmp_path: Path) 
     entry = await manager.start(FOREGROUND, directory=str(tmp_path), timeout=500)
     await asyncio.wait_for(entry.done.wait(), 10)
     assert entry.info.status == "timeout"
+
+
+@pytest.mark.skipif(shutil.which("setsid") is None, reason="needs setsid")
+@pytest.mark.parametrize("how", ["kill", "remove", "timeout"])
+async def test_a_child_that_gets_away_does_not_hold_up_the_end(tmp_path: Path, how: str) -> None:
+    kinds: list[str] = []
+    manager = ShellManager(publish=lambda event, kind, directory: kinds.append(kind))
+    # In a session of its own the child survives, with the output still open
+    command = "setsid sh -c 'echo $$; exec sleep 30' & sleep 30"
+    timeout = 500 if how == "timeout" else None
+    entry = await manager.start(command, directory=str(tmp_path), timeout=timeout)
+
+    async def child_runs() -> bool:
+        return entry.output.endswith(b"\n")
+
+    await wait_for(child_runs)
+    try:
+        if how == "timeout":
+            await asyncio.wait_for(entry.done.wait(), 10)
+        else:
+            await getattr(manager, how)(entry.info.id)
+        assert entry.done.is_set()
+        assert entry.info.status == ("timeout" if how == "timeout" else "killed")
+        assert kinds.count("shell.exited") == 1
+    finally:
+        os.kill(int(entry.output), signal.SIGKILL)
 
 
 async def test_cancelled_shell_job_with_a_child_is_reported_killed(client: AsyncClient) -> None:
