@@ -26,6 +26,9 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+# Longest part of a failed checker's output that is reported
+MAX_ERROR_LENGTH = 1000
+
 
 # =============================================================================
 # Core Data Structures
@@ -697,6 +700,29 @@ class DiagnosticsManager:
 
             diagnostics = server.parse_output(result.stdout or "", result.stderr or "")
 
+            # Checkers also exit non-zero when they find issues, so the exit code
+            # only means a failure if there are none.
+            if result.exit_code and not diagnostics:
+                output = (result.stderr or result.stdout or result.error or "").strip()
+                error_msg = f"Exit code {result.exit_code}"
+                if output:
+                    error_msg = f"{error_msg}: {output[:MAX_ERROR_LENGTH]}"
+                if progress:
+                    await progress(
+                        f"{server.id}: {error_msg}",
+                        server_id=server.id,
+                        command=command,
+                        status="failed",
+                    )
+                return DiagnosticRunResult(
+                    server_id=server.id,
+                    command=command,
+                    diagnostics=[],
+                    duration=duration,
+                    success=False,
+                    error=error_msg,
+                )
+
             if progress:
                 await progress(
                     f"{server.id}: {len(diagnostics)} issues",
@@ -903,7 +929,7 @@ def format_run_summary(result: DiagnosticsResult) -> str:
         parts.append(f"Found {len(result.diagnostics)} issues")
         if result.error_count:
             parts.append(f"({result.error_count} errors, {result.warning_count} warnings)")
-    else:
+    elif result.runs and result.success:
         parts.append("No issues found")
 
     # Add per-server timing
@@ -911,4 +937,6 @@ def format_run_summary(result: DiagnosticsResult) -> str:
         timings = ", ".join(f"{r.server_id}: {r.duration:.2f}s" for r in result.runs)
         parts.append(f"[{timings}]")
 
-    return " | ".join(parts)
+    summary = " | ".join(parts)
+    failures = [f"{r.server_id} failed: {r.error}" for r in result.runs if not r.success]
+    return "\n".join([summary, *failures])
