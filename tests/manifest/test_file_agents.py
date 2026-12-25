@@ -474,3 +474,136 @@ def test_native_fields_keep_the_name_of_the_entry(tmp_path: Path) -> None:
     path.write_text(f"---\nname: worker\nmodel: test\n{CHECKED_AGENT}\n---\nHi\n")
     manifest = AgentsManifest(file_agents={"one": str(path), "two": str(path)})
     assert [config.name for config in manifest._loaded_file_agents.values()] == ["one", "two"]
+
+
+FOREIGN_FILES = {
+    "claude-code": """\
+name: reviewer
+tools: Read, Grep, Agent(worker)
+disallowedTools: Write
+model: inherit
+permissionMode: plan
+maxTurns: 5
+autoCompactWindow: 50000
+skills: [a, b]
+mcpServers: [github, {pw: {type: stdio, command: npx}}]
+hooks: {PreToolUse: [{matcher: Bash, hooks: [{type: command, command: ./x.sh}]}]}
+memory: user
+background: true
+omitClaudeMd: true
+effort: high
+isolation: worktree
+color: red
+initialPrompt: Hi
+experimental: {cacheTtl: 1h}""",
+    "claude-flow": """\
+name: coder
+type: developer
+color: "#FF6B35"
+capabilities: [code_generation, refactoring, "GitHub workflow orchestration"]
+priority: high
+hooks:
+  pre: echo "starting"
+  post: echo "done"
+""",
+    "claude-flow-v2": """\
+name: analyst
+type: analysis
+version: 1.0.0
+metadata: {complexity: complex, autonomous: true}
+triggers: {keywords: [code review], file_patterns: ["**/*.py"]}
+capabilities: {allowed_tools: [Read], restricted_tools: [Write], memory_access: both}
+constraints: {max_file_operations: 200}
+behavior: {error_handling: lenient}
+integration: {can_spawn: [], shares_context_with: [tester]}
+hooks: {pre_execution: "true", post_execution: "true", on_error: "true"}""",
+    "opencode": """\
+mode: subagent
+temperature: 0.1
+top_p: 0.9
+steps: 5
+hidden: true
+variant: high
+disabled: false
+request: {body: {temperature: 0.1}}
+options: {a: 1}
+system: Not the body
+permissions: [{action: "*", resource: "*", effect: allow}]
+tools: {write: false}""",
+    "copilot": """\
+name: Debugger
+target: vscode
+model: ["GPT-6", "Claude Sonnet 5.5 (copilot)"]
+tools: [codebase, edit/editFiles, microsoft.docs.mcp, "playwright/*"]
+argument-hint: What to debug
+user-invocable: true
+disable-model-invocation: false
+agents: ["*"]
+handoffs: [{label: Start, agent: agent, prompt: Go}]
+mcp-servers: {pw: {type: local, command: npx, args: [], tools: ["*"]}}
+metadata: {team: core}""",
+    "copilot-one-tool": "name: Docs\ntools: [microsoft.docs.mcp]",
+    "voltagent": 'name: backend\ntools: Read, Write, Edit, Bash, Glob, Grep\ndescription: "APIs"',
+    "cursor": "name: verifier\nmodel: inherit\nreadonly: true\nis_background: true",
+    "codex-fields": """\
+name: explorer
+model_reasoning_effort: high
+sandbox_mode: read-only
+developer_instructions: Look around
+nickname_candidates: [Atlas]
+mcp_servers: {docs: {url: "https://example.com/mcp"}}""",
+    "words": """\
+environment: production
+triggers: [on push]
+knowledge: [docs]
+connections: {next: tester}
+capabilities: writes code""",
+    "variables": "environment: {NODE_ENV: production}\nknowledge: {domains: [web]}",
+}
+
+
+@pytest.mark.parametrize("file_format", ["auto", "claude", "opencode"])
+@pytest.mark.parametrize("frontmatter", FOREIGN_FILES.values(), ids=FOREIGN_FILES)
+def test_fields_with_another_meaning_dont_break_the_file(
+    tmp_path: Path, frontmatter: str, file_format: str
+) -> None:
+    """Agent files of other tools use names of native fields for something else."""
+    path = tmp_path / "agent.md"
+    path.write_text(f"---\n{frontmatter}\n---\nYou are a worker.\n")
+    config = parse_agent_file(str(path), file_format=file_format, default_model="test")  # type: ignore[arg-type]
+    assert config.model_fields_set <= {"model", "system_prompt", "description"}
+    assert config.system_prompt == "You are a worker."
+    assert get_model_identifier(config.model) == "test"
+
+
+@pytest.mark.parametrize(
+    ("field", "expected"),
+    [
+        ("capabilities: [Thinking, code_generation]", ["Thinking"]),
+        ("capabilities: [{Thinking: {effort: high}}]", [{"Thinking": {"effort": "high"}}]),
+        ("environment: ./project", "./project"),
+        ("environment: 'C:\\project'", "C:\\project"),
+    ],
+)
+def test_fields_with_agentpools_meaning_are_kept(
+    tmp_path: Path, field: str, expected: object
+) -> None:
+    config = _parse(tmp_path, f"model: test\n{field}")
+    name = field.partition(":")[0]
+    assert config.model_dump()[name] == expected
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "environment: {type: docker, imagee: x}",
+        "requires_tool_confirmation: sometimes",
+        "hooks: {pre_tool_use: [{type: comand}]}",
+        "tools: [{type: file_acces}]",
+        "triggers: [{type: tme}]",
+    ],
+)
+def test_a_mistake_in_a_native_field_is_an_error(tmp_path: Path, field: str) -> None:
+    """An agent must not lose its sandbox, checks or tools silently."""
+    with pytest.raises(ValueError, match=field.partition(":")[0]):
+        _parse(tmp_path, f"name: x\nmodel: test\npermissionMode: default\n{field}")

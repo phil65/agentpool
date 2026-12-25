@@ -6,8 +6,9 @@ Supports loading agents from markdown files with YAML frontmatter in various for
 - AgentPool (native): Full NativeAgentConfig fields in frontmatter
 """
 
+from importlib.util import find_spec
 import re
-from typing import TYPE_CHECKING, Any, Literal, assert_never
+from typing import TYPE_CHECKING, Any, Literal, assert_never, get_args
 
 from upathtools import to_upath
 
@@ -15,6 +16,8 @@ from agentpool.log import get_logger
 
 
 if TYPE_CHECKING:
+    from pydantic import BaseModel
+
     from agentpool.models.agents import NativeAgentConfig
     from agentpool.models.file_agents import FileAgentConfig
 
@@ -83,6 +86,98 @@ def extract_frontmatter(content: str, file_path: str) -> tuple[dict[str, Any], s
     return metadata, system_prompt
 
 
+def _is_environment(value: Any) -> bool:
+    """Whether ``environment`` is where tools run, not the name or variables of a deployment."""
+    from exxec_config import ExecutionEnvironmentStr
+
+    match value:
+        case str():  # A directory for AgentPool
+            return bool(re.match(r"(~|\.{0,2}|[A-Za-z]:)[/\\]|[~.]$", value))
+        case {"type": str(kind)}:
+            return kind in get_args(ExecutionEnvironmentStr)
+        case _:
+            return False
+
+
+def _known_capabilities(metadata: dict[str, Any]) -> list[Any]:
+    """The ``capabilities`` that are pydantic-ai's, not the agent's skills in words."""
+    from agentpool_config.pydantic_ai_capabilities import CapabilityRegistry
+
+    entries = metadata.get("capabilities")
+    if not isinstance(entries, list):
+        return []
+    custom_types = metadata.get("capability_types")
+    known = CapabilityRegistry(custom_types if isinstance(custom_types, dict) else None)
+    return [
+        entry
+        for entry in entries
+        if (next(iter(entry), None) if isinstance(entry, dict) else entry) in known
+    ]
+
+
+def _has_field(value: Any, *models: type[BaseModel]) -> bool:
+    """Whether ``value`` is a mapping with a field of one of the models (or empty)."""
+    return isinstance(value, dict) and (
+        not value or any(not model.model_fields.keys().isdisjoint(value) for model in models)
+    )
+
+
+def _is_tool_list(value: Any) -> bool:
+    """Whether ``tools`` are AgentPool's, not other tools' names.
+
+    Names can look like import paths (``microsoft.docs.mcp``): then there is no such module.
+    """
+    if not isinstance(value, list) or not value:
+        return False
+    return any(isinstance(tool, dict) for tool in value) or all(
+        isinstance(tool, str)
+        and re.fullmatch(r"\w+([.:]\w+)+", tool)
+        and find_spec(re.split("[.:]", tool)[0])
+        for tool in value
+    )
+
+
+def _is_native(field: str, value: Any, metadata: dict[str, Any]) -> bool:
+    """Whether a field has AgentPool's meaning.
+
+    Agent files of other tools use some of the names for something else (Claude Code,
+    claude-flow, OpenCode, Copilot, Gemini CLI, ...). These must not stop the pool. A field
+    that is AgentPool's is kept as it is, so that a mistake in it is an error: an agent
+    must not lose its tools or its checks silently.
+    """
+    from agentpool.models.agents import NativeAgentConfig
+    from agentpool_config.hooks import HooksConfig
+    from agentpool_config.knowledge import Knowledge
+    from agentpool_config.session import MemoryConfig, SessionQuery
+
+    match field:
+        case "tools":
+            native = _is_tool_list(value)
+        case "hooks":  # Claude Code: {PreToolUse: ...}, claude-flow: {pre: script}
+            native = _has_field(value, HooksConfig)
+        case "capabilities":
+            native = bool(_known_capabilities(metadata))
+        case "environment":
+            native = _is_environment(value)
+        case "triggers" | "connections":  # claude-flow: {keywords: [...], ...}
+            native = isinstance(value, list) and any(
+                isinstance(entry, dict) and "type" in entry for entry in value
+            )
+        case "mcp_servers" | "workers":  # Gemini CLI, Codex: {name: server}
+            native = isinstance(value, list)
+        case "knowledge":
+            native = _has_field(value, Knowledge)
+        case "session":
+            native = isinstance(value, str) or _has_field(value, SessionQuery, MemoryConfig)
+        case "type":
+            native = value == "native"
+        case "toolsets":  # Former name of `tools`: refused rather than lost
+            native = True
+        case _:
+            native = field in NativeAgentConfig.model_fields
+    return native
+
+
 def detect_format(metadata: dict[str, Any]) -> AgentFileFormat:
     """Detect the file format based on frontmatter content.
 
@@ -103,7 +198,9 @@ def detect_format(metadata: dict[str, Any]) -> AgentFileFormat:
 
     # Native format indicators (agentpool specific fields)
     native_fields = {"toolsets", "session", "knowledge", "workers", "triggers"}
-    if any(field in metadata for field in native_fields):
+    present = native_fields & metadata.keys()
+    # `workers:` without a value is a native field, too
+    if any(metadata[f] is None or _is_native(f, metadata[f], metadata) for f in present):
         return "native"
 
     # Default to Claude Code format
@@ -119,8 +216,7 @@ def _native_fields(
 ) -> dict[str, Any]:
     """Get the AgentPool fields a Claude Code or OpenCode file has in addition to its own.
 
-    ``tools`` and ``hooks`` exist in all formats: they are AgentPool's when they look like
-    it. What neither format has a use for is reported.
+    What has another meaning there (see :func:`_is_native`) or is unknown is reported.
 
     Args:
         metadata: Parsed YAML frontmatter
@@ -131,33 +227,17 @@ def _native_fields(
     Returns:
         Dict of NativeAgentConfig kwargs
     """
-    from agentpool.models.agents import NativeAgentConfig
-    from agentpool_config.hooks import HooksConfig
-
     kwargs: dict[str, Any] = {}
     ignored: list[str] = []
     for field, value in metadata.items():
         if field in handled or value is None:
             continue
-        match field:
-            case "tools":  # Claude Code: names, OpenCode: {name: bool} (both not supported)
-                native = isinstance(value, list) and any(
-                    isinstance(tool, dict) or re.fullmatch(r"\w+([.:]\w+)+", str(tool))
-                    for tool in value
-                )
-            case "hooks":  # Claude Code: {PreToolUse: ...}
-                native = isinstance(value, dict) and not HooksConfig.model_fields.keys().isdisjoint(
-                    value
-                )
-            case "toolsets":  # Former name of `tools`: refused rather than lost
-                native = True
-            case "type":
-                native = value == "native"
-            case "system_prompt":
-                native = not system_prompt
-            case _:
-                native = field in NativeAgentConfig.model_fields
-        if native:
+        if field == "system_prompt" and system_prompt:
+            ignored.append(field)
+        elif field == "capabilities" and (known := _known_capabilities(metadata)):
+            kwargs[field] = known
+            ignored.extend(f"{field}: {entry}" for entry in value if entry not in known)
+        elif _is_native(field, value, metadata):
             kwargs[field] = value
         elif field == "tools":
             logger.debug("Tool names are not supported", tools=value, file_path=file_path)
@@ -166,6 +246,20 @@ def _native_fields(
     if ignored:
         logger.warning("Ignoring unsupported fields", fields=ignored, file_path=file_path)
     return kwargs
+
+
+def _model(metadata: dict[str, Any], file_path: str) -> Any | None:
+    """The model a Claude Code or OpenCode file names (None: it inherits one)."""
+    match metadata.get("model"):
+        case None | "" | "inherit":
+            return None
+        case str(name):
+            return CLAUDE_MODEL_ALIASES.get(name, name)
+        case list() as names:  # Copilot's, the first one available
+            logger.warning("Ignoring a list of models", models=names, file_path=file_path)
+            return None
+        case config:
+            return config
 
 
 def parse_claude_format(
@@ -193,13 +287,8 @@ def parse_claude_format(
         config_kwargs["description"] = description
 
     # Model handling
-    if model := metadata.get("model"):
-        if model == "inherit":
-            pass  # Leave as None, will use default
-        elif isinstance(model, str) and model in CLAUDE_MODEL_ALIASES:
-            config_kwargs["model"] = CLAUDE_MODEL_ALIASES[model]
-        else:
-            config_kwargs["model"] = model
+    if model := _model(metadata, file_path):
+        config_kwargs["model"] = model
 
     # Permission mode mapping
     if permission_mode := metadata.get("permissionMode"):
@@ -307,13 +396,8 @@ def parse_opencode_format(
         config_kwargs["description"] = description
 
     # Model handling
-    if model := metadata.get("model"):
-        if model == "inherit":
-            pass
-        elif isinstance(model, str) and model in CLAUDE_MODEL_ALIASES:
-            config_kwargs["model"] = CLAUDE_MODEL_ALIASES[model]
-        else:
-            config_kwargs["model"] = model
+    if model := _model(metadata, file_path):
+        config_kwargs["model"] = model
 
     # Temperature (logged, not directly supported)
     if temperature := metadata.get("temperature"):
