@@ -946,7 +946,10 @@ class StorageManager:
 
     @method_spawner
     async def load_session(self, session_id: str) -> SessionData | None:
-        """Load session data by ID from the first provider that stores sessions.
+        """Load session data by ID from the first provider that has the session.
+
+        Besides the first one with this method only those that sessions are saved to are
+        asked: the session can be from before another provider was put first.
 
         Args:
             session_id: Session identifier
@@ -954,9 +957,16 @@ class StorageManager:
         Returns:
             Session data if found, None otherwise (also without such a provider)
         """
-        if (provider := self._session_provider("load_session")) is None:
-            return None
-        return await provider.load_session(session_id)
+        from agentpool_storage.base import StorageProvider
+
+        first = self._session_provider("load_session")
+        for provider in self.providers:
+            saves = type(provider).save_session is not StorageProvider.save_session
+            if not saves and provider is not first:
+                continue
+            if (data := await provider.load_session(session_id)) is not None:
+                return data
+        return None
 
     @method_spawner
     async def delete_session(self, session_id: str) -> bool:
