@@ -10,12 +10,14 @@ from aclientp.schema.v2 import (
     AgentThoughtChunk,
     BooleanSessionConfigOption,
     Content,
+    DeleteDiffChange,
     Diff,
     DiffPatch,
     IdleStateSessionUpdate,
     McpServerHttp,
     McpServerStdio,
     ModifyDiffChange,
+    MoveDiffChange,
     PlanEntry,
     PlanItems,
     PlanMarkdown,
@@ -60,6 +62,7 @@ from agentpool.agents.acp_agent.acp_converters import (
 from agentpool.agents.events import (
     DiffContentItem,
     LocationContentItem,
+    PatchContentItem,
     PlanUpdateEvent,
     TerminalContentItem,
     TextContentItem,
@@ -420,16 +423,67 @@ def test_convert_acp_content_v2_items() -> None:
     items = convert_acp_content([
         Terminal(terminal_id="term-1"),
         Content(content=TextContent(text="hello")),
-        Diff(
-            changes=[AddDiffChange(path="/a.py"), ModifyDiffChange(path="/b.py")],
-            patch=DiffPatch(format="git_patch", text="diff --git ..."),
-        ),
+        Diff(changes=[AddDiffChange(path="/a.py"), ModifyDiffChange(path="/b.py")]),
     ])
     assert items == [
         TerminalContentItem(terminal_id="term-1"),
         TextContentItem(text="hello"),
-        DiffContentItem(path="/a.py", old_text=None, new_text="diff --git ..."),
-        DiffContentItem(path="/b.py", old_text="", new_text=""),
+        DiffContentItem(path="/a.py", old_text=None, new_text=""),
+        PatchContentItem(path="/b.py", patch=""),
+    ]
+
+
+def _diff(text: str, change: AddDiffChange | ModifyDiffChange) -> Diff:
+    return Diff(changes=[change], patch=DiffPatch(format="git_patch", text=text))
+
+
+EDIT = """\
+diff --git a/w/a.py b/w/a.py
+--- a/w/a.py
++++ b/w/a.py
+@@ -1,2 +1,2 @@
+ x = 1
+-y = 2
++y = 3
+"""
+
+
+def test_the_patch_of_an_edited_file_is_not_its_content() -> None:
+    items = convert_acp_content([_diff(EDIT, ModifyDiffChange(path="/w/a.py"))])
+    assert items == [PatchContentItem(path="/w/a.py", patch=EDIT)]
+
+
+def test_an_added_file_has_the_content_its_patch_adds() -> None:
+    header = "diff --git a/w/a.md b/w/a.md\nnew file mode 100644\n--- /dev/null\n+++ b/w/a.md\n"
+    patch = f"{header}@@ -0,0 +1,3 @@\n+a\f1\n+\n+++b\n\\ No newline at end of file\n"
+    items = convert_acp_content([_diff(patch, AddDiffChange(path="/w/a.md"))])
+    assert items == [DiffContentItem(path="/w/a.md", old_text=None, new_text="a\f1\n\n++b")]
+
+
+def test_a_patch_of_several_files_is_split() -> None:
+    """The names in the patch are relative to the repository or absolute, in any order."""
+    added = "diff --git a/new.py b/new.py\nnew file mode 100644\n@@ -0,0 +1 @@\n+new\n"
+    deleted = "diff --git a/lib/a.py b/lib/a.py\ndeleted file mode 100644\n@@ -1 +0,0 @@\n-old\n"
+    edited = "diff --git /w/a.py /w/a.py\n@@ -1 +1 @@\n-1\n+2\n"
+    moved = "diff --git a/b.py b/c.py\nrename from b.py\nrename to c.py\n"
+    items = convert_acp_content([
+        Diff(
+            changes=[
+                DeleteDiffChange(path="/w/lib/a.py"),
+                ModifyDiffChange(path="/w/a.py"),
+                MoveDiffChange(old_path="/w/b.py", path="/w/c.py"),
+                AddDiffChange(path="/w/new.py"),
+                ModifyDiffChange(path="/w/not-in-the-patch.bin"),
+            ],
+            patch=DiffPatch(format="git_patch", text=edited + added + moved + deleted),
+        )
+    ])
+    assert items == [
+        PatchContentItem(path="/w/lib/a.py", patch=deleted, status="deleted"),
+        PatchContentItem(path="/w/a.py", patch=edited),
+        PatchContentItem(path="/w/c.py", patch=moved),
+        DiffContentItem(path="/w/new.py", new_text="new\n"),
+        PatchContentItem(path="/w/not-in-the-patch.bin", patch=""),
     ]
 
 
