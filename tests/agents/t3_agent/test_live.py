@@ -90,6 +90,20 @@ async def test_feed_collects_texts_approvals_and_tool_links() -> None:
     assert await feed.wait(0.01) is None
 
 
+def test_items_without_a_native_id_are_not_linked() -> None:
+    """Newer servers send `nativeId: null`: the approval is not about whatever tool lacks one."""
+    feed = ThreadFeed("th")
+    items = [
+        _turn_item("turn-item:cmd", "command_execution", "running", native_id="x"),
+        _turn_item("turn-item:req", "approval_request", "waiting", native_id="x"),
+    ]
+    for item in items:
+        assert item.native_item_ref is not None
+        item.native_item_ref = item.native_item_ref.model_copy(update={"native_id": None})
+    feed.add(items[0])
+    assert feed.tool_call_id(items[1]) == "turn-item:req"
+
+
 class FakeNative(T3NativeClient):
     """A native client without a socket: streams `events` once the thread is subscribed."""
 
