@@ -376,7 +376,7 @@ class Talk[TTransmittedData = Any]:
         from agentpool.talk.router import background_deliveries
 
         task = target.task_manager.create_task(delivery, delay=delay)
-        for started in background_deliveries.get():
+        for started in background_deliveries.get().values():
             started.add(task)
 
     async def _run_target(

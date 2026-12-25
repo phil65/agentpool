@@ -2,7 +2,8 @@
 
 import asyncio
 from datetime import timedelta
-from typing import TYPE_CHECKING
+import gc
+from typing import TYPE_CHECKING, Any
 
 from pydantic_ai.models.test import TestModel
 import pytest
@@ -13,6 +14,8 @@ from agentpool_config.events import ConnectionTriggerConfig
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable
+
+    from agentpool.messaging import ChatMessage
 
 
 DELAY = timedelta(milliseconds=20)
@@ -178,3 +181,50 @@ async def test_a_triggered_node_with_a_connection_ends_its_run() -> None:
         await source.run("hi")
         await _ends(pool, watcher.connections.wait_for_connections())
         assert len(sink.conversation.get_history()) == 2
+
+
+@pytest.mark.parametrize("waits", [(True, False), (False, True), (True, True)])
+async def test_a_run_waits_for_one_round_of_a_ring(waits: tuple[bool, bool]) -> None:
+    """Two agents that keep each other going never end: the run must."""
+    async with AgentPool() as pool:
+        a, b = nodes = _agent("a"), _agent("b")
+        for node in nodes:
+            await pool.add_agent(node)
+        there, back = a.connect_to(b, delay=DELAY), b.connect_to(a, delay=DELAY)
+        there.wait_for_connections, back.wait_for_connections = waits
+        try:
+            await _ends(pool, a.run("hi"))
+            if waits[0]:
+                assert len(b.conversation.get_history()) >= 2  # b ran before a's run returned
+        finally:
+            there.active = back.active = False
+            for node in nodes:
+                await node.task_manager.cancel_tasks()
+
+
+async def test_a_ring_forgets_its_past_deliveries() -> None:
+    async with AgentPool() as pool:
+        a, b = nodes = _agent("a"), _agent("b")
+        for node in nodes:
+            await pool.add_agent(node)
+        now = timedelta(0)
+        there = a.connect_to(b, connection_type="forward", delay=now)
+        back = b.connect_to(a, connection_type="forward", delay=now)
+        rounds = 0
+        done = asyncio.Event()
+
+        async def count(message: ChatMessage[Any]) -> None:
+            nonlocal rounds
+            rounds += 1
+            if rounds == 200:
+                there.active = False
+                done.set()
+
+        there.message_forwarded.connect(count)
+        await a.run("hi")
+        await _ends(pool, done.wait())
+        back.active = False
+        for node in nodes:
+            await node.task_manager.cancel_tasks()
+        gc.collect()
+        assert sum(isinstance(obj, asyncio.Task) for obj in gc.get_objects()) < 50
