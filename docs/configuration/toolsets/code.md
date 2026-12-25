@@ -49,12 +49,12 @@ part of the answer. If a tool fails, the file stays as it was.
 
 ## Security notes
 
-- `run_diagnostics` runs external checkers (ty, pyright, mypy, biome, oxlint, ...) in the
-  agent's execution environment. These programs read project configuration and may load
-  plugins, so the tool is an `execute` tool that requires confirmation when the agent uses
+- `format_code` and `run_diagnostics` run external programs (ruff, biome, prettier, ty, mypy,
+  oxlint, ...) in the agent's execution environment. These programs read project configuration
+  and may load plugins, so both are `execute` tools that require confirmation when the agent uses
   `requires_tool_confirmation: per_tool` (the default). Use `requires_tool_confirmation: never`
   only for trusted workspaces.
-- File names are passed to the checkers as separately quoted arguments, so names containing
+- File names are passed to the programs as separately quoted arguments, so names containing
   spaces or shell metacharacters (`;`, `$(...)`, backticks) are never interpreted by a shell.
 
 ## Configuration Reference

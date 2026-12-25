@@ -86,14 +86,14 @@ class CodeTools(ResourceProvider):
         if self._tools is not None:
             return self._tools
 
-        self._tools = [self.create_tool(self.format_code, category="execute")]
         # Always register - checks for env at runtime (self.execution_env or agent.env).
-        # It runs external checkers (ty, pyright, mypy, biome, ...) in the environment,
-        # which may load project config and plugins: an execute tool that needs
-        # confirmation in "per_tool" mode, not a read-only search tool.
-        self._tools.append(
-            self.create_tool(self.run_diagnostics, category="execute", requires_confirmation=True)
-        )
+        # Both run external tools (ruff, biome, prettier, ty, mypy, ...) in the environment,
+        # which may load project config and plugins: execute tools that need confirmation
+        # in "per_tool" mode, not read-only search tools.
+        self._tools = [
+            self.create_tool(tool, category="execute", requires_confirmation=True)
+            for tool in (self.format_code, self.run_diagnostics)
+        ]
         return self._tools
 
     async def format_code(  # noqa: D417
