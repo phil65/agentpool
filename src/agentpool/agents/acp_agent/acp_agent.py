@@ -1674,8 +1674,10 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             return []
         listed: dict[str, SessionInfo] = {}
         cursor: str | None = None
+        cursors: set[str | None] = set()
         try:
             while limit is None or len(listed) < limit:
+                cursors.add(cursor)
                 response = await self._connection.list_sessions(
                     ListSessionsRequest(
                         cwd=cwd if cwd is not None else MISSING,
@@ -1685,7 +1687,10 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
                 known = len(listed)
                 listed |= {session.session_id: session for session in response.sessions}
                 cursor = response.next_cursor if is_set(response.next_cursor) else None
-                if not cursor or len(listed) == known:  # A page of known ones: it goes in circles
+                # A page can be empty (an agent that filters by folder after cutting the pages),
+                # but one with sessions that are all known, or a known cursor, goes in circles
+                circles = cursor in cursors or (response.sessions and len(listed) == known)
+                if not cursor or circles:
                     break
         except Exception as e:
             if isinstance(e, RequestError) and e.code == METHOD_NOT_FOUND:

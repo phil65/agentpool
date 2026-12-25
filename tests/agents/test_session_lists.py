@@ -30,6 +30,7 @@ class _PagedConnection:
         self.count, self.size, self.circles = count, size, circles
         self.asked: list[tuple[str | None, str | None]] = []
         self.fails_at: int | None = None
+        self.other_folders = range(0)
 
     async def list_sessions(self, request: v2.ListSessionsRequest) -> v2.ListSessionsResponse:
         cursor = request.cursor if v2.is_set(request.cursor) else None
@@ -39,6 +40,7 @@ class _PagedConnection:
             raise RequestError.internal_error()
         end = min(start + self.size, self.count)
         sessions = [v2.SessionInfo(session_id=f"s{i}", cwd="/w") for i in range(start, end)]
+        sessions = [s for s in sessions if int(s.session_id[1:]) not in self.other_folders]
         if end < self.count or self.circles:
             return v2.ListSessionsResponse(sessions=sessions, next_cursor=str(end))
         return v2.ListSessionsResponse(sessions=sessions)
@@ -67,6 +69,13 @@ async def test_acp_agent_asks_for_no_more_pages_than_the_limit_needs() -> None:
 
 async def test_acp_agent_stops_when_the_pages_repeat() -> None:
     connection = _PagedConnection(70, circles=True)
+    assert len(await _acp_agent(connection).list_sessions()) == 70
+
+
+async def test_acp_agent_goes_on_after_an_empty_page() -> None:
+    """An agent can cut the pages first and then leave out other folders' sessions."""
+    connection = _PagedConnection(120)
+    connection.other_folders = range(50)
     assert len(await _acp_agent(connection).list_sessions()) == 70
 
 
