@@ -685,7 +685,7 @@ class FSSpecTools(ResourceProvider):
             content = content.encode()
         await self._get_fs(agent_ctx)._pipe_file(path, content)
 
-    async def agentic_edit(  # noqa: D417, PLR0915
+    async def agentic_edit(  # noqa: D417
         self,
         run_ctx: RunContext,
         agent_ctx: AgentContext,
@@ -741,20 +741,9 @@ class FSSpecTools(ResourceProvider):
 
         agent = agent_ctx.native_agent
         # Create forked message history from current conversation
-        # This preserves full context while isolating the edit's messages
-        # We need BOTH:
-        # 1. Stored history (previous runs) from agent.conversation
-        # 2. Current run messages from run_ctx.messages (not yet stored)
-        stored_history = agent.conversation.get_history()
-        # Build complete message list. Add stored history from previous runs
+        # This preserves full context while isolating the edit's messages.
+        # run_ctx.messages holds the earlier turns of the conversation and the current run.
         all_messages: list[ModelRequest | ModelResponse] = []
-        for chat_msg in stored_history:
-            all_messages.extend(chat_msg.messages)
-
-        # Add current run's messages (not yet in stored history)
-        # But exclude the last message if it contains the current agentic_edit tool call
-        # to avoid the sub-agent seeing "I'm calling agentic_edit" in its context
-
         # Tool calls of the current run without a result yet (this agentic_edit call
         # and any calls made in parallel to it) are left out: providers reject a
         # history with unanswered tool calls, and the edit agent must not see itself.
