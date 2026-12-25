@@ -593,3 +593,77 @@ async def test_interrupt_before_the_send_cancels_the_turn_it_starts(tmp_path: Pa
             if isinstance(event, RunStartedEvent):
                 await agent.interrupt()  # Before the prompt went out: nothing runs yet
     assert calls == ["cancel", "send", "cancel"]
+
+
+async def test_model_change_after_resume_or_failed_restart_keeps_conversation(
+    tmp_path: Path,
+) -> None:
+    """Changing options after resume or after a failed restart still resumes the conversation."""
+    resumed_ids: list[str | None] = []
+    failures: list[str] = []
+    session_id = "aaaaaaaa-0000-0000-0000-000000000000"
+
+    class _FailingStubSDKAgent(_StubSDKAgent):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self.conversation.conversation_id = (
+                self.config.conversation_id or f"new-{len(resumed_ids)}"
+            )
+
+        async def __aenter__(self) -> Self:
+            if failures:
+                raise RuntimeError(failures.pop(0))
+            resumed_ids.append(self.config.conversation_id)
+            return self
+
+    def factory(cfg: SDKAgentConfig) -> Any:
+        history = (
+            [
+                Step(
+                    id="h:0",
+                    step_index=0,
+                    source=StepSource.USER,
+                    status=StepStatus.DONE,
+                    content="Earlier prompt",
+                ),
+                Step(
+                    id="h:1",
+                    step_index=1,
+                    type=StepType.TEXT_RESPONSE,
+                    source=StepSource.MODEL,
+                    target=StepTarget.USER,
+                    status=StepStatus.DONE,
+                    content="Earlier reply",
+                ),
+            ]
+            if cfg.conversation_id
+            else []
+        )
+        return _FailingStubSDKAgent(cfg, [[]], initial_history=history)
+
+    agent = AntigravityAgent(
+        api_key="test-key",
+        save_dir=str(tmp_path),
+        enable_logging=False,
+        sdk_agent_factory=factory,
+    )
+    async with agent:
+        # 1) Resume then change model before sending any new prompt in this process
+        await agent.load_session(session_id)
+        await agent.set_model("gemini-2.5-pro")
+        await agent.run("What did we decide?")
+        assert resumed_ids[-1] == session_id
+
+        # 2) Restart fails once after closing old SDK agent; retry still resumes session
+        await agent.set_model("gemini-2.5-flash")
+        failures.append("temporary restart failure")
+        with pytest.raises(RuntimeError, match="temporary restart failure"):
+            await agent.run("Go on")
+        await agent.run("Go on")
+        assert resumed_ids[-1] == session_id
+
+        # 3) start_new_session clears resume state so an option change starts fresh
+        await agent.start_new_session()
+        await agent.set_model("gemini-2.5-pro")
+        await agent.run("Fresh start")
+        assert resumed_ids[-1] is None
