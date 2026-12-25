@@ -14,6 +14,7 @@ from agentpool.log import get_logger
 from agentpool.utils.time_utils import get_now, parse_iso_timestamp
 from agentpool_config.storage import ZedStorageConfig
 from agentpool_storage.base import StorageProvider
+from agentpool_storage.helpers import newest_messages
 from agentpool_storage.models import ConversationData
 from agentpool_storage.zed_provider import helpers
 from agentpool_storage.zed_provider.models import ZedThread
@@ -148,7 +149,7 @@ class ZedStorageProvider(StorageProvider):
         threads = self._list_threads()
         if query.name:
             threads = [t for t in threads if query.name in (t[0], t[1])]
-        for thread_id, _summary, _updated_at, *_rest in threads:
+        for thread_id, _summary, _updated_at, *_rest in reversed(threads):  # The newest last
             thread = self._load_thread(thread_id)
             if thread is None:
                 continue
@@ -167,10 +168,8 @@ class ZedStorageProvider(StorageProvider):
                 if query.roles and msg.role not in query.roles:
                     continue
                 messages.append(msg)
-                if query.limit and len(messages) >= query.limit:
-                    return messages
 
-        return messages
+        return newest_messages(messages, query.limit)
 
     async def log_message(self, *, message: ChatMessage[Any]) -> None:
         """Log a message - NOT SUPPORTED (read-only provider)."""

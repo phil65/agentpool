@@ -33,7 +33,6 @@ from clawd_code_sdk.storage.helpers import (
     encode_project_path,
     extract_title,
     read_session,
-    write_entry,
 )
 from clawd_code_sdk.storage.models import (
     ClaudeAssistantEntry,
@@ -48,10 +47,15 @@ from agentpool.utils.time_utils import get_now, parse_iso_timestamp
 from agentpool_config.storage import ClaudeStorageConfig
 from agentpool_storage.base import StorageProvider
 from agentpool_storage.claude_provider.converters import (
-    chat_message_to_entry,
     entry_to_chat_message,
     normalize_model_name,
 )
+from agentpool_storage.claude_provider.transcript import (
+    CONVERSATION_TYPES,
+    append_message,
+    conversation,
+)
+from agentpool_storage.helpers import newest_messages
 
 
 if TYPE_CHECKING:
@@ -234,11 +238,12 @@ def _parse_session_full(session_id: str, session_path: Path) -> ParsedSession | 
     Returns:
         ParsedSession with all data, or None if session is empty
     """
-    entries = read_session(session_path, types=MESSAGE_TYPES)
+    entries = read_session(session_path, types=CONVERSATION_TYPES)
     if not entries:
         return None
 
     tool_mapping = _build_tool_id_mapping(entries)
+    shown = {entry.uuid for entry in conversation(session_path, entries)}
     messages: list[ChatMessage[str]] = []
     first_timestamp: datetime | None = None
     usage = RunUsage()
@@ -248,7 +253,8 @@ def _parse_session_full(session_id: str, session_path: Path) -> ParsedSession | 
         msg = entry_to_chat_message(entry, session_id, tool_mapping)
         if msg is None:
             continue
-        messages.append(msg)
+        if msg.message_id in shown:  # What the user rewound still counts as usage
+            messages.append(msg)
         if first_timestamp is None and msg.timestamp:
             first_timestamp = msg.timestamp
         if isinstance(entry, ClaudeAssistantEntry) and entry.message.id:
@@ -369,7 +375,6 @@ class ClaudeStorageProvider(StorageProvider):
     - `requestId`: API request ID
     - `agentId`: Agent identifier for subagents
     - `toolUseResult`: Detailed tool result content (we extract text only)
-    - `parentUuid`: Parent message for threading (we use flat history)
 
     ## Additional Claude data not handled:
     - `~/.claude/todos/`: Todo lists per session
@@ -428,12 +433,15 @@ class ClaudeStorageProvider(StorageProvider):
             validate_session_id(session_id)
         except ValueError:
             return None
-        for project_dir in self.projects_path.iterdir():
-            if project_dir.is_dir():
-                candidate = project_dir / f"{session_id}.jsonl"
-                if candidate.exists():
-                    return candidate
-        return None
+        found = [
+            candidate
+            for project_dir in self.projects_path.iterdir()
+            if (candidate := project_dir / f"{session_id}.jsonl").exists()
+        ]
+        # agentpool used to write the answers of any session to a second file, in this folder
+        misplaced = self._get_project_dir("/tmp")
+        found.sort(key=lambda path: path.parent == misplaced)
+        return found[0] if found else None
 
     def _list_sessions(self, project_path: str | None = None) -> list[tuple[str, Path]]:
         """List all sessions, optionally filtered by project.
@@ -569,29 +577,25 @@ class ClaudeStorageProvider(StorageProvider):
 
                 messages.append(msg)
 
-                if query.limit and len(messages) >= query.limit:
-                    return messages
-
-        return messages
+        if len(sessions) > 1:
+            now = get_now()
+            messages.sort(key=lambda m: m.timestamp or now)
+        return newest_messages(messages, query.limit)
 
     async def log_message(self, *, message: ChatMessage[Any]) -> None:
-        """Log a message to Claude format.
+        """Append a message to its session's transcript: an answer with its whole turn.
 
-        Note: session_id should be in format "project_path:session_id"
-        or just "session_id" (will use default project).
+        A session that exists continues in its file (Claude Code's own ones, too). A new one
+        starts in the project of the working directory, or of the path in a session ID of
+        the form "project_path:session_id".
         """
-        raw_session_id = message.session_id or ""
-        # Parse session_id to extract project path
-        if ":" in raw_session_id:
-            project_path, session_id = raw_session_id.split(":", 1)
-        else:
-            project_path = "/tmp"
-            session_id = raw_session_id
-
-        # Convert to entry and write
-        entry = chat_message_to_entry(message, session_id=session_id, cwd=project_path)
-        session_path = self._session_file(self._get_project_dir(project_path), session_id)
-        write_entry(session_path, entry)
+        project_path, _, session_id = (message.session_id or "").rpartition(":")
+        project_path = project_path or str(Path.cwd().resolve())
+        path = self._find_session_path(session_id) or self._session_file(
+            self._get_project_dir(project_path), session_id
+        )
+        # In a thread: large images, and the end of a transcript is read before
+        await asyncio.to_thread(append_message, path, message, session_id, cwd=project_path)
 
     async def log_session(
         self,
@@ -698,15 +702,17 @@ class ClaudeStorageProvider(StorageProvider):
             List of messages ordered by timestamp
         """
         # Find the session file
-        session_path = next((p for sid, p in self._list_sessions() if sid == session_id), None)
+        session_path = self._find_session_path(session_id)
         if not session_path:
             return []
 
         # Read entries and convert to messages
-        entries = read_session(session_path, types=MESSAGE_TYPES)
+        entries = read_session(session_path, types=CONVERSATION_TYPES)
         tool_mapping = _build_tool_id_mapping(entries)
         messages = [
-            m for entry in entries if (m := entry_to_chat_message(entry, session_id, tool_mapping))
+            m
+            for entry in conversation(session_path, entries)
+            if (m := entry_to_chat_message(entry, session_id, tool_mapping))
         ]
         # Sort by timestamp
         now = get_now()

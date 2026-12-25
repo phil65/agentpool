@@ -367,16 +367,14 @@ def test_reconstructor_keeps_usage_of_a_step_without_parts_off_older_responses()
 
 def test_claude_storage_round_trip_keeps_cache_inside_input() -> None:
     """Claude Code's JSONL holds Anthropic's counts; loaded responses use pydantic-ai's."""
-    from agentpool_storage.claude_provider.converters import (
-        chat_message_to_entry,
-        entry_to_chat_message,
-    )
+    from agentpool_storage.claude_provider.converters import entry_to_chat_message
+    from agentpool_storage.claude_provider.transcript import message_entries
 
     usage = RunUsage(
         input_tokens=11_010, output_tokens=100, cache_read_tokens=10_000, cache_write_tokens=1_000
     )
     message = ChatMessage[str](content="hi", role="assistant", usage=usage, model_name="m")
-    entry = chat_message_to_entry(message, "s")
+    [entry] = message_entries(message, "s", "/work")
     assert entry.message.usage.input_tokens == 10  # type: ignore[union-attr]  # ty:ignore[unresolved-attribute]
     loaded = entry_to_chat_message(entry, "s")
     assert loaded is not None
