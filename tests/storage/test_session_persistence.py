@@ -7,6 +7,7 @@ from pydantic_ai import ModelRequest, ModelRequestPart, ModelResponse, ModelResp
 from pydantic_ai.messages import BinaryContent, TextPart, UserPromptPart
 import pytest
 
+from agentpool.messaging import ChatMessage
 from agentpool.sessions import SessionData
 from agentpool.storage.serialization import (
     deserialize_messages,
@@ -85,6 +86,20 @@ async def test_title_is_not_duplicated_into_stored_metadata(provider: StoragePro
     loaded = await provider.load_session("s")
     assert loaded is not None
     assert loaded.metadata == {"title": "Renamed", "k": 1}
+
+
+async def test_deleting_a_session_deletes_its_messages(provider: StorageProvider) -> None:
+    """The prompts and tool results stayed in the store, where nobody saw them (#166)."""
+    for session_id in ("s", "other"):
+        await provider.save_session(SessionData(session_id=session_id, agent_name="a"))
+        await provider.log_message(
+            message=ChatMessage(content="secret", role="user", session_id=session_id)
+        )
+    assert await provider.delete_session("s")
+    assert await provider.load_session("s") is None
+    assert await provider.get_session_messages("s") == []
+    assert len(await provider.get_session_messages("other")) == 1
+    assert not await provider.delete_session("s")
 
 
 async def test_sql_save_keeps_conversation_totals() -> None:
