@@ -5,7 +5,7 @@ from collections import deque
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, Self
 
-from upathtools import read_path, to_upath
+from upathtools import list_files, read_path, to_upath
 
 from agentpool.log import get_logger
 from agentpool.messaging.spoken import spoken
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Coroutine, Sequence
 
     from pydantic_ai import UserContent
-    from upathtools import JoinablePathLike
+    from upathtools import JoinablePathLike, UPath
 
     from agentpool.common_types import PromptCompatible
     from agentpool.messaging import ChatMessage
@@ -26,6 +26,18 @@ if TYPE_CHECKING:
     from agentpool_config.session import MemoryConfig
 
 logger = get_logger(__name__)
+
+
+async def _matching_files(path: UPath) -> list[UPath]:
+    """The files that match a path with wildcards, sorted."""
+    base = path
+    while "*" in base.path:
+        base = base.parent
+    pattern = path.path.removeprefix(base.path).lstrip("/")
+    files: list[UPath] = await list_files(base, pattern=pattern)
+    if not files:
+        raise FileNotFoundError(f"No files match {str(path)!r}")
+    return sorted(files, key=str)
 
 
 class MessageHistory:
@@ -271,14 +283,20 @@ class MessageHistory:
         """Add file or URL content as context message.
 
         Args:
-            path: Any UPath-supported path
+            path: Any UPath-supported path. With wildcards (``docs/**/*.md``): each file
+                that matches, in the order of their names
             convert_to_md: Whether to convert content to markdown
             **metadata: Additional metadata to include with the message
 
         Raises:
             ValueError: If content cannot be loaded or converted
+            FileNotFoundError: If the file doesn't exist, or no file matches
         """
         path_obj = to_upath(path)
+        if "*" in path_obj.path and path_obj.protocol not in ("http", "https"):
+            for file in await _matching_files(path_obj):
+                await self.add_context_from_path(file, convert_to_md=convert_to_md, **metadata)
+            return
         if convert_to_md:
             content = await self._converter.convert_file(path)
             source = f"markdown:{path_obj.name}"

@@ -1,7 +1,6 @@
 """Task execution command."""
 
 import asyncio
-from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING, Annotated, Any
 
 import typer as t
@@ -32,21 +31,24 @@ async def execute_job(
     """Execute task with agent."""
     from agentpool import AgentPool
     from agentpool.agents.native_agent import Agent
-    from agentpool.delegation.pool import SupportsStructuredOutput
+    from agentpool.common_types import SupportsStructuredOutput
+    from agentpool.resource_providers import StaticResourceProvider
+    from agentpool.sessions.environment import SessionEnvironment, use_session_environment
 
     async with AgentPool(config) as pool:
         # Get both agent and task
         task = pool.get_job(task_name)
-        if task.required_output_type is not str:
-            agent = pool.get_agent(agent_name, output_type=task.required_output_type)
+        agent = pool.get_agent(agent_name)
+        # A job that names no type takes the agent's
+        output_type = task.required_output_type if task.names_output_type else agent._output_type
+        if agent._output_type != output_type:
             if not isinstance(agent, SupportsStructuredOutput):
                 msg = (
                     f"Agent {agent_name!r} does not support structured output type "
-                    f"{task.required_output_type!r} required by job {task_name!r}"
+                    f"{output_type!r} required by job {task_name!r}"
                 )
                 raise ValueError(msg)
-        else:
-            agent = pool.get_agent(agent_name)
+            agent.to_structured(output_type)
 
         if isinstance(agent, Agent) and not await task.can_be_executed_by(agent):
             msg = f"Agent {agent_name!r} does not meet requirements for job {task_name!r}"
@@ -57,21 +59,28 @@ async def execute_job(
         if prompt:
             task_prompt = f"{task_prompt}\n\nAdditional instructions:\n{prompt}"
 
-        async with AsyncExitStack() as stack:
-            if job_tools := task.get_tools():
-                await stack.enter_async_context(agent.tools.temporary_tools(job_tools))
-            if task.knowledge is not None:
-                for source in task.knowledge.get_resources():
-                    if isinstance(source, str):
-                        await agent.conversation.add_context_from_path(
-                            source,
-                            convert_to_md=task.knowledge.convert_to_markdown,
-                        )
-                    else:
-                        await agent.conversation.add_context_from_prompt(source)
+        # The job's tools belong to its session: external agents get them on their tool bridge
+        environment = None
+        if job_tools := task.get_tools():
+            if not agent.capabilities.session_tools:
+                msg = f"Agent {agent_name!r} does not support the tools of job {task_name!r}"
+                raise ValueError(msg)
+            provider = StaticResourceProvider(name="job", tools=job_tools)
+            environment = SessionEnvironment(env=agent.env, providers=(provider,))
 
+        if task.knowledge is not None:
+            to_markdown = task.knowledge.convert_to_markdown
+            for source in task.knowledge.get_resources():
+                if isinstance(source, str):
+                    await agent.conversation.add_context_from_path(
+                        source, convert_to_md=to_markdown
+                    )
+                else:
+                    await agent.conversation.add_context_from_prompt(source)
+
+        with use_session_environment(environment):
             result = await agent.run(task_prompt)
-            return result.data
+        return result.data
 
 
 def task_command(
