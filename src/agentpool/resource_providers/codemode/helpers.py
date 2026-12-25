@@ -1,6 +1,7 @@
 """Prepare LLM output to be in proper shape and executable."""
 
 import ast
+from contextvars import ContextVar
 import functools
 import inspect
 from typing import TYPE_CHECKING, Any
@@ -13,9 +14,12 @@ if TYPE_CHECKING:
 
     from schemez import ToolsetCodeGenerator
 
+    from agentpool.agents.context import AgentContext
     from agentpool.tools import Tool
 
 logger = get_logger(__name__)
+
+_current_agent_ctx: ContextVar[AgentContext | None] = ContextVar("codemode_agent_ctx", default=None)
 
 
 def validate_code(python_code: str) -> None:
@@ -122,11 +126,26 @@ def tool_value(result: Any) -> Any:
             return result
 
 
-def _returning_values[**P](fn: Callable[P, Any]) -> Callable[P, Any]:
-    """Wrap a tool's callable so that it returns ``tool_value`` of its result."""
+def _returning_values(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """Wrap a tool's callable so that it returns ``tool_value`` of its result.
+
+    If the callable takes an ``AgentContext`` parameter and none was passed by the caller
+    (e.g. a remote tool server HTTP call), injects the current execution's context from
+    ``_current_agent_ctx``.
+    """
+    from agentpool.agents.context import AgentContext
+    from agentpool.utils.inspection import get_argument_key
+
+    ctx_key = get_argument_key(fn, AgentContext)
 
     @functools.wraps(fn)
-    async def call(*args: P.args, **kwargs: P.kwargs) -> Any:
+    async def call(*args: Any, **kwargs: Any) -> Any:
+        if (
+            isinstance(ctx_key, str)
+            and ctx_key not in kwargs
+            and (ctx := _current_agent_ctx.get()) is not None
+        ):
+            kwargs[ctx_key] = ctx
         result = fn(*args, **kwargs)
         if inspect.isawaitable(result):
             result = await result
