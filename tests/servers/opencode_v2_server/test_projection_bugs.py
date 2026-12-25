@@ -2,8 +2,10 @@
 
 import asyncio
 import json
+import re
 from typing import TYPE_CHECKING
 
+from agentpool_server.opencode_v2_server.events import integral_numbers
 from agentpool_server.opencode_v2_server.routes.sessions import _log_stream
 from opencode_v2_sdk.models import (
     LocationRef,
@@ -104,3 +106,31 @@ async def test_a_negative_shell_output_limit_is_a_bad_request(client: AsyncClien
     shell_id = response.json()["data"]["id"]
     response = await client.get(f"/api/shell/{shell_id}/output", params={"limit": "-1"})
     assert response.status_code == 400
+
+
+async def test_whole_numbers_are_sent_as_integers(client: AsyncClient) -> None:
+    """#148.3: token counts and times go out as OpenCode sends them (``9``, not ``9.0``).
+
+    OpenCode Desktop reads them as integers only and showed 0 for ``9.0``.
+    """
+    sid = await create_session(client, agent="helper")
+    await prompt_and_wait(client, sid, "hello")
+
+    paths = [
+        f"/api/session/{sid}",
+        f"/api/session/{sid}/message",
+        f"/api/experimental/session/{sid}/log",
+    ]
+    for text in [(await client.get(path)).text for path in paths]:
+        assert re.search(r'"input":[1-9]\d*,', text)
+        assert re.search(r'"created":[1-9]\d*[,}]', text)
+        assert not re.search(r"\d\.0[,}\]]", text)
+
+
+def test_fractions_and_text_are_not_changed() -> None:
+    """Only whole floats become integers: not prices, booleans, or text."""
+    data = {"cost": 0.25, "tokens": [9472.0, 0.0], "text": "1.0", "on": True, "big": 1e300}
+    encoded = json.dumps(integral_numbers(data))
+    assert encoded == (
+        '{"cost": 0.25, "tokens": [9472, 0], "text": "1.0", "on": true, "big": 1e+300}'
+    )
