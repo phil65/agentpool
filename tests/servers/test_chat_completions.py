@@ -5,8 +5,10 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from httpx2 import ASGITransport, AsyncClient
+from pydantic import BaseModel
 from pydantic_ai import BinaryContent, ModelMessage, ModelRequest, ModelResponse, TextPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.models.test import TestModel
 import pytest
 
 from agentpool import Agent, AgentPool
@@ -185,3 +187,32 @@ async def test_a_failing_stream_ends_with_an_error_object() -> None:
     assert "model exploded" in chunks[-1]["error"]["message"]
     finished = [c for c in chunks if c.get("choices") and c["choices"][0]["finish_reason"]]
     assert not finished
+
+
+async def test_a_structured_answer_is_sent_as_json() -> None:
+    class City(BaseModel):
+        name: str
+
+    agent = Agent(
+        name="city", model=TestModel(custom_output_args={"name": "Rome"}), output_type=City
+    )
+    chat = {"model": "city", "messages": [{"role": "user", "content": "Where?"}]}
+    responses = {"model": "city", "input": "Where?"}
+    async with AgentPool(AgentsManifest.model_validate({})) as pool:
+        await pool.add_agent(agent)
+        async with client_for(OpenAIAPIServer(pool)) as client:
+            plain = (await client.post("/v1/chat/completions", json=chat)).json()
+            streamed_chat = await client.post("/v1/chat/completions", json={**chat, "stream": True})
+            plain_response = (await client.post("/v1/responses", json=responses)).json()
+            streamed_response = await client.post(
+                "/v1/responses", json={**responses, "stream": True}
+            )
+    assert json.loads(plain["choices"][0]["message"]["content"]) == {"name": "Rome"}
+    chunks = [json.loads(d) for d in sse_data(streamed_chat.text) if d != "[DONE]"]
+    streamed = "".join(c["choices"][0]["delta"].get("content", "") for c in chunks)
+    assert json.loads(streamed) == {"name": "Rome"}
+    assert plain_response["status"] == "completed"
+    assert json.loads(plain_response["output"][0]["content"][0]["text"]) == {"name": "Rome"}
+    events = [json.loads(d) for d in sse_data(streamed_response.text)]
+    deltas = "".join(e["delta"] for e in events if e["type"] == "response.output_text.delta")
+    assert json.loads(deltas) == {"name": "Rome"}

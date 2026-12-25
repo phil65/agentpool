@@ -25,6 +25,7 @@ from agentpool.agents.events import (
     ToolCallCompleteEvent,
     ToolCallStartEvent,
 )
+from agentpool_server.openai_api_server.answer import answer_text
 from agentpool_server.openai_api_server.open_responses.models import (
     AllowedToolChoice,
     AllowedToolsParam,
@@ -142,6 +143,8 @@ class ResponseBuilder:
     final_text: str | None = None
     """The turn's final message, if it ended in this response."""
     _sequence: int = 0
+    _text_streamed: bool = False
+    """Whether any text was streamed in this response (the final answer may be none)."""
     _message: _OpenMessage | None = None
     _reasoning: _OpenReasoning | None = None
     _tool_calls: dict[str, int] = field(default_factory=dict)
@@ -238,8 +241,11 @@ class ResponseBuilder:
                 return [self._event("agentpool:compaction", phase=phase)]
             case StreamCompleteEvent(message=message):
                 self.usage = usage_of(message.usage)
-                self.final_text = str(message.content)
-                return []
+                self.final_text = answer_text(message.content)
+                # A structured answer never arrives as text events: it is sent here, as JSON
+                if isinstance(message.content, str) or self._text_streamed:
+                    return []
+                return self._text(self.final_text)
             case _:
                 return []
 
@@ -285,6 +291,7 @@ class ResponseBuilder:
     # --- items --------------------------------------------------------------------------
 
     def _text(self, text: str) -> list[Event]:
+        self._text_streamed = True
         events = self._close_reasoning()
         if self._message is None:
             self._message = _OpenMessage(_new_id("msg"), len(self.output))
