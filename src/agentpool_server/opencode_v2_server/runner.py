@@ -13,7 +13,12 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from agentpool.agents.base_agent import BaseAgent
-from agentpool.agents.events import NoticeEvent, RunStartedEvent, StreamCompleteEvent
+from agentpool.agents.events import (
+    NoticeEvent,
+    RunStartedEvent,
+    SteerInsertedEvent,
+    StreamCompleteEvent,
+)
 from agentpool.delegation.base_team import BaseTeam, member_turns
 from agentpool.delegation.team import Team
 from agentpool.delegation.teamrun import TeamRun
@@ -77,6 +82,7 @@ if TYPE_CHECKING:
     from pydantic_ai import UserContent
 
     from agentpool.agents.events import RichAgentStreamEvent, StreamWithCommandsEvent
+    from agentpool.agents.prompt_injection import SteerHandle
     from agentpool.messaging import MessageNode
     from agentpool.messaging.compaction import CompactionPipeline
     from agentpool.sessions import Session
@@ -211,6 +217,10 @@ class SessionRunner:
     _run_task: asyncio.Task[None] | None = None
     _interrupt_reason: InterruptReason | None = None
     _resume: bool = True
+    _streaming: bool = False
+    _turns_ended: int = 0
+    _pending_steers: dict[str, SteerHandle] = field(default_factory=dict)
+    _steer_to_inbox: dict[str, str] = field(default_factory=dict)
     compaction_pipeline: CompactionPipeline | None = None
     """Pipeline for manual compaction (defaults to a summarizing pipeline)."""
     environment: dict[str, str] = field(default_factory=dict)
@@ -367,36 +377,92 @@ class SessionRunner:
                 self._drain(), name=f"v2-drain-{self.session.id}"
             )
 
-    async def steer(self, inbox_id: str) -> bool:
-        """Steer an input into the running turn (see ``BaseAgent.steer``).
+    def _deliver_inbox(self, inbox_id: str) -> None:
+        """Mark ``inbox_id`` delivered if it is still pending in the session inbox."""
+        if inbox_id in self.session.projection.inbox:
+            self.session.emit(
+                SessionInboxDelivered,
+                SessionInboxDeliveredData(session_id=self.session.id, inbox_id=inbox_id),
+            )
 
-        Only text reaches a running turn (agents steer with text), and only a prompt's
-        turn: a compaction would summarize the input away. Other inputs wait for the
-        next turn.
+    def _on_steer_inserted(self, steer_id: str) -> None:
+        """Emit ``SessionInboxDelivered`` once the backend actually inserted the steer."""
+        inbox_id = self._steer_to_inbox.pop(steer_id, None)
+        if inbox_id is None:
+            return
+        self._pending_steers.pop(inbox_id, None)
+        self._deliver_inbox(inbox_id)
 
-        Returns:
-            True if the input was delivered into the running turn.
-        """
-        item = self.session.projection.inbox.get(inbox_id)
-        node = self._current_node()
-        # The converter exists while a prompt's turn streams (not during a compaction)
-        prompt_turn = self.running and self.converter is not None
-        if not prompt_turn or item is None or not isinstance(node, BaseAgent):
+    def _reclaim_pending_steers(self) -> None:
+        """Settle in-flight steers at turn end: deliver inserted ones, keep others in inbox."""
+        pending = list(self._pending_steers.items())
+        self._pending_steers.clear()
+        self._steer_to_inbox.clear()
+        for inbox_id, handle in pending:
+            if handle.outcome == "inserted":
+                self._deliver_inbox(inbox_id)
+
+    async def withdraw_steer(self, inbox_id: str) -> bool:
+        """Best-effort revoke an in-flight steer (cancelled or changed back to queued)."""
+        handle = self._pending_steers.get(inbox_id)
+        if handle is None:
             return False
+        withdrawn = await handle.withdraw()
+        if withdrawn:
+            self._pending_steers.pop(inbox_id, None)
+            self._steer_to_inbox.pop(handle.steer_id, None)
+        return withdrawn
+
+    @staticmethod
+    def _steerable_text(item: object) -> str | None:
         match item:
             case SessionInboxUser(payload=payload) if not (
                 payload.files or payload.skills or payload.agents
             ):
-                text = payload.text
+                return payload.text
             case SessionInboxSynthetic(payload=payload):
-                text = payload.text
+                return payload.text
             case _:  # Attachments, compactions, moves: a turn of their own
-                return False
-        await node.steer(text, session_id=self.session.id)
-        self.session.emit(
-            SessionInboxDelivered,
-            SessionInboxDeliveredData(session_id=self.session.id, inbox_id=inbox_id),
-        )
+                return None
+
+    async def steer(self, inbox_id: str) -> bool:
+        """Steer an input into the running turn (see ``BaseAgent.steer``).
+
+        Only text reaches a running turn (agents steer with text), and only once the
+        prompt's turn is actually streaming (not during compaction or setup). The item
+        stays in the inbox until the backend reports insertion (``SteerHandle`` /
+        ``SteerInsertedEvent``); if the turn ends, fails, or is interrupted before a safe
+        point, the item remains in the inbox for the drain.
+
+        Returns:
+            True if the input was accepted as an in-flight or inserted steer.
+        """
+        if inbox_id in self._pending_steers:
+            return True
+        item = self.session.projection.inbox.get(inbox_id)
+        node = self._current_node()
+        prompt_turn = self.running and self._streaming and self.converter is not None
+        if (
+            not prompt_turn
+            or item is None
+            or not isinstance(node, BaseAgent)
+            or (text := self._steerable_text(item)) is None
+        ):
+            return False
+        turns_ended = self._turns_ended
+        handle = await node.steer(text, session_id=self.session.id, fallback_to_queue=False)
+        if handle.outcome == "inserted":
+            self._deliver_inbox(inbox_id)
+            return True
+        if handle.outcome in ("not_inserted", "withdrawn") or self._turns_ended != turns_ended:
+            if handle.outcome is None:
+                await handle.withdraw()
+            return False
+        if inbox_id not in self.session.projection.inbox:
+            await handle.withdraw()
+            return True
+        self._pending_steers[inbox_id] = handle
+        self._steer_to_inbox[handle.steer_id] = inbox_id
         return True
 
     async def interrupt(self, reason: InterruptReason = "user", *, resume: bool = False) -> bool:
@@ -447,6 +513,8 @@ class SessionRunner:
         self,
     ) -> SessionInboxUser | SessionInboxSynthetic | SessionInboxCompaction | None:
         for item in self.session.projection.inbox.values():
+            if item.id in self._pending_steers:
+                continue
             if isinstance(item, SessionInboxUser | SessionInboxSynthetic | SessionInboxCompaction):
                 return item
         return None
@@ -481,6 +549,22 @@ class SessionRunner:
         )
         if not busy:
             self.session.emit(SessionIdle, SessionIdleData(session_id=self.session.id))
+
+    async def _consume_stream(
+        self, stream: AsyncIterator[StreamWithCommandsEvent[Any]]
+    ) -> TurnOutcome | None:
+        assert self.converter is not None
+        outcome: TurnOutcome | None = None
+        async for event in stream:
+            if isinstance(event, SteerInsertedEvent):
+                self._on_steer_inserted(event.steer_id)
+            subagent = await self.children.observe(event, self.converter)
+            self.tasks.observe(event)
+            if not subagent:
+                self.converter.handle(event)
+            if isinstance(event, StreamCompleteEvent) and event.turn is not None:
+                outcome = event.turn.outcome
+        return outcome
 
     async def _execute(self, item: SessionInboxUser | SessionInboxSynthetic) -> None:
         session = self.session
@@ -518,14 +602,9 @@ class SessionRunner:
                 # and cancel scopes belong to this task)
                 with use_session_environment(environment):  # The session's directory
                     turn = self._stream(node, prompts, session=pool_session, prompt_id=item.id)
+                    self._streaming = True
                     async with closing(turn) as stream:
-                        async for event in stream:
-                            subagent = await self.children.observe(event, self.converter)
-                            self.tasks.observe(event)
-                            if not subagent:
-                                self.converter.handle(event)
-                            if isinstance(event, StreamCompleteEvent) and event.turn is not None:
-                                outcome = event.turn.outcome
+                        outcome = await self._consume_stream(stream)
             await self.children.end_turn(cancelled=isinstance(outcome, TurnCancelled))
             self.converter.finish()
             self._report_end(outcome)
@@ -553,6 +632,9 @@ class SessionRunner:
                 ),
             )
         finally:
+            self._streaming = False
+            self._turns_ended += 1
+            self._reclaim_pending_steers()
             self.converter = None
             self.tasks.consume_finished()
             self._status(busy=False)
