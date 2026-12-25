@@ -2,7 +2,7 @@
 
 from abc import abstractmethod
 import asyncio
-from contextlib import AsyncExitStack, contextmanager, nullcontext, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 import os
@@ -38,7 +38,14 @@ from agentpool.utils.time_utils import get_now
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Awaitable, Callable, Generator, Sequence
+    from collections.abc import (
+        AsyncGenerator,
+        AsyncIterator,
+        Awaitable,
+        Callable,
+        Generator,
+        Sequence,
+    )
     from contextlib import AbstractAsyncContextManager
     from datetime import datetime
     from types import TracebackType
@@ -96,6 +103,17 @@ if TYPE_CHECKING:
 
 
 logger = get_logger(__name__)
+
+
+@dataclass(eq=False)
+class _HeldTurn:
+    """That the code in this context holds an agent's ``session_turn``, until it is over."""
+
+    agent: BaseAgent[Any, Any]
+    active: bool = True
+
+
+_held_turns: ContextVar[tuple[_HeldTurn, ...]] = ContextVar("held_turns", default=())
 
 # Literal type for all agent types
 type AgentTypeLiteral = Literal[
@@ -412,10 +430,25 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         Agents with ``capabilities.concurrent_sessions`` (native agents) run each session on
         its own history and turn state, so there is nothing to hold. Others have one
         native session per instance: their turns of different sessions run one at a time.
+        What runs as part of a turn (a team with this agent that ``/spawn`` starts) can hold
+        it again.
         """
         if self.capabilities.concurrent_sessions:
             return nullcontext()
-        return self._session_turn_lock
+        if any(held.agent is self and held.active for held in _held_turns.get()):
+            return nullcontext()
+        return self._hold_session_turn()
+
+    @asynccontextmanager
+    async def _hold_session_turn(self) -> AsyncGenerator[None]:
+        async with self._session_turn_lock:
+            held = _HeldTurn(self)
+            # Not reset: a generator can end in another context than it started in
+            _held_turns.set((*(h for h in _held_turns.get() if h.active), held))
+            try:
+                yield
+            finally:
+                held.active = False
 
     def turn_session(self, session_id: str | None = None) -> Session | None:
         """The session whose turn is running: ``session_id``'s, else the one in this context.
