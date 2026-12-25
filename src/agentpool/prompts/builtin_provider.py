@@ -65,3 +65,9 @@ class BuiltinPromptProvider(BasePromptProvider):
     async def list_prompts(self) -> list[str]:
         """List available prompt identifiers."""
         return list(self.prompts.keys())
+
+    def get_prompt_variables(self, name: str) -> set[str]:
+        """Return undeclared template variable names for a builtin prompt."""
+        if (prompt := self.prompts.get(name)) is None:
+            return set()
+        return self.env._native.undeclared_variables_in_str(prompt.content)
