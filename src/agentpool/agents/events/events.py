@@ -287,6 +287,22 @@ class AnswersContentItem:
     (empty: unanswered)."""
 
 
+@dataclass(kw_only=True)
+class ProgramCallsContentItem:
+    """The tool calls a program made that one tool call runs (OpenCode's Code Mode).
+
+    Display only: the same calls come as text too. Servers map it onto their protocol
+    where a call can show the calls inside it (OpenCode: ``metadata.toolCalls``) and skip
+    it otherwise (ACP). The latest item of a call wins.
+    """
+
+    type: Literal["program_calls"] = "program_calls"
+    """Content type identifier."""
+    calls: list[dict[str, Any]]
+    """The calls in order, as OpenCode's records: ``tool``, ``status`` (``running``,
+    ``completed``, ``error`` or ``interrupted``), ``input``, ``metadata``."""
+
+
 # Union type for all tool call content items
 ToolCallContentItem = (
     TerminalContentItem
@@ -297,6 +313,7 @@ ToolCallContentItem = (
     | FileContentItem
     | StatsContentItem
     | AnswersContentItem
+    | ProgramCallsContentItem
 )
 
 

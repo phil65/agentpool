@@ -8,6 +8,7 @@ from agentpool.agents.events import (
     NoticeEvent,
     PartDeltaEvent,
     PartStartEvent,
+    ProgramCallsContentItem,
     RetryEvent,
     RunErrorEvent,
     StepCompletedEvent,
@@ -232,3 +233,16 @@ def test_compaction_retry_toast_and_errors() -> None:
     assert emitted[6].message == "fatal"
     assert tracker.done is True
     assert tracker.failed is True
+
+
+def test_a_running_program_reports_its_calls() -> None:
+    """Code Mode sends the calls made so far as the program runs (#148.1)."""
+    tracker = V2EventTracker(session_id="ses_1", agent_name="oc", message_id="m1")
+    ids = {"session_id": "ses_1", "assistant_message_id": "msg_1", "id": "call_1"}
+    calls = [{"tool": "read", "status": "running", "input": {"path": "a.py"}}]
+    started = SessionToolInputStartedData(**ids, name="execute")
+    progress = SessionToolProgressData(**ids, metadata={"toolCalls": calls})
+    assert list(tracker.handle(_ev(SessionToolInputStarted, started))) == []
+    [event] = tracker.handle(_ev(SessionToolProgress, progress))
+    assert isinstance(event, ToolCallProgressEvent)
+    assert event.items == [ProgramCallsContentItem(calls=calls)]

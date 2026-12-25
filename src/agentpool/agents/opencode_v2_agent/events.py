@@ -17,6 +17,7 @@ from agentpool.agents.events import (
     PartStartEvent,
     PatchContentItem,
     PlanUpdateEvent,
+    ProgramCallsContentItem,
     RetryEvent,
     RunErrorEvent,
     StatsContentItem,
@@ -224,7 +225,7 @@ def _patches(files: list[Any], directory: str | None) -> list[PatchContentItem]:
     return items
 
 
-def _program_calls(metadata: Mapping[str, Any] | None) -> list[Mapping[str, Any]]:
+def _program_calls(metadata: Mapping[str, Any] | None) -> list[dict[str, Any]]:
     """The tool calls execute's program made, in order (``toolCalls``)."""
     calls = metadata.get("toolCalls") if metadata else None
     if not isinstance(calls, list):
@@ -244,7 +245,7 @@ def _program_call_title(call: Mapping[str, Any]) -> str:
     return title
 
 
-def _program_title(calls: list[Mapping[str, Any]]) -> str:
+def _program_title(calls: list[dict[str, Any]]) -> str:
     """Title of an execute call: what its program calls."""
     match calls:
         case []:
@@ -261,9 +262,10 @@ def _program_items(
     metadata: Mapping[str, Any], output: str, directory: str | None
 ) -> list[ToolCallContentItem]:
     """What to show of a finished execute call: its calls, changed files and output."""
-    items: list[ToolCallContentItem] = []
+    calls = _program_calls(metadata)
+    items: list[ToolCallContentItem] = [ProgramCallsContentItem(calls=calls)] if calls else []
     lines: list[str] = []
-    for call in _program_calls(metadata):
+    for call in calls:
         status = call.get("status")
         ended = " (failed)" if status == "error" else ""
         ended = " (interrupted)" if status == "interrupted" else ended
@@ -651,10 +653,12 @@ class V2EventTracker:
                 )
                 title = _tool_title(state.name, state.tool_input, data.metadata)
                 output = data.metadata.get("output")
+                calls = _program_calls(data.metadata) if state.name == _CODE_TOOL else []
                 yield ToolCallProgressEvent(
                     tool_call_id=data.id,
                     tool_name=state.name,
                     title=title,
+                    items=[ProgramCallsContentItem(calls=calls)] if calls else [],
                     message=output if isinstance(output, str) else None,
                     tool_input=state.tool_input,
                 )

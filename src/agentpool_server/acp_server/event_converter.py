@@ -36,6 +36,7 @@ from agentpool.agents.events import (
     NoticeEvent,
     PatchContentItem,
     PlanUpdateEvent,
+    ProgramCallsContentItem,
     PromptSuggestionEvent,
     RetryEvent,
     RunErrorEvent,
@@ -382,6 +383,9 @@ class ACPEventConverter:
                             pass
                         case AnswersContentItem():
                             # The tool's text result already gives the answers: skipped
+                            pass
+                        case ProgramCallsContentItem():
+                            # The calls come as text too: skipped
                             pass
 
                 effective_title = title
