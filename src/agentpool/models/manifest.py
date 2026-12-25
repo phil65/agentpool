@@ -691,8 +691,7 @@ class AgentsManifest(Schema):
             Loaded and merged agent definition
 
         Raises:
-            ValueError: If explicit_path is provided but cannot be loaded,
-                       or if merged config is invalid
+            ValueError: If a config cannot be loaded or the merged config is invalid
         """
         from agentpool_config.resolution import resolve_config
 
@@ -703,6 +702,8 @@ class AgentsManifest(Schema):
             include_global=include_global,
             include_project=include_project,
         )
+        for warning in resolved.warnings:
+            logger.warning(warning)
 
         try:
             agent_def = cls.model_validate(resolved.data)

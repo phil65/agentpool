@@ -72,6 +72,12 @@ Configs are loaded and merged in this order (later sources override earlier ones
 
 Project config is discovered by searching for `agentpool.yml` (or `.yaml`, `.json`, `.jsonc`) starting from the current directory and traversing up to the nearest git repository root.
 
+### Broken Configs
+
+A config that can't be loaded (invalid YAML, a wrong path in `AGENTPOOL_CONFIG`) is an error: the
+servers don't start without the settings it holds. Only a broken global config is skipped with a
+warning on stderr when another layer defines agents.
+
 ### Fallback Behavior
 
 The built-in fallback config (e.g., `acp_assistant.yml`) is **only loaded if no agents are defined** in any of the other layers. This ensures that:
