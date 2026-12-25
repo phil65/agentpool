@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from fsspec.asyn import AsyncFileSystem
 
     from agentpool.tools.base import Tool
-    from agentpool_toolsets.fsspec_toolset.diagnostics import DiagnosticsConfig
+    from agentpool_toolsets.fsspec_toolset.diagnostics import DiagnosticsConfig, DiagnosticsResult
 
 logger = get_logger(__name__)
 
@@ -55,6 +55,14 @@ def _detect_language(path: str) -> str | None:
     """The language of a file, from its extension."""
     suffix = Path(path).suffix.lower()
     return EXTENSION_TO_LANGUAGE.get(suffix)
+
+
+def _describe_run_without_issues(result: DiagnosticsResult, path: str) -> str:
+    """Say whether a run without issues means that the code is clean."""
+    if not result.runs:
+        return f"Not checked: no diagnostic tool is available for {path}"
+    status = "No issues found." if result.success else "Diagnostics incomplete."
+    return f"{status} {format_run_summary(result)}"
 
 
 class CodeTools(ResourceProvider):
@@ -259,8 +267,7 @@ class CodeTools(ResourceProvider):
 
         # Format output
         if not result.diagnostics:
-            summary = format_run_summary(result)
-            return f"No issues found. {summary}"
+            return _describe_run_without_issues(result, path)
 
         formatted = format_diagnostics_table(result.diagnostics)
         summary = format_run_summary(result)
