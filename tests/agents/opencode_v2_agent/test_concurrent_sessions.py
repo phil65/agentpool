@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
     from agentpool.agents.base_agent import BaseAgent
+    from agentpool.storage.manager import SessionMetadataGeneratedEvent
 
 
 pytestmark = pytest.mark.timeout(30)
@@ -655,3 +656,37 @@ async def test_the_event_stream_does_not_inherit_the_turn_that_restarts_it() -> 
         assert agent._sse_task.get_context().run(active_runtime, agent) is None
         server.end("ses_11")
         await task
+
+
+async def test_titles_of_the_server_reach_untitled_sessions() -> None:
+    """#151.2: during the turn or after it, stored and announced to servers."""
+    pool = AgentPool()
+    async with pool, _connected(agent_pool=pool) as (server, agent):
+        pool.register("oc", agent)
+        announced: list[tuple[str, str | None]] = []
+
+        async def on_title(event: SessionMetadataGeneratedEvent) -> None:
+            announced.append((event.session_id, event.metadata.title))
+
+        pool.storage.metadata_generated.connect(on_title)
+        a, b, named = (pool.sessions.register(Session.create("oc")) for _ in range(3))
+        for number, session in enumerate([a, b, named], start=1):
+            turn = asyncio.create_task(_run(agent, session, "hi"))
+            await server.wait_for_prompts(number)
+            sid = server.prompts()[-1][0]
+            if session is named:
+                await pool.storage.update_session_title(named.session_id, "The user's")
+            if session is not b:
+                server.push(sid, "session.renamed", title=f"Title of {sid}")
+            server.end(sid)
+            await turn
+        server.push("ses_12", "session.renamed", title="Title of ses_12")
+        server.push("ses_other", "session.renamed", title="Not ours")
+        async with asyncio.timeout(5):
+            while len(announced) < 2:
+                await asyncio.sleep(0.01)
+
+        expected = [(a.session_id, "Title of ses_11"), (b.session_id, "Title of ses_12")]
+        assert announced == expected
+        titles = [await pool.storage.get_session_title(s.session_id) for s in (a, b, named)]
+        assert titles == ["Title of ses_11", "Title of ses_12", "The user's"]
