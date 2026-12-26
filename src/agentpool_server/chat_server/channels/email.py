@@ -202,7 +202,14 @@ class EmailChannel(ChatChannel):
         await self.host.receive(self, incoming)
 
     def fetch_new(self) -> list[ReceivedMail]:
-        """Unread mail of the mailbox (blocking: run in a thread); marked read."""
+        """Unread mail of the mailbox (blocking: run in a thread); marked read.
+
+        If the connection is lost on the way, the mails read so far.
+
+        Raises:
+            OSError: The connection failed before a mail was read
+            IMAP4.error: The server refused the login, say
+        """
         config = self.config
         client_type = imaplib.IMAP4_SSL if config.imap_use_ssl else imaplib.IMAP4
         client = client_type(config.imap_host, config.imap_port, timeout=IMAP_TIMEOUT)
@@ -221,10 +228,10 @@ class EmailChannel(ChatChannel):
                 if uid in self._seen_uids:
                     continue
                 try:
-                    status, fetched = client.uid("FETCH", raw_uid, "(RFC822)")
-                    client.uid("STORE", raw_uid, "+FLAGS", "(\\Seen)")
+                    # PEEK: a mail whose transfer breaks off stays unread
+                    status, fetched = client.uid("FETCH", raw_uid, "(BODY.PEEK[])")
                     mail = self._parse(uid, fetched) if status == "OK" else None
-                except OSError, imaplib.IMAP4.abort:  # The connection: the next poll tries again
+                except OSError, imaplib.IMAP4.abort:
                     raise
                 except Exception:  # Only this mail: the others are still handled
                     self.log.exception("Reading a mail failed", uid=uid)
@@ -232,6 +239,16 @@ class EmailChannel(ChatChannel):
                 self._remember(uid)
                 if mail is not None:
                     mails.append(mail)
+                try:
+                    client.uid("STORE", raw_uid, "+FLAGS", "(\\Seen)")
+                except OSError, imaplib.IMAP4.abort:
+                    raise
+                except imaplib.IMAP4.error:
+                    self.log.warning("Marking a mail as read failed", uid=uid, exc_info=True)
+        except OSError, imaplib.IMAP4.abort:  # The connection: the next poll tries again
+            if not mails:
+                raise
+            self.log.warning("Lost the connection to the mailbox", exc_info=True)
         finally:
             self._imap = None
             with suppress(Exception):
