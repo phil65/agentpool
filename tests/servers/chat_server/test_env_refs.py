@@ -1,14 +1,16 @@
 """``${VAR}`` references in tokens reach the platforms as the variables' values."""
 
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 from unittest.mock import Mock
-
-import pytest
 
 from agentpool_config.chat_channels import DiscordChannelConfig
 from agentpool_config.storage import T3StorageConfig
 from agentpool_server.chat_server.channels.discord import DiscordChannel
 from agentpool_storage.t3_provider import T3StorageProvider, provider as t3_module
+
+
+if TYPE_CHECKING:
+    import pytest
 
 
 async def test_token_env_refs_are_expanded(monkeypatch: pytest.MonkeyPatch) -> None:
