@@ -160,9 +160,6 @@ coding = [
     { name = "tree-sitter-typescript" },
     { name = "tree-sitter-yaml" },
 ]
-composio = [
-    { name = "composio" },
-]
 langfuse = [
     { name = "langfuse" },
 ]
@@ -234,7 +231,6 @@ requires-dist = [
     { name = "braintrust", marker = "extra == 'braintrust'" },
     { name = "clawd-code-sdk", specifier = ">=1.13.0" },
     { name = "codexed", specifier = ">=1.15.0" },
-    { name = "composio", marker = "extra == 'composio'" },
     { name = "copykitten", marker = "extra == 'clipboard'" },
     { name = "croniter", specifier = ">=8.0.0" },
     { name = "docler-rs", specifier = ">=0.7.0" },
@@ -298,7 +294,7 @@ requires-dist = [
     { name = "websockets", specifier = ">=15.0" },
     { name = "yamling", specifier = ">=2.1.9" },
 ]
-provides-extras = ["a2a", "ag-ui", "antigravity", "bot", "braintrust", "clipboard", "coding", "composio", "langfuse", "mcp-discovery", "mcp-tasks", "notifications", "promptlayer", "tiktoken", "tts", "zed"]
+provides-extras = ["a2a", "ag-ui", "antigravity", "bot", "braintrust", "clipboard", "coding", "langfuse", "mcp-discovery", "mcp-tasks", "notifications", "promptlayer", "tiktoken", "tts", "zed"]
 
 [package.metadata.requires-dev]
 benchmark = [{ name = "pyinstrument" }]
@@ -1099,44 +1095,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/d8/53/6f443c9a4a8358a93a6792e2acffb9d9d5cb0a5cfd8802644b7b1c9a02e4/colorama-0.4.6.tar.gz", hash = "sha256:08695f5cb7ed6e0531a20572697297273c47b8cae5a63ffc6d6ed5c201be6e44", size = 27697, upload-time = "2022-10-25T02:36:22.414Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d1/d6/3965ed04c63042e047cb6a3e6ed1a63a35087b6a609aa3a15ed8ac56c221/colorama-0.4.6-py2.py3-none-any.whl", hash = "sha256:4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6", size = 25335, upload-time = "2022-10-25T02:36:20.889Z" },
-]
-
-[[package]]
-name = "composio"
-version = "0.37.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "certifi" },
-    { name = "composio-client" },
-    { name = "json-schema-to-pydantic" },
-    { name = "jsonschema" },
-    { name = "openai" },
-    { name = "pydantic" },
-    { name = "pysher" },
-    { name = "requests" },
-    { name = "rfc3986-validator" },
-    { name = "rpds-py" },
-    { name = "typing-extensions" },
-    { name = "urllib3" },
-    { name = "websocket-client" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/70/92/0e6cd1398b05d70e49db08adafa85d9d81366b1737855d755a9c6f56a1df/composio-0.37.0.tar.gz", hash = "sha256:241777ec1f1716566f51ea7f31e8b9ec9790c62f4ad6927fdeee18b8477c6712", size = 594509, upload-time = "2026-12-17T16:52:04.924Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/25/d2/caee4758e2c9040bebebd25c4631350268a5874a74b0f7afde50110a7d3c/composio-0.37.0-py3-none-any.whl", hash = "sha256:2c733a39f20abd72ca4183e41ecc60e859f297d1a7c603e609eebfebd9328633", size = 334315, upload-time = "2026-12-17T16:51:49.95Z" },
-]
-
-[[package]]
-name = "composio-client"
-version = "2.7.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "httpx" },
-    { name = "pydantic" },
-    { name = "typing-extensions" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/59/34/5de82d3795714cb6430389ebb5c7d346a04faf8a4f05322527f2411c972c/composio_client-2.7.0.tar.gz", hash = "sha256:70ed2289bbe2ed1e4d386c2945b49592d29e5ad569588cc372e36fc8ac9d2015", size = 605246, upload-time = "2026-12-16T15:39:30.842Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/ae/c1/cc214ef42270725e7a798ae0652fef9b382525da8cc165a38ef2b2fe4d74/composio_client-2.7.0-py3-none-any.whl", hash = "sha256:fd322808d4c25ab0b433f7bcd99d0c84146327076efa70abae4f590e589c9a12", size = 506830, upload-time = "2026-12-16T15:39:28.771Z" },
 ]
 
 [[package]]
@@ -2355,18 +2313,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/42/82/7b10dc128589f48dc982fac86247ab973d6fb917bcb6b4129d86968ca7b7/json_schema_for_humans-2.1.2.tar.gz", hash = "sha256:e09176c83d311b300584b6ac04ebf2f16daf756e0e3f0692fddd1c95e261fbc2", size = 261185, upload-time = "2026-12-22T19:50:56.662Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d4/43/f3cac2fcb4d3baa8fcfe4e236ac741c4fc4dd7bb5d71aa8ecf0fa06f8875/json_schema_for_humans-2.1.2-py3-none-any.whl", hash = "sha256:8aee2a7b9f53bd4524debcfa20d41b425e88fd0394db0ab831e0537a1f9f38fc", size = 293596, upload-time = "2026-12-22T19:50:55.376Z" },
-]
-
-[[package]]
-name = "json-schema-to-pydantic"
-version = "0.5.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "pydantic" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/6c/e2/5c5263ead9368da59121c83ab7a47f9206f70ba1c81d89084bfbe804e851/json_schema_to_pydantic-0.5.0.tar.gz", hash = "sha256:fb115538fe32d28e5689632d0b61da8a4135bbe994313869372a57a3d0aa2cc9", size = 54977, upload-time = "2026-10-21T08:25:31.36Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/3a/b3/c82dbd4872634405a07c281dd51b7bb175b4a762937f65ea0e4635da212b/json_schema_to_pydantic-0.5.0-py3-none-any.whl", hash = "sha256:c484aa2a0f05ac22bc1866762bdaf563faa13f7641ba59e89fb73ff7cb460a27", size = 18302, upload-time = "2026-10-21T08:25:30.093Z" },
 ]
 
 [[package]]
@@ -4510,16 +4456,6 @@ wheels = [
 ]
 
 [[package]]
-name = "pysher"
-version = "1.0.8"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "requests" },
-    { name = "websocket-client" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/12/a0/d0638470df605ce266991fb04f74c69ab1bed3b90ac3838e9c3c8b69b66a/Pysher-1.0.8.tar.gz", hash = "sha256:7849c56032b208e49df67d7bd8d49029a69042ab0bb45b2ed59fa08f11ac5988", size = 9071, upload-time = "2022-10-10T13:41:09.936Z" }
-
-[[package]]
 name = "pyt3client"
 version = "0.10.1"
 source = { registry = "https://pypi.org/simple" }
@@ -4973,15 +4909,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/28/ea/a9387748e2d111c3c2b275ba970b735e04e15cdb1eb30693b6b5708c4dbd/rfc3339_validator-0.1.4.tar.gz", hash = "sha256:138a2abdf93304ad60530167e51d2dfb9549521a836871b88d7f4695d0022f6b", size = 5513, upload-time = "2021-05-12T16:37:54.178Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/7b/44/4e421b96b67b2daff264473f7465db72fbdf36a07e05494f50300cc7b0c6/rfc3339_validator-0.1.4-py2.py3-none-any.whl", hash = "sha256:24f6ec1eda14ef823da9e36ec7113124b39c04d50a4d3d3a3c2859577e7791fa", size = 3490, upload-time = "2021-05-12T16:37:52.536Z" },
-]
-
-[[package]]
-name = "rfc3986-validator"
-version = "0.1.1"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/da/88/f270de456dd7d11dcc808abfa291ecdd3f45ff44e3b549ffa01b126464d0/rfc3986_validator-0.1.1.tar.gz", hash = "sha256:3d44bde7921b3b9ec3ae4e3adca370438eccebc676456449b145d533b240d055", size = 6760, upload-time = "2019-10-28T16:00:19.144Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/9e/51/17023c0f8f1869d8806b979a2bffa3f861f26a3f1a66b094288323fba52f/rfc3986_validator-0.1.1-py2.py3-none-any.whl", hash = "sha256:2f235c432ef459970b4306369336b9d5dbdda31b510ca1e327636e01f528bfa9", size = 4242, upload-time = "2019-10-28T16:00:13.976Z" },
 ]
 
 [[package]]
@@ -6263,15 +6190,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/76/51/24f5c0587fcf736826a8cfc2a9f0e419d55a5aee647e1f2e7316f18bf04c/wcwidth-0.9.6-cp315-cp315t-win_amd64.whl", hash = "sha256:ace2d1ec80464ae5bd0e4413da13e2abc8ed170dbc0fc1c08455bfc6be12d6e4", size = 626592, upload-time = "2026-12-03T15:41:26.738Z" },
     { url = "https://files.pythonhosted.org/packages/30/66/0ce6bba4510e5306ebcef710bfa1d2a47064edd54c3ebf215f83ba0a5a7f/wcwidth-0.9.6-cp315-cp315t-win_arm64.whl", hash = "sha256:0b5a38cef327b072e608a27f2bbe6a5110c3ebe5e9afc353122dc8129d788b93", size = 625207, upload-time = "2026-12-03T15:41:28.293Z" },
     { url = "https://files.pythonhosted.org/packages/d0/fa/11b9b721d6e4026b4552b5f344e1c115b08684bfb42824d790c060434799/wcwidth-0.9.6-py3-none-any.whl", hash = "sha256:a1e564ff7fc57c735e8d798048c2be7ccad6f6e8caa5e2e44979ec56b98aa85c", size = 329650, upload-time = "2026-12-03T15:41:29.774Z" },
-]
-
-[[package]]
-name = "websocket-client"
-version = "1.9.2"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/d8/cb/a5abcc2891249f393827c650c6296660ce40374ac22d99ab9aea41f9d2a2/websocket_client-1.9.2.tar.gz", hash = "sha256:0fcb57545848be86992e128218fd96dd87a6769ffdb1a968dff79632b85604d0", size = 84110, upload-time = "2026-08-31T14:08:40.964Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/d5/d2/cc4dc1271e464942db7ee278baae2daa99ee77cb2af744025c04da585a3e/websocket_client-1.9.2-py3-none-any.whl", hash = "sha256:e1a673830a9c7bfa47b1cd3d5e4178f4c9651d80a4eab02c9c23a1c3ec6250ce", size = 95786, upload-time = "2026-08-31T14:08:39.899Z" },
 ]
 
 [[package]]

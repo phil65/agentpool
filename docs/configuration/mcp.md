@@ -45,3 +45,22 @@ Servers can use simple string syntax (e.g., `"python -m mcp_server"`) or detaile
   agents, AgentPool puts such a server behind a small proxy of its own
 - Command strings like `"python -m mcp_server"` are automatically parsed into command and args
 - Use manifest-level servers for shared tools, agent-level for specialized tools
+
+## Example: Composio
+
+[Composio](https://composio.dev) connects agents to many apps (GitHub, Slack, Gmail, ...) and offers
+its tools as an MCP server, so no toolset of its own is needed:
+
+```yaml
+agents:
+  my_agent:
+    model: openai:gpt-5-mini
+    mcp_servers:
+      - type: streamable-http
+        url: https://connect.composio.dev/mcp
+        headers:
+          x-consumer-api-key: ${COMPOSIO_CONSUMER_KEY}
+```
+
+The key is in the "AI Clients" setup of the Composio dashboard, see
+[Composio Connect](https://docs.composio.dev/docs/composio-connect).

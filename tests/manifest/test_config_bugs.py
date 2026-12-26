@@ -154,8 +154,6 @@ async def test_execute_job_uses_tools_knowledge_output_type_and_checks_requireme
     """#180: execute_job passes job tools, knowledge, output type, and validates requirements."""
     from unittest.mock import patch
 
-    from pydantic_ai.models.function import FunctionModel
-
     from agentpool_cli.task import execute_job
 
     module_file = tmp_path / "job_exec_test_mod.py"

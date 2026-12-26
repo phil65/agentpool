@@ -1,10 +1,9 @@
 """Models for toolsets."""
 
-import os
 from typing import TYPE_CHECKING, Annotated, Any, Literal, assert_never, cast
 
 from exxec_config import ExecutionEnvironmentConfig
-from pydantic import ConfigDict, EmailStr, Field, HttpUrl, SecretStr
+from pydantic import ConfigDict, Field, HttpUrl
 from schemez import Schema
 from searchly_config import (
     NewsSearchProviderConfig,
@@ -131,44 +130,6 @@ class EntryPointToolsetConfig(BaseToolsetConfig):
         from agentpool_toolsets.entry_points import EntryPointTools
 
         return EntryPointTools(module=self.module)
-
-
-class ComposioToolSetConfig(BaseToolsetConfig):
-    """Configuration for Composio toolsets."""
-
-    model_config = ConfigDict(
-        json_schema_extra={
-            "x-icon": "octicon:apps-16",
-            "x-doc-title": "Composio Toolset",
-        }
-    )
-
-    type: Literal["composio"] = Field("composio", init=False)
-    """Composio Toolsets."""
-
-    api_key: SecretStr | None = Field(default=None, title="Composio API key")
-    """Composio API Key."""
-
-    user_id: EmailStr = Field(
-        default="user@example.com",
-        examples=["user@example.com", "admin@company.com"],
-        title="User ID",
-    )
-    """User ID for composio tools."""
-
-    toolsets: list[str] = Field(
-        default_factory=list,
-        examples=[["github", "slack"], ["gmail", "calendar"]],
-        title="Toolset list",
-    )
-    """List of toolsets to load."""
-
-    def get_provider(self) -> ResourceProvider:
-        """Create provider from this config."""
-        from agentpool_toolsets.composio_toolset import ComposioTools
-
-        key = self.api_key.get_secret_value() if self.api_key else os.getenv("COMPOSIO_API_KEY")
-        return ComposioTools(user_id=self.user_id, toolsets=self.toolsets, api_key=key)
 
 
 class SubagentToolsetConfig(BaseToolsetConfig):
@@ -1015,7 +976,6 @@ class CronToolsetConfig(BaseToolsetConfig):
 ToolsetConfig = Annotated[
     OpenAPIToolsetConfig
     | EntryPointToolsetConfig
-    | ComposioToolSetConfig
     | ProcessManagementToolsetConfig
     | SkillsToolsetConfig
     | CodeToolsetConfig

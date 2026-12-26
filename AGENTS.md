@@ -148,7 +148,7 @@ The codebase is organized into focused packages under `src/`:
 - **`agentpool_toolsets/`** - Reusable toolset implementations
   - `builtin/` - Built-in toolsets (code, debug, subagent, file_edit, workers)
   - `mcp_discovery/` - MCP server discovery with semantic search
-  - Specialized toolsets (composio, search, streaming, etc.)
+  - Specialized toolsets (search, notifications, OpenAPI, etc.)
 
 - **`agentpool_storage/`** - Storage providers
   - `sql_provider/` - SQLAlchemy-based storage
