@@ -89,15 +89,11 @@ async def test_message_chain_through_routing():
         await agent_a.task_manager.complete_tasks()
         await agent_b.task_manager.complete_tasks()
         await agent_c.task_manager.complete_tasks()
-        # All agents should share the same session_id
-        assert (
-            agent_a.conversation.chat_messages[0].session_id
-            == agent_b.conversation.chat_messages[0].session_id
-        )
-        assert (
-            agent_b.conversation.chat_messages[0].session_id
-            == agent_c.conversation.chat_messages[0].session_id
-        )
+        # Each agent keeps its conversation in its own session
+        session_ids = {
+            agent.conversation.chat_messages[0].session_id for agent in (agent_a, agent_b, agent_c)
+        }
+        assert len(session_ids) == 3
 
         # C's response should have a chain back through B and A
         if agent_c.conversation.chat_messages:

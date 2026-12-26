@@ -43,6 +43,19 @@ async def test_target_policy_uses_the_targets_own_session() -> None:
         await pool.__aexit__(None, None, None)
 
 
+async def test_target_policy_keeps_the_sources_session_apart() -> None:
+    a, b = _agent("a"), _agent("b")
+    pool = await _pool_with(a, b)
+    try:
+        a.connect_to(b)
+        source = pool.sessions.create("a")
+        await a.run("hi", session=source)
+        assert b.session_id != source.session_id
+        assert source.session_id not in {m.session_id for m in b.conversation.chat_messages}
+    finally:
+        await pool.__aexit__(None, None, None)
+
+
 async def test_per_source_session_follows_the_source_session() -> None:
     a, b = _agent("a"), _agent("b")
     pool = await _pool_with(a, b)
