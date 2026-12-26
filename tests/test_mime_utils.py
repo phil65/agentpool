@@ -6,7 +6,7 @@ from agentpool.mime_utils import guess_type, is_binary_mime
 
 
 @pytest.mark.parametrize(
-    "name", ["app.ts", "view.tsx", "lib.rs", "conf.yaml", "pyproject.toml", "run.sh"]
+    "name", ["app.ts", "view.tsx", "lib.rs", "conf.yaml", "pyproject.toml", "run.sh", "a.svg"]
 )
 def test_source_files_are_not_binary(name: str) -> None:
     # The machine's mime.types maps e.g. .ts to video/mp2t; the fixed table must not.

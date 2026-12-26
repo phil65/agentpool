@@ -4,6 +4,8 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from pydantic import TypeAdapter
+from pydantic_ai import ModelHTTPError, ModelRequest, UserPromptPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 import pytest
 
 from agentpool import AgentPool, AgentsManifest
@@ -24,7 +26,10 @@ from agentpool_config.task import Job
 
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
     from pathlib import Path
+
+    from pydantic_ai import ModelMessage
 
 
 async def test_an_agent_uses_its_model_variant() -> None:
@@ -36,6 +41,76 @@ async def test_an_agent_uses_its_model_variant() -> None:
     async with AgentPool(manifest) as pool:
         result = await pool.get_agent("a").run("hello")
     assert result.content == "hi"
+
+
+VARIANTS = {
+    "broken": {"type": "import", "model": "tests.manifest.test_config_bugs:_unavailable"},
+    "hi": {"type": "test", "custom_output_text": "hi"},
+}
+
+
+async def _fail(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+    raise ModelHTTPError(503, "broken")
+    yield ""
+
+
+_unavailable = FunctionModel(stream_function=_fail)
+
+
+async def test_a_fallback_uses_model_variants() -> None:
+    manifest = AgentsManifest.model_validate({
+        "model_variants": {**VARIANTS, "safe": {"type": "fallback", "models": ["broken", "hi"]}},
+        "agents": {
+            "a": {"model": {"type": "fallback", "models": ["broken", "hi"]}},
+            "b": {"model": "safe"},
+            "c": {"model": "test"},
+        },
+    })
+    async with AgentPool(manifest) as pool:
+        await pool.get_agent("c").set_model("safe")
+        for name in ("a", "b", "c"):
+            assert (await pool.get_agent(name).run("hello")).content == "hi"
+
+
+def test_a_fallback_can_have_the_name_of_its_first_model() -> None:
+    variant = {"type": "fallback", "models": ["openai:gpt-5", "other"]}
+    manifest = AgentsManifest.model_validate({
+        "model_variants": {
+            "openai:gpt-5": variant,
+            "other": {"type": "fallback", "models": ["openai:gpt-5", "test"]},
+        },
+    })
+    resolved = manifest.resolve_model("openai:gpt-5")
+    assert resolved == FallbackModelConfig(
+        models=[
+            StringModelConfig(identifier="openai:gpt-5"),
+            FallbackModelConfig(
+                models=[
+                    StringModelConfig(identifier="openai:gpt-5"),
+                    StringModelConfig(identifier="test"),
+                ]
+            ),
+        ]
+    )
+
+
+@pytest.mark.parametrize("nested", [False, True])
+async def test_the_summary_of_a_compaction_uses_a_model_variant(nested: bool) -> None:
+    step: dict[str, Any] = {"type": "summarize", "model": "hi", "threshold": 1, "keep_recent": 1}
+    if nested:
+        step = {"type": "when_count_exceeds", "threshold": 1, "step": step}
+    manifest = AgentsManifest.model_validate({
+        "model_variants": VARIANTS,
+        "compaction": {"steps": [step]},
+    })
+    pipeline = manifest.get_compaction_pipeline()
+    assert pipeline is not None
+    prompt = ModelRequest(parts=[UserPromptPart("hello")])
+    summary, last = await pipeline.apply([prompt, prompt])
+    assert last is prompt
+    [part] = summary.parts
+    assert isinstance(part, UserPromptPart)
+    assert part.content == "[Conversation Summary]\nhi"
 
 
 def test_a_job_defaults_to_text_and_takes_imported_tools() -> None:
@@ -78,8 +153,6 @@ async def test_execute_job_uses_tools_knowledge_output_type_and_checks_requireme
 ) -> None:
     """#180: execute_job passes job tools, knowledge, output type, and validates requirements."""
     from unittest.mock import patch
-
-    from pydantic_ai.models.function import AgentInfo, FunctionModel
 
     from agentpool_cli.task import execute_job
 

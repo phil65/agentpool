@@ -47,6 +47,9 @@ agents:
     model: fast
 ```
 
+The names also work in the `models` of a fallback, and as the `model` of the `summarize` step of
+the [compaction](../core-concepts/message-history.md#compaction).
+
 ## Available Model Types
 
 /// mknodes

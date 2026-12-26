@@ -1387,11 +1387,16 @@ class ACPSession:
         A ``session/cancel`` that came before the agent started ends the turn here.
         """
         for command in commands:
-            if self._cancelled:
-                return TurnCancelled()
-            self.log.info("Processing slash command", command=command)
-            with self.agent.use_session(await self.pool_session()):
-                await self.execute_slash_command(command)
+            async with self.agent.session_turn():  # Not during another session's turn
+                if self._cancelled:
+                    return TurnCancelled()
+                self.log.info("Processing slash command", command=command)
+                if (pool_session := await self.pool_session()) is None:
+                    # One native session for all: it is this session's from here on, as for
+                    # a prompt (a `/clear` deletes the stored messages of the bound one)
+                    self.agent.bind_default_session(self.session_id)
+                with self.agent.use_session(pool_session):
+                    await self.execute_slash_command(command)
         if not non_command_content:
             return TurnCompleted()
         self.log.debug("Processing prompt", content_items=len(non_command_content))

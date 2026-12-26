@@ -68,9 +68,22 @@ Configs are loaded and merged in this order (later sources override earlier ones
     - Non-conflicting settings from all sources are preserved
     - Lists are replaced entirely (not concatenated)
 
+!!! info "Default Agent"
+    If no config sets `default_agent`, it is the first agent of the source with the highest
+    precedence that defines agents: with `agentpool serve-acp my.yml`, the first one in `my.yml`.
+    A `default_agent` in any source counts for the merged config, also one in the global config.
+    
+    Prompt files are looked up next to the config that names them.
+
 ### Project Config Discovery
 
 Project config is discovered by searching for `agentpool.yml` (or `.yaml`, `.json`, `.jsonc`) starting from the current directory and traversing up to the nearest git repository root.
+
+### Broken Configs
+
+A config that can't be loaded (invalid YAML, a wrong path in `AGENTPOOL_CONFIG`) is an error: the
+servers don't start without the settings it holds. Only a broken global config is skipped with a
+warning on stderr when another layer defines agents.
 
 ### Fallback Behavior
 

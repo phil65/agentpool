@@ -105,6 +105,41 @@ def test_a_long_line_is_no_slow_quote_header(unit: str):
     assert time.perf_counter() - start < 1  # It took more than 2 s
 
 
+QUOTE = "> The agent wants to run `bash`.\n> Reply **yes** to allow it\n"
+GMAIL = "On Sat, Dec 26, 2026 at 10:00 AM Agent Pool Bot <agentpool-bot@example.com>\nwrote:\n\n"
+OUTLOOK = "From: Bot <bot@example.com>\nSent: Saturday\nTo: me\nSubject: Re: x\n\nThe agent wants"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "yes\n\n-- \nJohn Doe\nACME\n",
+        f"yes\n\n{GMAIL}{QUOTE}",
+        f"yes\n\nAm Sa., 26. Dez. 2026 um 10:00 Uhr schrieb Agent Pool Bot <\nbot@x.com>:\n{QUOTE}",
+        f"yes\n\n{OUTLOOK}",
+        f"On 12/26/26 10:00, bot@example.com wrote:\n{QUOTE}\nyes\n\n-- \nJohn",
+    ],
+)
+def test_an_answer_is_read_without_signature_and_quote(body: str):
+    """Quotes of Gmail, Outlook and Thunderbird, above and below the answer."""
+    assert strip_quoted(body) == "yes"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f"{GMAIL}{QUOTE}",
+        f"{GMAIL}{QUOTE}yes to allow it, a wrapped line of the quote",
+        f"{GMAIL}> Reply\nyes\n> to allow it\n\nWhy?",
+        OUTLOOK,
+        "On Monday I was in Rome\nand Bob wrote:\nhello",
+        "From: Berlin\nTo: Hamburg\nWhich train?",
+    ],
+)
+def test_a_mail_without_a_clear_answer_stays_whole(body: str):
+    assert strip_quoted(body) == body.strip()
+
+
 async def test_admitted_senders_only():
     channel = _channel()
     raw = b"From: mallory@example.org\r\nSubject: hi\r\n\r\nbody"
@@ -135,6 +170,7 @@ class _Mailbox:
     def __init__(self, mails: Mapping[bytes, bytes | Exception]) -> None:
         self.mails = mails
         self.fetched: list[bytes] = []
+        self.store_error: Exception | None = None
 
     def login(self, user: str, password: str) -> None: ...
 
@@ -153,6 +189,8 @@ class _Mailbox:
                 if isinstance(mail, Exception):
                     raise mail
                 return "OK", [(uid, mail)]
+            case "STORE", _ if self.store_error is not None:
+                raise self.store_error
             case _:
                 return "OK", [None]
 
@@ -187,6 +225,27 @@ def test_a_mail_is_fetched_again_after_a_lost_connection(monkeypatch: pytest.Mon
         with pytest.raises(imaplib.IMAP4.abort):
             channel.fetch_new()
     assert mailbox.fetched == [b"1", b"1"]
+
+
+def test_mails_read_before_a_lost_connection_are_kept(monkeypatch: pytest.MonkeyPatch):
+    """They are marked as read: the next poll wouldn't find them."""
+    good = b"From: alice@example.org\r\nSubject: hi\r\n\r\nbody"
+    lost = imaplib.IMAP4.abort("connection lost")
+    mailbox = _mailbox(monkeypatch, {b"1": good, b"2": lost, b"3": good})
+    channel = _channel()
+    assert [mail.uid for mail in channel.fetch_new()] == ["1"]
+    mailbox.mails = {b"2": good, b"3": good}
+    assert [mail.uid for mail in channel.fetch_new()] == ["2", "3"]
+
+
+def test_a_mail_is_kept_if_marking_it_as_read_fails(monkeypatch: pytest.MonkeyPatch):
+    good = b"From: alice@example.org\r\nSubject: hi\r\n\r\nbody"
+    mailbox = _mailbox(monkeypatch, {b"1": good, b"2": good})
+    mailbox.store_error = imaplib.IMAP4.abort("connection lost")
+    channel = _channel()
+    assert [mail.uid for mail in channel.fetch_new()] == ["1"]
+    mailbox.store_error = None
+    assert [mail.uid for mail in channel.fetch_new()] == ["2"]  # The first one only once
 
 
 def test_fetched_mails_are_not_lost_when_connection_drops_mid_poll(

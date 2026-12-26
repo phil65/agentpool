@@ -380,7 +380,7 @@ prompts:
     ```yaml
     # prompts.yml
     prompts:
-      system_prompt:
+      system_prompts:
         my_prompt:
           content: ...
           category: role

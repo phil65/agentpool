@@ -72,7 +72,7 @@ class ListPoolsCommand(NodeCommand):
                     output_lines.append(f"| {name_col} | `{path}` |")
 
             output_lines.append("")
-            output_lines.append("*Use `/set-pool <name>` or `/set-pool <path>` to switch pools.*")
+            output_lines.append("*Use `agentpool set <name>` in a shell to change the default.*")
 
             await ctx.output.print("\n".join(output_lines))
 
@@ -112,7 +112,6 @@ class CompactCommand(NodeCommand):
         from agentpool.agents.base_agent import BaseAgent
         from agentpool.messaging.compaction import (
             balanced_context,
-            compact_conversation,
             minimal_context,
             summarizing_context,
         )
@@ -120,14 +119,13 @@ class CompactCommand(NodeCommand):
         # Get agent from context
         agent = ctx.context.node
         if not isinstance(agent, BaseAgent):
-            await ctx.output.print(
-                "❌ **This command requires an agent with conversation history**"
-            )
+            await ctx.print("❌ **This command requires an agent with conversation history**")
             return
 
         # Check if there's any history to compact
-        if not agent.conversation.get_history():
-            await ctx.output.print("📭 **No message history to compact**")
+        session = agent.active_session
+        if not session.history.get_history():
+            await ctx.print("📭 **No message history to compact**")
             return
 
         try:
@@ -141,7 +139,7 @@ class CompactCommand(NodeCommand):
                     case "summarizing":
                         pipeline = summarizing_context()
                     case _:
-                        await ctx.output.print(
+                        await ctx.print(
                             f"⚠️ **Unknown preset:** `{preset}`\n"
                             "Available: minimal, balanced, summarizing"
                         )
@@ -155,14 +153,13 @@ class CompactCommand(NodeCommand):
             if pipeline is None:
                 pipeline = summarizing_context()
 
-            await ctx.output.print("🔄 **Compacting conversation history...**")
-            # Apply the pipeline using shared helper
-            original_count, compacted_count = await compact_conversation(
-                pipeline, agent.conversation
+            await ctx.print("🔄 **Compacting conversation history...**")
+            original_count, compacted_count = await agent.compact(
+                pipeline, session=None if session is agent.session else session
             )
             reduction = original_count - compacted_count
 
-            await ctx.output.print(
+            await ctx.print(
                 f"✅ **Compaction complete**\n"
                 f"- Messages: {original_count} → {compacted_count} ({reduction} removed)\n"
                 f"- Reduction: {reduction / original_count * 100:.1f}%"
@@ -171,7 +168,7 @@ class CompactCommand(NodeCommand):
             )
 
         except Exception as e:  # noqa: BLE001
-            await ctx.output.print(f"❌ **Error compacting history:** {e}")
+            await ctx.print(f"❌ **Error compacting history:** {e}")
 
 
 class SpawnCommand(NodeCommand):

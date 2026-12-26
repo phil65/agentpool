@@ -1,19 +1,32 @@
 """Compaction steps with zero counts and tiny lengths (issue #59.3)."""
 
-from typing import Any
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import TYPE_CHECKING, Any
 
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
+from pydantic_ai.usage import RunUsage
 import pytest
 
 from agentpool import Agent, AgentPool, AgentsManifest
-from agentpool.messaging import ChatMessage, MessageHistory
+from agentpool.messaging import ChatMessage, MessageHistory, TokenCost
 from agentpool.messaging.compaction import (
     CompactionPipeline,
     KeepFirstAndLast,
+    KeepFirstMessages,
     KeepLastMessages,
+    Summarize,
     TruncateTextParts,
+    balanced_context,
     compact_conversation,
 )
+
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from agentpool.messaging.compaction import CompactionStep
 
 
 def _messages(n: int = 6) -> list[ModelRequest | ModelResponse]:
@@ -66,7 +79,7 @@ async def test_compacted_messages_keep_the_agents_name() -> None:
     ])
     await compact_conversation(CompactionPipeline(steps=[]), history)
     compacted = [(m.role, m.name) for m in history.get_history()]
-    assert compacted == [("assistant", "coder"), ("assistant", "coder"), ("user", "coder")]
+    assert compacted == [("assistant", "coder"), ("user", "coder")]
 
 
 @pytest.mark.parametrize("scope", ["storage", "provider"])
@@ -94,3 +107,133 @@ async def test_compaction_keeps_a_conversation_stored_with_an_agents_filter(scop
         kept = agent.conversation.get_history()
         assert kept
         assert [m.message_id for m in stored] == [m.message_id for m in kept]
+
+
+def _exchange(number: int, session_id: str = "s1") -> list[ChatMessage[Any]]:
+    """An answer of 10 + 1 tokens for one cent, as an agent keeps it: prompt and answer."""
+    messages = _messages(2)
+    when = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(minutes=number)
+    prompt = ChatMessage[Any](
+        content="q", role="user", session_id=session_id, messages=messages[:1], timestamp=when
+    )
+    answer = ChatMessage[Any](
+        content=f"the answer {number}",
+        role="assistant",
+        name="coder",
+        session_id=session_id,
+        messages=[replace(messages[1], timestamp=when)],
+        timestamp=when,
+        model_name="test",
+        usage=RunUsage(requests=1, input_tokens=10, output_tokens=1, details={"x": 1}),
+        cost_info=TokenCost(total_cost=Decimal("0.01")),
+    )
+    return [prompt, answer]
+
+
+def _history(count: int) -> MessageHistory:
+    return MessageHistory(messages=[m for i in range(count) for m in _exchange(i)])
+
+
+async def test_compaction_keeps_what_an_unchanged_answer_says_about_itself() -> None:
+    """#170: text, ID, time, model, usage and cost were lost."""
+    history = _history(3)
+    answers = [m for m in history.get_history() if m.role == "assistant"]
+    await compact_conversation(balanced_context(), history)
+    compacted = history.get_history()
+    assert [replace(m, messages=[]) for m in compacted] == [
+        replace(m, messages=[]) for m in answers
+    ]
+    assert [len(m.messages) for m in compacted] == [2, 2, 2]  # With their prompts
+
+
+@pytest.mark.parametrize(
+    ("step", "texts"),
+    [
+        (KeepLastMessages(count=1), ["the answer 2"]),
+        (KeepFirstMessages(count=2), ["the answer 0"]),
+        (KeepFirstMessages(count=1), ["q0"]),
+        (TruncateTextParts(max_length=1), ["the answer 0", "the answer 1", "the answer 2"]),
+        (
+            Summarize(model="test", threshold=2, keep_recent=2),
+            ["the answer 2"],
+        ),
+        (
+            Summarize(model="test", threshold=2, keep_recent=0),
+            ["[Conversation Summary]\nsuccess (no tool calls)"],
+        ),
+    ],
+)
+async def test_compaction_keeps_what_the_session_used(
+    step: CompactionStep, texts: list[str]
+) -> None:
+    """#170: the messages that are left take over the usage of the ones that are gone."""
+    history = _history(3)
+    before = history.get_history()
+    await compact_conversation(CompactionPipeline(steps=[step]), history)
+    compacted = history.get_history()
+    assert [m.content for m in compacted] == texts
+    assert sum(m.usage.input_tokens for m in compacted) == 30
+    assert TokenCost.total(m.cost_info for m in compacted) == TokenCost(total_cost=Decimal("0.03"))
+    assert {m.model_name for m in compacted} == {"test"}
+    assert before[-1].usage.input_tokens == 10  # The originals are not changed
+    assert before[-1].usage.details == {"x": 1}
+
+
+async def test_compaction_keeps_the_answers_of_a_tool_loop_together() -> None:
+    history = MessageHistory()
+    messages = [replace(m) for m in _messages(4)]
+    prompt = ChatMessage[Any](content="q0", role="user", messages=messages[:1])
+    answer = ChatMessage[Any](content="done", role="assistant", messages=messages[1:])
+    history.set_history([prompt, answer])
+    await compact_conversation(CompactionPipeline(steps=[]), history)
+    [compacted] = history.get_history()
+    assert (compacted.content, compacted.messages) == ("done", messages)
+
+
+async def test_messages_recovered_from_another_session_stay_stored_there(tmp_path: Path) -> None:
+    """#170: an ID is unique in the database, so only the session's own messages keep it."""
+    provider = {"type": "sql", "url": f"sqlite:///{(tmp_path / 'history.db').as_posix()}"}
+    storage = {"title_generation_model": None, "providers": [provider]}
+    manifest = AgentsManifest.model_validate({
+        "storage": storage,
+        "agents": {"coder": {"type": "native", "model": "test"}},
+    })
+    async with AgentPool(manifest) as pool:
+        agent = pool.get_agent("coder")
+        old = await pool.sessions.open("old", "coder")
+        await agent.run("one", session=old)
+        new = await pool.sessions.open("new", "coder")
+        new.history.set_history(old.history.get_history())
+        await agent.run("two", session=new)
+        await agent.compact(CompactionPipeline(steps=[]), session=new)
+        assert len(await pool.storage.get_session_messages("old")) == 1
+        stored = await pool.storage.get_session_messages("new")
+        assert [m.message_id for m in stored] == [m.message_id for m in new.history.get_history()]
+        assert len(stored) == 2
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"type": "token_budget", "max_tokens": 1},
+        {"type": "keep_last", "count": 0},
+        {"type": "keep_first", "count": 0},
+    ],
+)
+async def test_compaction_never_deletes_the_whole_conversation(step: dict[str, Any]) -> None:
+    """The compacted messages replace the stored ones."""
+    manifest = AgentsManifest.model_validate({
+        "storage": {"title_generation_model": None, "providers": [{"type": "memory"}]},
+        "compaction": {"steps": [step]},
+        "agents": {"a": {"model": "test:The last answer"}},
+    })
+    async with AgentPool(manifest) as pool:
+        agent = pool.get_agent("a")
+        await agent.run("one")
+        await agent.run("two")
+        assert await agent.compact(pool.compaction_pipeline) == (4, 1)
+        assert agent.session_id
+        stored = await pool.storage.get_session_messages(agent.session_id)
+        assert [message.content for message in stored] == ["The last answer"]
+        assert [m.content for m in agent.conversation.get_history()] == ["The last answer"]
+        assert (await agent.run("three")).content == "The last answer"

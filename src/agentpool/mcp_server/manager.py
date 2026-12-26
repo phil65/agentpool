@@ -90,8 +90,9 @@ class MCPManager:
                 manager=self.name,
                 error=str(e.__cause__ or e),
             )
-            # Kept for its status and a later reconnect, which it may also close
+            # Kept: it goes on trying, and may be connected on exit
             self.exit_stack.push_async_exit(provider.__aexit__)
+            provider.retry_later()
         self.aggregating_provider.add_provider(provider)
 
     def _create_provider(self, config: MCPServerConfig) -> MCPResourceProvider:

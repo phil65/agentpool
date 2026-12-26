@@ -26,7 +26,9 @@ from agentpool_config.mcp_server import BaseMCPServerConfig, MCPServerConfig
 from agentpool_config.model_configs import (
     AnyModelConfig,
     BaseSettingsModelConfig,
+    FallbackModelConfig,
     StringModelConfig,
+    build_nested_model,
 )
 from agentpool_config.observability import ObservabilityConfig
 from agentpool_config.output_types import StructuredResponseConfig
@@ -40,9 +42,10 @@ from agentpool_config.teams import TeamConfig
 if TYPE_CHECKING:
     from upathtools import JoinablePathLike
 
-    from agentpool.messaging.compaction import CompactionPipeline
+    from agentpool.messaging.compaction import CompactionPipeline, CompactionStep
     from agentpool.models.acp_agents import BaseACPAgentConfig
     from agentpool_config.nodes import NodeConfig
+    from agentpool_config.resolution import ResolvedConfig
 logger = log.get_logger(__name__)
 
 
@@ -442,7 +445,8 @@ class AgentsManifest(Schema):
         A variant name (plain, or as a string model config: agent configs wrap their
         model strings) resolves to the variant; settings the string config sets apply on
         top of the variant's, if the variant takes settings. Other strings become a
-        StringModelConfig; other configs are returned unchanged.
+        StringModelConfig. The models of a fallback are resolved the same way; other configs
+        are returned unchanged.
 
         Args:
             model: Model identifier, variant name, or config
@@ -450,19 +454,28 @@ class AgentsManifest(Schema):
         Returns:
             AnyModelConfig
         """
-        match model:
-            case str() if model in self.model_variants:
-                return self.model_variants[model]
-            case str():
-                return StringModelConfig(identifier=model)
-            case StringModelConfig(identifier=name) if name in self.model_variants:
-                variant = self.model_variants[name]
-                settings = model.model_dump(exclude={"type", "identifier"}, exclude_unset=True)
-                if settings and isinstance(variant, BaseSettingsModelConfig):
-                    return variant.model_copy(update=settings)
-                return variant
-            case _:
-                return model
+        return self._resolve_model(model, frozenset())
+
+    def _resolve_model(self, model: AnyModelConfig | str, within: frozenset[str]) -> AnyModelConfig:
+        """Resolve ``model``. In the variants ``within``, their names are those of models.
+
+        A fallback can have the name of its first model.
+        """
+        config = StringModelConfig(identifier=model) if isinstance(model, str) else model
+        if (
+            isinstance(config, StringModelConfig)
+            and (name := config.identifier) not in within
+            and (variant := self.model_variants.get(name)) is not None
+        ):
+            within |= {name}
+            settings = config.model_dump(exclude={"type", "identifier"}, exclude_unset=True)
+            if settings and isinstance(variant, BaseSettingsModelConfig):
+                variant = variant.model_copy(update=settings)
+            config = variant
+        if isinstance(config, FallbackModelConfig):
+            models = [self._resolve_model(nested, within) for nested in config.models]
+            return config.model_copy(update={"models": models})
+        return config
 
     def clone_agent_config(
         self,
@@ -610,7 +623,26 @@ class AgentsManifest(Schema):
         """
         if self.compaction is None:
             return None
-        return self.compaction.build()
+        pipeline = self.compaction.build()
+        self._resolve_step_models(pipeline)
+        return pipeline
+
+    def _resolve_step_models(self, step: CompactionStep) -> None:
+        """Let a step that asks a model use a model variant."""
+        from agentpool.messaging.compaction import (
+            CompactionPipeline,
+            Summarize,
+            WhenMessageCountExceeds,
+        )
+
+        match step:
+            case Summarize(model=str() as name) if name in self.model_variants:
+                step.model = build_nested_model(self.resolve_model(name))
+            case WhenMessageCountExceeds(step=inner):
+                self._resolve_step_models(inner)
+            case CompactionPipeline(steps=steps):
+                for inner in steps:
+                    self._resolve_step_models(inner)
 
     # @model_validator(mode="after")
     # def validate_response_types(self) -> AgentsManifest:
@@ -691,8 +723,7 @@ class AgentsManifest(Schema):
             Loaded and merged agent definition
 
         Raises:
-            ValueError: If explicit_path is provided but cannot be loaded,
-                       or if merged config is invalid
+            ValueError: If a config cannot be loaded or the merged config is invalid
         """
         from agentpool_config.resolution import resolve_config
 
@@ -703,29 +734,43 @@ class AgentsManifest(Schema):
             include_global=include_global,
             include_project=include_project,
         )
+        for warning in resolved.warnings:
+            logger.warning(warning)
 
         try:
-            agent_def = cls.model_validate(resolved.data)
-            path_str = resolved.primary_path
-
-            def update_with_path(nodes: dict[str, Any]) -> dict[str, Any]:
-                if path_str is None:
-                    return dict(nodes)
-                return {
-                    name: config.model_copy(update={"config_file_path": path_str})
-                    for name, config in nodes.items()
-                }
-
-            return agent_def.model_copy(
-                update={
-                    "config_file_path": path_str,
-                    "agents": update_with_path(agent_def.agents),
-                    "teams": update_with_path(agent_def.teams),
-                }
-            )
+            return cls.from_resolved_config(resolved)
         except Exception as exc:
             sources = ", ".join(resolved.source_paths) or "no sources"
             raise ValueError(f"Failed to load merged config from {sources}") from exc
+
+    @classmethod
+    def from_resolved_config(cls, resolved: ResolvedConfig) -> Self:
+        """The manifest of a merged config, whose nodes know where they were configured.
+
+        Args:
+            resolved: What ``resolve_config`` returns
+
+        Raises:
+            ValidationError: If the merged config is invalid
+        """
+        manifest = cls.model_validate(resolved.data)
+
+        def with_path[T: NodeConfig](nodes: dict[str, T]) -> dict[str, T]:
+            return {
+                name: config.model_copy(
+                    update={"config_file_path": resolved.node_paths.get(name, main_path)}
+                )
+                for name, config in nodes.items()
+            }
+
+        main_path = resolved.primary_path
+        return manifest.model_copy(
+            update={
+                "config_file_path": main_path,
+                "agents": with_path(manifest.agents),
+                "teams": with_path(manifest.teams),
+            }
+        )
 
     def get_output_type(self, agent_name: str) -> type[Any] | None:
         """Get the resolved result type for an agent.

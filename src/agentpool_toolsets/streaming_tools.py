@@ -42,7 +42,7 @@ from dataclasses import dataclass
 import functools
 from typing import TYPE_CHECKING, Any
 
-from pydantic_ai import PartDeltaEvent, TextPartDelta
+from pydantic_ai import PartDeltaEvent, PartStartEvent, TextPart, TextPartDelta
 
 
 if TYPE_CHECKING:
@@ -179,7 +179,7 @@ def _create_forked_history(agent: BaseAgent) -> MessageHistory:
     """
     from agentpool.messaging import ChatMessage, MessageHistory
 
-    if current_history := agent.conversation.get_history():
+    if current_history := agent.active_session.history.get_history():
         # Get pydantic-ai messages and inject cache point
         all_messages: list[ModelRequest | ModelResponse] = []
         for msg in current_history:
@@ -197,7 +197,10 @@ async def _create_chunk_stream(stream: Any) -> AsyncIterator[StreamChunk]:
 
     async for node in stream:
         match node:
-            case PartDeltaEvent(delta=TextPartDelta(content_delta=text)):
+            case (
+                PartStartEvent(part=TextPart(content=text))
+                | PartDeltaEvent(delta=TextPartDelta(content_delta=text))
+            ) if text:
                 accumulated += text
                 yield StreamChunk(text=text, accumulated=accumulated, is_complete=False)
 

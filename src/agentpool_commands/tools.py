@@ -73,7 +73,7 @@ class ShowToolCommand(NodeCommand):
     - Parameter descriptions
     - Additional metadata
 
-    Example: /tool-info open_browser
+    Example: /show-tool open_browser
     """
 
     name = "show-tool"

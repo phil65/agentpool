@@ -56,24 +56,14 @@ class LogfireObservabilityConfig(BaseObservabilityConfig):
     """Logfire token."""
 
     region: Literal["us", "eu"] = Field(default="us", examples=["us", "eu"], title="Region")
-    """Logfire region."""
+    """Logfire region. If not set, the token's own region."""
 
-    # Private - computed from region
-    _endpoint: str = PrivateAttr()
-    _headers: dict[str, str] = PrivateAttr(default_factory=dict)
-
-    def model_post_init(self, __context: Any, /) -> None:
-        """Compute private attributes from user config."""
-        endpoint = (
-            "https://logfire-eu.pydantic.dev"
-            if self.region == "eu"
-            else "https://logfire-us.pydantic.dev"
-        )
-        object.__setattr__(self, "_endpoint", endpoint)
-
-        if self.token:
-            headers = {"Authorization": f"Bearer {self.token.get_secret_value()}"}
-            object.__setattr__(self, "_headers", headers)
+    @property
+    def base_url(self) -> str | None:
+        """Address of the configured region (None: the one the token names)."""
+        if "region" not in self.model_fields_set:
+            return None
+        return f"https://logfire-{self.region}.pydantic.dev"
 
 
 class LangsmithObservabilityConfig(BaseObservabilityConfig):
@@ -93,14 +83,15 @@ class LangsmithObservabilityConfig(BaseObservabilityConfig):
         title="Project name",
     )
 
-    _endpoint: str = PrivateAttr(default="https://api.smith.langchain.com")
+    _endpoint: str = PrivateAttr(default="https://api.smith.langchain.com/otel")
     _headers: dict[str, str] = PrivateAttr(default_factory=dict)
 
     def model_post_init(self, __context: Any, /) -> None:
         """Compute private attributes from user config."""
         if self.api_key:
-            headers = {"x-api-key": self.api_key.get_secret_value()}
-            object.__setattr__(self, "_headers", headers)
+            self._headers["x-api-key"] = self.api_key.get_secret_value()
+        if self.project_name:
+            self._headers["Langsmith-Project"] = self.project_name
 
 
 class AgentOpsObservabilityConfig(BaseObservabilityConfig):
@@ -140,23 +131,28 @@ class ArizePhoenixObservabilityConfig(BaseObservabilityConfig):
         examples=["default", "team-space", "production-space"],
         title="Space key",
     )
-    """Arize space key."""
+    """ID of the Arize space (from its settings)."""
 
     model_id: str | None = Field(
         default=None,
         examples=["gpt-4", "claude-3", "my-model"],
         title="Model ID",
     )
-    """Arize model ID."""
+    """Name of the Arize project (formerly: model ID). If not set, the service name."""
 
-    _endpoint: str = PrivateAttr(default="https://api.arize.com")
+    _endpoint: str = PrivateAttr(default="https://otlp.arize.com")
     _headers: dict[str, str] = PrivateAttr(default_factory=dict)
+    _resource_attributes: dict[str, str] = PrivateAttr(default_factory=dict)
 
     def model_post_init(self, __context: Any, /) -> None:
         """Compute private attributes from user config."""
         if self.api_key:
-            headers = {"Authorization": f"Bearer {self.api_key.get_secret_value()}"}
-            object.__setattr__(self, "_headers", headers)
+            self._headers["authorization"] = self.api_key.get_secret_value()
+        if self.space_key:
+            self._headers["arize-space-id"] = self.space_key
+        # Arize refuses spans without it
+        project = self.model_id or self.service_name or "default"
+        self._resource_attributes["openinference.project.name"] = project
 
 
 class AxiomObservabilityConfig(BaseObservabilityConfig):
@@ -181,19 +177,16 @@ class AxiomObservabilityConfig(BaseObservabilityConfig):
         examples=["us", "eu"],
         title="Region",
     )
-    """Axiom region. If not set, uses default cloud endpoint."""
+    """Region (edge deployment) of the dataset. If not set, the US one."""
 
     _endpoint: str = PrivateAttr()
     _headers: dict[str, str] = PrivateAttr(default_factory=dict)
 
     def model_post_init(self, __context: Any, /) -> None:
         """Compute private attributes from user config."""
-        # Axiom uses /v1/traces endpoint for OTLP
-        if self.region == "eu":
-            endpoint = "https://api.eu.axiom.co/v1/traces"
-        else:
-            endpoint = "https://api.axiom.co/v1/traces"
-        object.__setattr__(self, "_endpoint", endpoint)
+        # The exporter appends /v1/traces
+        region = "eu-central-1" if self.region == "eu" else "us-east-1"
+        object.__setattr__(self, "_endpoint", f"https://{region}.aws.edge.axiom.co")
 
         headers: dict[str, str] = {}
         if self.api_token:

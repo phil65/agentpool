@@ -1,15 +1,21 @@
 """Tests for the OpenAI-compatible API server (issue #46 and the dead-endpoint bug N1)."""
 
-from typing import Any
+import asyncio
+import json
+from typing import TYPE_CHECKING, Any
 
 import anyenv
 from httpx2 import ASGITransport, AsyncClient
+from pydantic_ai.models.function import FunctionModel
 import pytest
 
 from agentpool import AgentPool
 from agentpool.models.manifest import AgentsManifest
 from agentpool_server.openai_api_server.server import OpenAIAPIServer
 
+
+if TYPE_CHECKING:
+    from collections.abc import MutableMapping
 
 MANIFEST: dict[str, Any] = {
     "agents": {"helper": {"type": "native", "model": "test"}},
@@ -171,3 +177,56 @@ def test_openapi_schema_reads_auth_from_header_and_body_from_json(pool):
     params = {p["name"]: p["in"] for p in op.get("parameters", [])}
     assert params == {"authorization": "header"}
     assert "application/json" in op["requestBody"]["content"]
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [("/v1/chat/completions", CHAT), ("/v1/responses", {"model": "helper", "input": "hi"})],
+)
+async def test_a_plain_request_stops_its_turn_when_the_client_leaves(pool, path, body):
+    """Its client may try again: the turns would run beside each other."""
+    started = asyncio.Event()
+    ended: list[str] = []
+
+    async def answer(messages, info):
+        started.set()
+        try:
+            await asyncio.sleep(60)
+            yield "done"
+        except asyncio.CancelledError:
+            ended.append("cancelled")
+            raise
+
+    pool.get_agent("helper")._model = FunctionModel(stream_function=answer)
+    server = OpenAIAPIServer(pool)
+    messages: list[dict[str, Any]] = [
+        {"type": "http.request", "body": json.dumps(body).encode(), "more_body": False}
+    ]
+
+    async def receive() -> dict[str, Any]:
+        if messages:
+            return messages.pop()
+        await started.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message: MutableMapping[str, Any]) -> None: ...
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"content-type", b"application/json"), (b"host", b"localhost")],
+        "client": ("127.0.0.1", 1),
+        "server": ("127.0.0.1", 8000),
+    }
+    async with asyncio.timeout(20):
+        await server.app(scope, receive, send)
+        while not ended:  # A turn of /v1/responses ends in its own task
+            await asyncio.sleep(0.01)
+    assert ended == ["cancelled"]

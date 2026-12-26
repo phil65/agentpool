@@ -4571,7 +4571,7 @@
         },
         "space_key": {
           "default": null,
-          "description": "Arize space key.",
+          "description": "ID of the Arize space (from its settings).",
           "examples": [
             "default",
             "team-space",
@@ -4585,7 +4585,7 @@
         },
         "model_id": {
           "default": null,
-          "description": "Arize model ID.",
+          "description": "Name of the Arize project (formerly: model ID). If not set, the service name.",
           "examples": [
             "gpt-4",
             "claude-3",
@@ -4740,7 +4740,7 @@
             }
           ],
           "default": null,
-          "description": "Axiom region. If not set, uses default cloud endpoint.",
+          "description": "Region (edge deployment) of the dataset. If not set, the US one.",
           "examples": [
             "us",
             "eu"
@@ -7478,7 +7478,7 @@
     },
     "ClaudeStorageConfig": {
       "additionalProperties": false,
-      "description": "Claude Code native storage format configuration.\n\nReads/writes to Claude Code's native JSONL format in ~/.claude/projects/.\nUseful for sharing conversation history between agentpool and Claude Code CLI.\n\nThe transcripts belong to Claude Code: `reset` never deletes them (it reports 0\ndeleted), and the storage manager doesn't send resets to this provider. Session ids\nmust be plain file stems (no path separators or `..`).",
+      "description": "Claude Code native storage format configuration.\n\nReads/writes to Claude Code's native JSONL format in ~/.claude/projects/.\nUseful for sharing conversation history between agentpool and Claude Code CLI.\n\nA session found there continues in its transcript, another one gets a transcript in the\nproject of the working directory. Claude Code lists and resumes only sessions whose ID\nis a UUID (agentpool's own IDs, `ses_...`, aren't).\n\nThe transcripts belong to Claude Code: `reset` never deletes them (it reports 0\ndeleted), and the storage manager doesn't send resets to this provider. Session ids\nmust be plain file stems (no path separators or `..`).",
       "properties": {
         "type": {
           "const": "claude",
@@ -21272,7 +21272,7 @@
         },
         "region": {
           "default": "us",
-          "description": "Logfire region.",
+          "description": "Logfire region. If not set, the token's own region.",
           "enum": [
             "us",
             "eu"

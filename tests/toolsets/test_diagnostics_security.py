@@ -49,9 +49,10 @@ async def test_crafted_file_name_does_not_run_shell_command(tmp_path: Path, monk
     assert argv[-1] == evil
 
 
-async def test_run_diagnostics_requires_confirmation():
-    """run_diagnostics executes external programs, so it is an execute tool."""
+@pytest.mark.parametrize("name", ["format_code", "run_diagnostics"])
+async def test_code_tools_require_confirmation(name: str):
+    """Both execute external programs, so they are execute tools."""
     tools = {t.name: t for t in await CodeTools().get_tools()}
-    tool = tools["run_diagnostics"]
+    tool = tools[name]
     assert tool.category == "execute"
     assert tool.requires_confirmation

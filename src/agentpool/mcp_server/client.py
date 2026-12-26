@@ -127,6 +127,7 @@ class MCPClient:
         client_icon_path: str | None = None,
         oauth_fallback: bool = False,
         transport: ClientTransport | None = None,
+        lost_callback: Callable[[], None] | None = None,
     ) -> None:
         """Create a client (not connected yet).
 
@@ -143,8 +144,12 @@ class MCPClient:
             oauth_fallback: Retry a HTTP/SSE server refusing the configured auth with OAuth
             transport: The connection, for servers whose config doesn't describe one
                 (an MCP-over-ACP server: the session's ACP connection)
+            lost_callback: Called once if the connection is lost: it doesn't come back, a new
+                client is needed
         """
         self._transport = transport
+        self._lost_callback = lost_callback
+        self._lost = False
         # Elicitation handlers of the tool calls in flight (one per call)
         self._call_elicitation_handlers: dict[int, ElicitationHandler] = {}
         self._call_counter = 0
@@ -173,13 +178,35 @@ class MCPClient:
 
     @property
     def connected(self) -> bool:
-        """Check if client is connected by examining session state."""
-        return self._client.is_connected()
+        """Whether the client is connected (as far as known: a request can find it isn't)."""
+        return self._client.is_connected() and not self._lost
 
     def _ensure_connected(self) -> None:
         """Ensure client is connected, raise RuntimeError if not."""
         if not self.connected:
             raise RuntimeError("Not connected to MCP server")
+
+    async def _request[T](self, request: Awaitable[T]) -> T:
+        """Wait for the answer to ``request``, noting if the connection turns out to be closed.
+
+        FastMCP's client still says it is connected after e.g. the server process has ended.
+        """
+        from mcp.shared.exceptions import ConnectionClosedError
+
+        try:
+            return await request
+        except Exception as e:
+            if isinstance(e, ConnectionClosedError) or not self._client.is_connected():
+                self._note_loss()
+            raise
+
+    def _note_loss(self) -> None:
+        if self._lost:
+            return
+        self._lost = True
+        logger.warning("Lost the connection to the MCP server", server=self.config.client_id)
+        if self._lost_callback is not None:
+            self._lost_callback()
 
     async def __aenter__(self) -> Self:
         """Connect, giving up after the config's ``init_timeout``.
@@ -235,8 +262,9 @@ class MCPClient:
 
     async def __aexit__(self, *args: object) -> None:
         """Exit context manager and cleanup (the server process too)."""
-        if (task := self._listen_task) is not None:
-            self._listen_task = None
+        self._lost_callback = None  # Closed on purpose
+        task, self._listen_task = self._listen_task, None
+        if task is not None and task is not asyncio.current_task():
             task.cancel()
             try:
                 await task
@@ -271,6 +299,7 @@ class MCPClient:
     async def _listen_for_changes(self) -> None:
         from fastmcp.exceptions import McpError
         from mcp.client.subscriptions import ListenNotSupportedError, SubscriptionLost
+        from mcp.shared.exceptions import ConnectionClosedError
         from mcp_types import METHOD_NOT_FOUND
 
         lost = 0
@@ -287,7 +316,9 @@ class MCPClient:
             except ListenNotSupportedError:
                 return  # Handshake-era connection: the message handler gets the changes
             except McpError as e:
-                if e.error.code != METHOD_NOT_FOUND:
+                if isinstance(e, ConnectionClosedError):
+                    self._note_loss()
+                elif e.error.code != METHOD_NOT_FOUND:
                     logger.exception("MCP change stream failed", server=self.config.client_id)
                 else:  # e.g. an MCP-over-ACP server without subscriptions
                     logger.debug("MCP server has no change stream", server=self.config.client_id)
@@ -301,6 +332,8 @@ class MCPClient:
                     await self._on_all_changed()
                 except Exception:  # A failing callback must not end the stream
                     logger.exception("MCP refetch failed", server=self.config.client_id)
+                if self._listen_task is None:  # A callback has closed the client
+                    return
                 await asyncio.sleep(min(2**lost, 30))
             except Exception:
                 logger.exception("MCP change stream failed", server=self.config.client_id)
@@ -480,35 +513,53 @@ class MCPClient:
             mode=mode,
         )
 
-    async def list_tools(self) -> list[MCPTool]:
-        """Get available enabled tools directly from the server."""
-        self._ensure_connected()
+    async def _list[T](self, what: str, request: Awaitable[list[T]]) -> list[T]:
+        """What the server lists: nothing if it has no such list.
+
+        Raises:
+            RuntimeError: If the server doesn't answer, or with another error
+        """
+        from fastmcp.exceptions import McpError
+        from mcp_types import METHOD_NOT_FOUND
+
         try:
-            tools = await self._client.list_tools()
-            filtered = [t for t in tools if self.config.is_tool_allowed(t.name)]
-            logger.debug("Listed tools from MCP server", total=len(tools), filtered=len(filtered))
-        except Exception as e:  # noqa: BLE001
-            logger.warning("Failed to list tools", error=e)
-            return []
-        else:
-            return filtered
+            return await self._request(request)
+        except McpError as e:
+            if e.error.code == METHOD_NOT_FOUND:
+                return []
+            raise RuntimeError(f"Failed to list {what}: {e}") from e
+        except Exception as e:
+            raise RuntimeError(f"Failed to list {what}: {e}") from e
+
+    async def list_tools(self) -> list[MCPTool]:
+        """Get available enabled tools directly from the server.
+
+        Raises:
+            RuntimeError: If not connected or listing fails
+        """
+        self._ensure_connected()
+        tools = await self._list("tools", self._client.list_tools())
+        filtered = [t for t in tools if self.config.is_tool_allowed(t.name)]
+        logger.debug("Listed tools from MCP server", total=len(tools), filtered=len(filtered))
+        return filtered
 
     async def list_prompts(self) -> list[MCPPrompt]:
-        """Get available prompts from the server."""
+        """Get available prompts from the server.
+
+        Raises:
+            RuntimeError: If not connected or listing fails
+        """
         self._ensure_connected()
-        try:
-            return await self._client.list_prompts()
-        except Exception as e:  # noqa: BLE001
-            logger.debug("Failed to list prompts", error=e)
-            return []
+        return await self._list("prompts", self._client.list_prompts())
 
     async def list_resources(self) -> list[MCPResource]:
-        """Get available resources from the server."""
+        """Get available resources from the server.
+
+        Raises:
+            RuntimeError: If not connected or listing fails
+        """
         self._ensure_connected()
-        try:
-            return await self._client.list_resources()
-        except Exception as e:
-            raise RuntimeError(f"Failed to list resources: {e}") from e
+        return await self._list("resources", self._client.list_resources())
 
     async def list_resource_templates(self) -> list[ResourceTemplate]:
         """Get available resource templates from the server.
@@ -529,10 +580,7 @@ class MCPClient:
             List of resource templates from the server
         """
         self._ensure_connected()
-        try:
-            return await self._client.list_resource_templates()
-        except Exception as e:
-            raise RuntimeError(f"Failed to list resource templates: {e}") from e
+        return await self._list("resource templates", self._client.list_resource_templates())
 
     async def read_resource(self, uri: str) -> list[TextResourceContents | BlobResourceContents]:
         """Read resource content by URI.
@@ -548,7 +596,7 @@ class MCPClient:
         """
         self._ensure_connected()
         try:
-            return await self._client.read_resource(uri)
+            return await self._request(self._client.read_resource(uri))
         except Exception as e:
             raise RuntimeError(f"Failed to read resource {uri!r}: {e}") from e
 
@@ -606,7 +654,7 @@ class MCPClient:
         if not self.supports_skills:
             return []
         try:
-            return await self._client.list_skills()
+            return await self._request(self._client.list_skills())
         except Exception as e:
             raise RuntimeError(f"Failed to list skills: {e}") from e
 
@@ -616,7 +664,7 @@ class MCPClient:
         """Get a specific prompt's content."""
         self._ensure_connected()
         try:
-            return await self._client.get_prompt_mcp(name, arguments)
+            return await self._request(self._client.get_prompt_mcp(name, arguments))
         except Exception as e:
             raise RuntimeError(f"Failed to get prompt {name!r}: {e}") from e
 
@@ -738,8 +786,10 @@ class MCPClient:
             meta = {"claudecode/toolUseId": tool_call_id}
 
         try:
-            result = await self._client.call_tool(
-                name, arguments, progress_handler=progress_handler, meta=meta
+            result = await self._request(
+                self._client.call_tool(
+                    name, arguments, progress_handler=progress_handler, meta=meta
+                )
             )
             content = await from_mcp_content(result.content)
             return mcp_result_to_tool_return(result, content)

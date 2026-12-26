@@ -4,7 +4,14 @@ import asyncio
 import sys
 from typing import TYPE_CHECKING, Any
 
-from pydantic_ai import ModelRequest, UserPromptPart
+from pydantic_ai import (
+    AudioUrl,
+    DocumentUrl,
+    ImageUrl,
+    ModelRequest,
+    UserPromptPart,
+    VideoUrl,
+)
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 import pytest
 
@@ -16,7 +23,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
     from fasta2a.client import A2AClient
-    from pydantic_ai import ModelMessage
+    from pydantic_ai import FileUrl, ModelMessage
 
 
 # Test constants
@@ -479,6 +486,40 @@ async def test_a2a_data_part_input():
                 task = await _wait_done(client, sent["result"]["task"]["id"])
                 assert task["status"]["state"] == "completed"
                 assert task["artifacts"][0]["parts"][0]["text"] == '{"x": 42}'
+
+
+@pytest.mark.parametrize(
+    ("part", "expected"),
+    [
+        ({"url": "https://x/cat.png"}, ImageUrl("https://x/cat.png", media_type="image/png")),
+        ({"url": "https://x/a.mp3"}, AudioUrl("https://x/a.mp3", media_type="audio/mpeg")),
+        ({"url": "https://x/a.mp4?x=1"}, VideoUrl("https://x/a.mp4?x=1", media_type="video/mp4")),
+        ({"url": "https://youtu.be/abc"}, VideoUrl("https://youtu.be/abc")),
+        ({"url": "https://x/a.pdf"}, DocumentUrl("https://x/a.pdf", media_type="application/pdf")),
+        (
+            {"url": "https://x/f?id=1", "media_type": "image/webp"},
+            ImageUrl("https://x/f?id=1", media_type="image/webp"),
+        ),
+        (
+            {"url": "https://x/1", "filename": "a.png", "media_type": "application/octet-stream"},
+            ImageUrl("https://x/1", media_type="image/png"),
+        ),
+    ],
+)
+def test_a2a_files_given_as_url(part: dict[str, str], expected: FileUrl):
+    """Providers refuse e.g. an image that is declared as a document."""
+    from agentpool_server.a2a_server.agent_worker import _request_parts_from_a2a
+
+    [prompt] = _request_parts_from_a2a([part])  # type: ignore[list-item]  # ty:ignore[invalid-argument-type]
+    assert isinstance(prompt, UserPromptPart)
+    assert prompt.content == [expected]
+
+
+def test_a2a_file_of_unknown_type():
+    from agentpool_server.a2a_server.agent_worker import _request_parts_from_a2a
+
+    with pytest.raises(ValueError, match="media type"):
+        _request_parts_from_a2a([{"url": "https://x/file?id=1"}])
 
 
 async def test_a2a_public_url_skills_and_security_schemes():

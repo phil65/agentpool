@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 
 from agentpool.repomap.languages import filename_to_grammar, get_parser, is_language_supported
 from agentpool.repomap.tags import BODY_NODE_TYPES, get_tags_from_content
+from agentpool.utils.lines import file_lines
 
 
 MAX_HEADER_LINES = 10
@@ -102,7 +103,7 @@ def get_file_map_from_content(content: str, filename: str, max_tokens: int = 204
 
     # Show the definition lines with the lines that open their enclosing scopes
     code = content if content.endswith("\n") else content + "\n"
-    source_lines = code.splitlines()
+    source_lines = file_lines(code)
     tree = get_parser(grammar).parse(bytes(code, "utf8"))
     show_lines = _lines_to_show(tree.root_node, source_lines, set(lois))
     tree_output = _render_with_line_ranges(source_lines, show_lines, line_ranges)

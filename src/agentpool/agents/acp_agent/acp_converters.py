@@ -906,7 +906,7 @@ def mcp_config_to_acp(config: MCPServerConfig) -> McpServer | None:
     """Convert native MCPServerConfig to ACP v2 McpServer format.
 
     If the config has tool filtering (enabled_tools or disabled_tools),
-    the server is wrapped with mcp-filter proxy to apply the filtering.
+    the server is put behind a proxy that applies the filtering.
     SSE servers return ``None`` because ACP v2 does not support SSE MCP servers.
 
     Args:

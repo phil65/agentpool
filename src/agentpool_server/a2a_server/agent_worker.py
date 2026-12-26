@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from functools import partial
 import json
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 import uuid
 
 import anyio
@@ -15,10 +16,7 @@ from fasta2a.storage import InMemoryStorage  # type: ignore[import-untyped]
 from fasta2a.worker import Worker  # type: ignore[import-untyped]
 from pydantic import TypeAdapter
 from pydantic_ai import (
-    AudioUrl,
     BinaryContent,
-    DocumentUrl,
-    ImageUrl,
     ModelMessage,
     ModelRequest,
     ModelResponse,
@@ -34,7 +32,9 @@ from pydantic_ai import (
 
 from agentpool.agents.events import StreamCompleteEvent
 from agentpool.log import get_logger
+from agentpool.mime_utils import guess_type
 from agentpool.sessions.session import Session
+from agentpool.utils.pydantic_ai_helpers import url_from_mime_type
 
 
 if TYPE_CHECKING:
@@ -383,23 +383,25 @@ def _request_parts_from_a2a(parts: list[Part]) -> list[ModelRequestPart]:
             content: UserContent = BinaryContent(data=data, media_type=mime_type)
             model_parts.append(UserPromptPart(content=[content]))
         elif "url" in part:
-            url = part["url"]
-            for url_cls in (DocumentUrl, AudioUrl, ImageUrl, VideoUrl):
-                content = url_cls(url=url)
-                try:
-                    content.media_type  # noqa: B018
-                except ValueError:  # pragma: no cover
-                    continue
-                else:
-                    break
-            else:
-                raise ValueError(f"Unsupported file type: {url}")  # pragma: no cover
-            model_parts.append(UserPromptPart(content=[content]))
+            model_parts.append(UserPromptPart(content=[_url_content(part)]))
         elif "data" in part:
             model_parts.append(UserPromptPart(content=json.dumps(part["data"])))
         else:  # pragma: no cover
             raise ValueError(f"Unsupported part: {part}")
     return model_parts
+
+
+def _url_content(part: Part) -> UserContent:
+    """The file at the URL of a part, as the kind of content it is."""
+    url = part["url"]
+    given = part.get("media_type")
+    if given and given != "application/octet-stream":
+        return url_from_mime_type(url, given)
+    if guessed := guess_type(part.get("filename", "")) or guess_type(urlsplit(url).path):
+        return url_from_mime_type(url, guessed)
+    if (video := VideoUrl(url=url)).is_youtube:
+        return video
+    raise ValueError(f"Unknown type of the file, a media type is needed: {url}")
 
 
 def _prompt_contents(part: ModelRequestPart) -> list[UserContent]:

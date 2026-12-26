@@ -1,10 +1,10 @@
 """Manages message flow between agents/groups."""
 
 from collections import defaultdict
-from collections.abc import Callable, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import Callable, Generator, Sequence
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, Self, overload
+from typing import TYPE_CHECKING, Any, Self, cast, overload
 
 from anyenv.signals import Signal
 
@@ -17,7 +17,7 @@ from agentpool.utils.time_utils import get_now
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Iterator
+    from collections.abc import AsyncGenerator, Awaitable, Coroutine, Iterator
     from datetime import datetime, timedelta
 
     from agentpool.common_types import (
@@ -334,9 +334,7 @@ class Talk[TTransmittedData = Any]:
         match self.connection_type:
             case "run":
                 if self.delay is not None:
-                    target.task_manager.run_background(
-                        self._run_target(message, target), delay=self.delay
-                    )
+                    self._deliver_later(self._run_target(message, target), target, self.delay)
                     return None
                 return await self._run_target(message, target)
 
@@ -354,8 +352,7 @@ class Talk[TTransmittedData = Any]:
                                 target.staged_content.add_text(str(message.content))
 
                 if self.delay is not None:
-                    coro = add_context()
-                    target.task_manager.run_background(coro, delay=self.delay)
+                    self._deliver_later(add_context(), target, self.delay)
                 else:
                     await add_context()
                 return None
@@ -366,21 +363,33 @@ class Talk[TTransmittedData = Any]:
                     async def delayed_emit() -> None:
                         await target.router.route(target, message)
 
-                    coro = delayed_emit()
-                    target.task_manager.run_background(coro, delay=self.delay)
+                    self._deliver_later(delayed_emit(), target, self.delay)
                 else:
                     await target.router.route(target, message)
                 return None
+
+    @staticmethod
+    def _deliver_later(
+        delivery: Coroutine[Any, Any, Any], target: MessageNode[Any, Any], delay: timedelta
+    ) -> None:
+        """Run ``delivery`` in a task of ``target``, which the routing going on can wait for."""
+        from agentpool.talk.router import background_deliveries
+
+        task = target.task_manager.create_task(delivery, delay=delay)
+        for started in background_deliveries.get().values():
+            started.add(task)
 
     async def _run_target(
         self, message: ChatMessage[Any], target: MessageNode[Any, Any]
     ) -> ChatMessage[Any]:
         """Run ``message`` on ``target``, in the session the connection's policy picks."""
-        from agentpool.talk.sessions import run_in
+        from agentpool.talk.sessions import routed_message, run_in
 
-        if (session := await self._target_session(message, target)) is None:
-            return await target.run_message(message)
-        return await run_in(target, message.content, session, parent_id=message.message_id)
+        session = await self._target_session(message, target)
+        with routed_message.set((target, message)):
+            if session is None:
+                return await target.run_message(message)
+            return await run_in(target, message.content, session, parent_id=message.message_id)
 
     async def _target_session(
         self, message: ChatMessage[Any], target: MessageNode[Any, Any]
@@ -403,10 +412,21 @@ class Talk[TTransmittedData = Any]:
                 session_id = f"{source_session}/{self.name}/{target.name}"
                 return await sessions.open(target, session_id, parent_id=source_session)
 
+    @contextmanager
+    def _requeued_on_error(
+        self, target: MessageNode[Any, Any], messages: list[ChatMessage[Any]]
+    ) -> Generator[None]:
+        """Put ``messages`` back in front of ``target``'s queue if processing them fails."""
+        try:
+            yield
+        except BaseException:
+            self._pending_messages[target.name][:0] = messages
+            raise
+
     async def trigger(
         self, prompt: PromptCompatible | None = None
     ) -> list[ChatMessage[TTransmittedData]]:
-        """Process queued messages."""
+        """Process queued messages. What the target fails on stays queued."""
         if not any(self._pending_messages.values()):
             return []
         await self._emit_connection_event("queue_triggered", None)
@@ -415,11 +435,14 @@ class Talk[TTransmittedData = Any]:
                 results: list[ChatMessage[TTransmittedData]] = []
                 # Process each agent's queue
                 for target in self.targets:
-                    queue = self._pending_messages[target.name]
-                    for msg in queue:
-                        if resp := await self._process_for_target(msg, target, prompt):
-                            results.append(resp)  # noqa: PERF401
-                    queue.clear()
+                    # What is there now: what arrives meanwhile waits for the next trigger
+                    for _ in range(len(self._pending_messages[target.name])):
+                        if not (queue := self._pending_messages[target.name]):
+                            break  # Another trigger took it
+                        msg = queue.pop(0)
+                        with self._requeued_on_error(target, [msg]):
+                            if resp := await self._process_for_target(msg, target, prompt):
+                                results.append(resp)
                 return results
 
             case "latest":
@@ -428,9 +451,9 @@ class Talk[TTransmittedData = Any]:
                 for target in self.targets:
                     # Taken out first: what arrives while it runs waits for the next trigger
                     if queue := self._pending_messages.pop(target.name, None):
-                        latest = queue[-1]
-                        if resp := await self._process_for_target(latest, target, prompt):
-                            results.append(resp)
+                        with self._requeued_on_error(target, queue):
+                            if resp := await self._process_for_target(queue[-1], target, prompt):
+                                results.append(resp)
                 return results
 
             case "concat":
@@ -451,8 +474,9 @@ class Talk[TTransmittedData = Any]:
                     content = "\n\n".join(contents)
                     merged = replace(base, content=content, metadata=meta)  # type: ignore[arg-type]
 
-                    if response := await self._process_for_target(merged, target, prompt):
-                        results.append(response)
+                    with self._requeued_on_error(target, queue):
+                        if response := await self._process_for_target(merged, target, prompt):
+                            results.append(response)
 
                 return results
             case _:
@@ -481,7 +505,7 @@ class Talk[TTransmittedData = Any]:
             description: Optional description
 
         Returns:
-            New Talk instance with chained transformation
+            This connection, with the transformation added
 
         Example:
             ```python
@@ -490,27 +514,15 @@ class Talk[TTransmittedData = Any]:
                 .transform(extract_values)  # dict -> list
             ```
         """
-        new_talk = Talk[TNewData](
-            source=self.source,
-            targets=self.targets,
-            connection_type=self.connection_type,
-            session=self.session_policy,
-        )
-
-        if self.transform_fn is not None:
-            oldtransform_fn = self.transform_fn
-
-            async def chainedtransform_fn(
-                data: ChatMessage[TTransmittedData],
-            ) -> ChatMessage[TNewData]:
-                intermediate = await execute(oldtransform_fn, data)
-                return await execute(transformer, intermediate)
-
-            new_talk.transform_fn = chainedtransform_fn  # type: ignore[assignment]  # ty:ignore[invalid-assignment]
+        if (previous := self.transform_fn) is None:
+            self.transform_fn = transformer
         else:
-            new_talk.transform_fn = transformer  # type: ignore[assignment]  # ty:ignore[invalid-assignment]
 
-        return new_talk
+            async def chained(message: ChatMessage[Any]) -> ChatMessage[Any]:
+                return await execute(transformer, await execute(previous, message))
+
+            self.transform_fn = chained
+        return cast("Talk[TNewData]", self)
 
     @asynccontextmanager
     async def paused(self) -> AsyncGenerator[Self]:

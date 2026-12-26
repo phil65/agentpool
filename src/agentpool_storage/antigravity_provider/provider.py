@@ -16,6 +16,7 @@ from agentpool_config.storage import AntigravityStorageConfig
 from agentpool_storage.antigravity_provider import transcript
 from agentpool_storage.antigravity_provider.store import ConversationStore
 from agentpool_storage.base import StorageProvider
+from agentpool_storage.helpers import newest_messages
 from agentpool_storage.models import ConversationData
 
 
@@ -262,9 +263,9 @@ class AntigravityStorageProvider(StorageProvider):
                 if query.roles and message.role not in query.roles:
                     continue
                 result.append(message)
-                if query.limit and len(result) >= query.limit:
-                    return result
-        return result
+        if len(conversations) > 1:
+            result.sort(key=lambda message: message.timestamp)
+        return newest_messages(result, query.limit)
 
     def _session_counts(self) -> tuple[int, int]:
         infos = self._infos(self._listed())

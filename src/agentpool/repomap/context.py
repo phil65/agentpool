@@ -16,9 +16,11 @@ Future enhancements could include:
 - Custom preview strategies per file type
 """
 
+from posixpath import basename
 from typing import TYPE_CHECKING
 
 from agentpool.log import get_logger
+from agentpool.mime_utils import is_binary_content
 
 
 if TYPE_CHECKING:
@@ -50,19 +52,31 @@ async def get_resource_context(
     Returns:
         Context string if applicable, None if generation fails or path doesn't exist
     """
-    if not path.exists():
-        logger.debug("Path does not exist", path=str(path))
-        return None
+    from upathtools import is_directory
+    from upathtools.filesystems import AsyncLocalFileSystem
 
+    fs = fs or AsyncLocalFileSystem()
     try:
-        if path.is_dir():
+        info = await fs._info(path.as_posix())
+        if await is_directory(fs, dict(info)):
             return await generate_directory_context(
                 path, fs=fs, max_files_to_read=max_files_to_read
             )
         return await generate_file_context(path, fs=fs)
-    except OSError as e:
+    except FileNotFoundError:
+        logger.debug("Path does not exist", path=str(path))
+        return None
+    except Exception as e:  # noqa: BLE001 (each kind of filesystem has its own errors)
         logger.warning("Failed to generate context", path=str(path), error=str(e))
         return None
+
+
+async def read_file(path: Path, fs: AsyncFileSystem | None = None) -> bytes:
+    """The content of a file in ``fs`` (None: the local filesystem)."""
+    from upathtools.filesystems import AsyncLocalFileSystem
+
+    data: bytes | str = await (fs or AsyncLocalFileSystem())._cat_file(path.as_posix())
+    return data.encode() if isinstance(data, str) else data
 
 
 async def generate_directory_context(
@@ -85,6 +99,7 @@ async def generate_directory_context(
     Returns:
         Repository map string or None if generation fails
     """
+    from upathtools import is_directory
     from upathtools.filesystems import AsyncLocalFileSystem
 
     from agentpool.repomap.core import RepoMap
@@ -96,7 +111,12 @@ async def generate_directory_context(
     repo_map = RepoMap(fs, root_path=str(path), max_tokens=4096)
     try:
         # Find all source files in the directory (non-recursive for now)
-        all_files = [i for i in path.iterdir() if i.is_file() and is_language_supported(i.name)]
+        sizes = {
+            path / basename(entry["name"].rstrip("/")): entry.get("size") or 0
+            for entry in await fs._ls(path.as_posix(), detail=True)
+            if not await is_directory(fs, dict(entry))
+        }
+        all_files = [file for file in sizes if is_language_supported(file.name)]
         if not all_files:
             logger.debug("No source files found in directory", path=str(path))
             return f"Directory: {path}\n(No source files found)"
@@ -121,7 +141,7 @@ async def generate_directory_context(
         )
 
         # Generate the map for selected files
-        files_to_analyze = [str(f) for f in selected_files]
+        files_to_analyze = [f.as_posix() for f in selected_files]
         map_content = await repo_map.get_map(files_to_analyze)
         if not map_content:
             logger.warning("Repomap generation returned empty", path=str(path))
@@ -140,12 +160,7 @@ async def generate_directory_context(
         if remaining_files:
             result += "\n\n## Additional files (not analyzed):\n"
             for file in remaining_files:
-                try:
-                    size_kb = file.stat().st_size / 1024
-                    result += f"- {file.name} ({size_kb:.1f} KB)\n"
-                except OSError:
-                    # If stat fails, just show name
-                    result += f"- {file.name}\n"
+                result += f"- {file.name} ({sizes[file] / 1024:.1f} KB)\n"
 
     except OSError as e:
         logger.warning("Failed to generate directory context", path=str(path), error=str(e))
@@ -158,14 +173,14 @@ async def generate_file_context(path: Path, fs: AsyncFileSystem | None = None) -
     """Generate context for a file (outline or content based on size).
 
     Strategy:
-    1. For binary files: Return metadata only (not implemented yet)
+    1. For binary files: Say so, with the size
     2. For large text files (>8KB): Generate outline/structure map
     3. For small text files: Return full content
     4. Fallback: Truncated content with notice
 
     Args:
         path: File path
-        fs: Optional AsyncFileSystem to use (defaults to local file reading)
+        fs: Optional AsyncFileSystem to use (defaults to AsyncLocalFileSystem)
 
     Returns:
         File context string or None if generation fails
@@ -175,13 +190,10 @@ async def generate_file_context(path: Path, fs: AsyncFileSystem | None = None) -
 
     logger.info("Generating file context", path=str(path))
     try:
-        # TODO: Handle binary files with metadata
-        # from mimetypes import guess_type
-        # mime_type = guess_type(str(path))
-        # if is_binary_mime(mime_type):
-        #     return generate_binary_file_metadata(path)
-        # Read file content
-        content = path.read_text(encoding="utf-8", errors="ignore")
+        data = await read_file(path, fs)
+        if is_binary_content(data):
+            return f"(binary file, {len(data)} bytes)"
+        content = data.decode("utf-8", errors="ignore")
         # For large files, try to generate outline
         if len(content) > LARGE_FILE_THRESHOLD:
             logger.info("File is large, generating outline", path=str(path), size=len(content))
@@ -206,10 +218,6 @@ async def generate_file_context(path: Path, fs: AsyncFileSystem | None = None) -
 
 
 # Future enhancements:
-
-# async def generate_binary_file_metadata(path: Path) -> str:
-#     """Generate metadata summary for binary files (images, PDFs, etc.)."""
-#     ...
 
 # async def generate_semantic_preview(path: Path, query: str) -> str:
 #     """Generate preview focused on sections relevant to a query."""

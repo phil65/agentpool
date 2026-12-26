@@ -59,6 +59,12 @@ async def test_with_nodes_keeps_positional_arguments() -> None:
         (None, int | None, True),
         ("a", int | None, False),
         (1, Any, True),
+        (1, float, True),
+        (1, float | None, True),
+        ("1", float, False),
+        (1j, float, False),
+        (1.5, complex, True),
+        (1.5, int, False),
     ],
 )
 def test_value_types_with_generics_and_unions(value: Any, expected: Any, ok: bool) -> None:

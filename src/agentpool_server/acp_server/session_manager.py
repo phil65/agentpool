@@ -65,9 +65,10 @@ class ACPSessionManager:
         """
         self._pool = pool
         self._active: dict[str, ACPSession] = {}
+        self._creating: dict[str, asyncio.Future[None]] = {}
+        """Sessions being created (connecting their MCP servers), not active yet."""
         self.client_closed: set[str] = set()
         """Sessions a client closed (``session/close``): no prompt until one resumes them."""
-        self._lock = asyncio.Lock()
         self._command_update_task: asyncio.Task[None] | None = None
         self.client_mcp = SharedMCPConnections(name="client_mcp")
         """The MCP servers clients send with their sessions, shared by the sessions."""
@@ -254,14 +255,17 @@ class ACPSessionManager:
 
         if session_id is not None:
             await self._closed(session_id)
-        async with self._lock:
-            if session_id is None:
-                session_id = generate_session_id()
-
-            if session_id in self._active:
-                logger.warning("Session ID already exists", session_id=session_id)
-                msg = f"Session {session_id} already exists"
-                raise ValueError(msg)
+        if session_id is None:
+            session_id = generate_session_id()
+        if session_id in self._active or session_id in self._creating:
+            logger.warning("Session ID already exists", session_id=session_id)
+            msg = f"Session {session_id} already exists"
+            raise ValueError(msg)
+        # Only this ID is taken meanwhile: its MCP servers can take long to start, which
+        # other sessions don't wait for
+        created: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._creating[session_id] = created
+        try:
             # Persist session data. A loaded/resumed session keeps its stored record
             # (title, creation time, SDK session id, ...) and only gets refreshed.
             metadata = {"protocol": "acp", "mcp_server_count": len(mcp_servers or [])}
@@ -297,6 +301,9 @@ class ACPSessionManager:
             if acp_agent.closed is True:  # Its disconnect detached the others already
                 self.detach(session, acp_agent)
             logger.info("Created ACP session", session_id=session_id, agent=agent.name)
+        finally:
+            del self._creating[session_id]
+            created.set_result(None)
         return session
 
     def get_session(self, session_id: str) -> ACPSession | None:
@@ -310,8 +317,9 @@ class ACPSessionManager:
             session_id: Session identifier to close
             delete: Whether to also delete from persistent storage
         """
-        async with self._lock:
-            session = self._active.pop(session_id, None)
+        if (creating := self._creating.get(session_id)) is not None:
+            await asyncio.wait({creating})
+        session = self._active.pop(session_id, None)
         self._stop_idle_timer(session_id)
         if session:
             await self._close(session)
@@ -359,9 +367,10 @@ class ACPSessionManager:
         Returns:
             Number of sessions that were closed
         """
-        async with self._lock:
-            sessions = list(self._active.values())
-            self._active.clear()
+        while self._creating:
+            await asyncio.wait(self._creating.values())
+        sessions = list(self._active.values())
+        self._active.clear()
         for session_id in list(self._idle_timers):
             self._stop_idle_timer(session_id)
         closing = [(session, self._closing_now(session.session_id)) for session in sessions]
@@ -406,10 +415,9 @@ class ACPSessionManager:
 
     async def _update_all_sessions_commands(self) -> None:
         """Update available commands for all active sessions."""
-        async with self._lock:
-            for session in self._active.values():
-                try:
-                    await session.send_available_commands_update()
-                except Exception:
-                    msg = "Failed to update commands"
-                    logger.exception(msg, session_id=session.session_id)
+        for session in list(self._active.values()):
+            try:
+                await session.send_available_commands_update()
+            except Exception:
+                msg = "Failed to update commands"
+                logger.exception(msg, session_id=session.session_id)

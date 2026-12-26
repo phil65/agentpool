@@ -14,7 +14,7 @@ import re
 import shlex
 import subprocess
 import time
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 import anyenv
 
@@ -279,11 +279,15 @@ class MypyServer(DiagnosticServer):
                 continue
             try:
                 data = anyenv.load_json(line)
+                end_column = data.get("end_column")
                 diagnostics.append(
                     Diagnostic(
                         file=data.get("file", ""),
                         line=data.get("line", 1),
-                        column=data.get("column", 1),
+                        # The JSON output counts columns from 0 (the text output from 1)
+                        column=data.get("column", 0) + 1,
+                        end_line=data.get("end_line"),
+                        end_column=None if end_column is None else end_column + 1,
                         severity=_severity_from_string(data.get("severity", "error")),
                         message=data.get("message", ""),
                         code=data.get("code"),
@@ -394,6 +398,23 @@ class OxlintServer(DiagnosticServer):
         return diagnostics
 
 
+def _biome_range(location: dict[str, Any]) -> tuple[tuple[int, int], tuple[int | None, int | None]]:
+    """Start and end of a Biome diagnostic, as (line, column)."""
+    if start := location.get("start"):  # since Biome 2.4
+        end = location.get("end") or {}
+        return (start["line"], start["column"]), (end.get("line"), end.get("column"))
+    # Before: byte offsets into the source, which comes along
+    span, source = location.get("span"), location.get("sourceCode")
+    if not span or not isinstance(source, str):
+        return (1, 1), (None, None)
+
+    def position(offset: int) -> tuple[int, int]:
+        lines = source.encode()[:offset].decode(errors="ignore").split("\n")
+        return len(lines), len(lines[-1]) + 1
+
+    return position(span[0]), position(span[1])
+
+
 @dataclass
 class BiomeServer(DiagnosticServer):
     """Biome linter/formatter - Rust-based."""
@@ -408,16 +429,19 @@ class BiomeServer(DiagnosticServer):
 
             data = anyenv.load_json(stdout[json_start:])
             for diag in data.get("diagnostics", []):
-                location = diag.get("location", {})
-                span = location.get("span", [0, 0])
-                path_info = location.get("path", {})
-                file_path = path_info.get("file", "") if isinstance(path_info, dict) else ""
+                location = diag.get("location") or {}
+                path = location.get("path") or ""  # {"file": ...} before Biome 2.4
+                (line, column), (end_line, end_column) = _biome_range(location)
+                # Before Biome 2.4 `message` is a list of markup and `description` the text
+                message = diag.get("description") or diag.get("message")
                 obj = Diagnostic(
-                    file=file_path,
-                    line=1,  # Biome uses byte offsets
-                    column=span[0] if span else 1,
+                    file=path.get("file") or "" if isinstance(path, dict) else path,
+                    line=line,
+                    column=column,
+                    end_line=end_line,
+                    end_column=end_column,
                     severity=_severity_from_string(diag.get("severity", "error")),
-                    message=diag.get("description", ""),
+                    message=message if isinstance(message, str) else "",
                     code=diag.get("category"),
                     source=self.id,
                 )

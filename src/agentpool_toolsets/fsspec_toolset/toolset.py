@@ -32,6 +32,8 @@ from agentpool.tool_impls.list_directory import create_list_directory_tool
 from agentpool.tool_impls.read import create_read_tool
 from agentpool.tools.base import ToolResult  # noqa: TC001
 from agentpool.utils.diffs import get_changed_line_numbers
+from agentpool.utils.file_locks import file_lock
+from agentpool.utils.lines import file_lines
 from agentpool_toolsets.fsspec_toolset.diagnostics import (
     DiagnosticsConfig,
     DiagnosticsManager,
@@ -61,6 +63,9 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 NO_DIFF = "The model's answer has no diff, the file was not changed."
+FILE_CHANGED = (
+    "Another edit has written the file in the meantime, this one was not saved. Try again."
+)
 
 
 def _hunk_not_applied(old_text: list[str], new_text: list[str]) -> ValueError:
@@ -300,35 +305,32 @@ class FSSpecTools(ResourceProvider):
                 await agent_ctx.events.file_operation("write", path=path, success=False, error=msg)
                 return f"Error: {msg}"
 
-            # Check if file exists and overwrite protection
             fs = self._get_fs(agent_ctx)
-            file_exists = await fs._exists(path)
-
-            if file_exists and mode == "w" and not overwrite:
-                msg = (
-                    f"File '{path}' already exists. To overwrite it, you must set overwrite=True. "
-                    f"This is a safety measure to prevent accidental data loss."
+            error: str | None = None
+            previous: str | None = None  # What the file held (the start of the diff, and a revert)
+            async with file_lock(fs, path):
+                file_exists = await fs._exists(path)
+                if file_exists and mode == "w" and not overwrite:  # Overwrite protection
+                    error = (
+                        f"File '{path}' already exists. To overwrite it, you must set "
+                        "overwrite=True. This is a safety measure to prevent accidental data loss."
+                    )
+                elif file_exists:
+                    try:
+                        previous = await self._read(agent_ctx, path)
+                    except Exception as e:  # noqa: BLE001  # Any backend's error
+                        if mode == "a":  # Appending needs what is there: never replace it
+                            error = f"Cannot append to {path}: reading it failed: {e}"
+                        # Else unreadable: shown as new
+                if error is None:
+                    if mode == "a" and previous is not None:
+                        content = previous + content
+                    await self._write(agent_ctx, path, content)
+            if error is not None:
+                await agent_ctx.events.file_operation(
+                    "write", path=path, success=False, error=error
                 )
-                await agent_ctx.events.file_operation("write", path=path, success=False, error=msg)
-                return f"Error: {msg}"
-
-            # What the file held (the diff's, and a revert's, starting point)
-            previous: str | None = None
-            if file_exists:
-                try:
-                    previous = await self._read(agent_ctx, path)
-                except Exception as e:  # noqa: BLE001  # Any backend's error
-                    if mode == "a":  # Appending needs what is there: never replace it
-                        msg = f"Cannot append to {path}: reading it failed: {e}"
-                        await agent_ctx.events.file_operation(
-                            "write", path=path, success=False, error=msg
-                        )
-                        return f"Error: {msg}"
-                    previous = None  # Unreadable: shown as new
-            if mode == "a" and previous is not None:
-                content = previous + content
-
-            await self._write(agent_ctx, path, content)
+                return f"Error: {error}"
             await agent_ctx.events.tool_call_progress(
                 title=f"Wrote: {path}",
                 items=[DiffContentItem(path=path, old_text=previous, new_text=content)],
@@ -438,26 +440,31 @@ class FSSpecTools(ResourceProvider):
             if old_str == new_str:
                 return f"Error: old_string and new_string must be different: {old_str!r}"
 
-        try:  # Read current file content
-            original_content = await self._read(agent_ctx, path)
-            # Apply all replacements sequentially
-            new_content = original_content
-            # line_hint only makes sense for single replacements
-            hint = line_hint if len(replacements) == 1 else None
-            for old_str, new_str in replacements:
-                try:
-                    result = replace_content(
-                        new_content, old_str, new_str, replace_all, line_hint=hint
-                    )
-                    new_content = result.content
-                except (RetryableError, ValueError) as e:
-                    error_msg = f"Edit failed on replacement {old_str!r}: {e}"
-                    await agent_ctx.events.file_operation(
-                        "edit", path=path, success=False, error=error_msg
-                    )
-                    return error_msg
+        # line_hint only makes sense for single replacements
+        hint = line_hint if len(replacements) == 1 else None
+        error_msg: str | None = None
+        try:
+            async with file_lock(self._get_fs(agent_ctx), path):
+                original_content = await self._read(agent_ctx, path)
+                # Apply all replacements sequentially
+                new_content = original_content
+                for old_str, new_str in replacements:
+                    try:
+                        result = replace_content(
+                            new_content, old_str, new_str, replace_all, line_hint=hint
+                        )
+                        new_content = result.content
+                    except (RetryableError, ValueError) as e:
+                        error_msg = f"Edit failed on replacement {old_str!r}: {e}"
+                        break
+                else:
+                    await self._write(agent_ctx, path, new_content)
+            if error_msg is not None:
+                await agent_ctx.events.file_operation(
+                    "edit", path=path, success=False, error=error_msg
+                )
+                return error_msg
 
-            await self._write(agent_ctx, path, new_content)
             success_msg = f"Successfully edited {Path(path).name}: {description}"
             changed_line_numbers = get_changed_line_numbers(original_content, new_content)
             if lines_changed := len(changed_line_numbers):
@@ -533,68 +540,73 @@ class FSSpecTools(ResourceProvider):
         await agent_ctx.events.tool_call_start(title=msg, kind="edit", locations=[path])
 
         try:
-            # Read original content
-            original_content = await self._read(agent_ctx, path)
-            lines = original_content.splitlines(keepends=True)
-            total_lines = len(lines)
-            match start:
-                case int() if start < 1:
-                    raise ValueError(f"start line must be >= 1, got {start}")  # noqa: TRY301
-                case int():
-                    start_line = start
-                case _:  # Find unique occurrence of string (raises ValueError if not found/unique)
-                    start_line = self._find_unique_line(lines, start, "start")
+            async with file_lock(self._get_fs(agent_ctx), path):
+                # Read original content
+                original_content = await self._read(agent_ctx, path)
+                lines = file_lines(original_content, keepends=True)
+                total_lines = len(lines)
+                match start:
+                    case int() if start < 1:
+                        raise ValueError(f"start line must be >= 1, got {start}")  # noqa: TRY301
+                    case int():
+                        start_line = start
+                    case _:  # Find unique occurrence (raises ValueError if not found/unique)
+                        start_line = self._find_unique_line(lines, start, "start")
 
-            match end:
-                case int() if end < start_line:
-                    raise ValueError(f"end line {end} must be >= start line {start_line}")  # noqa: TRY301
-                case int():
-                    end_line = end
-                case _:  # Find unique occurrence of string (raises ValueError if not found/unique)
-                    end_line = self._find_first_after(lines, end, start_line, "end")
+                match end:
+                    case int() if end < start_line:
+                        raise ValueError(f"end line {end} must be >= start line {start_line}")  # noqa: TRY301
+                    case int():
+                        end_line = end
+                    case _:  # Find unique occurrence (raises ValueError if not found/unique)
+                        end_line = self._find_first_after(lines, end, start_line, "end")
 
-            # Validate range
-            if end_line > total_lines:
-                raise ValueError(f"end_line {end_line} exceeds file length {total_lines}")  # noqa: TRY301
+                # Validate range
+                if end_line > total_lines:
+                    raise ValueError(f"end_line {end_line} exceeds file length {total_lines}")  # noqa: TRY301
 
-            # Convert to 0-based indexing for array access
-            start_idx = start_line - 1
-            end_idx = end_line  # end_line is inclusive, but list slice is exclusive
-            # Compile regex pattern
-            regex = re.compile(pattern)
-            # Guard against patterns that match empty strings more than once per
-            # line (e.g. .*, [\s\S]*, \d*, $): subn replaces both the actual content
-            # AND the empty string after it, duplicating the replacement. Zero-width
-            # anchors that match once per line (e.g. ^) are fine.
-            if replacement and regex.match("") is not None and regex.subn("", "x\n")[1] > 1:
-                raise ModelRetry(  # noqa: TRY301
-                    f"Pattern {pattern!r} matches the empty string, which causes "
-                    "duplicate replacements per line. Use a non-optional quantifier "
-                    "(e.g. '.+' instead of '.*') or an anchored pattern (e.g. '^')."
+                # Convert to 0-based indexing for array access
+                start_idx = start_line - 1
+                end_idx = end_line  # end_line is inclusive, but list slice is exclusive
+                # Compile regex pattern
+                regex = re.compile(pattern)
+                # Guard against patterns that match empty strings more than once per
+                # line (e.g. .*, [\s\S]*, \d*, $): subn replaces both the actual content
+                # AND the empty string after it, duplicating the replacement. Zero-width
+                # anchors that match once per line (e.g. ^) are fine.
+                if replacement and regex.match("") is not None and regex.subn("", "x\n")[1] > 1:
+                    raise ModelRetry(  # noqa: TRY301
+                        f"Pattern {pattern!r} matches the empty string, which causes "
+                        "duplicate replacements per line. Use a non-optional quantifier "
+                        "(e.g. '.+' instead of '.*') or an anchored pattern (e.g. '^')."
+                    )
+                # Apply replacements to the specified line range
+                modified_count = 0
+                replacement_count = 0
+                for i in range(start_idx, end_idx):
+                    original = lines[i]
+                    modified, num_subs = regex.subn(replacement, original, count=count)
+                    if num_subs > 0:
+                        lines[i] = modified
+                        modified_count += 1
+                        replacement_count += num_subs
+
+                # Build new content
+                new_content = "".join(lines)
+                if modified_count:  # Write back
+                    await self._write(agent_ctx, path, new_content)
+            place = f"lines {start_line}-{end_line} in {Path(path).name}"
+            if not modified_count:
+                error_msg = f"No match for {pattern!r} in {place}, the file was not changed"
+                await agent_ctx.events.file_operation(
+                    "edit", path=path, success=False, error=error_msg
                 )
-            # Apply replacements to the specified line range
-            modified_count = 0
-            replacement_count = 0
-            for i in range(start_idx, end_idx):
-                original = lines[i]
-                modified, num_subs = regex.subn(replacement, original, count=count)
-                if num_subs > 0:
-                    lines[i] = modified
-                    modified_count += 1
-                    replacement_count += num_subs
-
-            # Build new content
-            new_content = "".join(lines)
-            # Write back
-            await self._write(agent_ctx, path, new_content)
+                return error_msg
             # Build success message
             success_msg = (
-                f"Successfully applied regex to lines {start_line}-{end_line} in {Path(path).name}"
+                f"Successfully applied regex to {place}"
+                f" ({modified_count} lines modified, {replacement_count} replacements)"
             )
-            if modified_count > 0:
-                success_msg += (
-                    f" ({modified_count} lines modified, {replacement_count} replacements)"
-                )
 
             # Emit file edit event for diff display
             await agent_ctx.events.file_edit_progress(
@@ -685,7 +697,25 @@ class FSSpecTools(ResourceProvider):
             content = content.encode()
         await self._get_fs(agent_ctx)._pipe_file(path, content)
 
-    async def agentic_edit(  # noqa: D417, PLR0915
+    async def _save_edit(
+        self, agent_ctx: AgentContext, path: str, before: str | None, content: str
+    ) -> None:
+        """Write a file if it still has the text ``before`` (None: if there is still no file).
+
+        Raises:
+            ValueError: If somebody else has written it since
+        """
+        fs = self._get_fs(agent_ctx)
+        async with file_lock(fs, path):
+            if before is None:
+                changed = await fs._exists(path)
+            else:
+                changed = await self._read(agent_ctx, path) != before
+            if changed:
+                raise ValueError(FILE_CHANGED)
+            await self._write(agent_ctx, path, content)
+
+    async def agentic_edit(  # noqa: D417
         self,
         run_ctx: RunContext,
         agent_ctx: AgentContext,
@@ -741,20 +771,9 @@ class FSSpecTools(ResourceProvider):
 
         agent = agent_ctx.native_agent
         # Create forked message history from current conversation
-        # This preserves full context while isolating the edit's messages
-        # We need BOTH:
-        # 1. Stored history (previous runs) from agent.conversation
-        # 2. Current run messages from run_ctx.messages (not yet stored)
-        stored_history = agent.conversation.get_history()
-        # Build complete message list. Add stored history from previous runs
+        # This preserves full context while isolating the edit's messages.
+        # run_ctx.messages holds the earlier turns of the conversation and the current run.
         all_messages: list[ModelRequest | ModelResponse] = []
-        for chat_msg in stored_history:
-            all_messages.extend(chat_msg.messages)
-
-        # Add current run's messages (not yet in stored history)
-        # But exclude the last message if it contains the current agentic_edit tool call
-        # to avoid the sub-agent seeing "I'm calling agentic_edit" in its context
-
         # Tool calls of the current run without a result yet (this agentic_edit call
         # and any calls made in parallel to it) are left out: providers reject a
         # history with unanswered tool calls, and the edit agent must not see itself.
@@ -801,7 +820,8 @@ class FSSpecTools(ResourceProvider):
                 )
 
             # Write the new content to file
-            await self._write(agent_ctx, path, new_content)
+            before = None if mode == "create" else original_content
+            await self._save_edit(agent_ctx, path, before, new_content)
             # Build success message
             original_lines = len(original_content.splitlines()) if original_content else 0
             new_lines = len(new_content.splitlines())

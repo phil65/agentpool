@@ -240,6 +240,8 @@ def _matches_type(value: Any, expected: Any) -> bool:
     check = origin or expected
     if expected is None or check is type(None):
         return value is None
+    if check is float or check is complex:  # Type checkers accept these, too (PEP 484)
+        return isinstance(value, int | float | check)
     return not isinstance(check, type) or isinstance(value, check)  # Unknown: not checked
 
 

@@ -526,7 +526,7 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
 
         # Check if it's a variant
         if self.agent_pool and model in self.agent_pool.manifest.model_variants:
-            config = self.agent_pool.manifest.model_variants[model]
+            config = self.agent_pool.manifest.resolve_model(model)
             return config.get_model(), config.get_model_settings()
         # Regular model string - no settings
         return infer_model(model), None

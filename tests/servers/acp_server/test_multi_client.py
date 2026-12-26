@@ -132,7 +132,8 @@ async def test_every_client_sees_the_turns_and_can_prompt(tmp_path: Any) -> None
         server.connect() as (second_conn, second),
     ):
         sid = await _new(first_conn, tmp_path)
-        await asyncio.sleep(0.1)  # Its own setup updates (the commands) are in
+        # Its own setup update is in
+        await first.wait_for(lambda c: bool(c.of(v2.AvailableCommandsUpdate)))
         before = len(first.log)
         await second_conn.resume_session(_resume(sid, str(tmp_path)))
         assert len(server.session(sid).connections) == 2

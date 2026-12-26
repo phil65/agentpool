@@ -473,7 +473,8 @@ class MemoryStorageProvider(StorageProvider):
         return None
 
     async def delete_session(self, session_id: str) -> bool:
-        """Delete a session from memory."""
+        """Delete a session and its messages from memory."""
+        self.messages = [m for m in self.messages if m.session_id != session_id]
         original_count = len(self.conversations)
         self.conversations = [c for c in self.conversations if c["id"] != session_id]
         return len(self.conversations) < original_count

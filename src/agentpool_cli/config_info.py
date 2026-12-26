@@ -37,12 +37,16 @@ def show_config(
             t.echo(f"  {source_name}: {path_str} [{status}]")
 
         t.echo()
-        try:
-            resolved = resolve_config(explicit_path=explicit_path)
-        except ValueError as e:
-            t.echo(f"Error resolving config: {e}", err=True)
-            raise t.Exit(1) from e
 
+    try:
+        resolved = resolve_config(explicit_path=explicit_path)
+    except ValueError as e:
+        t.echo(f"Error resolving config: {e}", err=True)
+        raise t.Exit(1) from e
+    for warning in resolved.warnings:
+        t.echo(f"Warning: {warning}", err=True)
+
+    if format_output == "text":
         t.echo("Loaded Layers:")
         t.echo("-" * 40)
         if not resolved.layers:
@@ -63,10 +67,7 @@ def show_config(
 
         result = {
             "search_paths": {name: str(path) if path else None for name, path in search_paths},
-            "layers": [
-                {"source": layer.source, "path": layer.path}
-                for layer in resolve_config(explicit_path=explicit_path).layers
-            ],
+            "layers": [{"source": layer.source, "path": layer.path} for layer in resolved.layers],
         }
         if format_output == "json":
             t.echo(anyenv.dump_json(result, indent=True))

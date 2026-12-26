@@ -47,8 +47,11 @@ COMMAND_PREFIXES = ("/", "!")
 
 
 def parse_command(text: str) -> str | None:
-    """The chat command of a message (``new``, ``help``, ...), None for other text."""
-    stripped = text.strip()
+    """The chat command in a message's first line (``new``, ``help``, ...), None for other text.
+
+    Below it, an email has greetings and a name.
+    """
+    stripped = text.strip().partition("\n")[0].rstrip()
     if not stripped or stripped[0] not in COMMAND_PREFIXES or " " in stripped:
         return None
     command = stripped[1:].split("@", 1)[0].lower()  # Telegram: /new@my_bot
@@ -188,7 +191,7 @@ class ChatServer(BaseServer):
             self.log.exception("Chat channel stopped", channel=channel.name)
         else:
             self.log.info("Chat channel ended", channel=channel.name)
-        finally:  # Nothing is delivered to it anymore (cron results stay in their sessions)
+        finally:  # Nothing is delivered to it anymore (cron results wait for the next run)
             unregister_chat_channel(channel.name, channel)
 
     # --- Messages ---------------------------------------------------------------------
@@ -253,7 +256,10 @@ class ChatServer(BaseServer):
         if parse_command(message.text) == "new":
             session_id = self.session_ids.start_new(chat.address)
             self.log.info("Chat started over", chat=str(chat.address), session_id=session_id)
-            await chat.channel.send_text(chat_id, "Started a new conversation.")
+            text = "Started a new conversation."
+            if "\n" in message.text.strip():  # Maybe more than a greeting and a name
+                text += " What you wrote below the command was not read."
+            await chat.channel.send_text(chat_id, text)
             return
         agent = self.agent_for(chat.channel)
         session = await self.open_session(agent, chat.address)

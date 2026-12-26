@@ -169,6 +169,7 @@ async def read_items(
     """The thread's items after position ``after``, oldest first, all pages in one result.
 
     ``activity`` has every item, ``messages`` only the user's and the agent's messages.
+    Messages are whole, other items can be cut off (``text_truncated``).
     ``nextPosition`` is the position of a page's last item: the next page starts after it.
     """
     from pyt3client.models.tools import THREAD_READ
@@ -177,7 +178,35 @@ async def read_items(
     while read.has_more and read.next_position is not None:
         page = await client.call(THREAD_READ, read_input(thread_id, read.next_position, view))
         read = page.model_copy(update={"items": [*read.items, *page.items]})
-    return read
+    items = [
+        item.model_copy(update={"text": await _whole_text(client, thread_id, item)})
+        if item.type in MESSAGE_ITEM_TYPES and item.text_truncated
+        else item
+        for item in read.items
+    ]
+    return read.model_copy(update={"items": items})
+
+
+async def _whole_text(client: T3Client, thread_id: str, item: DatedItem) -> str:
+    """The text of an item that a read has cut off."""
+    from pyt3client.models.tools import THREAD_READ, ThreadReadInput
+
+    text = item.text or ""
+    offset = item.next_text_offset
+    while offset is not None:
+        params = ThreadReadInput(
+            thread_id=thread_id,
+            item_id=item.item_id,
+            text_offset=offset,
+            max_chars_per_item=MAX_ITEM_CHARS,
+        )
+        read = await client.call(THREAD_READ, params)
+        part = next((part for part in read.items if part.item_id == item.item_id), None)
+        if part is None or not part.text:
+            break
+        text += part.text
+        offset = part.next_text_offset if part.text_truncated else None
+    return text
 
 
 async def read_messages(

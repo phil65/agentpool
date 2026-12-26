@@ -9,6 +9,11 @@ Does NOT wire providers into ToolManager — that happens externally.
 
 Lives on `MessageNode` (every agent has one) and on `AgentPool` / `BaseTeam`.
 
+A server that can't be reached at the start, or whose connection is lost (the process ended,
+the HTTP server was restarted), is connected again in the background: at once, then with
+growing pauses of up to 5 minutes. Meanwhile its status is `failed`, and it offers nothing.
+A list the server fails to send isn't cached: it is asked for again.
+
 ### ToolManager (`agentpool.tools.manager`)
 Manages local tools + external resource providers. MCP tools become available when
 someone adds the MCPManager's aggregating provider to the ToolManager.

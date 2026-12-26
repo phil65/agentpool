@@ -29,6 +29,37 @@ ACCEPTED_SUBTYPES = frozenset({None, "file_share", "thread_broadcast"})
 """Message subtypes of people writing (others: edits, joins, bots)."""
 
 
+TRANSIENT_ERRORS = frozenset({
+    "ratelimited",
+    "internal_error",
+    "fatal_error",
+    "service_unavailable",
+    "request_timeout",
+})
+"""Errors of Slack that pass (others: a wrong token, a missing permission)."""
+
+
+def _wait_after(error: Exception) -> float | None:
+    """The least seconds to wait before connecting again, None if that can't help."""
+    from aiohttp import ClientError
+    from slack_sdk.errors import SlackApiError
+    from slack_sdk.web.async_slack_response import AsyncSlackResponse
+    from websockets.exceptions import WebSocketException
+
+    match error:
+        case SlackApiError(response=AsyncSlackResponse() as response):
+            data = response.data if isinstance(response.data, dict) else {}
+            # Without an error of Slack, a proxy or the like answered
+            if (name := data.get("error")) is not None and name not in TRANSIENT_ERRORS:
+                return None
+            retry_after = str((response.headers or {}).get("Retry-After", ""))
+            return float(retry_after) if retry_after.isdecimal() else 0.0
+        case SlackApiError() | ClientError() | WebSocketException() | OSError():
+            return 0.0  # An answer that isn't readable, or none
+        case _:
+            return None
+
+
 class SlackChannel(ChatChannel):
     """A Slack app over Socket Mode: no public address needed.
 
@@ -53,13 +84,18 @@ class SlackChannel(ChatChannel):
         from slack_sdk.web.async_client import AsyncWebClient
 
         web = AsyncWebClient(token=self.config.bot_token.get_secret_value())
-        auth = await web.auth_test()  # Fails on a bad token: fatal
+        auth = await self.connecting(web.auth_test, _wait_after)  # Fails on a bad token
         self.web, self.bot_user_id = web, auth.get("user_id")
         client = SocketModeClient(self.config.app_token.get_secret_value(), web_client=web)
         client.socket_mode_request_listeners.append(self._on_request)
-        await client.connect()  # Reconnects by itself (auto_reconnect_enabled)
-        self.log.info("Slack app connected", bot_user_id=self.bot_user_id)
+
+        async def connect() -> None:
+            client.wss_uri = None  # Each address is for one connection
+            await client.connect()
+
         try:
+            await self.connecting(connect, _wait_after)  # Then it reconnects by itself
+            self.log.info("Slack app connected", bot_user_id=self.bot_user_id)
             await asyncio.Event().wait()  # Until the server stops the channel
         finally:
             self.web = None

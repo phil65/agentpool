@@ -17,7 +17,7 @@ AgentPool integrates with leading observability platforms:
 - **Logfire**: Pydantic's observability platform with native support for structured logging
 - **Langsmith**: LangChain's tracing and evaluation platform
 - **AgentOps**: Specialized platform for agent monitoring and analytics
-- **Arize Phoenix**: Open-source observability for LLM applications
+- **Arize**: Observability for LLM applications (`space_key` is the ID of the space, `model_id` the name of the project)
 - **Custom**: Integrate your own observability solution
 
 These integrations provide automatic instrumentation of agent operations, capturing traces, spans, and metrics without code changes.

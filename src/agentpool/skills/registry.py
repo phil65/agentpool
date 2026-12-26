@@ -101,7 +101,7 @@ class SkillsRegistry(BaseRegistry[str, Skill]):
             try:
                 # Parse the content read above: skill_dir_path may live on an async
                 # filesystem (e.g. the ACP client's) that can't be read synchronously.
-                skill = Skill.from_skill_md(skill_dir_path, content.decode("utf-8"))
+                skill = Skill.from_skill_md(skill_dir_path, content.decode("utf-8-sig"))
                 self.register(skill.name, skill, replace=True)
             except Exception as e:  # noqa: BLE001
                 logger.warning(

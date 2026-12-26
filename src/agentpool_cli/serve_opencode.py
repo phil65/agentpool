@@ -76,10 +76,10 @@ def opencode_command(
         resolved = resolve_config(explicit_path=config, fallback_config=CLAUDE_CODE_ASSISTANT)
     except ValueError as e:
         raise t.BadParameter(str(e)) from e
+    for warning in resolved.warnings:
+        t.echo(f"Warning: {warning}", err=True)
     try:
-        manifest = AgentsManifest.model_validate(resolved.data)
-        if resolved.primary_path:
-            manifest = manifest.model_copy(update={"config_file_path": resolved.primary_path})
+        manifest = AgentsManifest.from_resolved_config(resolved)
     except Exception as e:
         raise t.BadParameter(f"Invalid merged configuration: {e}") from e
 

@@ -2,7 +2,7 @@
 
 from abc import abstractmethod
 import asyncio
-from contextlib import AsyncExitStack, contextmanager, nullcontext, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 import os
@@ -38,7 +38,14 @@ from agentpool.utils.time_utils import get_now
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Awaitable, Callable, Generator, Sequence
+    from collections.abc import (
+        AsyncGenerator,
+        AsyncIterator,
+        Awaitable,
+        Callable,
+        Generator,
+        Sequence,
+    )
     from contextlib import AbstractAsyncContextManager
     from datetime import datetime
     from types import TracebackType
@@ -96,6 +103,17 @@ if TYPE_CHECKING:
 
 
 logger = get_logger(__name__)
+
+
+@dataclass(eq=False)
+class _HeldTurn:
+    """That the code in this context holds an agent's ``session_turn``, until it is over."""
+
+    agent: BaseAgent[Any, Any]
+    active: bool = True
+
+
+_held_turns: ContextVar[tuple[_HeldTurn, ...]] = ContextVar("held_turns", default=())
 
 # Literal type for all agent types
 type AgentTypeLiteral = Literal[
@@ -412,10 +430,25 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         Agents with ``capabilities.concurrent_sessions`` (native agents) run each session on
         its own history and turn state, so there is nothing to hold. Others have one
         native session per instance: their turns of different sessions run one at a time.
+        What runs as part of a turn (a team with this agent that ``/spawn`` starts) can hold
+        it again.
         """
         if self.capabilities.concurrent_sessions:
             return nullcontext()
-        return self._session_turn_lock
+        if any(held.agent is self and held.active for held in _held_turns.get()):
+            return nullcontext()
+        return self._hold_session_turn()
+
+    @asynccontextmanager
+    async def _hold_session_turn(self) -> AsyncGenerator[None]:
+        async with self._session_turn_lock:
+            held = _HeldTurn(self)
+            # Not reset: a generator can end in another context than it started in
+            _held_turns.set((*(h for h in _held_turns.get() if h.active), held))
+            try:
+                yield
+            finally:
+                held.active = False
 
     def turn_session(self, session_id: str | None = None) -> Session | None:
         """The session whose turn is running: ``session_id``'s, else the one in this context.
@@ -800,9 +833,21 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
             layers.append(self.agent_pool.vfs_registry.get_fs())
         return OverlayFileSystem(filesystems=layers)
 
+    async def clear_conversation(self) -> None:
+        """Clear the conversation of the session acting, its stored messages included."""
+        await self._history.clear()
+        if self.enable_db_logging and self.storage and (session_id := self._acting_session_id):
+            await self.storage.delete_session_messages(session_id)
+
     async def reset(self) -> None:
-        """Reset agent state (conversation history and tool states)."""
-        await self.conversation.clear()
+        """Reset agent state (history of the session acting, and tool states).
+
+        What storage has of the conversation stays (see :meth:`clear_conversation`).
+        """
+        await self._reset(self._history)
+
+    async def _reset(self, history: MessageHistory) -> None:
+        await history.clear()
         await self.tools.reset_states()
         event = self.AgentReset(agent_name=self.name)
         await self.agent_reset.emit(event)
@@ -827,7 +872,7 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         from agentpool.sessions import SessionData, SessionOverrides
         from agentpool.utils.identifiers import generate_session_id
 
-        await self.reset()
+        await self._reset(self.conversation)
         self.session_id = None
         self._default_session.data = SessionData(
             session_id=generate_session_id(),

@@ -239,6 +239,9 @@ def acp_command(  # noqa: PLR0915
         resolved = resolve_config(explicit_path=config, fallback_config=ACP_ASSISTANT)
     except ValueError as e:
         raise t.BadParameter(str(e)) from e
+    for warning in resolved.warnings:
+        t.echo(f"Warning: {warning}", err=True)
+        logger.warning(warning)
 
     # Log which config layers were used
     if resolved.layers:
@@ -249,9 +252,7 @@ def acp_command(  # noqa: PLR0915
 
     # Load manifest from merged config data
     try:
-        manifest = AgentsManifest.model_validate(resolved.data)
-        if resolved.primary_path:
-            manifest = manifest.model_copy(update={"config_file_path": resolved.primary_path})
+        manifest = AgentsManifest.from_resolved_config(resolved)
     except Exception as e:
         raise t.BadParameter(f"Invalid merged configuration: {e}") from e
 

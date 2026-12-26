@@ -61,6 +61,11 @@ def _any_case(text: str) -> str:
     return f"%{re.sub(r'[^\x00-\x7f]', '_', escaped)}%"
 
 
+def _without_nul(text: str) -> str:
+    """``text`` with NUL characters replaced: PostgreSQL can't store them."""
+    return text.replace("\x00", "\N{REPLACEMENT CHARACTER}")
+
+
 class SQLModelProvider(StorageProvider):
     """Storage provider using SQLModel.
 
@@ -87,18 +92,10 @@ class SQLModelProvider(StorageProvider):
         Args:
             auto_migrate: Whether to automatically run Alembic migrations
         """
-        from sqlmodel import SQLModel
+        from agentpool_storage.sql_provider.utils import init_database
 
-        from agentpool_storage.sql_provider.utils import run_alembic_migrations
-
-        if auto_migrate:
-            # Run migrations first (handles schema changes for existing DBs)
-            async with self.engine.begin() as conn:
-                await conn.run_sync(run_alembic_migrations)
-
-        # Always ensure all tables exist (creates new tables, no-op for existing)
         async with self.engine.begin() as conn:
-            await conn.run_sync(SQLModel.metadata.create_all)
+            await conn.run_sync(init_database, migrate=auto_migrate)
 
     async def __aenter__(self) -> Self:
         """Initialize async database resources."""
@@ -145,7 +142,7 @@ class SQLModelProvider(StorageProvider):
                 session_id=message.session_id or "",
                 id=message.message_id,
                 parent_id=message.parent_id,
-                content=str(message.content),
+                content=_without_nul(str(message.content)),
                 role=message.role,
                 name=message.name,
                 model=message.model_name,
@@ -377,7 +374,7 @@ class SQLModelProvider(StorageProvider):
             history = CommandHistory(
                 session_id=session_id,
                 agent_name=agent_name,
-                command=command,
+                command=_without_nul(command),
                 context_type=context_type.__name__ if context_type else None,
                 context_metadata=metadata or {},
             )
@@ -722,10 +719,13 @@ class SQLModelProvider(StorageProvider):
             return [_session_data(row) for row in result.scalars().all()]
 
     async def delete_session(self, session_id: str) -> bool:
-        """Delete a session."""
+        """Delete a session and its messages."""
         from sqlalchemy import delete
 
         async with AsyncSession(self.engine) as session:
+            await session.execute(
+                delete(Message).where(Message.session_id == session_id)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+            )
             stmt = delete(Conversation).where(Conversation.id == session_id)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
             result = await session.execute(stmt)
             await session.commit()

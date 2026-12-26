@@ -87,7 +87,7 @@ def is_binary_mime(mime_type: str | None) -> bool:
     Returns:
         True if the MIME type is definitely binary
     """
-    if mime_type is None:
+    if mime_type is None or mime_type.endswith("+xml"):  # e.g. SVG, an image made of text
         return False
     return any(mime_type.startswith(prefix) for prefix in BINARY_MIME_PREFIXES)
 

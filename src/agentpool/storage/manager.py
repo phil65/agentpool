@@ -98,6 +98,9 @@ class StorageManager:
         else:
             self.providers = [self._create_provider(cfg) for cfg in self.config.effective_providers]
         self._session_logged: set[str] = set()  # Track logged conversations for idempotency
+        self._untold_failures: dict[str, dict[StorageProvider, str]] = {}
+        """Per session, the providers a write failed in, with the kind of error."""
+        self._told_failures: set[tuple[str, StorageProvider]] = set()
 
     async def __aenter__(self) -> Self:
         """Initialize all providers."""
@@ -231,24 +234,45 @@ class StorageManager:
         what: str,
         providers: Sequence[StorageProvider],
         write: Callable[[StorageProvider], Awaitable[Any]],
-        **log_context: Any,
+        *,
+        session_id: str | None,
     ) -> None:
         """Run ``write`` for each provider at once; a failing one is logged, not raised.
 
         Writes come after the work they record (a finished turn): one broken provider
         (disk full, a locked database) neither fails it nor keeps the others from writing.
+        The session's user is told (``untold_failures``).
         """
 
         async def write_one(provider: StorageProvider) -> None:
             try:
                 await write(provider)
-            except Exception:
+            except Exception as e:
                 name = provider.__class__.__name__
                 logger.exception(
-                    "Storage provider failed", write=what, provider=name, **log_context
+                    "Storage provider failed", write=what, provider=name, session_id=session_id
                 )
+                if session_id is None:
+                    return
+                # The kind of error only: its text may hold what was to be written. A database
+                # driver's error under SQLAlchemy's says more.
+                if (session_id, provider) not in self._told_failures:
+                    kind = type(getattr(e, "orig", None) or e).__name__
+                    self._untold_failures.setdefault(session_id, {})[provider] = kind
+            else:
+                if session_id is not None:
+                    self._told_failures.discard((session_id, provider))
 
         await asyncio.gather(*(write_one(provider) for provider in providers))
+
+    def untold_failures(self, session_id: str) -> list[str]:
+        """Providers that failed to store something of a session, for a notice to its user.
+
+        Each one is named once, until a write of the session succeeds.
+        """
+        failures = self._untold_failures.pop(session_id, {})
+        self._told_failures |= {(session_id, provider) for provider in failures}
+        return [f"{provider.config.type} ({kind})" for provider, kind in failures.items()]
 
     @method_spawner
     async def log_message(self, message: ChatMessage[Any]) -> None:
@@ -331,6 +355,8 @@ class StorageManager:
 
         # For short prompts, use them directly as title (like Claude Code)
         if prompt_length < 60:  # noqa: PLR2004
+            if await self._has_title(session_id):  # Set by the user, say
+                return
             logger.info("Using short prompt as title", session_id=session_id, title=initial_prompt)
             await self.update_session_title(session_id, initial_prompt)
         # For longer prompts, generate semantic title if model configured
@@ -426,6 +452,13 @@ class StorageManager:
             limit=limit,
             current_session_only=current_session_only,
         )
+
+    async def _has_title(self, session_id: str) -> bool:
+        """Whether the session has a title already (not if none can be looked up)."""
+        try:
+            return bool(await self.get_session_title(session_id))
+        except Exception:  # noqa: BLE001
+            return False
 
     async def update_session_title(self, session_id: str, title: str) -> None:
         """Update conversation title in all providers.
@@ -956,7 +989,10 @@ class StorageManager:
 
     @method_spawner
     async def load_session(self, session_id: str) -> SessionData | None:
-        """Load session data by ID from the first provider that stores sessions.
+        """Load session data by ID from the first provider that has the session.
+
+        Besides the first one with this method only those that sessions are saved to are
+        asked: the session can be from before another provider was put first.
 
         Args:
             session_id: Session identifier
@@ -964,9 +1000,16 @@ class StorageManager:
         Returns:
             Session data if found, None otherwise (also without such a provider)
         """
-        if (provider := self._session_provider("load_session")) is None:
-            return None
-        return await provider.load_session(session_id)
+        from agentpool_storage.base import StorageProvider
+
+        first = self._session_provider("load_session")
+        for provider in self.providers:
+            saves = type(provider).save_session is not StorageProvider.save_session
+            if not saves and provider is not first:
+                continue
+            if (data := await provider.load_session(session_id)) is not None:
+                return data
+        return None
 
     @method_spawner
     async def delete_session(self, session_id: str) -> bool:
