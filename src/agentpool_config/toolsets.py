@@ -108,12 +108,17 @@ class OpenAPIToolsetConfig(BaseToolsetConfig):
     )
     """Optional base URL for API requests, overrides the one in spec."""
 
+    headers: dict[str, str] | None = Field(default=None, title="HTTP headers")
+    """Headers for API operations. Values can reference environment variables with ``${VAR}``."""
+
     def _get_provider(self) -> ResourceProvider:
         """Create OpenAPI tools provider from this config."""
+        from agentpool.utils.env_refs import expand_env_refs
         from agentpool_toolsets.openapi import OpenAPITools
 
         base_url = str(self.base_url) if self.base_url else ""
-        return OpenAPITools(spec=self.spec, base_url=base_url)
+        headers = expand_env_refs(self.headers) if self.headers else None
+        return OpenAPITools(spec=self.spec, base_url=base_url, headers=headers)
 
 
 class EntryPointToolsetConfig(BaseToolsetConfig):

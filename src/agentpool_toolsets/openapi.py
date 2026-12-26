@@ -2,6 +2,7 @@
 
 import inspect
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from schemez.openapi.callable_factory import OpenAPICallableFactory
 from schemez.openapi.loader import load_openapi_spec, parse_operations
@@ -50,6 +51,28 @@ def _parameters_schema(parameters: list[dict[str, Any]]) -> ToolParameters:
         properties[param["name"]] = schema
     required = dict.fromkeys(p["name"] for p in parameters if p.get("required"))
     return {"type": "object", "properties": properties, "required": list(required)}
+
+
+def _server_url(spec: dict[str, Any], source: str) -> str:
+    """Resolve the document's default API server for a generated operation."""
+    if spec.get("swagger") == "2.0":
+        document = urlsplit(source)
+        scheme = (spec.get("schemes") or [document.scheme])[0]
+        host = spec.get("host", document.netloc)
+        url = urlunsplit((scheme, host, spec.get("basePath", ""), "", ""))
+    else:
+        # OpenAPI 3 defaults to the document's origin when servers is absent or empty.
+        server: dict[str, Any] = (spec.get("servers") or [{"url": "/"}])[0]
+        target = server["url"]
+        for name, variable in server.get("variables", {}).items():
+            target = target.replace(f"{{{name}}}", variable["default"])
+        url = urljoin(source, target)
+
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        msg = "Set base_url for an OpenAPI document without a resolvable HTTP server."
+        raise ValueError(msg)
+    return url
 
 
 class OpenAPITools(ResourceProvider):
@@ -108,11 +131,6 @@ class OpenAPITools(ResourceProvider):
         return tools
 
     async def _load_spec(self) -> dict[str, Any]:
-        import httpx2
-
-        if not self._client:
-            self._client = httpx2.AsyncClient(base_url=self.base_url, headers=self.headers)
-
         try:
             spec_str = str(self.spec_url)
             if spec_str.startswith(("http://", "https://")):
@@ -166,7 +184,8 @@ class OpenAPITools(ResourceProvider):
         if not self._client:
             import httpx2
 
-            self._client = httpx2.AsyncClient(base_url=self.base_url, headers=self.headers)
+            base_url = self.base_url or _server_url(self._spec or {}, str(self.spec_url))
+            self._client = httpx2.AsyncClient(base_url=base_url, headers=self.headers)
 
         request_headers = {name: str(value) for name, value in (headers or {}).items()}
         if cookies:

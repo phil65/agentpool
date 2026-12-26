@@ -37,6 +37,18 @@ tools:
     spec: ./specs/my-api.yaml
 ```
 
+### Choosing the API server
+
+By default the toolset uses the first OpenAPI 3 server and substitutes the defaults
+of its URL variables. A relative URL resolves against the document URL. If a remote
+document has no servers, requests use the root of the same origin.
+
+For Swagger 2, the toolset uses the first scheme, `host` and `basePath`. Omitted
+scheme and host values come from the remote document URL.
+
+Set `base_url` to override the server or to call operations from a local file that
+does not specify an absolute server URL.
+
 ### With Authentication
 
 ```yaml
@@ -47,6 +59,10 @@ tools:
     headers:
       Authorization: "Bearer ${API_TOKEN}"
 ```
+
+`headers` apply to API calls. The toolset expands environment references in their
+values when it creates the provider. A missing variable raises an error. Use `$$`
+for a literal dollar sign.
 
 ## Generated Tools
 
@@ -66,5 +82,3 @@ Each OpenAPI operation becomes a tool with:
 ## Tips
 
 - Use `namespace` to prefix tool names and avoid collisions
-- Provide `base_url` if different from spec's server URL
-- Headers support environment variable substitution

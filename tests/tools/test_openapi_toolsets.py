@@ -2,9 +2,11 @@ from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock
 
 import anyenv
+import httpx2
 from openapi_spec_validator import validate
 import pytest
 
+from agentpool_config.toolsets import OpenAPIToolsetConfig
 from agentpool_toolsets.openapi import OpenAPITools
 
 
@@ -79,6 +81,99 @@ def mock_openapi_spec(tmp_path):
     local_spec.write_text(anyenv.dump_json(PETSTORE_SPEC))
     url = f"{BASE_URL}/openapi.json"
     return {"local_path": str(local_spec), "remote_url": url}
+
+
+@pytest.fixture
+def api_requests(monkeypatch):
+    """Collect requests made by the generated tools with the real HTTP client."""
+    from functools import partial
+
+    seen: list[httpx2.Request] = []
+
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(200, json={"id": 7})
+
+    client = partial(httpx2.AsyncClient, transport=httpx2.MockTransport(handle))
+    monkeypatch.setattr(httpx2, "AsyncClient", client)
+    return seen
+
+
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [
+        (
+            {
+                "openapi": "3.0.3",
+                "servers": [
+                    {"url": "../{version}", "variables": {"version": {"default": "v2"}}},
+                    {"url": "https://unused.example.com"},
+                ],
+            },
+            "https://docs.example.com/api/v2",
+        ),
+        ({"openapi": "3.1.0", "servers": []}, "https://docs.example.com"),
+        (
+            {
+                "swagger": "2.0",
+                "schemes": ["http"],
+                "host": "pets.example.com:8080",
+                "basePath": "/v1",
+            },
+            "http://pets.example.com:8080/v1",
+        ),
+        ({"swagger": "2.0", "basePath": "/v1"}, "https://docs.example.com/v1"),
+    ],
+)
+async def test_generated_tool_uses_the_spec_server(location, expected, api_requests, monkeypatch):
+    """Resolve the API location against the remote document, preserving the base path."""
+    url = "https://docs.example.com/api/spec/pets.json"
+    spec = {
+        **location,
+        "info": {"title": "Pets", "version": "1"},
+        "paths": {
+            "/pets": {"get": {"operationId": "pets", "responses": {"200": {"description": "OK"}}}}
+        },
+    }
+    response = httpx2.Response(200, json=spec, request=httpx2.Request("GET", url))
+    monkeypatch.setattr(httpx2, "get", MagicMock(return_value=response))
+
+    async with OpenAPITools(spec=url) as provider:
+        (tool,) = await provider.get_tools()
+        assert await tool.run() == {"id": 7}
+    (request,) = api_requests
+    assert str(request.url) == f"{expected}/pets"
+
+
+@pytest.mark.parametrize("override", [None, "https://override.example.com/custom"])
+async def test_openapi_config_sends_headers_to_the_selected_server(
+    mock_openapi_spec, api_requests, monkeypatch, override
+):
+    """An absolute server also works in a file. An explicit base_url takes precedence."""
+    config = OpenAPIToolsetConfig.model_validate({
+        "spec": mock_openapi_spec["local_path"],
+        "base_url": override,
+        "headers": {"X-Region": "${PET_REGION}", "X-Mode": "compact"},
+    })
+    monkeypatch.setenv("PET_REGION", "west")
+    async with config.get_provider() as provider:
+        (tool,) = await provider.get_tools()
+        await tool.run(petId=7)
+    (request,) = api_requests
+    assert str(request.url) == f"{override or BASE_URL}/pet/7"
+    assert request.headers["X-Region"] == "west"
+    assert request.headers["X-Mode"] == "compact"
+
+
+async def test_local_spec_without_server_still_lists_tools(tmp_path, api_requests):
+    """A local operation needs an explicit base only when it is called."""
+    path = tmp_path / "pets.json"
+    path.write_text(anyenv.dump_json({**PETSTORE_SPEC, "servers": []}))
+    async with OpenAPITools(spec=str(path)) as provider:
+        (tool,) = await provider.get_tools()
+        with pytest.raises(ValueError, match="base_url"):
+            await tool.run(petId=7)
+    assert not api_requests
 
 
 async def test_openapi_toolset_local(mock_openapi_spec):
