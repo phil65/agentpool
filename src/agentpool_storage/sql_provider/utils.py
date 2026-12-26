@@ -68,8 +68,7 @@ def to_chat_message(db_message: Message) -> ChatMessage[str]:
 def run_alembic_migrations(connection: Any) -> None:
     """Run Alembic migrations using an existing database connection.
 
-    This function is idempotent. It tracks which databases have been migrated
-    in the current process to avoid redundant migration attempts.
+    The caller marks the database as migrated after the transaction commits.
 
     Args:
         connection: SQLAlchemy connection (sync)
@@ -77,6 +76,7 @@ def run_alembic_migrations(connection: Any) -> None:
     from alembic.config import Config
     from alembic.runtime.environment import EnvironmentContext
     from alembic.script import ScriptDirectory
+    from alembic.util import CommandError
     from sqlmodel import SQLModel
 
     # Get database URL for tracking
@@ -90,7 +90,6 @@ def run_alembic_migrations(connection: Any) -> None:
     migrations_dir = Path(__file__).parent / "migrations"
     if not migrations_dir.exists():
         logger.warning("Migrations directory not found, skipping Alembic migrations")
-        _migrated_databases.add(db_url)
         return
 
     alembic_cfg = Config()
@@ -99,7 +98,14 @@ def run_alembic_migrations(connection: Any) -> None:
     script = ScriptDirectory.from_config(alembic_cfg)
 
     def upgrade_fn(rev: str, context: EnvironmentContext) -> list:  # type: ignore[type-arg]
-        return script._upgrade_revs("head", rev)
+        try:
+            return script._upgrade_revs("head", rev)
+        except CommandError as exc:
+            msg = (
+                f"Cannot resolve migration history for {connection.engine.url.database!r}. "
+                f"A newer AgentPool version may have migrated this database. {exc}"
+            )
+            raise RuntimeError(msg) from exc
 
     with EnvironmentContext(
         alembic_cfg,
@@ -113,8 +119,6 @@ def run_alembic_migrations(connection: Any) -> None:
         with env_context.begin_transaction():
             env_context.run_migrations()
 
-    # Mark this database as migrated
-    _migrated_databases.add(db_url)
     logger.debug("Migrations completed for database", db_url=db_url)
 
 

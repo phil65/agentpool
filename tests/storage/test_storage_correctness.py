@@ -115,6 +115,15 @@ async def test_filter_messages_until(name: str, tmp_path: Path) -> None:
 # --- SQL ------------------------------------------------------------------------------
 
 
+async def test_sql_enable_migrations_on_existing_database(tmp_path: Path) -> None:
+    url = f"sqlite+aiosqlite:///{tmp_path / 'history.db'}"
+    async with SQLModelProvider(SQLStorageConfig(url=url, auto_migration=False)) as provider:
+        await provider.log_session(session_id="s1", node_name="a")
+
+    async with SQLModelProvider(SQLStorageConfig(url=url)) as provider:
+        assert await provider.load_session("s1") is not None
+
+
 async def test_sql_session_counts(sql: SQLModelProvider) -> None:
     assert await sql.get_session_counts() == (3, 5)
     assert await sql.get_session_counts(agent_name="a") == (2, 4)

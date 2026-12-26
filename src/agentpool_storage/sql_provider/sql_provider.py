@@ -87,18 +87,24 @@ class SQLModelProvider(StorageProvider):
         Args:
             auto_migrate: Whether to automatically run Alembic migrations
         """
-        from sqlmodel import SQLModel
+        from agentpool_storage.sql_provider.utils import _migrated_databases, run_alembic_migrations
 
-        from agentpool_storage.sql_provider.utils import run_alembic_migrations
+        async with self.engine.begin() as conn:
+            # Serialize schema checks and changes, including tables created outside Alembic.
+            if conn.dialect.name == "sqlite" and self.engine.url.database not in {
+                None,
+                "",
+                ":memory:",
+            }:
+                await conn.exec_driver_sql("BEGIN IMMEDIATE")
+            elif conn.dialect.name == "postgresql":
+                await conn.exec_driver_sql("SELECT pg_advisory_xact_lock(hashtext('agentpool'))")
+            if auto_migrate:
+                await conn.run_sync(run_alembic_migrations)
+            await conn.run_sync(SQLModel.metadata.create_all)
 
         if auto_migrate:
-            # Run migrations first (handles schema changes for existing DBs)
-            async with self.engine.begin() as conn:
-                await conn.run_sync(run_alembic_migrations)
-
-        # Always ensure all tables exist (creates new tables, no-op for existing)
-        async with self.engine.begin() as conn:
-            await conn.run_sync(SQLModel.metadata.create_all)
+            _migrated_databases.add(str(self.engine.url))
 
     async def __aenter__(self) -> Self:
         """Initialize async database resources."""

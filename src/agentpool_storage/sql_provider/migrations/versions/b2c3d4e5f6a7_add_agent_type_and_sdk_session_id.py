@@ -24,11 +24,16 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     """Add agent_type and sdk_session_id columns to conversation table."""
+    inspector = sa.inspect(op.get_bind())
+    columns = {col["name"] for col in inspector.get_columns("conversation")}
+    indexes = {idx["name"] for idx in inspector.get_indexes("conversation")}
     with op.batch_alter_table("conversation") as batch_op:
-        batch_op.add_column(sa.Column("agent_type", sa.String(), nullable=True))
-        batch_op.add_column(sa.Column("sdk_session_id", sa.String(), nullable=True))
-        batch_op.create_index("ix_conversation_agent_type", ["agent_type"])
-        batch_op.create_index("ix_conversation_sdk_session_id", ["sdk_session_id"])
+        for name in ("agent_type", "sdk_session_id"):
+            if name not in columns:
+                batch_op.add_column(sa.Column(name, sa.String(), nullable=True))
+            index = f"ix_conversation_{name}"
+            if index not in indexes:
+                batch_op.create_index(index, [name])
 
 
 def downgrade() -> None:
