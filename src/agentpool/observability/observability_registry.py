@@ -2,14 +2,21 @@
 
 import os
 from typing import TYPE_CHECKING
+from urllib.parse import quote
 
 import logfire
 
 from agentpool.log import get_logger
-from agentpool_config.observability import CustomObservabilityConfig
+from agentpool_config.observability import (
+    ArizePhoenixObservabilityConfig,
+    CustomObservabilityConfig,
+    LogfireObservabilityConfig,
+)
 
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from agentpool_config.observability import ObservabilityConfig, ObservabilityProviderConfig
 
 logger = get_logger(__name__)
@@ -41,11 +48,17 @@ class ObservabilityRegistry:
             return
 
         _setup_otel_environment(config)  # Configure OTEL env variables based on provider
+        token = advanced = None
+        if isinstance(config, LogfireObservabilityConfig):
+            token = config.token.get_secret_value() if config.token else None
+            advanced = logfire.AdvancedOptions(base_url=config.base_url)
         logfire.configure(
             service_name=config.service_name,
             environment=config.environment,
             console=False,
             send_to_logfire=(config.type == "logfire"),
+            token=token,
+            advanced=advanced,
         )
         logfire.instrument_pydantic_ai()
         logfire.instrument_mcp()
@@ -55,8 +68,25 @@ class ObservabilityRegistry:
         logger.info("Configured observability", provider=config.type)
 
 
+def _as_list(values: Mapping[str, str]) -> str:
+    """``values`` as an OTEL environment variable has them (percent-encoded)."""
+    return ",".join(f"{name}={quote(value)}" for name, value in values.items())
+
+
 def _setup_otel_environment(config: ObservabilityProviderConfig) -> None:
     """Set up OTEL environment variables for the configured backend."""
+    attributes: dict[str, str] = {}
+    if config.service_name:
+        attributes["service.name"] = config.service_name
+    if config.environment:
+        attributes["deployment.environment.name"] = config.environment
+    if isinstance(config, ArizePhoenixObservabilityConfig):
+        attributes |= config._resource_attributes
+    if attributes:
+        os.environ["OTEL_RESOURCE_ATTRIBUTES"] = _as_list(attributes)
+
+    if isinstance(config, LogfireObservabilityConfig):
+        return  # Logfire sends to its own platform: an endpoint would get each span as well
     if isinstance(config, CustomObservabilityConfig):
         endpoint = config.endpoint
         headers = config.headers
@@ -64,35 +94,12 @@ def _setup_otel_environment(config: ObservabilityProviderConfig) -> None:
         endpoint = config._endpoint
         headers = config._headers
 
-    if not endpoint:
-        logger.warning("No endpoint found", provider=config.type)
-        return
-
     # Set standard OTEL environment variables
     os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] = endpoint
     os.environ["OTEL_EXPORTER_OTLP_PROTOCOL"] = config.protocol
-
-    # Set headers if available
     if headers:
-        header_str = ",".join(f"{k}={v}" for k, v in headers.items())
-        os.environ["OTEL_EXPORTER_OTLP_HEADERS"] = header_str
-
-    # Set resource attributes
-    resource_attrs = []
-    if config.service_name:
-        resource_attrs.append(f"service.name={config.service_name}")
-    if config.environment:
-        resource_attrs.append(f"deployment.environment.name={config.environment}")
-
-    if resource_attrs:
-        os.environ["OTEL_RESOURCE_ATTRIBUTES"] = ",".join(resource_attrs)
-
-    logger.debug(
-        "Set OTEL environment",
-        endpoint=endpoint,
-        protocol=config.protocol,
-        headers=headers,
-    )
+        os.environ["OTEL_EXPORTER_OTLP_HEADERS"] = _as_list(headers)
+    logger.debug("Set OTEL environment", endpoint=endpoint, protocol=config.protocol)
 
 
 # Global registry instance
