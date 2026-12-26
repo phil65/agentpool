@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from agentpool.messaging.compaction import CompactionPipeline
     from agentpool.models.acp_agents import BaseACPAgentConfig
     from agentpool_config.nodes import NodeConfig
+    from agentpool_config.resolution import ResolvedConfig
 logger = log.get_logger(__name__)
 
 
@@ -705,27 +706,42 @@ class AgentsManifest(Schema):
         )
 
         try:
-            agent_def = cls.model_validate(resolved.data)
-            path_str = resolved.primary_path
-
-            def update_with_path(nodes: dict[str, Any]) -> dict[str, Any]:
-                if path_str is None:
-                    return dict(nodes)
-                return {
-                    name: config.model_copy(update={"config_file_path": path_str})
-                    for name, config in nodes.items()
-                }
-
-            return agent_def.model_copy(
-                update={
-                    "config_file_path": path_str,
-                    "agents": update_with_path(agent_def.agents),
-                    "teams": update_with_path(agent_def.teams),
-                }
-            )
+            return cls.from_resolved_config(resolved)
         except Exception as exc:
             sources = ", ".join(resolved.source_paths) or "no sources"
             raise ValueError(f"Failed to load merged config from {sources}") from exc
+
+    @classmethod
+    def from_resolved_config(cls, resolved: ResolvedConfig) -> Self:
+        """Build the manifest of an already resolved configuration.
+
+        The primary config path is set on the manifest, its agents and its teams,
+        so that their relative paths are resolved next to the config.
+
+        Args:
+            resolved: Result of resolving the config layers
+
+        Returns:
+            Loaded and merged agent definition
+        """
+        agent_def = cls.model_validate(resolved.data)
+        path_str = resolved.primary_path
+
+        def update_with_path(nodes: dict[str, Any]) -> dict[str, Any]:
+            if path_str is None:
+                return dict(nodes)
+            return {
+                name: config.model_copy(update={"config_file_path": path_str})
+                for name, config in nodes.items()
+            }
+
+        return agent_def.model_copy(
+            update={
+                "config_file_path": path_str,
+                "agents": update_with_path(agent_def.agents),
+                "teams": update_with_path(agent_def.teams),
+            }
+        )
 
     def get_output_type(self, agent_name: str) -> type[Any] | None:
         """Get the resolved result type for an agent.

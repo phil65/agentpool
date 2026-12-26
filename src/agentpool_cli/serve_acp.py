@@ -249,9 +249,7 @@ def acp_command(  # noqa: PLR0915
 
     # Load manifest from merged config data
     try:
-        manifest = AgentsManifest.model_validate(resolved.data)
-        if resolved.primary_path:
-            manifest = manifest.model_copy(update={"config_file_path": resolved.primary_path})
+        manifest = AgentsManifest.from_resolved_config(resolved)
     except Exception as e:
         raise t.BadParameter(f"Invalid merged configuration: {e}") from e
 
