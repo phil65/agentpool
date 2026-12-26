@@ -427,8 +427,9 @@ class MessageNode[TDeps, TResult](ABC):
     async def run_message(self, message: ChatMessage[Any], **kwargs: Any) -> ChatMessage[TResult]:
         """Run with an incoming ChatMessage (e.g., from Talk routing).
 
-        Extracts content from the message, preserves session_id,
-        and sets parent_id to track the message chain.
+        Extracts content from the message and sets parent_id to track the message chain.
+        The node runs in its own session, not the sender's: one session ID holds one
+        conversation in storage.
 
         Args:
             message: The incoming ChatMessage to process
@@ -441,7 +442,6 @@ class MessageNode[TDeps, TResult](ABC):
         prompts = content if isinstance(content, list) else [content]
         return await self.run(
             *prompts,
-            session_id=message.session_id,
             parent_id=message.message_id,
             **kwargs,
         )

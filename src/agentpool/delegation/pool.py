@@ -376,6 +376,7 @@ class AgentPool[TPoolDeps = None](BaseRegistry[NodeName, MessageNode[Any, Any]])
             yield tracker
         finally:
             self.connection_registry.message_flow.disconnect(tracker.track)
+            tracker.close()
 
     async def run_event_loop(self) -> None:
         """Run pool in event-watching mode until interrupted."""
