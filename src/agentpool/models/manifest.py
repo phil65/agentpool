@@ -712,7 +712,9 @@ class AgentsManifest(Schema):
                 if path_str is None:
                     return dict(nodes)
                 return {
-                    name: config.model_copy(update={"config_file_path": path_str})
+                    name: config
+                    if config.config_file_path is not None
+                    else config.model_copy(update={"config_file_path": path_str})
                     for name, config in nodes.items()
                 }
 

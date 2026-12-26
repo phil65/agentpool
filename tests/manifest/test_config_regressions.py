@@ -79,3 +79,29 @@ def test_empty_project_config(tmp_path: Path):
     (tmp_path / "agentpool.yml").write_text("")
     resolved = resolve_config(project_dir=tmp_path, include_global=False)
     assert resolved.data == {}
+
+
+def test_given_config_wins_over_global_agent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import platformdirs
+
+    global_dir = tmp_path / "global"
+    project_dir = tmp_path / "project"
+    global_dir.mkdir()
+    project_dir.mkdir()
+    monkeypatch.setattr(platformdirs, "user_config_dir", lambda *_a, **_kw: str(global_dir))
+    for var in ("AGENTPOOL_CONFIG", "AGENTPOOL_CONFIG_CONTENT", "AGENTPOOL_NO_GLOBAL_CONFIG"):
+        monkeypatch.delenv(var, raising=False)
+    (global_dir / "agentpool.yml").write_text(
+        "agents:\n  personal: {model: test, system_prompt: [{type: file, path: me.md}]}\n"
+    )
+    (global_dir / "me.md").write_text("global")
+    (project_dir / "me.md").write_text("project")
+    config = project_dir / "agentpool.yml"
+    config.write_text("agents:\n  support: {model: test}\n")
+
+    manifest = AgentsManifest.from_resolved(config)
+
+    assert manifest.default_agent == "support"
+    personal = manifest.agents["personal"]
+    assert isinstance(personal, NativeAgentConfig)
+    assert personal.render_system_prompts() == ["global"]

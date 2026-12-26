@@ -12,6 +12,8 @@ Precedence order (later overrides earlier):
 
 Each layer is optional. Configs are deep-merged: conflicting keys override,
 non-conflicting settings from all configs are preserved.
+
+Without a ``default_agent``, the first agent of the highest layer with agents is used.
 """
 
 from dataclasses import dataclass, field
@@ -199,6 +201,56 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
     return result
 
 
+def _section(layer: ConfigLayer, key: str) -> dict[str, Any]:
+    """Get a mapping section of a layer (empty if missing or not a mapping)."""
+    section = layer.data.get(key)
+    return section if isinstance(section, dict) else {}
+
+
+def _set_agent_paths(data: dict[str, Any], layers: list[ConfigLayer]) -> dict[str, Any]:
+    """Give each agent the path of its config, to resolve its relative paths against.
+
+    That is the highest layer which sets the agent's ``system_prompt``, or else the
+    highest layer which defines the agent.
+    """
+    agents = data.get("agents")
+    if not isinstance(agents, dict):
+        return data
+    result = dict(agents)
+    for name, config in agents.items():
+        if not isinstance(config, dict):
+            continue
+        defining = [layer for layer in layers if name in _section(layer, "agents")]
+        prompting = [
+            layer
+            for layer in defining
+            if "system_prompt" in (_section(layer, "agents")[name] or {})
+        ]
+        path = (prompting or defining)[-1].path
+        if path is not None:
+            result[name] = {"config_file_path": path, **config}
+    return {**data, "agents": result}
+
+
+def _set_default_agent(data: dict[str, Any], layers: list[ConfigLayer]) -> dict[str, Any]:
+    """Default to the first agent of the highest layer which has agents."""
+    if data.get("default_agent"):
+        return data
+    for layer in reversed(layers):
+        for key in ("agents", "file_agents"):
+            merged = data.get(key)
+            # A higher layer may have replaced the whole section (e.g. empty ``agents:``)
+            if not isinstance(merged, dict):
+                continue
+            if name := next((n for n in _section(layer, key) if n in merged), None):
+                config = merged[name]
+                # An agent may be registered under its own ``name`` instead of the key
+                if isinstance(config, dict):
+                    name = config.get("name") or name
+                return {**data, "default_agent": name}
+    return data
+
+
 def resolve_config(  # noqa: PLR0915
     explicit_path: JoinablePathLike | None = None,
     *,
@@ -314,6 +366,9 @@ def resolve_config(  # noqa: PLR0915
                 primary_path = str(fallback_config)
         except ValueError:
             pass  # Fallback config errors are non-fatal
+
+    merged_data = _set_agent_paths(merged_data, layers)
+    merged_data = _set_default_agent(merged_data, layers)
 
     return ResolvedConfig(
         data=merged_data,
