@@ -26,7 +26,9 @@ from agentpool_config.mcp_server import BaseMCPServerConfig, MCPServerConfig
 from agentpool_config.model_configs import (
     AnyModelConfig,
     BaseSettingsModelConfig,
+    FallbackModelConfig,
     StringModelConfig,
+    build_nested_model,
 )
 from agentpool_config.observability import ObservabilityConfig
 from agentpool_config.output_types import StructuredResponseConfig
@@ -40,7 +42,7 @@ from agentpool_config.teams import TeamConfig
 if TYPE_CHECKING:
     from upathtools import JoinablePathLike
 
-    from agentpool.messaging.compaction import CompactionPipeline
+    from agentpool.messaging.compaction import CompactionPipeline, CompactionStep
     from agentpool.models.acp_agents import BaseACPAgentConfig
     from agentpool_config.nodes import NodeConfig
     from agentpool_config.resolution import ResolvedConfig
@@ -443,7 +445,8 @@ class AgentsManifest(Schema):
         A variant name (plain, or as a string model config: agent configs wrap their
         model strings) resolves to the variant; settings the string config sets apply on
         top of the variant's, if the variant takes settings. Other strings become a
-        StringModelConfig; other configs are returned unchanged.
+        StringModelConfig. The models of a fallback are resolved the same way; other configs
+        are returned unchanged.
 
         Args:
             model: Model identifier, variant name, or config
@@ -451,19 +454,28 @@ class AgentsManifest(Schema):
         Returns:
             AnyModelConfig
         """
-        match model:
-            case str() if model in self.model_variants:
-                return self.model_variants[model]
-            case str():
-                return StringModelConfig(identifier=model)
-            case StringModelConfig(identifier=name) if name in self.model_variants:
-                variant = self.model_variants[name]
-                settings = model.model_dump(exclude={"type", "identifier"}, exclude_unset=True)
-                if settings and isinstance(variant, BaseSettingsModelConfig):
-                    return variant.model_copy(update=settings)
-                return variant
-            case _:
-                return model
+        return self._resolve_model(model, frozenset())
+
+    def _resolve_model(self, model: AnyModelConfig | str, within: frozenset[str]) -> AnyModelConfig:
+        """Resolve ``model``. In the variants ``within``, their names are those of models.
+
+        A fallback can have the name of its first model.
+        """
+        config = StringModelConfig(identifier=model) if isinstance(model, str) else model
+        if (
+            isinstance(config, StringModelConfig)
+            and (name := config.identifier) not in within
+            and (variant := self.model_variants.get(name)) is not None
+        ):
+            within |= {name}
+            settings = config.model_dump(exclude={"type", "identifier"}, exclude_unset=True)
+            if settings and isinstance(variant, BaseSettingsModelConfig):
+                variant = variant.model_copy(update=settings)
+            config = variant
+        if isinstance(config, FallbackModelConfig):
+            models = [self._resolve_model(nested, within) for nested in config.models]
+            return config.model_copy(update={"models": models})
+        return config
 
     def clone_agent_config(
         self,
@@ -611,7 +623,26 @@ class AgentsManifest(Schema):
         """
         if self.compaction is None:
             return None
-        return self.compaction.build()
+        pipeline = self.compaction.build()
+        self._resolve_step_models(pipeline)
+        return pipeline
+
+    def _resolve_step_models(self, step: CompactionStep) -> None:
+        """Let a step that asks a model use a model variant."""
+        from agentpool.messaging.compaction import (
+            CompactionPipeline,
+            Summarize,
+            WhenMessageCountExceeds,
+        )
+
+        match step:
+            case Summarize(model=str() as name) if name in self.model_variants:
+                step.model = build_nested_model(self.resolve_model(name))
+            case WhenMessageCountExceeds(step=inner):
+                self._resolve_step_models(inner)
+            case CompactionPipeline(steps=steps):
+                for inner in steps:
+                    self._resolve_step_models(inner)
 
     # @model_validator(mode="after")
     # def validate_response_types(self) -> AgentsManifest:

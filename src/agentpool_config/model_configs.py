@@ -43,7 +43,7 @@ class BaseModelConfig(Schema):
         return {}
 
 
-def _build_model(config: ModelId | str | BaseModelConfig) -> Model:
+def build_nested_model(config: ModelId | str | BaseModelConfig) -> Model:
     """Create the model of a nested config, with that config's settings attached.
 
     The settings of a top-level config are passed to the agent; nested ones (the models
@@ -78,7 +78,7 @@ class FallbackModelConfig(BaseModelConfig):
     def get_model(self) -> FallbackModel:
         from pydantic_ai.models.fallback import FallbackModel
 
-        return FallbackModel(*[_build_model(m) for m in self.models])
+        return FallbackModel(*[build_nested_model(m) for m in self.models])
 
 
 class ImportModelConfig(BaseModelConfig):

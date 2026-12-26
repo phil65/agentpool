@@ -78,6 +78,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from pydantic_ai import ModelRequestPart, ModelResponsePart
+    from pydantic_ai.models import Model
 
     from agentpool.common_types import MessageRole
     from agentpool.messaging.message_history import MessageHistory
@@ -558,7 +559,7 @@ class Summarize(CompactionStep):
     summarized into a single message while recent ones are kept intact.
     """
 
-    model: ModelId | str = "openai:gpt-4o-mini"
+    model: Model | ModelId | str = "openai:gpt-4o-mini"
     """Model to use for summarization."""
 
     threshold: int = 15
