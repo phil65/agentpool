@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from fsspec.implementations.dirfs import DirFileSystem
 from fsspec.implementations.local import LocalFileSystem
+from upathtools.filesystems import UnionFileSystem
 
 
 if TYPE_CHECKING:
@@ -36,9 +37,8 @@ async def file_lock(fs: AsyncFileSystem | None, path: str) -> AsyncGenerator[Non
     Hold it from reading the file until it is written, but not while waiting for a model or a
     user: read the file again after that. A task that has the lock already just goes on.
 
-    It works by the path, so files of the same name in two containers share a lock, and a file
-    that is reached through different mounts has several. Agents in other event loops (threads)
-    are not waited for.
+    It works by the path, so files of the same name in two containers share a lock. Agents in
+    other event loops (threads) are not waited for.
 
     Args:
         fs: The filesystem of the file (None: the local one)
@@ -66,10 +66,25 @@ async def file_lock(fs: AsyncFileSystem | None, path: str) -> AsyncGenerator[Non
 
 def file_key(fs: AsyncFileSystem | None, path: str) -> tuple[str, str]:
     """What names a file, however its path is written: the kind of filesystem and the path."""
-    while isinstance(fs, DirFileSystem):
-        fs, path = fs.fs, fs._join(path)
+    if fs is not None:
+        fs, path = innermost_fs(fs, path)
     if fs is None or isinstance(fs, LocalFileSystem):
         local = path if fs is None else fs._strip_protocol(path)
         return "file", os.path.normcase(os.path.realpath(local))
     protocol = fs.protocol if isinstance(fs.protocol, str) else fs.protocol[0]
     return protocol, posixpath.normpath(f"/{fs._strip_protocol(path)}".replace("//", "/"))
+
+
+def innermost_fs(fs: AsyncFileSystem, path: str) -> tuple[AsyncFileSystem, str]:
+    """The filesystem that has the file, and its path there, if ``fs`` is a view of others."""
+    while True:
+        match fs:
+            case DirFileSystem():
+                fs, path = fs.fs, fs._join(path)
+            case UnionFileSystem():
+                mounted, path = fs._get_fs_and_path(path)
+                if mounted is fs:  # Its root, which lists the mounts
+                    return fs, path
+                fs = mounted
+            case _:
+                return fs, path

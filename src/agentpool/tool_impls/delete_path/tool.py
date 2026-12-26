@@ -1,13 +1,16 @@
 """Delete path tool implementation."""
 
+import contextlib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+
+from fsspec.core import has_magic
 
 from agentpool.agents.context import AgentContext  # noqa: TC001
 from agentpool.log import get_logger
 from agentpool.tools.base import Tool
-from agentpool.utils.file_locks import file_lock
+from agentpool.utils.file_locks import file_lock, innermost_fs
 
 
 if TYPE_CHECKING:
@@ -125,7 +128,7 @@ class DeletePathTool(Tool[dict[str, Any]]):
                     pass  # Continue with deletion attempt
 
             async with file_lock(fs, path):
-                await fs._rm(path, recursive=path_type == "directory" and recursive)
+                await _remove(fs, path, recursive=path_type == "directory" and recursive)
 
         except Exception as e:  # noqa: BLE001
             await ctx.events.file_operation("delete", path=path, success=False, error=str(e))
@@ -139,3 +142,42 @@ class DeletePathTool(Tool[dict[str, Any]]):
             }
             await ctx.events.file_operation("delete", path=path, success=True)
             return result
+
+
+@runtime_checkable
+class _HasDirectories(Protocol):
+    """A filesystem whose directories exist without files in them (not all have them)."""
+
+    async def _rmdir(self, path: str) -> None: ...
+
+
+async def _remove(fs: AsyncFileSystem, path: str, *, recursive: bool) -> None:
+    """Delete a path, and nothing else.
+
+    ``_rm`` of most filesystems takes the path for a pattern: "[id].tsx" is i.tsx and d.tsx.
+
+    Raises:
+        OSError: If the path is still there
+    """
+    fs, path = innermost_fs(fs, path)
+    if not has_magic(path):
+        await fs._rm(path, recursive=recursive)
+        return
+    await _remove_entry(fs, await fs._info(path), recursive=recursive)
+    if await fs._exists(path):
+        msg = "The filesystem has not deleted it"
+        raise OSError(msg)
+
+
+async def _remove_entry(fs: AsyncFileSystem, info: dict[str, Any], *, recursive: bool) -> None:
+    path = info["name"]
+    if info["type"] != "directory" or info.get("islink"):  # Not what a link leads to
+        await fs._rm_file(path)
+        return
+    if recursive:
+        for entry in await fs._ls(path, detail=True):
+            if entry["name"].rstrip("/") != path.rstrip("/"):  # Object stores: a marker file
+                await _remove_entry(fs, entry, recursive=True)
+    if isinstance(fs, _HasDirectories):
+        with contextlib.suppress(FileNotFoundError):  # Gone with its last file
+            await fs._rmdir(path)
