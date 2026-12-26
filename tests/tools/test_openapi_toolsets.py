@@ -1,3 +1,4 @@
+import re
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock
 
@@ -10,6 +11,8 @@ from agentpool_toolsets.openapi import OpenAPITools
 
 if TYPE_CHECKING:
     from jsonschema_path.typing import Schema
+
+    from agentpool.tools.base import Tool
 
 
 BASE_URL = "https://api.example.com"
@@ -144,6 +147,56 @@ async def test_openapi_tool_schema_describes_the_parameters(tmp_path):
             "tree": {"type": "array", "items": {}},
         },
         "required": ["q", "tree"],
+    }
+
+
+async def _tools_of(tmp_path, paths) -> dict[str, Tool]:
+    """The tools for the given `paths` of a spec, by the operation each one calls."""
+    spec = {"openapi": "3.0.0", "info": {"title": "t", "version": "1"}, "paths": paths}
+    path = tmp_path / "openapi.json"
+    path.write_text(anyenv.dump_json(spec))
+    tools = await OpenAPITools(spec=str(path), base_url=BASE_URL).get_tools()
+    return {tool.meta["operation"]: tool for tool in tools}
+
+
+async def test_openapi_tool_names_are_allowed_by_model_apis(tmp_path):
+    """Other characters than letters, digits, `_` and `-` are replaced, long names shortened."""
+    long_id = "list_" + "very_" * 20 + "long"
+    tools = await _tools_of(
+        tmp_path,
+        {
+            "/issues": {"get": {"operationId": "issues/list", "responses": {}}},
+            "/tasks/{taskId}": {"get": {"responses": {}}},
+            "/long": {"get": {"operationId": long_id, "responses": {}}},
+            "/longer": {"get": {"operationId": f"{long_id}er", "responses": {}}},
+            "/pets": {"get": {"operationId": "find-Pets_2", "responses": {}}},
+        },
+    )
+
+    assert tools["issues/list"].name == "issues_list"
+    assert tools["get_tasks_{taskId}"].name == "get_tasks__taskId_"
+    assert tools["find-Pets_2"].name == "find-Pets_2"
+    assert tools[long_id].name.startswith("list_very_")
+    names = [tool.name for tool in tools.values()]
+    assert len(set(names)) == len(tools) == 5
+    assert all(re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", name) for name in names)
+    assert [tool.schema["function"]["name"] for tool in tools.values()] == names
+
+
+@pytest.mark.parametrize("order", [1, -1])
+async def test_openapi_operations_do_not_share_a_tool_name(tmp_path, order):
+    """An operation keeps an id that is allowed, and each name stays the same in any order."""
+    paths = {
+        "/a": {"get": {"operationId": "issues/list", "responses": {}}},
+        "/b": {"get": {"operationId": "issues.list", "responses": {}}},
+        "/c": {"get": {"operationId": "issues_list", "responses": {}}},
+    }
+    tools = await _tools_of(tmp_path, dict(list(paths.items())[::order]))
+
+    assert {op: tool.name for op, tool in tools.items()} == {
+        "issues/list": "issues_list_0b699fb9",
+        "issues.list": "issues_list_8f0f83b0",
+        "issues_list": "issues_list",
     }
 
 

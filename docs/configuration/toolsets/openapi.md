@@ -52,7 +52,7 @@ tools:
 
 Each OpenAPI operation becomes a tool with:
 
-- **Name**: Derived from `operationId` or path
+- **Name**: The `operationId`, or method and path without one. Characters other than letters, digits, `_` and `-` become `_`, and names over 64 characters are shortened
 - **Description**: From operation summary/description
 - **Parameters**: Mapped from path, query, and body parameters
 - **Return type**: Based on response schema
