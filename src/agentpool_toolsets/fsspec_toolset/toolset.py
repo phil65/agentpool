@@ -592,16 +592,20 @@ class FSSpecTools(ResourceProvider):
 
                 # Build new content
                 new_content = "".join(lines)
-                # Write back
-                await self._write(agent_ctx, path, new_content)
+                if modified_count:  # Write back
+                    await self._write(agent_ctx, path, new_content)
+            place = f"lines {start_line}-{end_line} in {Path(path).name}"
+            if not modified_count:
+                error_msg = f"No match for {pattern!r} in {place}, the file was not changed"
+                await agent_ctx.events.file_operation(
+                    "edit", path=path, success=False, error=error_msg
+                )
+                return error_msg
             # Build success message
             success_msg = (
-                f"Successfully applied regex to lines {start_line}-{end_line} in {Path(path).name}"
+                f"Successfully applied regex to {place}"
+                f" ({modified_count} lines modified, {replacement_count} replacements)"
             )
-            if modified_count > 0:
-                success_msg += (
-                    f" ({modified_count} lines modified, {replacement_count} replacements)"
-                )
 
             # Emit file edit event for diff display
             await agent_ctx.events.file_edit_progress(

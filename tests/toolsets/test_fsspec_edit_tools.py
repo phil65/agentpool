@@ -149,6 +149,15 @@ async def test_regex_replace_empty_matches_raise_model_retry(memfs, agent_ctx, p
     assert memfs.cat_file("/mem/code.py").decode() == ORIGINAL
 
 
+async def test_regex_replace_without_a_match_writes_nothing(memfs, agent_ctx) -> None:
+    written = memfs.modified("/mem/code.py")
+    result = await FSSpecTools(memfs).regex_replace_lines(
+        agent_ctx, "/mem/code.py", 1, 2, "retrun", "return"
+    )
+    assert result == "No match for 'retrun' in lines 1-2 in code.py, the file was not changed"
+    assert memfs.modified("/mem/code.py") == written
+
+
 class _RecordingEnv:
     def __init__(self, stdout: str = "") -> None:
         self.calls: list[tuple[str, float | None]] = []
