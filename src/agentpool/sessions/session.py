@@ -17,7 +17,9 @@ from agentpool.utils.identifiers import generate_session_id
 
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
+
+    from pydantic_ai import UserContent
 
     from agentpool.messaging import ChatMessage
     from agentpool.sessions.activity import ActivityFeed
@@ -286,9 +288,11 @@ class SessionRegistry:
         *,
         max_sessions: int = MAX_SESSIONS,
         activity: ActivityFeed | None = None,
+        knowledge: Callable[[str], Sequence[UserContent]] | None = None,
     ) -> None:
         self._storage = storage
         self._max_sessions = max_sessions
+        self._knowledge = knowledge
         self.activity = activity
         """Where new sessions are reported (the pool's activity feed)."""
         self._sessions: OrderedDict[str, Session] = OrderedDict()
@@ -340,6 +344,8 @@ class SessionRegistry:
             overrides=overrides,
             metadata=metadata,
         )
+        if self._knowledge is not None:
+            session.history.queue_knowledge(self._knowledge(agent_name))
         if self.activity is not None:
             self.activity.info(session.session_id, agent_name, parent_id=parent_id)
         return self.register(session)

@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from agentpool.messaging import ChatMessage
     from agentpool.prompts.conversion_manager import ConversionManager
     from agentpool.prompts.prompts import PromptType
+    from agentpool_config.knowledge import Knowledge
     from agentpool_config.session import MemoryConfig
 
 logger = get_logger(__name__)
@@ -51,6 +52,7 @@ class MessageHistory:
         messages: list[ChatMessage[Any]] | None = None,
         session_config: MemoryConfig | None = None,
         resources: Sequence[PromptType | str] = (),
+        knowledge: Knowledge | None = None,
     ) -> None:
         """Initialize conversation manager.
 
@@ -60,6 +62,7 @@ class MessageHistory:
             messages: Optional list of initial messages
             session_config: Optional MemoryConfig
             resources: Optional paths to load as context
+            knowledge: Sources to load once for new sessions of this agent
         """
         from agentpool.messaging import ChatMessageList
         from agentpool.prompts.conversion_manager import ConversionManager
@@ -73,6 +76,8 @@ class MessageHistory:
         self._last_messages: list[ChatMessage[Any]] = []
         self._pending_parts: deque[UserContent] = deque()
         self._config = session_config
+        self._knowledge = knowledge
+        self.knowledge_parts: tuple[UserContent, ...] = ()
         self._resources = list(resources)  # Store for async loading
         self._session_query = session_config.session if session_config else None
         """The stored session to recover (loaded with the initialization tasks)."""
@@ -87,10 +92,30 @@ class MessageHistory:
             self.load_context_source(source) for source in self._resources
         ]
         self._resources = []  # Clear so we dont load again on async init
-        if self._session_query is not None:
-            tasks.append(self._recover_session(self._session_query))
+        if self._knowledge is not None or self._session_query is not None:
+            tasks.append(self._load_initial_context(self._knowledge, self._session_query))
+            self._knowledge = None
             self._session_query = None
         return tasks
+
+    async def _load_initial_context(
+        self, knowledge: Knowledge | None, query: SessionQuery | None
+    ) -> None:
+        if query is not None:
+            await self._recover_session(query)
+        if knowledge is None:
+            return
+        # Keep per-turn context out of the snapshot shared with other sessions.
+        context = MessageHistory(storage=self._storage, converter=self._converter)
+        for source in knowledge.get_resources():
+            await context.load_context_source(source, convert_to_md=knowledge.convert_to_markdown)
+        self.knowledge_parts = tuple(context.get_pending_parts())
+        if not self.chat_messages:
+            self.queue_knowledge(self.knowledge_parts)
+
+    def queue_knowledge(self, parts: Sequence[UserContent]) -> None:
+        """Stage the agent's loaded knowledge for this session's first request."""
+        self._pending_parts.extend(parts)
 
     async def _recover_session(self, query: SessionQuery) -> None:
         """Put the stored messages of ``query``'s session before the history's own."""
@@ -164,14 +189,16 @@ class MessageHistory:
 
         return "\n".join(messages)
 
-    async def load_context_source(self, source: PromptType | str) -> None:
+    async def load_context_source(
+        self, source: PromptType | str, *, convert_to_md: bool = False
+    ) -> None:
         """Load context from a single source."""
         from agentpool.prompts.prompts import BasePrompt
 
         try:
             match source:
                 case str():
-                    await self.add_context_from_path(source)
+                    await self.add_context_from_path(source, convert_to_md=convert_to_md)
                 case BasePrompt():
                     await self.add_context_from_prompt(source)
         except Exception:

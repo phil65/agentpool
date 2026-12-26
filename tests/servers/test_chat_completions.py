@@ -18,6 +18,7 @@ from agentpool_server.openai_api_server.server import OpenAIAPIServer
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
+    from pathlib import Path
 
 
 PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0" * 16).decode()
@@ -216,3 +217,23 @@ async def test_a_structured_answer_is_sent_as_json() -> None:
     events = [json.loads(d) for d in sse_data(streamed_response.text)]
     deltas = "".join(e["delta"] for e in events if e["type"] == "response.output_text.delta")
     assert json.loads(deltas) == {"name": "Rome"}
+
+
+async def test_chat_requests_get_knowledge_even_with_client_history(tmp_path: Path) -> None:
+    from agentpool_config.knowledge import Knowledge
+
+    path = tmp_path / "facts.txt"
+    path.write_text("BANANA")
+    recorder = Recorder()
+    async with AgentPool(AgentsManifest.model_validate({})) as pool:
+        agent = Agent(name="helper", model=recorder.model(), knowledge=Knowledge(paths=[str(path)]))
+        await pool.add_agent(agent)
+        path.unlink()
+        async with client_for(OpenAIAPIServer(pool)) as client:
+            prior = [{"role": "user", "content": "earlier"}, ASSISTANT]
+            for history in ([], prior):
+                messages = [*history, {"role": "user", "content": "hi"}]
+                body = {"model": "helper", "messages": messages}
+                response = await client.post("/v1/chat/completions", json=body)
+                assert response.status_code == 200, response.text
+    assert [str(_prompt_content(r)).count("BANANA") for r in recorder.requests] == [1, 1]
