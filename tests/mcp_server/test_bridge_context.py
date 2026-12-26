@@ -16,6 +16,7 @@ from agentpool.agents.context import AgentContext
 from agentpool.mcp_server.tool_bridge import ToolManagerBridge
 from agentpool.resource_providers import ResourceProvider
 from agentpool.tool_impls.question import create_question_tool
+from agentpool.ui.mock_provider import MockInputProvider
 from agentpool_toolsets.mcp_discovery.toolset import MCPDiscoveryToolset
 
 
@@ -97,7 +98,8 @@ async def typed(ctx: AgentContext, items: list[Item], day: date, color: Color, p
 async def test_bridge_converts_arguments_to_the_annotated_types() -> None:
     """Models, dates, enums and paths arrive as such, as from a native agent."""
     async with asyncio.timeout(TIMEOUT), AgentPool() as pool:
-        agent = Agent(name="test", model=TestModel())
+        provider = MockInputProvider(elicitation_response={"q0": "red"})
+        agent = Agent(name="test", model=TestModel(), input_provider=provider)
         await pool.add_agent(agent)
         for tool in (add_item, typed, create_question_tool()):
             agent.tools.register_tool(tool)
@@ -117,7 +119,7 @@ async def test_bridge_converts_arguments_to_the_annotated_types() -> None:
             wrong = await call("typed", items=[item], **arguments | {"day": "tomorrow"})
             assert "invalid args" in wrong
             question = {"question": "Which color?", "options": [{"label": "red"}]}
-            assert '"Which color?"=' in await call("question", questions=[question])
+            assert '"Which color?"="red"' in await call("question", questions=[question])
 
 
 class _Toolset(ResourceProvider):
