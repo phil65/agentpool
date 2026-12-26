@@ -1,16 +1,21 @@
 """Tool bridge: argument validation and context injection (#49.4), toolset cleanup (#49.5)."""
 
 import asyncio
+from datetime import date  # noqa: TC003 (the tool's schema needs it)
+from enum import Enum
+from pathlib import Path  # noqa: TC003
 from typing import Any, Self
 from unittest.mock import AsyncMock
 
 import fastmcp
+from pydantic import BaseModel
 from pydantic_ai.models.test import TestModel
 
 from agentpool import Agent, AgentPool
 from agentpool.agents.context import AgentContext
 from agentpool.mcp_server.tool_bridge import ToolManagerBridge
 from agentpool.resource_providers import ResourceProvider
+from agentpool.tool_impls.question import create_question_tool
 from agentpool_toolsets.mcp_discovery.toolset import MCPDiscoveryToolset
 
 
@@ -63,6 +68,56 @@ async def test_bridge_injects_context_over_caller_values_and_hides_it_from_hooks
     assert post is not None
     assert post.kwargs["tool_input"] == {"count": 1, "ctx": "forged"}
     assert not any(isinstance(v, AgentContext) for v in post.kwargs["tool_input"].values())
+
+
+class Color(Enum):
+    """An enum parameter."""
+
+    RED = "red"
+
+
+class Item(BaseModel):
+    """A model parameter."""
+
+    item: dict[str, int]
+    """Named like the parameter of ``add_item``."""
+    count: int = 1
+
+
+async def add_item(item: Item) -> str:
+    """Add an item."""
+    return f"{item.item} x {item.count}"
+
+
+async def typed(ctx: AgentContext, items: list[Item], day: date, color: Color, path: Path) -> str:
+    """Take values JSON has no types for."""
+    return f"{items[0].count} {day:%A} {color.name} {path.stem}"
+
+
+async def test_bridge_converts_arguments_to_the_annotated_types() -> None:
+    """Models, dates, enums and paths arrive as such, as from a native agent."""
+    async with asyncio.timeout(TIMEOUT), AgentPool() as pool:
+        agent = Agent(name="test", model=TestModel())
+        await pool.add_agent(agent)
+        for tool in (add_item, typed, create_question_tool()):
+            agent.tools.register_tool(tool)
+        async with (
+            ToolManagerBridge(node=agent) as bridge,
+            fastmcp.Client(bridge.url, auth=bridge.token) as client,
+        ):
+
+            async def call(name: str, **arguments: Any) -> str:
+                result = await client.call_tool(name, arguments, raise_on_error=False)
+                return result.content[0].text  # type: ignore[union-attr]
+
+            item = {"item": {"a": 1}}
+            assert await call("add_item", item=item) == "{'a': 1} x 1"
+            arguments = {"day": "2026-12-26", "color": "red", "path": "/a/b.txt"}
+            assert await call("typed", items=[item], **arguments) == "1 Saturday RED b"
+            wrong = await call("typed", items=[item], **arguments | {"day": "tomorrow"})
+            assert "invalid args" in wrong
+            question = {"question": "Which color?", "options": [{"label": "red"}]}
+            assert '"Which color?"=' in await call("question", questions=[question])
 
 
 class _Toolset(ResourceProvider):
