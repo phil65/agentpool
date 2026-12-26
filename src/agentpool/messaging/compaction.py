@@ -518,7 +518,7 @@ class TokenBudget(CompactionStep):
     """Keep messages that fit within a token budget.
 
     Works backwards from most recent, adding messages until the budget
-    is exhausted.
+    is exhausted. The last message is always kept, also if it alone is over budget.
     """
 
     max_tokens: int = 4000
@@ -539,7 +539,7 @@ class TokenBudget(CompactionStep):
             text = _extract_text_content(msg)
             token_count = count_tokens(text, self.model)
 
-            if total_tokens + token_count > self.max_tokens:
+            if result and total_tokens + token_count > self.max_tokens:
                 break
 
             result.insert(0, msg)
@@ -723,6 +723,8 @@ async def compact_conversation(
     original_count = len(model_messages)
     # Apply the compaction pipeline
     compacted = await pipeline.apply(model_messages)
+    if not compacted:  # Never replace a conversation by nothing
+        return original_count, original_count
     # Rebuild ChatMessages from compacted model messages
     new_chat_messages: list[ChatMessage[Any]] = []
     current_msgs: list[ModelMessage] = []
@@ -771,6 +773,8 @@ def _extract_text_content(msg: ModelMessage) -> str:
                         | ToolReturnPart(content=content)
                     ):
                         parts_text.append(str(content))
+                    case BaseToolCallPart():
+                        parts_text.append(part.args_as_json_str())
                     case UserPromptPart(content=list() as content):
                         for item in content:
                             if isinstance(item, str):
