@@ -110,8 +110,14 @@ class MessageHistory:
         for source in knowledge.get_resources():
             await context.load_context_source(source, convert_to_md=knowledge.convert_to_markdown)
         self.knowledge_parts = tuple(context.get_pending_parts())
-        if not self.chat_messages:
-            self.queue_knowledge(self.knowledge_parts)
+        # What the recovered messages have already is not sent again. A limited query may have
+        # left it out, and a source may have changed since.
+        known = [said.text for said in spoken(self.chat_messages) if said.role == "user"]
+        self.queue_knowledge([
+            part
+            for part in self.knowledge_parts
+            if not isinstance(part, str) or not any(part in text for text in known)
+        ])
 
     def queue_knowledge(self, parts: Sequence[UserContent]) -> None:
         """Stage the agent's loaded knowledge for this session's first request."""

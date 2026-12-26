@@ -3,6 +3,7 @@
 from typing import TYPE_CHECKING
 
 from pydantic_ai.models.function import AgentInfo, FunctionModel
+import pytest
 
 from agentpool import Agent
 from agentpool.messaging.message_history import MessageHistory
@@ -114,3 +115,45 @@ async def test_knowledge_converts_files_and_keeps_literal_braces(tmp_path: Path)
     assert 'Return {"answer": 1}' in seen[0]
     assert 'Hi Ada, use {"ok": true}' in seen[0]
     assert 'Escaped: {"owner": "Ada"}' in seen[0]
+
+
+@pytest.mark.parametrize(("limit", "edited"), [(None, False), (2, False), (None, True)])
+async def test_recovered_session_knows_the_current_knowledge(
+    tmp_path: Path, limit: int | None, edited: bool
+) -> None:
+    """Once, also if the limit cut off the request that had it, or if the file has changed."""
+    from agentpool import AgentPool, AgentsManifest
+    from agentpool_config.session import MemoryConfig, SessionQuery
+
+    path = tmp_path / "facts.txt"
+    path.write_text("BANANA")
+    provider = {"type": "sql", "url": f"sqlite:///{(tmp_path / 'history.db').as_posix()}"}
+    storage = {"title_generation_model": None, "providers": [provider]}
+    seen: list[str] = []
+
+    async def model(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        seen.append(str(messages))
+        yield "ok"
+
+    async def run(session: MemoryConfig | None, *prompts: str) -> str:
+        async with AgentPool(AgentsManifest.model_validate({"storage": storage})) as pool:
+            agent = Agent(
+                name="a",
+                model=FunctionModel(stream_function=model),
+                knowledge=Knowledge(paths=[str(path)]),
+                session=session,
+                agent_pool=pool,
+            )
+            async with agent:
+                for prompt in prompts:
+                    await agent.run(prompt)
+                return agent.conversation.chat_messages[-1].session_id or ""
+
+    session_id = await run(None, "first", "second", "third")
+    if edited:
+        path.write_text("CHERRY")
+    query = SessionQuery(name=session_id, limit=limit)
+    await run(MemoryConfig(session=query), "again")
+    assert "third" in seen[-1]
+    assert ("first" in seen[-1]) is (limit is None)
+    assert seen[-1].count("CHERRY" if edited else "BANANA") == 1
