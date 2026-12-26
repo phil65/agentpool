@@ -111,7 +111,7 @@ class FileProvider(StorageProvider):
     """File-based storage using various formats.
 
     Automatically detects format from file extension or uses specified format.
-    Supported formats: YAML (.yml, .yaml), JSON (.json), TOML (.toml)
+    Supported formats: YAML (.yml, .yaml), JSON (.json)
     """
 
     can_load_history = True

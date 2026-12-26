@@ -6,6 +6,7 @@ import sqlite3
 from typing import TYPE_CHECKING, Any, Self
 
 import anyenv
+from pydantic import ValidationError
 import pytest
 
 from agentpool.messaging import ChatMessage
@@ -166,6 +167,25 @@ async def test_file_filter_messages_keeps_ids(file_provider: FileProvider) -> No
     messages = await file_provider.filter_messages(SessionQuery(name="s1"))
     assert [m.message_id for m in messages] == ["m1", "m2", "m3"]
     assert [m.parent_id for m in messages] == [None, "m1", "m2"]
+
+
+@pytest.mark.parametrize(
+    ("name", "file_format"),
+    [
+        ("store.toml", "auto"),
+        ("store.ini", "auto"),
+        ("store.toon", "auto"),
+        ("store", "toml"),
+        ("store", "ini"),
+        ("store", "toon"),
+    ],
+)
+def test_file_config_rejects_unsupported_formats(
+    tmp_path: Path, name: str, file_format: str
+) -> None:
+    """These formats cannot hold the stored data: fail when configured, not when writing."""
+    with pytest.raises(ValidationError, match=r"(?i)yaml"):
+        FileStorageConfig.model_validate({"path": str(tmp_path / name), "format": file_format})
 
 
 @pytest.mark.parametrize("name", ["store.json", "store.yml"])
