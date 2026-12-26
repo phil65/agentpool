@@ -56,7 +56,8 @@ class ReadCommand(NodeCommand):
         """
         try:
             agent = ctx.context.agent
-            await agent.conversation.add_context_from_path(path, convert_to_md=convert_to_md)
+            history = agent.active_session.history
+            await history.add_context_from_path(path, convert_to_md=convert_to_md)
             await ctx.print(f"📄 **Added content from** {path!r} **to next message as context**")
         except Exception as e:
             msg = f"Unexpected error reading {path}: {e}"

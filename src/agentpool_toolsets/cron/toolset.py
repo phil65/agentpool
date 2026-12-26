@@ -88,8 +88,9 @@ class CronTools(ResourceProvider):
     The agent is the one the toolset is configured on (``attach_agent``, for every agent
     type); its jobs start running as the agent starts and stop with it. Each job runs in
     a standing session of its own (``cron/<agent>/<job id>``), so its runs share a
-    history. A job created in a chat of the chat server sends its results to that chat
-    while the chat server runs in this process; otherwise they stay in the job's session.
+    history. A job created in a chat of the chat server sends its results to that chat. If
+    the chat server doesn't run in this process, they wait in the store file for the
+    process where it does (the last one of each job).
 
     Args:
         store_path: The store file (``{agent}`` is replaced by the agent's name);
@@ -129,7 +130,9 @@ class CronTools(ResourceProvider):
             raise RuntimeError(msg)
         if self._service is None:
             path = self.store_path_for(self._agent.name)
-            self._service = CronService(path, self._agent.name, on_job=self._run_job)
+            self._service = CronService(
+                path, self._agent.name, on_job=self._run_job, deliver=self._deliver
+            )
         await self._service.start()
         return self
 
@@ -154,18 +157,27 @@ class CronTools(ResourceProvider):
         job.state.session_id = session_id
         prompt = f"<scheduled-job name={job.name!r} id={job.id!r}>\n{job.prompt}\n</scheduled-job>"
         message = await run_in(agent, prompt, session)
-        if job.deliver_to is None:
-            return
+        if job.deliver_to is not None:
+            job.state.undelivered = str(message.content)
+            await self._deliver(job)
+
+    async def _deliver(self, job: CronJob) -> bool | None:
+        """Send a job's undelivered result to its chat (see :class:`CronService`)."""
+        if job.deliver_to is None or job.state.undelivered is None:
+            return None
         try:
-            await deliver_to_chat(job.deliver_to, str(message.content))
+            await deliver_to_chat(job.deliver_to, job.state.undelivered)
         except ChatRouteError as e:
+            if job.state.last_delivery_error != str(e):
+                logger.warning("Cron result not delivered", job_id=job.id, reason=str(e))
             job.state.last_delivery_error = str(e)
-            logger.warning("Cron result not delivered", job_id=job.id, reason=str(e))
+            return None
         except Exception as e:
             job.state.last_delivery_error = f"{type(e).__name__}: {e}"
             logger.exception("Cron result not delivered", job_id=job.id)
-        else:
-            job.state.last_delivery_error = None
+            return False
+        job.state.undelivered = job.state.last_delivery_error = None
+        return True
 
     async def get_tools(self) -> Sequence[Tool]:
         """Return cron management tools."""

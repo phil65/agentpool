@@ -722,10 +722,13 @@ class SQLModelProvider(StorageProvider):
             return [_session_data(row) for row in result.scalars().all()]
 
     async def delete_session(self, session_id: str) -> bool:
-        """Delete a session."""
+        """Delete a session and its messages."""
         from sqlalchemy import delete
 
         async with AsyncSession(self.engine) as session:
+            await session.execute(
+                delete(Message).where(Message.session_id == session_id)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
+            )
             stmt = delete(Conversation).where(Conversation.id == session_id)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
             result = await session.execute(stmt)
             await session.commit()

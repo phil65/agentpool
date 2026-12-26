@@ -239,6 +239,9 @@ def acp_command(  # noqa: PLR0915
         resolved = resolve_config(explicit_path=config, fallback_config=ACP_ASSISTANT)
     except ValueError as e:
         raise t.BadParameter(str(e)) from e
+    for warning in resolved.warnings:
+        t.echo(f"Warning: {warning}", err=True)
+        logger.warning(warning)
 
     # Log which config layers were used
     if resolved.layers:

@@ -20,7 +20,7 @@ from agentpool_storage.base import StorageProvider
 if TYPE_CHECKING:
     from yamling import FormatType
 
-    from agentpool.sessions.models import ProjectData
+    from agentpool.sessions.models import ProjectData, SessionData
     from agentpool_config.session import SessionQuery
     from agentpool_storage.memory_provider import MemoryStorageProvider
     from agentpool_storage.models import (
@@ -61,6 +61,17 @@ class ConversationData(TypedDict):
     agent_name: str
     title: str | None
     start_time: str
+    # The other fields of its `SessionData`: missing in files written before they were stored
+    pool_id: NotRequired[str | None]
+    project_id: NotRequired[str | None]
+    parent_id: NotRequired[str | None]
+    version: NotRequired[str]
+    cwd: NotRequired[str | None]
+    agent_type: NotRequired[str | None]
+    sdk_session_id: NotRequired[str | None]
+    definition_version: NotRequired[str | None]
+    last_active: NotRequired[str]
+    metadata: NotRequired[dict[str, Any]]
 
 
 class CommandData(TypedDict):
@@ -143,6 +154,10 @@ class FileProvider(StorageProvider):
         """Save final state."""
         self._save()
 
+    def _conversation(self, session_id: str) -> ConversationData | None:
+        """The entry of a session (the first one: older files can have several)."""
+        return next((c for c in self._data["conversations"] if c["id"] == session_id), None)
+
     async def filter_messages(self, query: SessionQuery) -> list[ChatMessage[str]]:
         """Filter messages based on query."""
         messages = []
@@ -202,27 +217,30 @@ class FileProvider(StorageProvider):
         definition_version: str | None = None,
         parent_id: str | None = None,
     ) -> None:
-        """Log a new conversation."""
+        """Log a new conversation (idempotent)."""
+        if self._conversation(session_id) is not None:
+            return
         conversation = ConversationData(
             id=session_id,
             agent_name=node_name,
             title=None,
             start_time=(start_time or get_now()).isoformat(),
+            agent_type=agent_type,
+            definition_version=definition_version,
+            parent_id=parent_id,
         )
         self._data["conversations"].append(conversation)
         self._save()
 
     async def update_session_title(self, session_id: str, title: str) -> None:
         """Update the title of a conversation."""
-        for conv in self._data["conversations"]:
-            if conv["id"] == session_id:
-                conv["title"] = title
-                self._save()
-                return
+        if (conv := self._conversation(session_id)) is not None:
+            conv["title"] = title
+            self._save()
 
     async def get_session_title(self, session_id: str) -> str | None:
         """Get the title of a conversation."""
-        conv = next((c for c in self._data["conversations"] if c["id"] == session_id), None)
+        conv = self._conversation(session_id)
         return conv.get("title") if conv else None
 
     async def get_session_messages(
@@ -297,10 +315,7 @@ class FileProvider(StorageProvider):
     ) -> str | None:
         """Fork a conversation at a specific point."""
         # Find source conversation
-        source_conv = next(
-            (c for c in self._data["conversations"] if c["id"] == source_session_id),
-            None,
-        )
+        source_conv = self._conversation(source_session_id)
         if not source_conv:
             raise ValueError(f"Source conversation not found: {source_session_id}")
 
@@ -564,6 +579,106 @@ class FileProvider(StorageProvider):
                 p["last_active"] = get_now().isoformat()
                 self._save()
                 return
+
+    # Session data methods
+
+    async def save_session(self, data: SessionData) -> None:
+        """Save or update session data.
+
+        Updating an existing session keeps its creation time, and a missing title never
+        clears a stored one.
+        """
+        conv = self._conversation(data.session_id)
+        if conv is None:
+            conv = ConversationData(
+                id=data.session_id,
+                agent_name=data.agent_name,
+                title=None,
+                start_time=data.created_at.isoformat(),
+            )
+            self._data["conversations"].append(conv)
+        stored = data.model_dump(mode="json", exclude={"session_id", "created_at"})
+        # The conversation's title is canonical; `load_session` re-adds it to the metadata
+        stored["metadata"].pop("title", None)
+        conv.update(cast("ConversationData", stored))
+        if data.title is not None:
+            conv["title"] = data.title
+        self._save()
+
+    async def load_session(self, session_id: str) -> SessionData | None:
+        """Load session data by ID."""
+        if (conv := self._conversation(session_id)) is None:
+            return None
+        times = [m["timestamp"] for m in self._data["messages"] if m["session_id"] == session_id]
+        return _to_session_data(conv, last_message=times[-1] if times else None)
+
+    async def delete_session(self, session_id: str) -> bool:
+        """Delete a session and its messages."""
+        conversations = [c for c in self._data["conversations"] if c["id"] != session_id]
+        messages = [m for m in self._data["messages"] if m["session_id"] != session_id]
+        deleted = len(conversations) < len(self._data["conversations"])
+        if deleted or len(messages) < len(self._data["messages"]):
+            self._data["conversations"] = conversations
+            self._data["messages"] = messages
+            self._save()
+        return deleted
+
+    async def list_session_ids(
+        self,
+        pool_id: str | None = None,
+        agent_name: str | None = None,
+    ) -> list[str]:
+        """List session IDs, most recently active first."""
+        return [
+            data.session_id
+            for data in await self.list_sessions(agent_name=agent_name)
+            if pool_id is None or data.pool_id == pool_id
+        ]
+
+    async def list_sessions(
+        self,
+        *,
+        agent_name: str | None = None,
+        cwd: str | None = None,
+        limit: int | None = None,
+    ) -> list[SessionData]:
+        """Sessions, most recently active first, with their titles."""
+        last_messages = {m["session_id"]: m["timestamp"] for m in self._data["messages"]}
+        conversations: dict[str, ConversationData] = {}
+        for conv in self._data["conversations"]:
+            conversations.setdefault(conv["id"], conv)
+        sessions = [
+            _to_session_data(conv, last_message=last_messages.get(session_id))
+            for session_id, conv in conversations.items()
+            if agent_name is None or conv["agent_name"] == agent_name
+        ]
+        sessions = [data for data in sessions if cwd is None or data.cwd == cwd]
+        sessions.sort(key=lambda data: data.last_active, reverse=True)
+        return sessions[:limit]
+
+    async def update_sdk_session_id(self, session_id: str, sdk_session_id: str | None) -> None:
+        """Update the external SDK session ID for a session."""
+        if (conv := self._conversation(session_id)) is not None:
+            conv["sdk_session_id"] = sdk_session_id
+            self._save()
+
+
+def _to_session_data(conv: ConversationData, *, last_message: str | None) -> SessionData:
+    """The session of a stored conversation (its title in the metadata).
+
+    One that was only logged has no time of its last activity: its last message's counts.
+    """
+    from agentpool.sessions.models import SessionData
+
+    stored = {key: value for key, value in conv.items() if key not in {"id", "title", "start_time"}}
+    if (title := conv.get("title")) is not None:
+        stored["metadata"] = {**conv.get("metadata", {}), "title": title}
+    return SessionData.model_validate({
+        "last_active": last_message or conv["start_time"],
+        **stored,
+        "session_id": conv["id"],
+        "created_at": conv["start_time"],
+    })
 
 
 def _to_chat_message(msg: MessageData) -> ChatMessage[str]:

@@ -101,6 +101,10 @@ class CronJobState(BaseModel):
     """Why the last run failed."""
     last_delivery_error: str | None = None
     """Why the last result could not be sent to the job's chat."""
+    undelivered: str | None = None
+    """The last result, until a process that has the job's chat delivered it."""
+    claimed_until: AwareDatetime | None = None
+    """Set while the job runs. Once it passed, the run was interrupted."""
     session_id: str | None = None
     """The session the job's runs take place in (its history)."""
 

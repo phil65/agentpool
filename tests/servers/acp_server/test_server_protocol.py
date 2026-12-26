@@ -647,9 +647,22 @@ async def test_turns_on_a_shared_external_agent_are_serialized(server: AgentPool
 
     external = OneSessionAgent(endpoint="http://agui.test", name="agui")
     assert not external.capabilities.concurrent_sessions
-    lock = external.session_turn()
-    assert isinstance(lock, asyncio.Lock)
-    assert external.session_turn() is lock  # Every session holds the same one
+    holding, release = asyncio.Event(), asyncio.Event()
+
+    async def turn() -> None:
+        async with external.session_turn(), external.session_turn():  # Also from within
+            holding.set()
+            await release.wait()
+
+    running = asyncio.create_task(turn())
+    await holding.wait()
+    with pytest.raises(TimeoutError):  # Another session's waits
+        async with asyncio.timeout(0.05), external.session_turn():
+            pass
+    release.set()
+    await running
+    async with asyncio.timeout(5), external.session_turn():
+        pass
     assert isinstance(server.default_agent.session_turn(), nullcontext)
     assert isinstance(ClaudeCodeAgent(name="claude").session_turn(), nullcontext)  # A process each
     remote = AGUIAgent(endpoint="http://agui.test", name="remote")

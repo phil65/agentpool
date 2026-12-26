@@ -1,10 +1,17 @@
 """Test basic connection behavior and statistics."""
 
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
+
 from pydantic_ai.models.test import TestModel
 import pytest
 
 from agentpool import Agent, Team
 from agentpool.talk.talk import Talk, TeamTalk
+
+
+if TYPE_CHECKING:
+    from agentpool.messaging import ChatMessage
 
 
 async def test_basic_single_connection():
@@ -181,3 +188,19 @@ async def test_messages_queued_while_the_queue_is_processed_are_kept(strategy: s
     await talk.trigger()
     await talk.trigger()
     assert processed == ["early", "late"]
+
+
+async def test_transform_changes_the_connection() -> None:
+    """Messages go through the transformations, in the order they were added (#171)."""
+
+    async def add_two(message: ChatMessage[Any]) -> ChatMessage[Any]:
+        return replace(message, content=f"{message.content} two")
+
+    a = Agent("a", model=TestModel(custom_output_text="zero"))
+    b = Agent("b", model=TestModel(custom_output_text="answer"))
+    talk = a >> b
+    changed = talk.transform(lambda m: replace(m, content=f"{m.content} one")).transform(add_two)
+    async with a, b:
+        await a.run("hi")
+    assert changed is talk
+    assert [m.content for m in talk.stats.messages] == ["zero one two"]

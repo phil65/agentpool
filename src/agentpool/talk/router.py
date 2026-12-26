@@ -1,7 +1,10 @@
 """The router: owns the connections between nodes and routes messages along them."""
 
+import asyncio
 from collections import defaultdict
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
 from agentpool.log import get_logger
@@ -13,13 +16,21 @@ from agentpool.utils.tasks import run_all
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 
     from agentpool.messaging import ChatMessage, MessageNode
     from agentpool.talk.talk import Talk
 
 
 logger = get_logger(__name__)
+
+background_deliveries: ContextVar[Mapping[MessageNode[Any, Any], set[asyncio.Task[Any]]]] = (
+    ContextVar("background_deliveries", default=MappingProxyType({}))
+)
+"""Sets that delayed deliveries started now go to: one for each node a message is routed from.
+
+A delivery starts others when its target routes on, so all of them are nested.
+"""
 
 
 class Router:
@@ -146,8 +157,31 @@ class Router:
 
         Connections are served in the order they were made; neighbouring ``parallel``
         ones (``connect_to([...], parallel=True)``) at once.
-        Waits for the targets (and what they route on) when a connection asks for it.
+        Waits for the targets (and what they route on) when a connection asks for it. It
+        waits for the deliveries of this message only: another task of a node downstream
+        can be the one this message is routed in, or wait for it.
+
+        In a ring with a delay, that is one round: when the message is back at ``source``,
+        routing starts anew, and nothing waits for it. The ring may never end.
         """
+        started: set[asyncio.Task[Any]] = set()
+        outer = background_deliveries.get()
+        next_round = source in outer
+        if next_round:  # Nobody waits for it, nor may the others of the ring once it is there
+            outer = {node: set() for node in outer}
+        token = background_deliveries.set({**outer, source: started})
+        try:
+            talks = await self._route(source, message)
+        finally:
+            background_deliveries.reset(token)
+        if not next_round and any(t.wait_for_connections for t in talks if t.active):
+            while pending := [task for task in started if not task.done()]:
+                await asyncio.wait(pending)
+
+    async def _route(
+        self, source: MessageNode[Any, Any], message: ChatMessage[Any]
+    ) -> list[Talk[Any]]:
+        """Send ``message`` along the connections from ``source``, and return these."""
         talks = self.outgoing(source)
         logger.debug("Routing message", sender=message.name, connections=len(talks))
         batch: list[Talk[Any]] = []  # Neighbouring parallel connections run at once
@@ -161,8 +195,7 @@ class Router:
             await talk._handle_message(message, None)
         if batch:
             await run_all([t._handle_message(message, None) for t in batch])
-        if any(talk.wait_for_connections for talk in talks if talk.active):
-            await self.wait_for(source)
+        return talks
 
     async def wait_for(self, source: MessageNode[Any, Any]) -> None:
         """Wait until ``source`` and every node downstream finished their routed work."""

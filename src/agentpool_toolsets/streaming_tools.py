@@ -179,7 +179,7 @@ def _create_forked_history(agent: BaseAgent) -> MessageHistory:
     """
     from agentpool.messaging import ChatMessage, MessageHistory
 
-    if current_history := agent.conversation.get_history():
+    if current_history := agent.active_session.history.get_history():
         # Get pydantic-ai messages and inject cache point
         all_messages: list[ModelRequest | ModelResponse] = []
         for msg in current_history:

@@ -141,8 +141,10 @@ class ConfigCreationTools(StaticResourceProvider):
             return f"No contents at: {path}"
 
         lines = [f"Contents of {path}:\n"]
+        parent = f"{path.strip('/')}/"
         for item in items:
-            name = item["name"]
+            # upathtools up to 1.29 lists bare names, later versions whole paths
+            name = item["name"].removeprefix(parent)
             fs = self._get_schema_fs()
             full_path = f"{path.rstrip('/')}/{name}" if path != "/" else f"/{name}"
             is_dir = is_directory_sync(fs, full_path, entry_type=item.get("type"))

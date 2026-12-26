@@ -106,6 +106,7 @@ if TYPE_CHECKING:
         McpLocalConfigEncoded,
         ModelInfo,
         PermissionAskedData,
+        SessionInfo,
     )
 
 
@@ -1504,16 +1505,25 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         """List sessions from the OpenCode V2 server."""
         if self._client is None:
             return []
+        listed: dict[str, SessionInfo] = {}
+        cursor: str | None = None
         try:
-            page = await self._client.list_sessions(
-                limit=limit,
-                directory=cwd,
-                archived="false",
-            )
-        except Exception:
+            while limit is None or len(listed) < limit:
+                page = await self._client.list_sessions(
+                    limit=limit - len(listed) if limit is not None else None,
+                    directory=cwd,
+                    archived="false",
+                    cursor=cursor,
+                )
+                known = len(listed)
+                listed |= {info.id: info for info in page.data}
+                cursor = page.cursor.next
+                # The last page can have a cursor, too (for sessions still to come)
+                if not cursor or len(listed) == known:
+                    break
+        except Exception:  # What the pages before it had is still listed
             self.log.exception("Failed to list OpenCode V2 sessions")
-            return []
-        return [to_session_data(info, agent_name=self.name) for info in page.data]
+        return [to_session_data(info, agent_name=self.name) for info in listed.values()]
 
     async def has_backend_session(self, session_id: str) -> bool:
         """Whether the OpenCode V2 server has a session ``session_id``."""

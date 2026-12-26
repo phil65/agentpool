@@ -331,6 +331,8 @@ class StorageManager:
 
         # For short prompts, use them directly as title (like Claude Code)
         if prompt_length < 60:  # noqa: PLR2004
+            if await self._has_title(session_id):  # Set by the user, say
+                return
             logger.info("Using short prompt as title", session_id=session_id, title=initial_prompt)
             await self.update_session_title(session_id, initial_prompt)
         # For longer prompts, generate semantic title if model configured
@@ -426,6 +428,13 @@ class StorageManager:
             limit=limit,
             current_session_only=current_session_only,
         )
+
+    async def _has_title(self, session_id: str) -> bool:
+        """Whether the session has a title already (not if none can be looked up)."""
+        try:
+            return bool(await self.get_session_title(session_id))
+        except Exception:  # noqa: BLE001
+            return False
 
     async def update_session_title(self, session_id: str, title: str) -> None:
         """Update conversation title in all providers.
@@ -931,6 +940,14 @@ class StorageManager:
         base = getattr(StorageProvider, method)
         return next((p for p in self.providers if getattr(type(p), method) is not base), None)
 
+    def _listing_provider(self) -> StorageProvider | None:
+        """The provider whose sessions are listed: the one they are saved to.
+
+        Without one, the first that can list its own (another tool's, such as Claude Code's).
+        """
+        saving = self._session_provider("save_session")
+        return saving or self._session_provider("list_session_ids")
+
     @method_spawner
     async def save_session(self, data: SessionData) -> None:
         """Save or update session data in the first provider that stores sessions.
@@ -948,7 +965,10 @@ class StorageManager:
 
     @method_spawner
     async def load_session(self, session_id: str) -> SessionData | None:
-        """Load session data by ID from the first provider that stores sessions.
+        """Load session data by ID from the first provider that has the session.
+
+        Besides the first one with this method only those that sessions are saved to are
+        asked: the session can be from before another provider was put first.
 
         Args:
             session_id: Session identifier
@@ -956,9 +976,16 @@ class StorageManager:
         Returns:
             Session data if found, None otherwise (also without such a provider)
         """
-        if (provider := self._session_provider("load_session")) is None:
-            return None
-        return await provider.load_session(session_id)
+        from agentpool_storage.base import StorageProvider
+
+        first = self._session_provider("load_session")
+        for provider in self.providers:
+            saves = type(provider).save_session is not StorageProvider.save_session
+            if not saves and provider is not first:
+                continue
+            if (data := await provider.load_session(session_id)) is not None:
+                return data
+        return None
 
     @method_spawner
     async def delete_session(self, session_id: str) -> bool:
@@ -998,7 +1025,8 @@ class StorageManager:
         Returns:
             List of session IDs
         """
-        provider = self.get_project_provider()
+        if (provider := self._listing_provider()) is None:
+            return []
         return await provider.list_session_ids(pool_id=pool_id, agent_name=agent_name)
 
     async def list_sessions(
@@ -1014,7 +1042,8 @@ class StorageManager:
         Titles missing from the session data come from the history provider, if that
         is another one.
         """
-        provider = self.get_project_provider()
+        if (provider := self._listing_provider()) is None:
+            return []
         sessions = await provider.list_sessions(agent_name=agent_name, cwd=cwd, limit=limit)
         untitled = [i for i, data in enumerate(sessions) if not data.title]
         if not untitled:

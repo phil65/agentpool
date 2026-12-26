@@ -52,8 +52,8 @@ agents:
 Connection types:
 
 - `run`: Execute target agent with the message
-- `queue`: Add message to target's queue
-- `forward`: Simple message forwarding
+- `context`: Add the message to what the target gets with its next prompt
+- `forward`: Pass the message on to the target's own connections, without running it
 
 ### File Connection
 
@@ -66,9 +66,12 @@ agents:
     connections:
       - type: file
         path: "logs/{date}/{agent}.txt"
-        template: "[{timestamp}] {name}: {content}"
+        template: "[{{ message.timestamp }}] {{ message.name }}: {{ message.content }}"
         encoding: "utf-8"
 ```
+
+`message` is the whole message, e.g. also `message.model_name`, `message.cost_info` and
+`message.parent_id`.
 
 ### Callable Connection
 
@@ -83,6 +86,13 @@ agents:
         callable: "myapp.handlers:process_message"
         kw_args:
           format: "json"
+```
+
+The function gets the message itself (a `ChatMessage`, not only its text) and the `kw_args`:
+
+```python
+def process_message(message: ChatMessage[Any], format: str) -> str:
+    return f"{message.name} said {message.content} ({format})"
 ```
 
 ## Message Flow Control
@@ -112,6 +122,9 @@ connections:
     delay: 5.0
     wait_for_completion: true  # The source's run returns once the worker is done
 ```
+
+In a ring with a delay (two agents that keep each other going), the run waits for one round:
+until the source has run again, but not for what follows from that.
 
 ### Target Session
 
@@ -153,16 +166,22 @@ See [Conditions Configuration](conditions.md) for details on available condition
 
 ## Queue Management
 
-Control message queueing behavior:
+Collect the messages until the connection's `trigger()` is called:
 
 ```yaml
 connections:
   - type: node
     name: "worker"
-    connection_type: "queue"
-    queue_max_size: 100
-    queue_trigger_size: 10  # Process when queue reaches this size
+    queued: true
+    queue_strategy: concat
 ```
+
+- `latest` (default): only the last message is processed.
+- `concat`: all messages, joined to one.
+- `buffer`: all messages, one after another.
+
+If the target fails, the message it failed on stays in the queue (with `latest` and `concat`:
+the whole queue), and the next `trigger()` starts with it.
 
 ## Configuration Notes
 
@@ -170,6 +189,5 @@ connections:
 - Multiple connections can be active simultaneously
 - File paths support variable substitution (date, agent name, etc.)
 - Callable connections can be sync or async functions
-- Queue connections allow batching messages for efficiency
+- Queued connections allow batching messages for efficiency
 - Conditions provide fine-grained control over message flow
-- Priority affects order of processing when multiple messages are queued

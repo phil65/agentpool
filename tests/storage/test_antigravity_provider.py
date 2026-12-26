@@ -559,7 +559,7 @@ async def test_filter_messages(app: Path) -> None:
     found = await provider.filter_messages(SessionQuery(contains="parser"))
     assert [m.message_id for m in found] == [f"{OTHER}:0", f"{OTHER}:1"]
     answers = await provider.filter_messages(SessionQuery(agents={"antigravity"}, limit=2))
-    assert [m.message_id for m in answers] == [f"{OTHER}:1", f"{MAIN}:1"]
+    assert [m.message_id for m in answers] == [f"{MAIN}:6", f"{OTHER}:1"]  # The newest
     until = await provider.filter_messages(SessionQuery(until="2026-12-01T10:00:01+00:00"))
     assert [m.message_id for m in until] == [f"{MAIN}:0", f"{MAIN}:1"]
     assert await provider.filter_messages(SessionQuery(name="no such conversation")) == []

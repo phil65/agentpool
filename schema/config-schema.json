@@ -7494,7 +7494,7 @@
     },
     "ClaudeStorageConfig": {
       "additionalProperties": false,
-      "description": "Claude Code native storage format configuration.\n\nReads/writes to Claude Code's native JSONL format in ~/.claude/projects/.\nUseful for sharing conversation history between agentpool and Claude Code CLI.\n\nThe transcripts belong to Claude Code: `reset` never deletes them (it reports 0\ndeleted), and the storage manager doesn't send resets to this provider. Session ids\nmust be plain file stems (no path separators or `..`).",
+      "description": "Claude Code native storage format configuration.\n\nReads/writes to Claude Code's native JSONL format in ~/.claude/projects/.\nUseful for sharing conversation history between agentpool and Claude Code CLI.\n\nA session found there continues in its transcript, another one gets a transcript in the\nproject of the working directory. Claude Code lists and resumes only sessions whose ID\nis a UUID (agentpool's own IDs, `ses_...`, aren't).\n\nThe transcripts belong to Claude Code: `reset` never deletes them (it reports 0\ndeleted), and the storage manager doesn't send resets to this provider. Session ids\nmust be plain file stems (no path separators or `..`).",
       "properties": {
         "type": {
           "const": "claude",

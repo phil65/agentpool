@@ -37,15 +37,21 @@ default).
   with the agent and stop with it. Each agent keeps its own store file
   (`<user data dir>/agentpool/cron/<agent>.json`); a `store_path` shared by several agents
   (`{agent}` is replaced by the agent's name) keeps their jobs apart, each runs only its own.
+- Several processes can run an agent with one store file (two editor windows, say): each keeps
+  the jobs that the others added, but runs only those that were there when it started and its
+  own. A job that several of them know runs in one of them each time. If that process stops or
+  crashes meanwhile, another one or the next start runs the job again (after a crash two
+  minutes later). In doubt a job runs twice rather than not at all: when the store file can't
+  be locked or written, or the machine slept during a run.
 - A job runs in a standing session of its own, `cron/<agent>/<job id>`: its runs share a
   history (in the pool's storage), apart from the agent's other conversations.
 - A job scheduled from a chat of the [chat server](../../servers/chat-server.md) sends its
-  results to that chat while `serve-chat` runs in the same process. Otherwise the result
-  stays in the job's session; `cron_list` shows how the last run went.
-- A one-shot job whose time passed while the agent wasn't running runs when it starts;
-  recurring jobs skip missed runs. Times are stored in UTC.
+  results to that chat. If it ran in a process without the chat (an editor), or sending failed,
+  the last result waits in the store file until `serve-chat` delivers it.
+- A one-shot job whose time passed while the agent wasn't running runs when it starts, and so
+  does a job that was interrupted; recurring jobs skip missed runs. Times are stored in UTC.
 - Store files are written atomically and after every job run, so a stop in the middle of a
-  batch never runs a job twice. A store file that can't be read is moved aside
+  batch doesn't run the finished jobs again. A store file that can't be read is moved aside
   (`<name>.unreadable-<time>`) instead of being overwritten.
 
 ## Configuration Reference

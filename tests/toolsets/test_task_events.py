@@ -41,9 +41,9 @@ def _lead_model(*, async_mode: bool) -> FunctionModel:
     return FunctionModel(stream_function=stream)
 
 
-async def _run(*, async_mode: bool) -> list[Any]:
+async def _run(*, async_mode: bool, answer: str = "hello") -> list[Any]:
     async with AgentPool() as pool:
-        helper = Agent(name="helper", model=TestModel(custom_output_text="hello"))
+        helper = Agent(name="helper", model=TestModel(custom_output_text=answer))
         await pool.add_agent(helper)
         lead = Agent(
             name="lead",
@@ -128,3 +128,11 @@ async def test_background_task_events() -> None:
     assert (finished.task_id, finished.status) == (started.task_id, "completed")
     assert finished.output_ref == f"/tasks/{started.task_id}/output.md"
     assert finished.summary == "hello"
+
+
+async def test_a_background_tasks_whole_answer_is_reported() -> None:
+    """#151.3: the conclusion of a report is at its end."""
+    answer = "Checked a file. " * 100 + "Conclusion: all is well."
+    _, finished = await _run(async_mode=True, answer=answer)
+    assert isinstance(finished, TaskFinishedEvent)
+    assert finished.summary == answer

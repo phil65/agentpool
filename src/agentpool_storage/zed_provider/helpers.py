@@ -26,6 +26,7 @@ from agentpool_storage.zed_provider.models import (
     ZedAgentMessage,
     ZedCompaction,
     ZedFlatMessage,
+    ZedFlatToolResult,
     ZedImage,
     ZedImageContent,
     ZedMentionContent,
@@ -189,25 +190,50 @@ def _convert_flat_message(
     thread_id: str,
     model_name: str | None,
     updated_at: datetime,
-) -> ChatMessage[str]:
-    """Convert a v0.1.0 flat message to ChatMessage."""
+    tool_names: dict[str, str],
+) -> ChatMessage[str] | None:
+    """Convert a v0.1.0 flat message to ChatMessage (None: nothing to show or send).
+
+    ``tool_names`` (call id -> name) gets this message's calls: a result can be in it or
+    in a later message.
+    """
     msg_id = f"{thread_id}_{msg.id}"
     # Extract text from segments
     text_parts = [seg.text for seg in msg.text_segments]
     display_text = "\n".join(text_parts)
+    tool_names |= {use.id: use.name for use in msg.tool_uses}
+    returns = [
+        ToolReturnPart(
+            tool_name=tool_names.get(result.tool_use_id, "unknown"),
+            content=_flat_result_text(result),
+            tool_call_id=result.tool_use_id,
+            outcome="failed" if result.is_error else "success",
+        )
+        for result in msg.tool_results
+    ]
 
     if msg.role == "user":
-        part = UserPromptPart(content=display_text)
+        display_text = display_text or msg.context  # As Zed upgrades such a thread
+        if not display_text and not returns:
+            return None
+        prompts = [UserPromptPart(content=display_text)] if display_text else []
         return ChatMessage[str](
             content=display_text,
             session_id=thread_id,
             role="user",
             message_id=msg_id,
             timestamp=updated_at,
-            messages=[ModelRequest(parts=[part])],
+            messages=[ModelRequest(parts=[*returns, *prompts])],
         )
     # assistant
-    pydantic_parts = [TextPart(content=display_text)]
+    pydantic_parts: list[TextPart | ToolCallPart] = (
+        [TextPart(content=display_text)] if display_text else []
+    )
+    pydantic_parts += [
+        ToolCallPart(tool_name=use.name, args=use.input, tool_call_id=use.id)
+        for use in msg.tool_uses
+    ]
+    display_text = "\n".join([*text_parts, *(f"[Tool: {use.name}]" for use in msg.tool_uses)])
     model_response = ModelResponse(parts=pydantic_parts, model_name=model_name)
     return ChatMessage[str](
         content=display_text,
@@ -217,8 +243,19 @@ def _convert_flat_message(
         name="zed",
         model_name=model_name,
         timestamp=updated_at,
-        messages=[model_response],
+        messages=[model_response, *([ModelRequest(parts=returns)] if returns else [])],
     )
+
+
+def _flat_result_text(result: ZedFlatToolResult) -> str:
+    match result.content:
+        case str(text) | {"Text": str(text)} | {"text": str(text)}:
+            return text
+    match result.output:
+        case str(text) | ZedToolResultContent(Text=str(text)):
+            return text
+        case _:
+            return ""
 
 
 def _convert_nested_message(
@@ -297,13 +334,15 @@ def thread_to_chat_messages(thread: ZedThread, thread_id: str) -> list[ChatMessa
     updated_at = parse_iso_timestamp(thread.updated_at)
     model_name = f"{thread.model.provider}:{thread.model.model}" if thread.model else None
 
+    tool_names: dict[str, str] = {}
     for idx, msg in enumerate(thread.messages):
         match msg:
             case "Resume":
                 continue  # Skip control messages
             case ZedFlatMessage():
-                chat_msg = _convert_flat_message(msg, thread_id, model_name, updated_at)
-                messages.append(chat_msg)
+                flat = _convert_flat_message(msg, thread_id, model_name, updated_at, tool_names)
+                if flat is not None:
+                    messages.append(flat)
             case ZedNestedMessage():
                 if chat_msg := _convert_nested_message(msg, thread_id, idx, model_name, updated_at):
                     messages.append(chat_msg)

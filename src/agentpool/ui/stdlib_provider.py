@@ -80,7 +80,10 @@ class StdlibInputProvider(InputProvider):
         prompt += "".join(f"\n- {number}: {rule.label}" for number, rule in rules.items())
         keys = "/".join(["y", *(["session"] if whole_tool else []), *rules, "n", "never", "stop"])
         print(f"{prompt}\nChoice [{keys}]: ", end="", file=sys.stderr, flush=True)
-        response = input().strip()
+        try:
+            response = input().strip()
+        except EOFError:  # e.g. a scheduled run of a service
+            response = "n Nobody is there to confirm it"
         choice, _, reason = response.partition(" ")
         match choice.lower():
             case "y" | "yes":
