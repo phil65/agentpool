@@ -320,7 +320,8 @@ class AgentPoolACPAgent(V2Agent):
         if isinstance(self.conn, V2AgentSideConnection) and not self._watching_connection:
             self._watching_connection = True  # Clean up once the client disconnected
             self.tasks.create_task(self._close_when_disconnected(self.conn.wait_closed))
-        reports_quota = self.default_agent.capabilities.quota
+        capabilities = self.default_agent.capabilities
+        reports_quota = capabilities.quota
         if reports_quota and not self._quota_advertised:
             self._quota_advertised = True
             self._watch_quota(self.default_agent)
@@ -351,7 +352,7 @@ class AgentPoolACPAgent(V2Agent):
                     additional_directories=v2.SessionAdditionalDirectoriesCapabilities(),
                     # Only `append` mode: agentpool always keeps its own agent instructions
                     system_prompt=v2.SessionSystemPromptCapabilities(),
-                    fork=v2.SessionForkCapabilities(),
+                    fork=v2.SessionForkCapabilities() if capabilities.native_fork else MISSING,
                     status=v2.SessionStatusCapabilities(),
                     options=v2.SessionOptionsCapabilities(),
                     title=v2.SessionTitleCapabilities(),
@@ -711,21 +712,20 @@ class AgentPoolACPAgent(V2Agent):
         config_options = await session.config_options()
         commands = self._commands(session)
         await session.flushed(self)
-        self._schedule_session_setup(session, new=forked_id is None)
+        self._schedule_session_setup(session)
         return v2.ForkSessionResponse(
             session_id=session.session_id,
             config_options=config_options if config_options else MISSING,
             available_commands=commands,
         )
 
-    async def _fork_history(
-        self, params: v2.ForkSessionRequest, agent: BaseAgent[Any, Any]
-    ) -> str | None:
+    async def _fork_history(self, params: v2.ForkSessionRequest, agent: BaseAgent[Any, Any]) -> str:
         """Have the source's agent fork the source's history (and per-session settings)."""
         from agentpool.agents.exceptions import UnsupportedOperationError
 
+        details = f"Agent {agent.name!r} cannot fork this session"
         if not agent.capabilities.native_fork or agent.agent_pool is None:
-            return None
+            raise RequestError.invalid_request({"details": details})
         sessions = agent.agent_pool.sessions
         source = await sessions.open(
             params.session_id, agent.name, cwd=params.cwd, agent_type=agent.AGENT_TYPE
@@ -733,9 +733,8 @@ class AgentPoolACPAgent(V2Agent):
         try:
             with agent.use_session(source):
                 forked = await agent.fork_session(session=source)
-        except UnsupportedOperationError, ValueError:
-            logger.exception("Agent could not fork the session", session_id=params.session_id)
-            return None
+        except (UnsupportedOperationError, ValueError) as exc:
+            raise RequestError.invalid_request({"details": details}) from exc
         return forked.session_id
 
     async def close_session(self, params: v2.CloseSessionRequest) -> v2.CloseSessionResponse:
