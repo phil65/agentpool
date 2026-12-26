@@ -210,3 +210,30 @@ async def test_messages_recovered_from_another_session_stay_stored_there(tmp_pat
         stored = await pool.storage.get_session_messages("new")
         assert [m.message_id for m in stored] == [m.message_id for m in new.history.get_history()]
         assert len(stored) == 2
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"type": "token_budget", "max_tokens": 1},
+        {"type": "keep_last", "count": 0},
+        {"type": "keep_first", "count": 0},
+    ],
+)
+async def test_compaction_never_deletes_the_whole_conversation(step: dict[str, Any]) -> None:
+    """The compacted messages replace the stored ones."""
+    manifest = AgentsManifest.model_validate({
+        "storage": {"title_generation_model": None, "providers": [{"type": "memory"}]},
+        "compaction": {"steps": [step]},
+        "agents": {"a": {"model": "test:The last answer"}},
+    })
+    async with AgentPool(manifest) as pool:
+        agent = pool.get_agent("a")
+        await agent.run("one")
+        await agent.run("two")
+        assert await agent.compact(pool.compaction_pipeline) == (4, 1)
+        assert agent.session_id
+        stored = await pool.storage.get_session_messages(agent.session_id)
+        assert [message.content for message in stored] == ["The last answer"]
+        assert [m.content for m in agent.conversation.get_history()] == ["The last answer"]
+        assert (await agent.run("three")).content == "The last answer"

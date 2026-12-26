@@ -69,6 +69,7 @@ from pydantic_ai import (
 from pydantic_ai.messages import LoadCapabilityReturnPart, ToolSearchReturnPart
 from pydantic_ai.usage import RunUsage
 
+from agentpool.log import get_logger
 from agentpool_config.model_names import ModelId  # noqa: TC001
 
 
@@ -80,6 +81,8 @@ if TYPE_CHECKING:
     from agentpool.common_types import MessageRole
     from agentpool.messaging.message_history import MessageHistory
     from agentpool.messaging.messages import ChatMessage
+
+logger = get_logger(__name__)
 
 # Type aliases
 ModelMessage = ModelRequest | ModelResponse
@@ -522,7 +525,7 @@ class TokenBudget(CompactionStep):
     """Keep messages that fit within a token budget.
 
     Works backwards from most recent, adding messages until the budget
-    is exhausted.
+    is exhausted. The last message stays, also if it is over the budget alone.
     """
 
     max_tokens: int = 4000
@@ -534,22 +537,16 @@ class TokenBudget(CompactionStep):
     async def apply(self, messages: MessageSequence) -> list[ModelMessage]:
         from agentpool.utils.count_tokens import count_tokens
 
-        result: list[ModelMessage] = []
         total_tokens = 0
 
         # Process from most recent to oldest
-        for msg in reversed(messages):
+        for kept, msg in enumerate(reversed(messages)):
             # Estimate tokens for this message
-            text = _extract_text_content(msg)
-            token_count = count_tokens(text, self.model)
+            total_tokens += count_tokens(_sent_text(msg), self.model)
+            if total_tokens > self.max_tokens:
+                return _last(messages, max(kept, 1))
 
-            if total_tokens + token_count > self.max_tokens:
-                break
-
-            result.insert(0, msg)
-            total_tokens += token_count
-
-        return result
+        return list(messages)
 
 
 @dataclass
@@ -726,6 +723,9 @@ async def compact_conversation(
     original_count = len(model_messages)
     # Apply the compaction pipeline
     compacted = await pipeline.apply(model_messages)
+    if not compacted:  # The caller replaces the stored conversation by the result
+        logger.warning("Compaction would leave nothing, keeping the last message")
+        compacted = model_messages[-1:]
     new_chat_messages = _rebuild(chat_messages, model_messages, sources, compacted)
     for m in new_chat_messages:
         if m.session_id not in {None, session_id}:
@@ -844,8 +844,18 @@ def _find_original(msg: ModelMessage, originals: Sequence[ModelMessage], start: 
     return None
 
 
+def _sent_text(msg: ModelMessage) -> str:
+    """The text of a message and of the tool calls in it, for token counting."""
+    calls = [
+        f"{part.tool_name} {part.args_as_json_str()}"
+        for part in msg.parts
+        if isinstance(part, BaseToolCallPart)
+    ]
+    return "\n".join([_extract_text_content(msg), *calls])
+
+
 def _extract_text_content(msg: ModelMessage) -> str:
-    """Extract text content from a message for token counting."""
+    """Extract text content from a message."""
     parts_text: list[str] = []
 
     match msg:

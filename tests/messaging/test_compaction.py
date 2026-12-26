@@ -24,6 +24,7 @@ from agentpool.messaging.compaction import (
     KeepFirstAndLast,
     KeepFirstMessages,
     KeepLastMessages,
+    TokenBudget,
     TruncateTextParts,
     TruncateToolOutputs,
     WhenMessageCountExceeds,
@@ -366,3 +367,23 @@ async def test_config_with_nested_conditional():
     pipeline = config.build()
     assert len(pipeline.steps) == 1
     assert isinstance(pipeline.steps[0], WhenMessageCountExceeds)
+
+
+async def test_token_budget_keeps_the_last_message() -> None:
+    messages = [
+        ModelRequest(parts=[UserPromptPart("Write a report")]),
+        ModelResponse(parts=[TextPart("word " * 500)]),
+    ]
+    assert await TokenBudget(max_tokens=100).apply(messages) == messages[-1:]
+    assert await TokenBudget(max_tokens=1000).apply(messages) == messages
+    assert await TokenBudget(max_tokens=100).apply([]) == []
+
+
+async def test_token_budget_counts_the_arguments_of_tool_calls() -> None:
+    call = ToolCallPart(tool_name="write", args={"content": "word " * 500}, tool_call_id="1")
+    messages = [
+        ModelResponse(parts=[call]),
+        ModelRequest(parts=[ToolReturnPart(tool_name="write", content="ok", tool_call_id="1")]),
+        ModelResponse(parts=[TextPart("done")]),
+    ]
+    assert await TokenBudget(max_tokens=100).apply(messages) == messages[1:]
