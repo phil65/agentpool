@@ -91,6 +91,62 @@ async def test_openapi_toolset_local(mock_openapi_spec):
     assert len(tools) == 1, f"Expected 1 tool, got {len(tools)}: {tools}"
 
 
+async def test_openapi_tool_schema_describes_the_parameters(tmp_path):
+    """The model gets the names, types and required parameters of an operation."""
+    spec = {
+        "openapi": "3.0.0",
+        "info": {"title": "t", "version": "1"},
+        "paths": {
+            "/a": {
+                "post": {
+                    "operationId": "search",
+                    "parameters": [
+                        {
+                            "name": "q",
+                            "in": "query",
+                            "required": True,
+                            "schema": {"type": "string"},
+                            "description": "Search text",
+                        },
+                        {"name": "X-Since", "in": "header", "schema": {"type": "string"}},
+                    ],
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": ["tree"],
+                                    "properties": {
+                                        "tree": {
+                                            "type": "array",
+                                            "items": {"$ref": "#/components/schemas/Missing"},
+                                        }
+                                    },
+                                }
+                            }
+                        }
+                    },
+                    "responses": {},
+                }
+            }
+        },
+    }
+    path = tmp_path / "openapi.json"
+    path.write_text(anyenv.dump_json(spec))
+
+    (tool,) = await OpenAPITools(spec=str(path), base_url=BASE_URL).get_tools()
+
+    assert tool.schema["function"]["parameters"] == {
+        "type": "object",
+        "properties": {
+            "q": {"type": "string", "description": "Search text"},
+            "X-Since": {"type": "string"},
+            "tree": {"type": "array", "items": {}},
+        },
+        "required": ["q", "tree"],
+    }
+
+
 async def test_openapi_toolset_remote(mock_openapi_spec, caplog, monkeypatch):
     """Test OpenAPI toolset with remote spec."""
     caplog.set_level("DEBUG")

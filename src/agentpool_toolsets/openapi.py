@@ -1,5 +1,6 @@
 """OpenAPI toolset provider."""
 
+import inspect
 from typing import TYPE_CHECKING, Any
 
 from schemez.openapi.callable_factory import OpenAPICallableFactory
@@ -15,11 +16,40 @@ if TYPE_CHECKING:
     from types import TracebackType
 
     import httpx2
+    from schemez.functionschema.typedefs import ToolParameters
     from upathtools import JoinablePathLike
 
     from agentpool.tools.base import Tool
 
 logger = get_logger(__name__)
+
+
+def _without_refs(schema: Any) -> Any:
+    """Copy a schema, replacing the `$ref`s the loader couldn't resolve with "anything".
+
+    Their targets aren't part of the tool's schema, so they would dangle there.
+    """
+    match schema:
+        case {"$ref": str()}:
+            return {}
+        case dict():
+            return {key: _without_refs(value) for key, value in schema.items()}
+        case list():
+            return [_without_refs(item) for item in schema]
+        case _:
+            return schema
+
+
+def _parameters_schema(parameters: list[dict[str, Any]]) -> ToolParameters:
+    """JSON schema of the arguments an operation takes, from its parsed parameters."""
+    properties: dict[str, Any] = {}
+    for param in parameters:
+        schema = _without_refs(param.get("schema", {}))
+        if description := param.get("description"):
+            schema["description"] = description
+        properties[param["name"]] = schema
+    required = dict.fromkeys(p["name"] for p in parameters if p.get("required"))
+    return {"type": "object", "properties": properties, "required": list(required)}
 
 
 class OpenAPITools(ResourceProvider):
@@ -64,7 +94,16 @@ class OpenAPITools(ResourceProvider):
         tools = []
         for op_id, config in self._operations.items():
             method = self._factory.create_callable(op_id, config)
-            tool = self.create_tool(method, metadata={"operation": op_id})
+            # The callable only takes **kwargs, so its signature can't describe them
+            tool = self.create_tool(
+                method,
+                metadata={"operation": op_id},
+                schema_override={
+                    "name": op_id,
+                    "description": inspect.getdoc(method) or "",
+                    "parameters": _parameters_schema(config["parameters"]),
+                },
+            )
             tools.append(tool)
         return tools
 
