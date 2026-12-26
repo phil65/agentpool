@@ -248,6 +248,81 @@ def test_a_mail_is_kept_if_marking_it_as_read_fails(monkeypatch: pytest.MonkeyPa
     assert [mail.uid for mail in channel.fetch_new()] == ["2"]  # The first one only once
 
 
+def test_fetched_mails_are_not_lost_when_connection_drops_mid_poll(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    raw = b"From: alice@example.org\r\nSubject: hi\r\n\r\nbody"
+    seen: set[bytes] = set()
+    polls = 0
+
+    class DroppingBox:
+        def __init__(self, *_a: object, **_k: object) -> None:
+            nonlocal polls
+            polls += 1
+
+        def login(self, _u: str, _p: str) -> None: ...
+        def logout(self) -> None: ...
+        def select(self, _m: str) -> tuple[str, list[bytes]]:
+            return "OK", [b""]
+
+        def uid(self, cmd: str, *args: object) -> tuple[str, list[object]]:
+            match cmd, args:
+                case "SEARCH", _:
+                    unseen = [u for u in (b"1", b"2") if u not in seen]
+                    return "OK", [b" ".join(unseen)]
+                case "FETCH", (bytes() as uid, str() as spec):
+                    if uid == b"2" and polls == 1:
+                        raise imaplib.IMAP4.abort("connection lost")
+                    if "PEEK" not in spec.upper():
+                        seen.add(uid)
+                    return "OK", [(uid, raw)]
+                case "STORE", (bytes() as uid, *_):
+                    seen.add(uid)
+                    return "OK", [None]
+                case _:
+                    return "OK", [None]
+
+    monkeypatch.setattr(imaplib, "IMAP4_SSL", DroppingBox)
+    channel = _channel()
+    assert [m.uid for m in channel.fetch_new()] == ["1"]
+    assert [m.uid for m in channel.fetch_new()] == ["2"]
+    assert channel.fetch_new() == []
+
+
+def test_fetch_uses_body_peek_and_delivers_when_store_drops_connection(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    raw = b"From: alice@example.org\r\nSubject: hi\r\n\r\nbody"
+    fetch_specs: list[str] = []
+    seen: set[bytes] = set()
+
+    class StoreAbortBox:
+        def __init__(self, *_a: object, **_k: object) -> None: ...
+        def login(self, _u: str, _p: str) -> None: ...
+        def logout(self) -> None: ...
+        def select(self, _m: str) -> tuple[str, list[bytes]]:
+            return "OK", [b""]
+
+        def uid(self, cmd: str, *args: object) -> tuple[str, list[object]]:
+            match cmd, args:
+                case "SEARCH", _:
+                    unseen = [u for u in (b"1",) if u not in seen]
+                    return "OK", [b" ".join(unseen)]
+                case "FETCH", (bytes() as uid, str() as spec):
+                    fetch_specs.append(spec)
+                    return "OK", [(uid, raw)]
+                case "STORE", _:
+                    raise imaplib.IMAP4.abort("connection lost during store")
+                case _:
+                    return "OK", [None]
+
+    monkeypatch.setattr(imaplib, "IMAP4_SSL", StoreAbortBox)
+    channel = _channel()
+    assert [m.uid for m in channel.fetch_new()] == ["1"]
+    assert fetch_specs == ["(BODY.PEEK[])"]
+    assert channel.fetch_new() == []
+
+
 def test_media_store_limits_and_cleanup():
     store = MediaStore(max_file_bytes=10, max_total_bytes=25)
     store.open()
