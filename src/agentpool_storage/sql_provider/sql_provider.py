@@ -92,18 +92,10 @@ class SQLModelProvider(StorageProvider):
         Args:
             auto_migrate: Whether to automatically run Alembic migrations
         """
-        from sqlmodel import SQLModel
+        from agentpool_storage.sql_provider.utils import init_database
 
-        from agentpool_storage.sql_provider.utils import run_alembic_migrations
-
-        if auto_migrate:
-            # Run migrations first (handles schema changes for existing DBs)
-            async with self.engine.begin() as conn:
-                await conn.run_sync(run_alembic_migrations)
-
-        # Always ensure all tables exist (creates new tables, no-op for existing)
         async with self.engine.begin() as conn:
-            await conn.run_sync(SQLModel.metadata.create_all)
+            await conn.run_sync(init_database, migrate=auto_migrate)
 
     async def __aenter__(self) -> Self:
         """Initialize async database resources."""

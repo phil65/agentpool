@@ -6,22 +6,18 @@ from typing import TYPE_CHECKING
 
 from agentpool.messaging import ChatMessage
 from agentpool_config.storage import SQLStorageConfig
-from agentpool_storage.sql_provider import SQLModelProvider, utils
+from agentpool_storage.sql_provider import SQLModelProvider
 
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    import pytest
 
 
 def _config(path: Path) -> SQLStorageConfig:
     return SQLStorageConfig(url=f"sqlite+aiosqlite:///{path}")
 
 
-async def test_sessions_without_last_active_load_after_the_migration(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_sessions_without_last_active_load_after_the_migration(tmp_path: Path) -> None:
     path = tmp_path / "old.db"
     answered = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
     async with SQLModelProvider(_config(path)) as provider:
@@ -38,7 +34,6 @@ async def test_sessions_without_last_active_load_after_the_migration(
         [(silent_start,)] = conn.execute(
             "SELECT start_time FROM conversation WHERE id = 'silent'"
         ).fetchall()
-    monkeypatch.setattr(utils, "_migrated_databases", set())  # As a new process would
     async with SQLModelProvider(_config(path)) as provider:
         talked = await provider.load_session("talked")
         silent = await provider.load_session("silent")

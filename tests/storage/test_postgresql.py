@@ -4,6 +4,7 @@ Each test gets a database of its own, dropped afterwards. The user needs the rig
 one, e.g. ``postgresql://postgres:password@localhost:5432/postgres``.
 """
 
+import asyncio
 from datetime import UTC, datetime, timedelta, timezone
 import os
 from typing import TYPE_CHECKING
@@ -52,6 +53,14 @@ def test_times_are_bound_without_a_zone(value: datetime):
     """PostgreSQL's driver refuses a time with a zone for the columns, which have none."""
     bound = UTCDateTime().process_bind_param(value, None)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
     assert bound == datetime(2026, 1, 2, 1, 4)
+
+
+async def test_several_open_a_new_database_at_once(database: str):
+    providers = [SQLModelProvider(SQLStorageConfig(url=database)) for _ in range(3)]
+    async with asyncio.timeout(60):
+        await asyncio.gather(*(provider._init_database() for provider in providers))
+    async with providers[0] as provider:
+        assert await provider.list_sessions() == []
 
 
 async def test_everything_is_stored(database: str):
