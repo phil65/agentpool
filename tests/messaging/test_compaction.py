@@ -12,6 +12,7 @@ from pydantic_ai import (
     ToolReturnPart,
     UserPromptPart,
 )
+from pydantic_ai.models.function import FunctionModel
 import pytest
 
 from agentpool.messaging.compaction import (
@@ -24,6 +25,7 @@ from agentpool.messaging.compaction import (
     KeepFirstAndLast,
     KeepFirstMessages,
     KeepLastMessages,
+    Summarize,
     TruncateTextParts,
     TruncateToolOutputs,
     WhenMessageCountExceeds,
@@ -41,6 +43,7 @@ from agentpool_config.compaction import (
 
 if TYPE_CHECKING:
     from pydantic_ai import ModelMessage
+    from pydantic_ai.models.function import AgentInfo
 
 
 @pytest.fixture
@@ -366,3 +369,33 @@ async def test_config_with_nested_conditional():
     pipeline = config.build()
     assert len(pipeline.steps) == 1
     assert isinstance(pipeline.steps[0], WhenMessageCountExceeds)
+
+
+async def test_summarize_names_media_instead_of_sending_its_bytes():
+    """Images in prompts and tool results reach the summary model as placeholders."""
+    prompts: list[str] = []
+
+    def summary(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        part = messages[-1].parts[-1]
+        assert isinstance(part, UserPromptPart)
+        assert isinstance(part.content, str)
+        prompts.append(part.content)
+        return ModelResponse(parts=[TextPart(content="summary")])
+
+    image = BinaryContent(data=b"PNG-image-bytes", media_type="image/png")
+    result = ToolReturnPart(tool_name="read", content=["a file", image], tool_call_id="1")
+    history: list[ModelMessage] = [
+        ModelRequest(parts=[UserPromptPart(content=["look at this", image])]),
+        ModelResponse(parts=[TextPart(content="nice")]),
+        ModelRequest(parts=[result]),
+        ModelResponse(parts=[TextPart(content="ok")]),
+        ModelRequest(parts=[UserPromptPart(content="bye")]),
+    ]
+    model = FunctionModel(summary)
+    step = Summarize(model=model, threshold=1, keep_recent=1)  # ty: ignore[invalid-argument-type]
+    await step.apply(history)
+
+    [prompt] = prompts
+    assert "User: look at this\n[image/png]" in prompt
+    assert "Tool Result (read): a file\n[image/png]" in prompt
+    assert "PNG-image-bytes" not in prompt

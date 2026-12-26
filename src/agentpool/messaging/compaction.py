@@ -67,6 +67,7 @@ from pydantic_ai import (
 )
 from pydantic_ai.messages import LoadCapabilityReturnPart, ToolSearchReturnPart
 
+from agentpool.messaging.spoken import content_text
 from agentpool_config.model_names import ModelId  # noqa: TC001
 
 
@@ -789,10 +790,9 @@ def _format_session(messages: Sequence[ModelMessage]) -> str:
                 for request_part in parts:
                     match request_part:
                         case UserPromptPart(content=content):
-                            text = content if isinstance(content, str) else str(content)
-                            lines.append(f"User: {text}")
+                            lines.append(f"User: {content_text(content)}")
                         case ToolReturnPart(tool_name=name, content=content):
-                            lines.append(f"Tool Result ({name}): {content}")
+                            lines.append(f"Tool Result ({name}): {content_text(content)}")
             case ModelResponse(parts=parts):
                 for response_part in parts:
                     match response_part:
