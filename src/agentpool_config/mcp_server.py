@@ -1,6 +1,7 @@
 """MCP server configuration."""
 
 import os
+import sys
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Self
 import warnings
 
@@ -15,6 +16,7 @@ if TYPE_CHECKING:
 
 
 KEYRING_SERVICE_NAME = "agentpool-mcp-oauth"
+MCP_FILTER_CONFIG_ENV = "AGENTPOOL_MCP_FILTER_CONFIG"
 
 
 class MCPServerAuthSettings(Schema):
@@ -270,32 +272,12 @@ class StdioMCPServerConfig(BaseMCPServerConfig):
         return f"{self.command}_{' '.join(self.args)}"
 
     def wrap_with_mcp_filter(self) -> StdioMCPServerConfig:
-        """Wrap this stdio MCP server with mcp-filter for tool filtering.
+        """Wrap this stdio MCP server with AgentPool's built-in FastMCP filter proxy.
 
         Returns:
-            A new StdioMCPServerConfig that wraps this server with mcp-filter
+            A new StdioMCPServerConfig that runs the filtering proxy
         """
-        filter_args = ["mcp-filter", "run", "-t", "stdio", "--stdio-command", self.command]
-
-        # Add original args as a single --stdio-arg
-        if self.args:
-            filter_args.extend(["--stdio-arg", " ".join(self.args)])
-
-        # Add allowlist (exact tool names)
-        if self.enabled_tools:
-            filter_args.extend(["-a", ",".join(self.enabled_tools)])
-
-        # Add denylist (regex patterns)
-        if self.disabled_tools:
-            filter_args.extend(["-d", ",".join(self.disabled_tools)])
-
-        return StdioMCPServerConfig(
-            name=self.name,
-            command="uvx",
-            args=filter_args,
-            env=self.env,
-            timeout=self.timeout,
-        )
+        return _wrap_with_filter_proxy(self)
 
     def to_pydantic_ai(self) -> MCPToolset[Any]:
         """Convert to pydantic-ai MCPToolset using a stdio transport."""
@@ -356,27 +338,12 @@ class SSEMCPServerConfig(BaseMCPServerConfig):
         return f"sse_{self.url}"
 
     def wrap_with_mcp_filter(self) -> StdioMCPServerConfig:
-        """Wrap this SSE MCP server with mcp-filter for tool filtering.
+        """Wrap this SSE MCP server with AgentPool's built-in FastMCP filter proxy.
 
         Returns:
-            A new StdioMCPServerConfig that wraps this server with mcp-filter
+            A new StdioMCPServerConfig that runs the filtering proxy
         """
-        filter_args = ["mcp-filter", "run", "-t", "http", "--http-url", str(self.url)]
-
-        # Add allowlist (exact tool names)
-        if self.enabled_tools:
-            filter_args.extend(["-a", ",".join(self.enabled_tools)])
-
-        # Add denylist (regex patterns)
-        if self.disabled_tools:
-            filter_args.extend(["-d", ",".join(self.disabled_tools)])
-
-        return StdioMCPServerConfig(
-            name=self.name,
-            command="uvx",
-            args=filter_args,
-            timeout=self.timeout,
-        )
+        return _wrap_with_filter_proxy(self)
 
     def to_pydantic_ai(self) -> MCPToolset[Any]:
         """Convert to pydantic-ai MCPToolset using an SSE transport."""
@@ -434,27 +401,12 @@ class StreamableHTTPMCPServerConfig(BaseMCPServerConfig):
         return f"streamable_http_{self.url}"
 
     def wrap_with_mcp_filter(self) -> StdioMCPServerConfig:
-        """Wrap this HTTP MCP server with mcp-filter for tool filtering.
+        """Wrap this HTTP MCP server with AgentPool's built-in FastMCP filter proxy.
 
         Returns:
-            A new StdioMCPServerConfig that wraps this server with mcp-filter
+            A new StdioMCPServerConfig that runs the filtering proxy
         """
-        filter_args = ["mcp-filter", "run", "-t", "http", "--http-url", str(self.url)]
-
-        # Add allowlist (exact tool names)
-        if self.enabled_tools:
-            filter_args.extend(["-a", ",".join(self.enabled_tools)])
-
-        # Add denylist (regex patterns)
-        if self.disabled_tools:
-            filter_args.extend(["-d", ",".join(self.disabled_tools)])
-
-        return StdioMCPServerConfig(
-            name=self.name,
-            command="uvx",
-            args=filter_args,
-            timeout=self.timeout,
-        )
+        return _wrap_with_filter_proxy(self)
 
     def to_pydantic_ai(self) -> MCPToolset[Any]:
         """Convert to pydantic-ai MCPToolset using a streamable HTTP transport."""
@@ -500,19 +452,61 @@ type AnyMCPServerConfig = MCPServerConfig | AcpMCPServerConfig
 """A configurable MCP server, or one an ACP client provides over its connection."""
 
 
+def _wrap_with_filter_proxy(config: MCPServerConfig) -> StdioMCPServerConfig:
+    """Wrap an MCP server config with AgentPool's built-in FastMCP tool-filter proxy."""
+    return StdioMCPServerConfig(
+        name=config.name,
+        command=sys.executable,
+        args=["-m", "agentpool.mcp_server.filter_proxy"],
+        env={MCP_FILTER_CONFIG_ENV: config.model_dump_json()},
+        timeout=config.timeout,
+    )
+
+
+def _parse_optional_headers(server_name: str, raw: object) -> dict[str, str] | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in raw.items()
+    ):
+        msg = f"'headers' for MCP server '{server_name}' must be an object of string pairs"
+        raise TypeError(msg)
+    return dict(raw)
+
+
+def _resolve_json_transport(server_name: str, server_cfg: dict[str, Any]) -> str | None:
+    raw_transport = server_cfg.get("transport")
+    raw_type = server_cfg.get("type")
+    if raw_transport is not None and not isinstance(raw_transport, str):
+        msg = f"Unsupported transport type for '{server_name}': {raw_transport}"
+        raise ValueError(msg)
+    if raw_type is not None and not isinstance(raw_type, str):
+        msg = f"Unsupported transport type for '{server_name}': {raw_type}"
+        raise ValueError(msg)
+    if raw_transport is not None and raw_type is not None and raw_transport != raw_type:
+        msg = (
+            f"Conflicting transport ('{raw_transport}') and type ('{raw_type}') "
+            f"for MCP server '{server_name}'"
+        )
+        raise ValueError(msg)
+    return raw_transport if raw_transport is not None else raw_type
+
+
 def parse_mcp_servers_json(data: dict[str, object]) -> list[MCPServerConfig]:
-    """Parse MCP servers from JSON format used by clients (e.g., Zed).
+    """Parse MCP servers from JSON format used by clients (e.g., Zed, Claude Code, Cursor).
 
     Expected format:
         {
             "mcpServers": {
                 "server_name": {
                     "url": "https://...",
-                    "transport": "sse" | "http"  # optional, defaults to http
+                    "type": "sse" | "http" | "streamable-http",  # or "transport"; defaults to http
+                    "headers": {"Authorization": "Bearer ..."}   # optional
                 },
                 "stdio_server": {
                     "command": "python",
-                    "args": ["-m", "my_server"]
+                    "args": ["-m", "my_server"],
+                    "env": {"KEY": "value"}
                 },
                 ...
             }
@@ -537,20 +531,35 @@ def parse_mcp_servers_json(data: dict[str, object]) -> list[MCPServerConfig]:
     for server_name, server_cfg in mcp_servers.items():
         assert isinstance(server_name, str)
         assert isinstance(server_cfg, dict)
+        transport = _resolve_json_transport(server_name, server_cfg)
+        extra = {
+            k: server_cfg[k]
+            for k in ("enabled_tools", "disabled_tools", "timeout")
+            if k in server_cfg and server_cfg[k] is not None
+        }
         match server_cfg:
             case {"command": str(command), **rest}:
+                if transport not in (None, "stdio"):
+                    raise ValueError(f"Unsupported transport type for '{server_name}': {transport}")
                 server: MCPServerConfig = StdioMCPServerConfig(
                     name=server_name,
                     command=command,
                     args=rest.get("args", []),
                     env=rest.get("env"),
+                    **extra,
                 )
-            case {"transport": "sse", "url": url}:
-                server = SSEMCPServerConfig(name=server_name, url=url)
-            case {"transport": "http", "url": url} | {"url": url}:  # Default to HTTP
-                server = StreamableHTTPMCPServerConfig(name=server_name, url=url)
-            case {"transport": unknown}:
-                raise ValueError(f"Unsupported transport type for '{server_name}': {unknown}")
+            case {"url": url}:
+                headers = _parse_optional_headers(server_name, server_cfg.get("headers"))
+                if transport == "sse":
+                    server = SSEMCPServerConfig(name=server_name, url=url, headers=headers, **extra)
+                elif transport in (None, "http", "streamable-http", "streamable_http"):
+                    server = StreamableHTTPMCPServerConfig(
+                        name=server_name, url=url, headers=headers, **extra
+                    )
+                else:
+                    raise ValueError(f"Unsupported transport type for '{server_name}': {transport}")
+            case _ if transport is not None:
+                raise ValueError(f"Unsupported transport type for '{server_name}': {transport}")
             case _:
                 raise ValueError(f"Invalid config for MCP server '{server_name}': {server_cfg}")
 
