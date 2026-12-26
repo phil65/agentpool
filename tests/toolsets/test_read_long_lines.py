@@ -50,3 +50,9 @@ async def test_file_context_of_one_long_line_is_cut(tmp_path: Path) -> None:
     file.write_text("x" * 100_000, encoding="utf-8")
     context = await generate_file_context(file)
     assert context == "x" * 64_000 + "\n\n[Content truncated at 64000 bytes]"
+
+
+async def test_an_svg_image_is_read_as_text(tmp_path: Path) -> None:
+    file = tmp_path / "logo.svg"
+    file.write_text('<svg xmlns="http://www.w3.org/2000/svg"/>\n', encoding="utf-8")
+    assert await _read(file) == '<svg xmlns="http://www.w3.org/2000/svg"/>'
