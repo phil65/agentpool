@@ -73,13 +73,17 @@ class Item(Protocol):
 
 
 class DatedItem(Item, Protocol):
-    """An item of ``/mcp``: those say when they last changed.
+    """An item of ``/mcp``: those say when they last changed, and whether text is left out.
 
     Named here because pyt3client's generated name for it changes between releases.
     """
 
     @property
     def updated_at(self) -> str: ...
+    @property
+    def text_truncated(self) -> bool: ...
+    @property
+    def next_text_offset(self) -> int | None: ...
 
 
 @dataclass

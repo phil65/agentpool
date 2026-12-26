@@ -117,6 +117,75 @@ async def test_two_turns_launch_then_send() -> None:
     assert complete.message.content == "hello-from-t3"
 
 
+def _first_turn() -> list[dict[str, Any]]:
+    script = _script()
+    return script[: next(i for i, c in enumerate(script) if c["tool"] == "t3_thread_send")]
+
+
+@dataclass
+class _FailingReads(ReplayServer):
+    """Fails some thread reads (by their number) with a 502 or a dropped connection."""
+
+    failing: range = range(0)
+    reads: int = 0
+
+    def handle(self, request: httpx2.Request) -> httpx2.Response:
+        if b"t3_thread_read" in request.content:
+            self.reads += 1
+            if self.reads - 1 in self.failing:
+                if self.reads % 2:
+                    raise httpx2.ConnectError("dropped", request=request)
+                return httpx2.Response(502)
+        return super().handle(request)
+
+
+async def test_a_turn_goes_on_after_failed_reads() -> None:
+    """T3 Code restarts, say: the run there goes on, so its turn here does as well."""
+    server = _FailingReads(_first_turn(), failing=range(1, 4))
+    client, agent = _agent(server)
+    async with client, agent:
+        events = await _run(agent, "Run the shell command `echo hello-from-t3`, then reply.")
+    assert not server.script
+    [complete] = [e for e in events if isinstance(e, StreamCompleteEvent)]
+    assert complete.message.content == "The command printed `hello-from-t3`, as expected."
+
+
+async def test_a_turn_that_cant_be_read_says_that_the_run_may_go_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("agentpool.agents.t3_agent.t3_agent.READ_RETRY_SECONDS", 0)
+    server = _FailingReads(_first_turn(), failing=range(1, 1000))
+    client, agent = _agent(server)
+    async with client, agent:
+        with pytest.raises(RuntimeError, match="The run may go on there, in thread"):
+            await _run(agent, "hi")
+
+
+async def test_a_long_answer_is_read_to_its_end() -> None:
+    script: list[dict[str, Any]] = []
+    for call in _first_turn():
+        script.append(call)
+        if call["tool"] != "t3_thread_read":
+            continue
+        for item in call["result"]["items"]:
+            if item["type"] == "assistant_message" and item["text"]:
+                item |= {"text": "a" * 5, "textTruncated": True, "nextTextOffset": 5}
+                rest = [("b" * 5, 10), ("c", None)]
+                for text, offset in rest:
+                    part = item | {"text": text, "textTruncated": offset is not None}
+                    part["nextTextOffset"] = offset
+                    result = call["result"] | {"items": [part]}
+                    script.append({"tool": "t3_thread_read", "result": result})
+    server = ReplayServer(script)
+    client, agent = _agent(server)
+    async with client, agent:
+        events = await _run(agent, "Write a long report")
+    [complete] = [e for e in events if isinstance(e, StreamCompleteEvent)]
+    assert complete.message.content == "aaaaabbbbbc"
+    offsets = [args["textOffset"] for _, args in server.calls if "itemId" in args]
+    assert offsets[:2] == [5, 10]
+
+
 class _ChooseBlue(MockInputProvider):
     async def get_elicitation(
         self, params: types.ElicitRequestParams, *, tool_call_id: str | None = None
