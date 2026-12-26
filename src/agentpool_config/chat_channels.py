@@ -25,6 +25,13 @@ ALLOW_EVERYONE = "*"
 """``allow_from`` entry admitting every sender."""
 
 
+def _expand_secret(name: str, secret: SecretStr) -> str:
+    """The secret of field ``name``, with ``${VAR}`` references resolved."""
+    from agentpool.utils.env_refs import expand_env_refs
+
+    return expand_env_refs({name: secret.get_secret_value()})[name]
+
+
 class BaseChatChannelConfig(Schema):
     """What every chat channel has: its name, its agent and who may talk to it."""
 
@@ -95,6 +102,16 @@ class TelegramChannelConfig(BaseChatChannelConfig):
     """Key for transcribing voice messages with Groq's Whisper (default: ``GROQ_API_KEY``
     from the environment). Without one, voice messages reach the agent as files."""
 
+    def resolved_token(self) -> str:
+        """The bot token, with ``${VAR}`` references resolved."""
+        return _expand_secret("token", self.token)
+
+    def resolved_groq_api_key(self) -> str | None:
+        """The configured Groq key, with ``${VAR}`` references resolved."""
+        if self.groq_api_key is None:
+            return None
+        return _expand_secret("groq_api_key", self.groq_api_key)
+
     def get_channel(self, host: ChannelHost) -> ChatChannel:
         """Create the Telegram channel."""
         from agentpool_server.chat_server.channels.telegram import TelegramChannel
@@ -131,6 +148,14 @@ class SlackChannelConfig(BaseChatChannelConfig):
     working_reaction: str | None = Field(default="eyes", title="Working reaction")
     """Reaction on a message while the agent works on it (None: none)."""
 
+    def resolved_bot_token(self) -> str:
+        """The bot token, with ``${VAR}`` references resolved."""
+        return _expand_secret("bot_token", self.bot_token)
+
+    def resolved_app_token(self) -> str:
+        """The app-level token, with ``${VAR}`` references resolved."""
+        return _expand_secret("app_token", self.app_token)
+
     def get_channel(self, host: ChannelHost) -> ChatChannel:
         """Create the Slack channel."""
         from agentpool_server.chat_server.channels.slack import SlackChannel
@@ -157,6 +182,10 @@ class DiscordChannelConfig(BaseChatChannelConfig):
 
     intents: int = Field(default=37377, title="Gateway intents")
     """Gateway intents (default: guilds, guild messages, direct messages, message content)."""
+
+    def resolved_token(self) -> str:
+        """The bot token, with ``${VAR}`` references resolved."""
+        return _expand_secret("token", self.token)
 
     def get_channel(self, host: ChannelHost) -> ChatChannel:
         """Create the Discord channel."""
@@ -224,6 +253,14 @@ class EmailChannelConfig(BaseChatChannelConfig):
 
     default_subject: str = Field(default="Message from your agent", title="Default subject")
     """Subject of mail that answers nothing (a cron job's result)."""
+
+    def resolved_imap_password(self) -> str:
+        """The IMAP password, with ``${VAR}`` references resolved."""
+        return _expand_secret("imap_password", self.imap_password)
+
+    def resolved_smtp_password(self) -> str:
+        """The SMTP password, with ``${VAR}`` references resolved."""
+        return _expand_secret("smtp_password", self.smtp_password)
 
     def get_channel(self, host: ChannelHost) -> ChatChannel:
         """Create the email channel."""

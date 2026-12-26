@@ -143,7 +143,7 @@ class DiscordChannel(ChatChannel):
 
     @property
     def _auth(self) -> dict[str, str]:
-        return {"Authorization": f"Bot {self.config.token.get_secret_value()}"}
+        return {"Authorization": f"Bot {self.config.resolved_token()}"}
 
     # --- Gateway ----------------------------------------------------------------------
 
@@ -194,7 +194,7 @@ class DiscordChannel(ChatChannel):
 
     def connect_payload(self) -> dict[str, Any]:
         """RESUME for a resumable session, else IDENTIFY."""
-        token = self.config.token.get_secret_value()
+        token = self.config.resolved_token()
         if self.session.resumable:
             data = {
                 "token": token,

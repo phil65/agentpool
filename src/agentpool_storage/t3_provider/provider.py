@@ -54,10 +54,9 @@ class T3StorageProvider(StorageProvider):
     async def __aenter__(self) -> Self:
         await super().__aenter__()
         if self._client is None:
-            token = self.config.token.get_secret_value() if self.config.token else None
             self._client = threads.connect(
                 url=self.config.url,
-                token=token,
+                token=self.config.resolved_token(),
                 login=self.config.login,
                 client_name="agentpool:storage",
             )

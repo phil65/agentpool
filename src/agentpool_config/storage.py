@@ -303,6 +303,14 @@ class T3StorageConfig(BaseStorageProviderConfig):
     agent_name: str = Field(default="t3", title="Agent name")
     """The agent the threads are listed under."""
 
+    def resolved_token(self) -> str | None:
+        """The token, with ``${VAR}`` references resolved."""
+        from agentpool.utils.env_refs import expand_env_refs
+
+        if self.token is None:
+            return None
+        return expand_env_refs({"token": self.token.get_secret_value()})["token"]
+
     def get_provider(self) -> StorageProvider:
         """Create a T3 Code storage provider instance."""
         from agentpool_storage.t3_provider import T3StorageProvider

@@ -53,7 +53,7 @@ class TelegramChannel(ChatChannel):
 
     def _groq_key(self) -> str | None:
         if self.config.groq_api_key is not None:
-            return self.config.groq_api_key.get_secret_value() or None
+            return self.config.resolved_groq_api_key() or None
         return os.environ.get("GROQ_API_KEY") or None
 
     async def run(self) -> None:
@@ -64,7 +64,7 @@ class TelegramChannel(ChatChannel):
         proxy = self.config.proxy
         polling = HTTPXRequest(connection_pool_size=1, read_timeout=POLL_TIMEOUT + 10, proxy=proxy)
         requests = HTTPXRequest(connection_pool_size=8, read_timeout=30.0, proxy=proxy)
-        token = self.config.token.get_secret_value()
+        token = self.config.resolved_token()
         bot = Bot(token, request=requests, get_updates_request=polling)
         try:
             await self.connecting(bot.initialize, _wait_after)  # Fails on a bad token
@@ -200,9 +200,9 @@ class TelegramChannel(ChatChannel):
 
     async def _transcribe(self, path: UPath) -> str | None:
         """The voice message's text (None without a Groq key or on failure)."""
-        if (key := self._groq_key()) is None:
-            return None
         try:
+            if (key := self._groq_key()) is None:
+                return None
             async with httpx2.AsyncClient(timeout=60.0) as client:
                 response = await client.post(
                     GROQ_URL,

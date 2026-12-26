@@ -216,7 +216,7 @@ class EmailChannel(ChatChannel):
         self._imap = client
         mails: list[ReceivedMail] = []
         try:
-            client.login(config.imap_username, config.imap_password.get_secret_value())
+            client.login(config.imap_username, config.resolved_imap_password())
             status, _ = client.select(config.imap_mailbox)
             if status != "OK":
                 return mails
@@ -308,7 +308,7 @@ class EmailChannel(ChatChannel):
 
     def _smtp_send(self, mail: EmailMessage) -> None:
         config = self.config
-        password = config.smtp_password.get_secret_value()
+        password = config.resolved_smtp_password()
         if config.smtp_security == "ssl":
             context = ssl.create_default_context()
             with smtplib.SMTP_SSL(
