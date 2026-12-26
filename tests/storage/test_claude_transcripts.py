@@ -284,6 +284,16 @@ async def test_answers_of_the_cli_itself_are_not_written_twice(tmp_path: Path) -
     assert path.read_bytes() == before
 
 
+async def test_answers_of_another_backend_are_written(tmp_path: Path) -> None:
+    """A Codex agent that goes on with a session of the CLI names its own thread."""
+    path = _write(tmp_path, [_line("user", "a1", None, "hi", 1)])
+    provider = ClaudeStorageProvider(ClaudeStorageConfig(path=str(tmp_path)))
+    response = ModelResponse(parts=[TextPart("done")])
+    metadata = {"sdk_session_id": "a-codex-thread", "sdk_position": "turn-1"}
+    await provider.log_message(message=_exchange(response, metadata=metadata))
+    assert [line["parentUuid"] for line in _read(path)] == [None, "a1"]
+
+
 def test_writers_at_the_same_time_write_whole_lines_in_one_chain(tmp_path: Path) -> None:
     path = tmp_path / "s.jsonl"
 

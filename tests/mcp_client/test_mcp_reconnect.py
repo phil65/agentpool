@@ -107,6 +107,35 @@ async def test_a_server_that_ends_is_started_again(provider: MCPResourceProvider
     assert events  # Who shows the tools to others gets the new ones, too
 
 
+async def test_a_disabled_tool_stays_disabled(provider: MCPResourceProvider) -> None:
+    """Also if nothing announced the change (a server without a change stream)."""
+    tools = await provider.get_tools()
+    tools[1].enabled = False
+    await provider.refresh_tools_cache()
+    assert [tool.enabled for tool in await provider.get_tools()] == [True, False]
+
+    await provider.set_enabled(False)
+    assert await _tools(provider) == []
+    await provider.set_enabled(True)
+    assert [tool.enabled for tool in await provider.get_tools()] == [True, False]
+
+
+async def test_a_failing_subscriber_does_not_end_the_reconnecting(
+    provider: MCPResourceProvider, broken: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fail(event: object) -> None:
+        raise RuntimeError("the client is gone")
+
+    monkeypatch.setattr(mcp_provider, "MAX_DELAY", 0.1)
+    provider.tools_changed.connect(fail)
+    broken.touch()
+    await _crash(provider)
+    assert await _tools(provider) == []
+    broken.unlink()
+    await _until(provider, "connected")
+    assert await _tools(provider) == ["pid", "crash"]
+
+
 async def test_connecting_again_goes_on_until_it_works(
     provider: MCPResourceProvider, broken: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
