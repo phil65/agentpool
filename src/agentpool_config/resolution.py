@@ -11,7 +11,8 @@ Precedence order (later overrides earlier):
 5. Fallback config - Only used if no agents defined in any other layer
 
 Each layer is optional. Configs are deep-merged: conflicting keys override,
-non-conflicting settings from all configs are preserved.
+non-conflicting settings from all configs are preserved. The default agent, if none is set,
+is the first one of the highest layer that has agents.
 """
 
 from dataclasses import dataclass, field
@@ -51,6 +52,9 @@ class ResolvedConfig:
 
     primary_path: str | None = None
     """The primary config path (explicit or project, used for relative path resolution)."""
+
+    node_paths: dict[str, str] = field(default_factory=dict)
+    """The config file each agent and team is from, or at least its system prompt."""
 
     warnings: list[str] = field(default_factory=list)
     """Problems that didn't prevent the resolution, for the user to see."""
@@ -219,6 +223,8 @@ def resolve_config(  # noqa: PLR0915
     This allows built-in defaults to provide a working configuration when
     the user hasn't configured anything, without polluting user configs.
 
+    If no layer sets a default agent, it is the first one of the highest layer with agents.
+
     A config that can't be loaded is an error. Only a broken global config, which other
     layers may do without, is skipped with a warning, unless the fallback would then replace
     the agents it may define.
@@ -324,13 +330,47 @@ def resolve_config(  # noqa: PLR0915
         except ValueError:
             pass  # Fallback config errors are non-fatal
 
+    if (main := _first_agent(layers)) and not merged_data.get("default_agent"):
+        merged_data["default_agent"] = main
+
     warnings = [f"Ignoring the global config: {global_error}"] if global_error else []
     return ResolvedConfig(
         data=merged_data,
         layers=layers,
         primary_path=primary_path,
+        node_paths=_node_paths(layers),
         warnings=warnings,
     )
+
+
+def _first_agent(layers: list[ConfigLayer]) -> str | None:
+    """The first agent of the highest layer that has agents, None if only one layer has.
+
+    In the merged config, the agents of the lowest layer come first.
+    """
+    names = [
+        [*(layer.data.get("agents") or {}), *(layer.data.get("file_agents") or {})]
+        for layer in layers
+    ]
+    names = [found for found in names if found]
+    return names[-1][0] if len(names) > 1 else None
+
+
+def _node_paths(layers: list[ConfigLayer]) -> dict[str, str]:
+    """The config file of each agent and team, for the prompt files it names.
+
+    If several layers configure one, that is the highest one that sets its system prompt.
+    """
+    paths: dict[str, str] = {}
+    for layer in layers:
+        for section in ("agents", "teams"):
+            for name, node in (layer.data.get(section) or {}).items():
+                if name in paths and not (isinstance(node, dict) and "system_prompt" in node):
+                    continue
+                paths.pop(name, None)
+                if layer.path is not None:
+                    paths[name] = layer.path
+    return paths
 
 
 def resolve_config_for_server(

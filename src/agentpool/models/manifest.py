@@ -723,19 +723,19 @@ class AgentsManifest(Schema):
             ValidationError: If the merged config is invalid
         """
         manifest = cls.model_validate(resolved.data)
-        path = resolved.primary_path
 
         def with_path[T: NodeConfig](nodes: dict[str, T]) -> dict[str, T]:
-            if path is None:
-                return nodes
             return {
-                name: config.model_copy(update={"config_file_path": path})
+                name: config.model_copy(
+                    update={"config_file_path": resolved.node_paths.get(name, main_path)}
+                )
                 for name, config in nodes.items()
             }
 
+        main_path = resolved.primary_path
         return manifest.model_copy(
             update={
-                "config_file_path": path,
+                "config_file_path": main_path,
                 "agents": with_path(manifest.agents),
                 "teams": with_path(manifest.teams),
             }

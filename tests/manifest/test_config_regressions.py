@@ -231,3 +231,61 @@ def test_servers_find_prompt_files_next_to_the_config(
     agent = manifest.agents["a"]
     assert isinstance(agent, NativeAgentConfig)
     assert agent.render_system_prompts() == ["of the config"]
+
+
+def _agents(*names: str, extra: str = "") -> str:
+    agents = [f"  {name}: {{model: test}}\n" for name in names]
+    return "".join(["agents:\n", *agents, extra])
+
+
+@pytest.mark.parametrize(
+    ("global_config", "config", "expected"),
+    [
+        (_agents("personal"), _agents("support", "other"), "support"),
+        (_agents("personal", "support"), _agents("support"), "support"),
+        (_agents("personal"), "file_agents: {support: support.md}", "support"),
+        (_agents("personal"), "mcp_servers: []", None),  # The first one, as before
+        (_agents("personal", extra="default_agent: personal"), _agents("support"), "personal"),
+        (_agents("personal"), _agents("a", "b", extra="default_agent: b"), "b"),
+        ("mcp_servers: []", _agents("support"), None),
+    ],
+)
+def test_the_default_agent_of_merged_configs(
+    tmp_path: Path, no_env_config: Path, global_config: str, config: str, expected: str | None
+):
+    """The global config has its agents first in the merged one."""
+    (no_env_config / "agentpool.yml").write_text(global_config)
+    path = tmp_path / "pool.yml"
+    path.write_text(config)
+    assert resolve_config(path).data.get("default_agent") == expected
+
+
+def test_each_agent_has_the_path_of_its_config(
+    tmp_path: Path, no_env_config: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Prompt files are next to the config that names them."""
+    prompt = "system_prompt: [{type: file, path: me.md}]"
+    global_config = no_env_config / "agentpool.yml"
+    global_config.write_text(
+        f"agents:\n  mine: {{model: test, {prompt}}}\n  changed: {{model: test, {prompt}}}\n"
+        f"  replaced: {{model: test, {prompt}}}\n"
+    )
+    (tmp_path / "pool.yml").write_text(
+        f"agents:\n  changed: {{model: 'test:x'}}\n  replaced: {{model: test, {prompt}}}\n"
+        f"  new: {{model: test, {prompt}}}\n"
+    )
+    for folder in (no_env_config, tmp_path):
+        (folder / "me.md").write_text(folder.name)
+    monkeypatch.setenv("AGENTPOOL_CONFIG_CONTENT", "agents: {inline: {model: test}}")
+    manifest = AgentsManifest.from_resolved(tmp_path / "pool.yml")
+    prompts = {
+        name: agent.render_system_prompts() for name, agent in manifest.native_agents.items()
+    }
+    assert prompts == {
+        "mine": ["global"],
+        "changed": ["global"],
+        "replaced": [tmp_path.name],
+        "inline": [],
+        "new": [tmp_path.name],
+    }
+    assert manifest.agents["inline"].config_file_path == str(tmp_path / "pool.yml")
