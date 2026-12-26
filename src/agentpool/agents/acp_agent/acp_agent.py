@@ -122,6 +122,7 @@ if TYPE_CHECKING:
         RequestPermissionRequest,
         RequestPermissionResponse,
         SessionConfigOption,
+        SessionInfo,
         SessionUpdate,
     )
     from aclientp.v2.client import ClientSideConnection
@@ -1671,48 +1672,64 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
             raise RuntimeError("Not connected to ACP server")
         if not self._lists_sessions:  # a v1 agent without sessionCapabilities.list
             return []
+        listed: dict[str, SessionInfo] = {}
+        cursor: str | None = None
+        cursors: set[str | None] = set()
         try:
-            response = await self._connection.list_sessions(
-                ListSessionsRequest(cwd=cwd if cwd is not None else MISSING)
-            )
+            while limit is None or len(listed) < limit:
+                cursors.add(cursor)
+                response = await self._connection.list_sessions(
+                    ListSessionsRequest(
+                        cwd=cwd if cwd is not None else MISSING,
+                        cursor=cursor if cursor is not None else MISSING,
+                    )
+                )
+                known = len(listed)
+                listed |= {session.session_id: session for session in response.sessions}
+                cursor = response.next_cursor if is_set(response.next_cursor) else None
+                # A page can be empty (an agent that filters by folder after cutting the pages),
+                # but one with sessions that are all known, or a known cursor, goes in circles
+                circles = cursor in cursors or (response.sessions and len(listed) == known)
+                if not cursor or circles:
+                    break
         except Exception as e:
             if isinstance(e, RequestError) and e.code == METHOD_NOT_FOUND:
                 self.log.debug("ACP server does not support session/list")
                 self._lists_sessions = False
             else:
                 self.log.exception("Failed to list sessions from ACP server")
-            return []
-        else:
-            result: list[SessionData] = []
-            for acp_session in response.sessions:
-                raw_updated_at = acp_session.updated_at if is_set(acp_session.updated_at) else None
-                updated_at = get_updated_at(raw_updated_at)
-                meta = (
-                    acp_session.field_meta
-                    if is_set(acp_session.field_meta) and acp_session.field_meta
-                    else {}
-                )
-                created_at = updated_at
-                if meta_created := meta.get("created_at"):
-                    created_at = get_updated_at(meta_created)
-                raw_title = acp_session.title if is_set(acp_session.title) else None
-                session_data = SessionData(
-                    session_id=acp_session.session_id,
-                    agent_name=self.name,
-                    cwd=acp_session.cwd,
-                    created_at=created_at,
-                    last_active=updated_at,
-                    pool_id=meta.get("pool_id"),
-                    project_id=meta.get("project_id"),
-                    parent_id=meta.get("parent_id"),
-                    version=meta.get("version", "1"),
-                    metadata={"title": raw_title} if raw_title else {},
-                )
-                result.append(session_data)
-            self._sessions_cache = result
-            if limit is not None:
-                result = result[:limit]
-            return result
+            if not listed:
+                return []
+        result: list[SessionData] = []
+        for acp_session in listed.values():
+            raw_updated_at = acp_session.updated_at if is_set(acp_session.updated_at) else None
+            updated_at = get_updated_at(raw_updated_at)
+            meta = (
+                acp_session.field_meta
+                if is_set(acp_session.field_meta) and acp_session.field_meta
+                else {}
+            )
+            created_at = updated_at
+            if meta_created := meta.get("created_at"):
+                created_at = get_updated_at(meta_created)
+            raw_title = acp_session.title if is_set(acp_session.title) else None
+            session_data = SessionData(
+                session_id=acp_session.session_id,
+                agent_name=self.name,
+                cwd=acp_session.cwd,
+                created_at=created_at,
+                last_active=updated_at,
+                pool_id=meta.get("pool_id"),
+                project_id=meta.get("project_id"),
+                parent_id=meta.get("parent_id"),
+                version=meta.get("version", "1"),
+                metadata={"title": raw_title} if raw_title else {},
+            )
+            result.append(session_data)
+        self._sessions_cache = result
+        if limit is not None:
+            result = result[:limit]
+        return result
 
     async def start_new_session(self) -> None:
         """Start a fresh session on the remote ACP server."""

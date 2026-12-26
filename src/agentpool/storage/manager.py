@@ -931,6 +931,14 @@ class StorageManager:
         base = getattr(StorageProvider, method)
         return next((p for p in self.providers if getattr(type(p), method) is not base), None)
 
+    def _listing_provider(self) -> StorageProvider | None:
+        """The provider whose sessions are listed: the one they are saved to.
+
+        Without one, the first that can list its own (another tool's, such as Claude Code's).
+        """
+        saving = self._session_provider("save_session")
+        return saving or self._session_provider("list_session_ids")
+
     @method_spawner
     async def save_session(self, data: SessionData) -> None:
         """Save or update session data in the first provider that stores sessions.
@@ -998,7 +1006,8 @@ class StorageManager:
         Returns:
             List of session IDs
         """
-        provider = self.get_project_provider()
+        if (provider := self._listing_provider()) is None:
+            return []
         return await provider.list_session_ids(pool_id=pool_id, agent_name=agent_name)
 
     async def list_sessions(
@@ -1014,7 +1023,8 @@ class StorageManager:
         Titles missing from the session data come from the history provider, if that
         is another one.
         """
-        provider = self.get_project_provider()
+        if (provider := self._listing_provider()) is None:
+            return []
         sessions = await provider.list_sessions(agent_name=agent_name, cwd=cwd, limit=limit)
         untitled = [i for i, data in enumerate(sessions) if not data.title]
         if not untitled:
