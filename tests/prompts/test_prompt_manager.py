@@ -107,3 +107,44 @@ async def test_a_prompt_command_passes_all_its_arguments() -> None:
     await store.execute_command("template_prompt --name Alice --place Wonderland", ctx)
 
     assert "Hello Alice, welcome to Wonderland!" in (await staged.consume_as_text() or "")
+
+
+async def test_prompt_manager_registers_fabric_and_braintrust_hubs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fabric and Braintrust prompt hubs register cleanly and forward version/variables."""
+    from types import SimpleNamespace
+    from typing import Any
+
+    from pydantic import SecretStr
+
+    from agentpool_config.prompt_hubs import BraintrustConfig, FabricConfig
+    from agentpool_config.system_prompts import PromptLibraryConfig
+    from agentpool_prompts import braintrust_hub
+
+    seen: list[dict[str, Any]] = []
+
+    def fake_load_prompt(**kwargs: Any) -> Any:
+        seen.append(kwargs)
+        block = SimpleNamespace(
+            type="completion",
+            content="Review {{ lang }} code",
+        )
+        return SimpleNamespace(prompt=block)
+
+    monkeypatch.setattr(braintrust_hub, "init_logger", lambda **kwargs: None)
+    monkeypatch.setattr(braintrust_hub, "load_prompt", fake_load_prompt)
+
+    config = PromptLibraryConfig(
+        providers=[
+            FabricConfig(),
+            BraintrustConfig(api_key=SecretStr("x"), project="p"),
+        ]
+    )
+    manager = PromptManager(config)
+    assert "fabric" in manager.providers
+    assert "braintrust" in manager.providers
+
+    rendered = await manager.get("braintrust:review@2?lang=python")
+    assert rendered == "Review python code"
+    assert seen == [{"slug": "review", "version": "2", "project": "p"}]

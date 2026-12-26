@@ -10,6 +10,7 @@ The toolset exposes three main capabilities:
 3. call_mcp_tool - Execute a tool on any server (reuses connections)
 """
 
+import asyncio
 from typing import TYPE_CHECKING, Any
 
 from pydantic import HttpUrl
@@ -69,6 +70,7 @@ class MCPDiscoveryToolset(ResourceProvider):
         self._registry_url = registry_url
         self._registry: MCPRegistryClient | None = None
         self._connections: dict[str, MCPClient] = {}
+        self._connection_locks: dict[str, asyncio.Lock] = {}
         self._server_cache: dict[str, RegistryServer] = {}
         self._tools_cache: dict[str, list[dict[str, Any]]] = {}
         # An empty allowlist allows none (None: no allowlist)
@@ -125,23 +127,25 @@ class MCPDiscoveryToolset(ResourceProvider):
 
     async def _get_connection(self, server_name: str) -> MCPClient:
         """Get or create a connection to a server."""
-        if server_name in self._connections:
-            client = self._connections[server_name]
-            if client.connected:
-                return client
-            # Connection dropped: close what is left of it, then reconnect
-            del self._connections[server_name]
-            try:
-                await client.__aexit__(None, None, None)
-            except Exception as e:  # noqa: BLE001
-                logger.warning("Error closing dropped connection", server=server_name, error=e)
+        lock = self._connection_locks.setdefault(server_name, asyncio.Lock())
+        async with lock:
+            if server_name in self._connections:
+                client = self._connections[server_name]
+                if client.connected:
+                    return client
+                # Connection dropped: close what is left of it, then reconnect
+                del self._connections[server_name]
+                try:
+                    await client.__aexit__(None, None, None)
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("Error closing dropped connection", server=server_name, error=e)
 
-        config = await self._get_server_config(server_name)
-        client = MCPClient(config=config)
-        await client.__aenter__()
-        self._connections[server_name] = client
-        logger.info("Connected to MCP server", server=server_name)
-        return client
+            config = await self._get_server_config(server_name)
+            client = MCPClient(config=config)
+            await client.__aenter__()
+            self._connections[server_name] = client
+            logger.info("Connected to MCP server", server=server_name)
+            return client
 
     async def _close_connections(self) -> None:
         """Close all active connections."""

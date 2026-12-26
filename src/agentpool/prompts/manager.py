@@ -180,6 +180,13 @@ class PromptManager:
             return builtin.prompts
         return {}
 
+    def get_builtin_prompt_variables(self, name: str) -> set[str]:
+        """Return required template variables for a builtin prompt."""
+        builtin = self.providers.get("builtin")
+        if isinstance(builtin, BuiltinPromptProvider):
+            return builtin.get_prompt_variables(name)
+        return set()
+
     def create_prompt_hub_command(
         self,
         provider: str,

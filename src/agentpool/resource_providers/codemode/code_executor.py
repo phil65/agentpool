@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+from contextvars import copy_context
 from dataclasses import dataclass
 from datetime import UTC, datetime
 import secrets
@@ -11,11 +12,13 @@ import anyenv
 import anyio
 
 from agentpool.log import get_logger
+from agentpool.resource_providers.codemode.helpers import _current_agent_ctx
 from agentpool.utils.network import BearerAuth, wait_until_started
 
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Generator, Sequence
+    from contextvars import Context
     import socket
     from types import TracebackType
 
@@ -25,20 +28,50 @@ if TYPE_CHECKING:
     from fastapi import FastAPI
     from fsspec import AbstractFileSystem
     from schemez import ToolsetCodeGenerator
+    from starlette.types import ASGIApp, Receive, Scope, Send
     import uvicorn
 
+    from agentpool.agents.context import AgentContext
     from agentpool.tools.base import Tool
 
 
 logger = get_logger(__name__)
 
 TOOLS_PREFIX = "/tools"
+EXECUTION_ID_HEADER = "X-AgentPool-Execution-Id"
+_EXECUTION_ID_HEADER_BYTES = EXECUTION_ID_HEADER.lower().encode("ascii")
 _CLIENT_CALL = "httpx2.AsyncClient()"
 _AUTH_CLIENT = '''
 def _tool_server_client():
     """HTTP client for the tool server, with its bearer token."""
-    return httpx2.AsyncClient(headers={{"Authorization": {auth!r}}})
+    return httpx2.AsyncClient(headers={headers!r})
 '''
+
+
+class _ExecutionContextMiddleware:
+    """ASGI middleware running requests in the context of the execution they belong to.
+
+    The server's own context is the one of the turn that started it: other turns have
+    another session, with its own environment (``use_session_environment``).
+    """
+
+    def __init__(self, app: ASGIApp, contexts: dict[str, Context]) -> None:
+        self.app = app
+        self._contexts = contexts
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            raw = dict(scope["headers"]).get(_EXECUTION_ID_HEADER_BYTES)
+            exec_id = raw.decode("ascii", errors="ignore") if raw else None
+            if exec_id and (context := self._contexts.get(exec_id)) is not None:
+                request = self._handle(scope, receive, send)
+                # A copy for each request: a script's tool calls can overlap
+                await asyncio.create_task(request, context=context.copy())
+                return
+        await self._handle(scope, receive, send)
+
+    async def _handle(self, scope: Scope, receive: Receive, send: Send) -> None:
+        await self.app(scope, receive, send)
 
 
 @dataclass
@@ -104,6 +137,8 @@ class RemoteCodeExecutor:
         code: str,
         title: str,
         internal_fs: AbstractFileSystem | None = None,
+        *,
+        agent_ctx: AgentContext | None = None,
     ) -> Any:
         """Execute code with tools available via HTTP API.
 
@@ -111,6 +146,7 @@ class RemoteCodeExecutor:
             code: Python code to execute
             title: Short descriptive title for this script (3-4 words)
             internal_fs: Filesystem to write script history to (uses fallback if None)
+            agent_ctx: Optional agent context bound to tool calls made during this execution
 
         Returns:
             Execution result from the environment
@@ -125,11 +161,20 @@ class RemoteCodeExecutor:
         exec_result = None
         result_str = ""
 
-        full_code = code
-        if self.server_handler is not None and self.server_handler.server is not None:
-            full_code = f"{self.server_handler.client_code()}\n\n{code}"
+        ctx_manager: contextlib.AbstractContextManager[str | None] = (
+            self.server_handler.register_context(agent_ctx)
+            if self.server_handler is not None
+            and self.server_handler.server is not None
+            and agent_ctx is not None
+            else contextlib.nullcontext(None)
+        )
         try:
-            exec_result = await self.execution_env.execute(full_code)
+            with ctx_manager as execution_id:
+                full_code = code
+                if self.server_handler is not None and self.server_handler.server is not None:
+                    client = self.server_handler.client_code(execution_id=execution_id)
+                    full_code = f"{client}\n\n{code}"
+                exec_result = await self.execution_env.execute(full_code)
             result_str = str(exec_result)
             # Check if execution failed
             if exec_result.exit_code is not None and exec_result.exit_code != 0:
@@ -202,12 +247,28 @@ class ToolServerLifecycleHandler:
         self._socket: socket.socket | None = None
         self.token = secrets.token_urlsafe(32)
         """Bearer token a caller must send."""
+        self._contexts: dict[str, Context] = {}
 
     @property
     def url(self) -> str:
         return f"http://{self.host}:{self.port}"
 
-    def client_code(self) -> str:
+    @contextlib.contextmanager
+    def register_context(self, ctx: AgentContext) -> Generator[str]:
+        """Have the tool calls of one execution run with ``ctx``, in the caller's context.
+
+        Yields the token the execution's requests are recognized by.
+        """
+        execution_id = secrets.token_urlsafe(24)
+        context = copy_context()
+        context.run(_current_agent_ctx.set, ctx)
+        self._contexts[execution_id] = context
+        try:
+            yield execution_id
+        finally:
+            self._contexts.pop(execution_id, None)
+
+    def client_code(self, execution_id: str | None = None) -> str:
         """Python code defining the tool functions, calling this server with the token."""
         code = self.toolset_generator.generate_structured_code(self.url, TOOLS_PREFIX)
         methods = code.clean_methods
@@ -215,7 +276,10 @@ class ToolServerLifecycleHandler:
             msg = f"Generated tool client code has no {_CLIENT_CALL} to authenticate"
             raise RuntimeError(msg)
         methods = methods.replace(_CLIENT_CALL, "_tool_server_client()")
-        auth = _AUTH_CLIENT.format(auth=f"Bearer {self.token}")
+        headers = {"Authorization": f"Bearer {self.token}"}
+        if execution_id is not None:
+            headers[EXECUTION_ID_HEADER] = execution_id
+        auth = _AUTH_CLIENT.format(headers=headers)
         return f"{code.imports}\n{auth}\n{methods}"
 
     async def __aenter__(self) -> ServerInfo:
@@ -234,8 +298,9 @@ class ToolServerLifecycleHandler:
         self.app = FastAPI(title="Tool Server", description="Generated tool endpoints")
         # Add tool routes
         self.toolset_generator.add_all_routes(self.app, TOOLS_PREFIX)
+        app = BearerAuth(_ExecutionContextMiddleware(self.app, self._contexts), self.token)
         config = uvicorn.Config(
-            BearerAuth(self.app, self.token),
+            app,
             log_level="error",  # Reduce log noise
             access_log=False,
             host=self.host,
@@ -277,6 +342,7 @@ class ToolServerLifecycleHandler:
                 self._socket.close()
 
         # Reset state
+        self._contexts.clear()
         self.server = None
         self._server_task = None
         self._socket = None

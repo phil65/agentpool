@@ -1,11 +1,14 @@
 """Response utilities."""
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel
 from schemez import InlineSchemaDef
 
 from agentpool_config.output_types import StructuredResponseConfig
+
+
+if TYPE_CHECKING:
+    from pydantic import BaseModel
 
 
 def to_type(
@@ -25,7 +28,7 @@ def to_type(
             return output_type.response_schema.get_schema()
         case None:
             return str
-        case type() as model if issubclass(model, BaseModel | str):
-            return model
+        case type():  # Not only models: also `dict`, `list`, ...
+            return output_type
         case _:
             raise TypeError(f"Invalid output_type: {type(output_type)}")

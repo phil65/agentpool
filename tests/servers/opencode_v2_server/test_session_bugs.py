@@ -5,7 +5,8 @@ import base64
 from typing import TYPE_CHECKING, Any
 
 from pydantic_ai import ModelRequest, UserPromptPart
-from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
+import pytest
 
 from agentpool import Agent
 from agentpool_server.opencode_v2_server.interactions import PermissionRegistry
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
     from httpx2 import AsyncClient
     from pydantic_ai import ModelMessage
 
+    from agentpool.agents.prompt_injection import SteerHandle
     from agentpool_server.opencode_v2_server.state import ServerState
 
 
@@ -278,3 +280,271 @@ async def test_a_steered_prompt_keeps_its_attachments(client: AsyncClient, pool:
         return any("SECRET_ATTACHMENT_CONTENT" in p for p in gate.prompts)
 
     await wait_for(attachment_seen)
+
+
+async def test_steered_prompt_is_not_lost_on_interrupt(client: AsyncClient, pool: Any) -> None:
+    """#116: a pending steer is not marked delivered when the turn is interrupted."""
+    seen: list[list[str]] = []
+    held = asyncio.Event()
+    release = asyncio.Event()
+
+    async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        user_texts = [
+            " ".join(str(p.content) for p in m.parts if isinstance(p, UserPromptPart))
+            for m in messages
+            if isinstance(m, ModelRequest)
+        ]
+        seen.append(user_texts)
+        if user_texts and "LONG TASK" in user_texts[-1]:
+            held.set()
+            await release.wait()
+        yield "ok"
+
+    agent = pool.all_agents["helper"]
+    assert isinstance(agent, Agent)
+    agent._model = FunctionModel(stream_function=stream)
+
+    sid = await create_session(client, agent="helper")
+    assert (
+        await client.post(f"/api/session/{sid}/prompt", json={"text": "LONG TASK"})
+    ).status_code == 200
+    await asyncio.wait_for(held.wait(), 5)
+
+    # Steer while the model is busy
+    steer_res = await client.post(f"/api/session/{sid}/prompt", json={"text": "USE TABS"})
+    assert steer_res.status_code == 200
+
+    # Interrupt before any safe point (no tool call)
+    assert (await client.post(f"/api/session/{sid}/interrupt")).status_code == 200
+
+    # The uninserted steer must still be in the inbox, not falsely delivered into messages
+    inbox_res = await client.get(f"/api/session/{sid}/inbox")
+    assert inbox_res.status_code == 200
+    assert [item["payload"]["text"] for item in inbox_res.json()["data"]] == ["USE TABS"]
+    assert not any(m.get("text") == "USE TABS" for m in await messages(client, sid))
+
+    # Sending another prompt drains the retained steer first, then the new prompt
+    release.set()
+    await prompt_and_wait(client, sid, "GO ON")
+    assert any(any("USE TABS" in t for t in call) for call in seen)
+    assert any(any("GO ON" in t for t in call) for call in seen)
+
+
+async def test_steered_prompt_is_not_lost_on_turn_failure(client: AsyncClient, pool: Any) -> None:
+    """#116: a pending steer runs in the next turn when the current turn fails."""
+    seen: list[list[str]] = []
+    held = asyncio.Event()
+    fail_now = asyncio.Event()
+
+    async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        user_texts = [
+            " ".join(str(p.content) for p in m.parts if isinstance(p, UserPromptPart))
+            for m in messages
+            if isinstance(m, ModelRequest)
+        ]
+        seen.append(user_texts)
+        if user_texts and "FAILING TASK" in user_texts[-1]:
+            held.set()
+            await fail_now.wait()
+            msg = "model exploded"
+            raise RuntimeError(msg)
+        yield "ok"
+
+    agent = pool.all_agents["helper"]
+    assert isinstance(agent, Agent)
+    agent._model = FunctionModel(stream_function=stream)
+
+    sid = await create_session(client, agent="helper")
+    assert (
+        await client.post(f"/api/session/{sid}/prompt", json={"text": "FAILING TASK"})
+    ).status_code == 200
+    await asyncio.wait_for(held.wait(), 5)
+
+    assert (
+        await client.post(f"/api/session/{sid}/prompt", json={"text": "USE TABS"})
+    ).status_code == 200
+    fail_now.set()
+    await client.post(f"/api/experimental/session/{sid}/wait")
+
+    assert any(any("USE TABS" in t for t in call) for call in seen)
+
+
+async def test_back_to_back_steered_prompts_both_reach_model(
+    client: AsyncClient, pool: Any
+) -> None:
+    """#116: a prompt sent while the previous turn is still starting is never dropped."""
+    seen: list[str] = []
+
+    async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        request = messages[-1]
+        assert isinstance(request, ModelRequest)
+        seen.append(
+            " ".join(str(p.content) for p in request.parts if isinstance(p, UserPromptPart))
+        )
+        yield "ok"
+
+    agent = pool.all_agents["helper"]
+    assert isinstance(agent, Agent)
+    agent._model = FunctionModel(stream_function=stream)
+
+    sid = await create_session(client, agent="helper")
+    r1 = await client.post(f"/api/session/{sid}/prompt", json={"text": "FIRST"})
+    r2 = await client.post(f"/api/session/{sid}/prompt", json={"text": "SECOND"})
+    assert r1.status_code == 200
+    assert r2.status_code == 200
+    await client.post(f"/api/experimental/session/{sid}/wait")
+
+    assert any("FIRST" in s for s in seen)
+    assert any("SECOND" in s for s in seen)
+
+
+async def test_steered_prompt_inserted_mid_turn_delivers_once(
+    client: AsyncClient, pool: Any
+) -> None:
+    """#116: a steer inserted at a safe point delivers in the same turn and does not replay."""
+    tool_started = asyncio.Event()
+    release_tool = asyncio.Event()
+    seen: list[list[str]] = []
+
+    async def slow_tool() -> str:
+        """Pause so a mid-turn steer can arrive before the step boundary."""
+        tool_started.set()
+        await release_tool.wait()
+        return "tool-done"
+
+    async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        user_texts = [
+            " ".join(str(p.content) for p in m.parts if isinstance(p, UserPromptPart))
+            for m in messages
+            if isinstance(m, ModelRequest)
+        ]
+        seen.append(user_texts)
+        if len(seen) == 1:
+            yield {0: DeltaToolCall(name="slow_tool", json_args="{}", tool_call_id="c1")}
+        else:
+            yield "done"
+
+    agent = pool.all_agents["helper"]
+    assert isinstance(agent, Agent)
+    agent.tools.register_tool(slow_tool)
+    agent._model = FunctionModel(stream_function=stream)
+
+    sid = await create_session(client, agent="helper")
+    assert (
+        await client.post(f"/api/session/{sid}/prompt", json={"text": "RUN TOOL"})
+    ).status_code == 200
+    await asyncio.wait_for(tool_started.wait(), 5)
+
+    assert (
+        await client.post(f"/api/session/{sid}/prompt", json={"text": "MID TURN"})
+    ).status_code == 200
+    release_tool.set()
+    await client.post(f"/api/experimental/session/{sid}/wait")
+
+    # Two model calls in the single turn: initial tool call, then tool return + MID TURN
+    assert len(seen) == 2
+    assert any("MID TURN" in t for t in seen[1])
+    inbox_res = await client.get(f"/api/session/{sid}/inbox")
+    assert inbox_res.json()["data"] == []
+
+
+async def test_patch_delivery_to_steer_keeps_uninserted_item_on_interrupt(
+    client: AsyncClient, pool: Any
+) -> None:
+    """#116: PATCH delivery='steer' does not drop the item if the turn is interrupted."""
+    seen: list[list[str]] = []
+    held = asyncio.Event()
+    release = asyncio.Event()
+
+    async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        user_texts = [
+            " ".join(str(p.content) for p in m.parts if isinstance(p, UserPromptPart))
+            for m in messages
+            if isinstance(m, ModelRequest)
+        ]
+        seen.append(user_texts)
+        if user_texts and "BUSY" in user_texts[-1]:
+            held.set()
+            await release.wait()
+        yield "ok"
+
+    agent = pool.all_agents["helper"]
+    assert isinstance(agent, Agent)
+    agent._model = FunctionModel(stream_function=stream)
+
+    sid = await create_session(client, agent="helper")
+    assert (
+        await client.post(f"/api/session/{sid}/prompt", json={"text": "BUSY"})
+    ).status_code == 200
+    await asyncio.wait_for(held.wait(), 5)
+
+    queued = await client.post(
+        f"/api/session/{sid}/prompt", json={"text": "PROMOTED", "delivery": "queue"}
+    )
+    assert queued.status_code == 200
+    inbox_id = queued.json()["data"]["id"]
+
+    patch_res = await client.patch(
+        f"/api/session/{sid}/inbox/{inbox_id}", json={"delivery": "steer"}
+    )
+    assert patch_res.status_code == 204
+    assert (await client.post(f"/api/session/{sid}/interrupt")).status_code == 200
+
+    inbox_res = await client.get(f"/api/session/{sid}/inbox")
+    assert [item["payload"]["text"] for item in inbox_res.json()["data"]] == ["PROMOTED"]
+
+    release.set()
+    await prompt_and_wait(client, sid, "AFTER")
+    assert any(any("PROMOTED" in t for t in call) for call in seen)
+
+
+@pytest.mark.parametrize("taken_in", [True, False])
+async def test_cancelling_a_steer_the_backend_keeps(
+    client: AsyncClient, pool: Any, monkeypatch: pytest.MonkeyPatch, taken_in: bool
+) -> None:
+    """Codex can't give back a steer: it is only cancelled if the turn ends without it."""
+    started, release = asyncio.Event(), asyncio.Event()
+    seen: list[str] = []
+
+    async def slow_tool() -> str:
+        """Take until released."""
+        started.set()
+        await release.wait()
+        return "tool-done"
+
+    async def stream(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[Any]:
+        parts = [p for m in messages for p in m.parts if isinstance(p, UserPromptPart)]
+        seen.append(" ".join(str(p.content) for p in parts))
+        if taken_in and len(seen) == 1:
+            yield {0: DeltaToolCall(name="slow_tool", json_args="{}", tool_call_id="c1")}
+        elif len(seen) == 1:
+            await slow_tool()
+            yield "ok"
+        else:
+            yield "ok"
+
+    agent = pool.all_agents["helper"]
+    assert isinstance(agent, Agent)
+    agent.tools.register_tool(slow_tool)
+    agent._model = FunctionModel(stream_function=stream)
+    steer = agent.steer
+
+    async def steer_like_codex(*args: Any, **kwargs: Any) -> SteerHandle:
+        handle = await steer(*args, **kwargs)
+        handle._withdraw = None
+        return handle
+
+    monkeypatch.setattr(agent, "steer", steer_like_codex)
+    sid = await create_session(client, agent="helper")
+    await client.post(f"/api/session/{sid}/prompt", json={"text": "TASK"})
+    await asyncio.wait_for(started.wait(), 5)
+    steered = await client.post(f"/api/session/{sid}/prompt", json={"text": "USE TABS"})
+    inbox_id = steered.json()["data"]["id"]
+    assert (await client.delete(f"/api/session/{sid}/inbox/{inbox_id}")).status_code == 204
+    release.set()
+    await client.post(f"/api/experimental/session/{sid}/wait")
+
+    assert (await client.get(f"/api/session/{sid}/inbox")).json()["data"] == []
+    texts = [m["text"] for m in await messages(client, sid) if m["type"] == "user"]
+    assert texts == (["TASK", "USE TABS"] if taken_in else ["TASK"])
+    assert ("USE TABS" in seen[-1]) is taken_in  # The transcript is what the model got

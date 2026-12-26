@@ -19902,7 +19902,7 @@
       "title": "Jinja2 Template Condition",
       "type": "object"
     },
-    "Job_Any_str_": {
+    "Job_Any_Any_": {
       "additionalProperties": false,
       "properties": {
         "name": {
@@ -20041,7 +20041,7 @@
       "required": [
         "prompt"
       ],
-      "title": "Job[Any, str]",
+      "title": "Job[Any, Any]",
       "type": "object"
     },
     "JsonSchemaFilesystemConfig": {
@@ -44435,7 +44435,7 @@
     },
     "jobs": {
       "additionalProperties": {
-        "$ref": "#/$defs/Job_Any_str_"
+        "$ref": "#/$defs/Job_Any_Any_"
       },
       "description": "Pre-defined jobs, ready to be used by nodes.",
       "title": "Jobs",

@@ -48,8 +48,6 @@ from opencode_v2_sdk.models import (
     SessionCreateBody,
     SessionCreateResponse,
     SessionGetResponse,
-    SessionInboxCancelled,
-    SessionInboxCancelledData,
     SessionInboxDeliveryChanged,
     SessionInboxDeliveryChangedData,
     SessionInboxEnqueued,
@@ -322,8 +320,8 @@ async def enqueue(
         SessionInboxEnqueuedData(session_id=session.id, inbox_id=inbox_id, item=item),
     )
     runner = state.runner(session)
-    if item.delivery == "steer" and await runner.steer(inbox_id):
-        return
+    if item.delivery == "steer":
+        await runner.steer(inbox_id)
     if resume:
         runner.schedule()
 
@@ -419,13 +417,11 @@ async def session_inbox_list(session: SessionDep) -> Response:
 
 
 @router.delete("/api/session/{session_id}/inbox/{inbox_id}", status_code=204)
-async def session_inbox_cancel(session: SessionDep, inbox_id: str) -> Response:
+async def session_inbox_cancel(session: SessionDep, inbox_id: str, state: StateDep) -> Response:
     """Cancel a pending input."""
     if inbox_id not in session.projection.inbox:
         raise message_not_found(session.id, inbox_id)
-    session.emit(
-        SessionInboxCancelled, SessionInboxCancelledData(session_id=session.id, inbox_id=inbox_id)
-    )
+    await state.runner(session).cancel_input(inbox_id)
     return _no_content()
 
 
@@ -444,8 +440,11 @@ async def session_inbox_update(
                 session_id=session.id, inbox_id=inbox_id, delivery=body.delivery
             ),
         )
+        runner = state.runner(session)
         if body.delivery == "steer":
-            await state.runner(session).steer(inbox_id)
+            await runner.steer(inbox_id)
+        else:
+            await runner.withdraw_steer(inbox_id)
     return _no_content()
 
 

@@ -1,5 +1,6 @@
 """Composio based toolset implementation."""
 
+import asyncio
 import os
 from typing import TYPE_CHECKING, Any, cast
 
@@ -32,6 +33,7 @@ class ComposioTools(ResourceProvider):
         else:
             self.composio = Composio()
         self._tools: list[Tool] | None = None
+        self._loading = asyncio.Lock()
         self._toolkits = toolsets
 
     def _create_tool_handler(self, tool_slug: str) -> Callable[..., Any]:
@@ -43,40 +45,37 @@ class ComposioTools(ResourceProvider):
                     slug=tool_slug,
                     arguments=kwargs,
                     user_id=self.user_id,
+                    dangerously_skip_version_check=True,
                 )
-            except Exception:
+            except Exception as e:
                 logger.exception("Error executing tool", name=tool_slug)
-                return {"error": f"Failed to execute tool {tool_slug}"}
+                return {"error": f"Failed to execute tool {tool_slug}: {e}"}
 
         handle_tool_call.__name__ = tool_slug
         return handle_tool_call
 
     async def get_tools(self) -> Sequence[Tool]:
         """Get tools from composio."""
-        # Return cached tools if available
-        if self._tools is not None:
+        async with self._loading:
+            if self._tools is None:
+                try:
+                    # In a thread: a listing that failed is tried again with every call, and
+                    # the SDK waits for the network with its own retries
+                    self._tools = await asyncio.to_thread(self._load_tools)
+                except Exception:
+                    logger.exception("Error getting Composio tools")
+                    return []
             return self._tools
 
-        self._tools = []
-
-        try:
-            # Get tools for GitHub toolkit using v3 API
-            tools = self.composio.tools.get(self.user_id, toolkits=self._toolkits)
-
-            for tool_def in tools:
-                schema = cast(OpenAIFunctionDefinition, tool_def["function"])
-                tool_slug = schema.get("name", "")
-                if tool_slug:
-                    fn = self._create_tool_handler(tool_slug)
-                    tool = self.create_tool(fn, schema_override=schema)
-                    self._tools.append(tool)
-
-        except Exception:
-            logger.exception("Error getting Composio tools")
-            # Return empty list if there's an error
-            self._tools = []
-
-        return self._tools
+    def _load_tools(self) -> list[Tool]:
+        """Get the tools of the configured toolkits (v3 API)."""
+        loaded: list[Tool] = []
+        for tool_def in self.composio.tools.get(self.user_id, toolkits=self._toolkits):
+            schema = cast(OpenAIFunctionDefinition, tool_def["function"])
+            if tool_slug := schema.get("name", ""):
+                fn = self._create_tool_handler(tool_slug)
+                loaded.append(self.create_tool(fn, schema_override=schema))
+        return loaded
 
 
 if __name__ == "__main__":

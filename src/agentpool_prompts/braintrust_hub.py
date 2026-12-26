@@ -127,6 +127,10 @@ def fill_variables(template: str, variables: Mapping[str, Any]) -> str:
 class BraintrustPromptHub(BasePromptProvider):
     """Braintrust prompt provider implementation."""
 
+    name = "braintrust"
+    supports_versions = True
+    supports_variables = True
+
     def __init__(self, config: BraintrustConfig) -> None:
         self.config = config or BraintrustConfig()
         api_key = self.config.api_key.get_secret_value() if self.config.api_key else None
@@ -188,13 +192,13 @@ class BraintrustPromptHub(BasePromptProvider):
                 if not objects:
                     break
 
-                # Parse metadata and collect prompt names
+                # Parse metadata and collect prompt slugs (used by get_prompt)
                 for obj in objects:
-                    if obj.get("name") or obj.get("slug"):
+                    if obj.get("slug") or obj.get("name"):
                         metadata = BraintrustPromptMetadata.from_api_object(obj)
-                        prompt_name = metadata.name or metadata.slug
-                        self._prompt_metadata[prompt_name] = metadata
-                        all_prompts.append(prompt_name)
+                        prompt_slug = metadata.slug or metadata.name
+                        self._prompt_metadata[prompt_slug] = metadata
+                        all_prompts.append(prompt_slug)
 
                 # Check if there are more pages
                 if len(objects) < params["limit"]:
