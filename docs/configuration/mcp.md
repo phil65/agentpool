@@ -41,5 +41,7 @@ Servers can use simple string syntax (e.g., `"python -m mcp_server"`) or detaile
 - All server types support timeout configuration
 - Environment variables can be passed to stdio servers
 - Servers can be enabled/disabled without removing configuration
+- `enabled_tools` / `disabled_tools` choose the tools of a server by their exact names. For ACP
+  agents, AgentPool puts such a server behind a small proxy of its own
 - Command strings like `"python -m mcp_server"` are automatically parsed into command and args
 - Use manifest-level servers for shared tools, agent-level for specialized tools

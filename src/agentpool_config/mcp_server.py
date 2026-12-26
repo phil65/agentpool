@@ -1,6 +1,7 @@
 """MCP server configuration."""
 
 import os
+import sys
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Self
 import warnings
 
@@ -15,6 +16,8 @@ if TYPE_CHECKING:
 
 
 KEYRING_SERVICE_NAME = "agentpool-mcp-oauth"
+FILTERED_SERVER_ENV = "AGENTPOOL_MCP_FILTER_SERVER"
+"""Environment variable with the config of the server ``agentpool_config.mcp_filter`` is for."""
 
 
 class MCPServerAuthSettings(Schema):
@@ -191,18 +194,25 @@ class BaseMCPServerConfig(Schema):
         return self.enabled_tools is not None or self.disabled_tools is not None
 
     def wrap_with_mcp_filter(self) -> StdioMCPServerConfig:
-        """Wrap this MCP server with mcp-filter for tool filtering.
+        """Put this server behind a proxy that lets only the allowed tools through.
 
-        Creates a new StdioMCPServerConfig that runs mcp-filter as a proxy,
-        applying the configured enabled_tools/disabled_tools filtering.
-
-        Returns:
-            A new StdioMCPServerConfig that wraps the original server with mcp-filter
-
-        Raises:
-            NotImplementedError: Subclasses must implement this method
+        For agents without a setting for it. They start the proxy, which has to be on the
+        same machine (``agentpool_config.mcp_filter``).
         """
-        raise NotImplementedError
+        config = self.model_copy(update=self._literal_values())
+        return StdioMCPServerConfig(
+            name=self.name,
+            command=sys.executable,
+            args=["-P", "-m", "agentpool_config.mcp_filter"],  # -P: not from the agent's folder
+            env={FILTERED_SERVER_ENV: config.model_dump_json(exclude_none=True)},
+            timeout=self.timeout,
+            init_timeout=self.init_timeout,
+            always_load=self.always_load,
+        )
+
+    def _literal_values(self) -> dict[str, Any]:
+        """Fields whose references to environment variables are replaced by their values."""
+        return {}
 
     def get_env_vars(self) -> dict[str, str]:
         """Get environment variables for the server process."""
@@ -269,34 +279,6 @@ class StdioMCPServerConfig(BaseMCPServerConfig):
         """Generate a unique client ID for this stdio server configuration."""
         return f"{self.command}_{' '.join(self.args)}"
 
-    def wrap_with_mcp_filter(self) -> StdioMCPServerConfig:
-        """Wrap this stdio MCP server with mcp-filter for tool filtering.
-
-        Returns:
-            A new StdioMCPServerConfig that wraps this server with mcp-filter
-        """
-        filter_args = ["mcp-filter", "run", "-t", "stdio", "--stdio-command", self.command]
-
-        # Add original args as a single --stdio-arg
-        if self.args:
-            filter_args.extend(["--stdio-arg", " ".join(self.args)])
-
-        # Add allowlist (exact tool names)
-        if self.enabled_tools:
-            filter_args.extend(["-a", ",".join(self.enabled_tools)])
-
-        # Add denylist (regex patterns)
-        if self.disabled_tools:
-            filter_args.extend(["-d", ",".join(self.disabled_tools)])
-
-        return StdioMCPServerConfig(
-            name=self.name,
-            command="uvx",
-            args=filter_args,
-            env=self.env,
-            timeout=self.timeout,
-        )
-
     def to_pydantic_ai(self) -> MCPToolset[Any]:
         """Convert to pydantic-ai MCPToolset using a stdio transport."""
         from fastmcp.client.transports import StdioTransport
@@ -350,33 +332,14 @@ class SSEMCPServerConfig(BaseMCPServerConfig):
 
         return expand_env_refs(self.headers) if self.headers else None
 
+    def _literal_values(self) -> dict[str, Any]:
+        headers = self.resolved_headers or {}
+        return {"headers": {name: value.replace("$", "$$") for name, value in headers.items()}}
+
     @property
     def client_id(self) -> str:
         """Generate a unique client ID for this SSE server configuration."""
         return f"sse_{self.url}"
-
-    def wrap_with_mcp_filter(self) -> StdioMCPServerConfig:
-        """Wrap this SSE MCP server with mcp-filter for tool filtering.
-
-        Returns:
-            A new StdioMCPServerConfig that wraps this server with mcp-filter
-        """
-        filter_args = ["mcp-filter", "run", "-t", "http", "--http-url", str(self.url)]
-
-        # Add allowlist (exact tool names)
-        if self.enabled_tools:
-            filter_args.extend(["-a", ",".join(self.enabled_tools)])
-
-        # Add denylist (regex patterns)
-        if self.disabled_tools:
-            filter_args.extend(["-d", ",".join(self.disabled_tools)])
-
-        return StdioMCPServerConfig(
-            name=self.name,
-            command="uvx",
-            args=filter_args,
-            timeout=self.timeout,
-        )
 
     def to_pydantic_ai(self) -> MCPToolset[Any]:
         """Convert to pydantic-ai MCPToolset using an SSE transport."""
@@ -428,33 +391,14 @@ class StreamableHTTPMCPServerConfig(BaseMCPServerConfig):
 
         return expand_env_refs(self.headers) if self.headers else None
 
+    def _literal_values(self) -> dict[str, Any]:
+        headers = self.resolved_headers or {}
+        return {"headers": {name: value.replace("$", "$$") for name, value in headers.items()}}
+
     @property
     def client_id(self) -> str:
         """Generate a unique client ID for this streamable HTTP server configuration."""
         return f"streamable_http_{self.url}"
-
-    def wrap_with_mcp_filter(self) -> StdioMCPServerConfig:
-        """Wrap this HTTP MCP server with mcp-filter for tool filtering.
-
-        Returns:
-            A new StdioMCPServerConfig that wraps this server with mcp-filter
-        """
-        filter_args = ["mcp-filter", "run", "-t", "http", "--http-url", str(self.url)]
-
-        # Add allowlist (exact tool names)
-        if self.enabled_tools:
-            filter_args.extend(["-a", ",".join(self.enabled_tools)])
-
-        # Add denylist (regex patterns)
-        if self.disabled_tools:
-            filter_args.extend(["-d", ",".join(self.disabled_tools)])
-
-        return StdioMCPServerConfig(
-            name=self.name,
-            command="uvx",
-            args=filter_args,
-            timeout=self.timeout,
-        )
 
     def to_pydantic_ai(self) -> MCPToolset[Any]:
         """Convert to pydantic-ai MCPToolset using a streamable HTTP transport."""
@@ -508,7 +452,8 @@ def parse_mcp_servers_json(data: dict[str, object]) -> list[MCPServerConfig]:
             "mcpServers": {
                 "server_name": {
                     "url": "https://...",
-                    "transport": "sse" | "http"  # optional, defaults to http
+                    "type": "sse" | "http",  # or "transport"; optional, defaults to http
+                    "headers": {"Authorization": "Bearer ${MY_TOKEN}"}
                 },
                 "stdio_server": {
                     "command": "python",
@@ -545,12 +490,18 @@ def parse_mcp_servers_json(data: dict[str, object]) -> list[MCPServerConfig]:
                     args=rest.get("args", []),
                     env=rest.get("env"),
                 )
-            case {"transport": "sse", "url": url}:
-                server = SSEMCPServerConfig(name=server_name, url=url)
-            case {"transport": "http", "url": url} | {"url": url}:  # Default to HTTP
-                server = StreamableHTTPMCPServerConfig(name=server_name, url=url)
-            case {"transport": unknown}:
-                raise ValueError(f"Unsupported transport type for '{server_name}': {unknown}")
+            case {"url": url, **rest}:
+                headers = rest.get("headers")
+                match rest.get("transport") or rest.get("type"):
+                    case "sse":
+                        server = SSEMCPServerConfig(name=server_name, url=url, headers=headers)
+                    case "http" | "streamable-http" | "streamable_http" | None:  # Default to HTTP
+                        server = StreamableHTTPMCPServerConfig(
+                            name=server_name, url=url, headers=headers
+                        )
+                    case unknown:
+                        msg = f"Unsupported transport type for '{server_name}': {unknown}"
+                        raise ValueError(msg)
             case _:
                 raise ValueError(f"Invalid config for MCP server '{server_name}': {server_cfg}")
 
