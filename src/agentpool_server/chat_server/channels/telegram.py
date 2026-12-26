@@ -66,8 +66,13 @@ class TelegramChannel(ChatChannel):
         requests = HTTPXRequest(connection_pool_size=8, read_timeout=30.0, proxy=proxy)
         token = self.config.token.get_secret_value()
         bot = Bot(token, request=requests, get_updates_request=polling)
-        async with bot:  # Raises InvalidToken on a bad token: fatal
-            me = await bot.get_me()
+        try:
+            await self.connecting(bot.initialize, _wait_after)  # Fails on a bad token
+        except BaseException:
+            await bot.shutdown()
+            raise
+        async with bot:
+            me = bot.bot
             self.bot, self.username, self.bot_id = bot, me.username, me.id
             self.log.info("Telegram bot connected", username=me.username)
             try:
@@ -264,6 +269,21 @@ class TelegramChannel(ChatChannel):
             await bot.send_chat_action(chat_id, ChatAction.TYPING)
 
         return self.repeating(typing, 4.0)
+
+
+def _wait_after(error: Exception) -> float | None:
+    """The least seconds to wait before connecting again, None if that can't help."""
+    from telegram.error import BadRequest, NetworkError, RetryAfter
+
+    match error:
+        case RetryAfter(retry_after=seconds):
+            return _seconds(seconds)
+        case BadRequest():
+            return None
+        case NetworkError():  # Also timeouts and errors of the server
+            return 0.0
+        case _:
+            return None
 
 
 def _seconds(value: object) -> float:
