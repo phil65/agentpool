@@ -105,6 +105,41 @@ def test_a_long_line_is_no_slow_quote_header(unit: str):
     assert time.perf_counter() - start < 1  # It took more than 2 s
 
 
+QUOTE = "> The agent wants to run `bash`.\n> Reply **yes** to allow it\n"
+GMAIL = "On Sat, Dec 26, 2026 at 10:00 AM Agent Pool Bot <agentpool-bot@example.com>\nwrote:\n\n"
+OUTLOOK = "From: Bot <bot@example.com>\nSent: Saturday\nTo: me\nSubject: Re: x\n\nThe agent wants"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "yes\n\n-- \nJohn Doe\nACME\n",
+        f"yes\n\n{GMAIL}{QUOTE}",
+        f"yes\n\nAm Sa., 26. Dez. 2026 um 10:00 Uhr schrieb Agent Pool Bot <\nbot@x.com>:\n{QUOTE}",
+        f"yes\n\n{OUTLOOK}",
+        f"On 12/26/26 10:00, bot@example.com wrote:\n{QUOTE}\nyes\n\n-- \nJohn",
+    ],
+)
+def test_an_answer_is_read_without_signature_and_quote(body: str):
+    """Quotes of Gmail, Outlook and Thunderbird, above and below the answer."""
+    assert strip_quoted(body) == "yes"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f"{GMAIL}{QUOTE}",
+        f"{GMAIL}{QUOTE}yes to allow it, a wrapped line of the quote",
+        f"{GMAIL}> Reply\nyes\n> to allow it\n\nWhy?",
+        OUTLOOK,
+        "On Monday I was in Rome\nand Bob wrote:\nhello",
+        "From: Berlin\nTo: Hamburg\nWhich train?",
+    ],
+)
+def test_a_mail_without_a_clear_answer_stays_whole(body: str):
+    assert strip_quoted(body) == body.strip()
+
+
 async def test_admitted_senders_only():
     channel = _channel()
     raw = b"From: mallory@example.org\r\nSubject: hi\r\n\r\nbody"

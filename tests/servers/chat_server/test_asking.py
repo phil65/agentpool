@@ -29,6 +29,7 @@ def test_answers_to_a_tool_approval():
     assert parse_decision("no", context) == Deny()
     assert parse_decision("what does it do?", context) == Deny(message="what does it do?")
     assert parse_decision(None, context) == Deny(message="No answer in time")
+    assert parse_decision("Yes,\n\nBest regards\nJohn", context) == Approve()
 
 
 def test_rules_and_once_only():
@@ -36,6 +37,7 @@ def test_rules_and_once_only():
     context = _context(rules=(rule,))
     assert "**rule 1**" in confirmation_question(context)
     assert parse_decision("rule 1", context) == Approve(rule=rule)
+    assert parse_decision("rule 1\n\nJohn", context) == Approve(rule=rule)
     assert parse_decision("rule 2", context) == Deny(message="rule 2")
     once = _context(once_only=True)
     assert "**always**" not in confirmation_question(once)
