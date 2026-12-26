@@ -68,6 +68,16 @@ class BaseToolsetConfig(Schema):
     """Optional namespace prefix for tool names"""
 
     def get_provider(self) -> ResourceProvider:
+        """Apply the namespace after the toolset has selected its tools."""
+        provider = self._get_provider()
+        if not self.namespace:
+            return provider
+
+        from agentpool.resource_providers import FilteringResourceProvider
+
+        return FilteringResourceProvider(provider, {}, namespace=self.namespace)
+
+    def _get_provider(self) -> ResourceProvider:
         """Implemented by subclasses, should return a ResourceProvider instance."""
         raise NotImplementedError("Subclasses must implement this method")
 
@@ -98,7 +108,7 @@ class OpenAPIToolsetConfig(BaseToolsetConfig):
     )
     """Optional base URL for API requests, overrides the one in spec."""
 
-    def get_provider(self) -> ResourceProvider:
+    def _get_provider(self) -> ResourceProvider:
         """Create OpenAPI tools provider from this config."""
         from agentpool_toolsets.openapi import OpenAPITools
 
@@ -125,7 +135,7 @@ class EntryPointToolsetConfig(BaseToolsetConfig):
     )
     """Python module path to load tools from via entry points."""
 
-    def get_provider(self) -> ResourceProvider:
+    def _get_provider(self) -> ResourceProvider:
         """Create provider from this config."""
         from agentpool_toolsets.entry_points import EntryPointTools
 
@@ -157,7 +167,7 @@ class SubagentToolsetConfig(BaseToolsetConfig):
     )
     """Batch consecutive text/thinking deltas for fewer UI updates."""
 
-    def get_provider(self) -> ResourceProvider:
+    def _get_provider(self) -> ResourceProvider:
         """Create subagent tools provider."""
         from agentpool_toolsets.builtin.subagent_tools import SubagentTools
 
@@ -202,7 +212,7 @@ class WorkersToolsetConfig(BaseToolsetConfig):
                 resolved.append(worker)
         return resolved
 
-    def get_provider(self) -> ResourceProvider:
+    def _get_provider(self) -> ResourceProvider:
         """Create workers tools provider."""
         from agentpool_toolsets.builtin.workers import WorkersTools
 
@@ -234,7 +244,7 @@ class ProcessManagementToolsetConfig(BaseToolsetConfig):
     )
     """Optional tool filter to enable/disable specific tools."""
 
-    def get_provider(self) -> ResourceProvider:
+    def _get_provider(self) -> ResourceProvider:
         """Create Process management tools provider."""
         from agentpool_toolsets.builtin import ProcessManagementTools
 
@@ -272,7 +282,7 @@ class SkillsToolsetConfig(BaseToolsetConfig):
     )
     """Optional tool filter to enable/disable specific tools."""
 
-    def get_provider(self) -> ResourceProvider:
+    def _get_provider(self) -> ResourceProvider:
         """Create skills tools provider."""
         from agentpool_toolsets.builtin import SkillsTools
 
@@ -309,7 +319,7 @@ class CodeToolsetConfig(BaseToolsetConfig):
     )
     """Optional execution environment. If None, falls back to agent's env at runtime."""
 
-    def get_provider(self) -> ResourceProvider:
+    def _get_provider(self) -> ResourceProvider:
         """Create code tools provider."""
         from agentpool_toolsets.builtin.code import CodeTools
 
@@ -445,7 +455,7 @@ class FSSpecToolsetConfig(BaseToolsetConfig):
     using progressive quality/dimension reduction. Default: 4.5MB (Anthropic limit).
     Set to None to use the default 4.5MB limit."""
 
-    def get_provider(self) -> ResourceProvider:
+    def _get_provider(self) -> ResourceProvider:
         """Create FSSpec filesystem tools provider."""
         from agentpool.prompts.conversion_manager import ConversionManager
         from agentpool_toolsets.fsspec_toolset import FSSpecTools
@@ -496,7 +506,7 @@ class VFSToolsetConfig(BaseToolsetConfig):
     type: Literal["vfs"] = Field("vfs", init=False)
     """VFS registry filesystem toolset."""
 
-    def get_provider(self) -> ResourceProvider:
+    def _get_provider(self) -> ResourceProvider:
         """Create VFS registry filesystem tools provider."""
         from agentpool_toolsets.vfs_toolset import VFSTools
 
@@ -526,7 +536,7 @@ class SearchToolsetConfig(BaseToolsetConfig):
     )
     """News search provider configuration."""
 
-    def get_provider(self) -> SearchTools:
+    def _get_provider(self) -> SearchTools:
         """Create search tools provider."""
         from searchly import BaseSearchProviderConfig, NewsSearchProvider, WebSearchProvider
 
@@ -579,7 +589,7 @@ class NotificationsToolsetConfig(BaseToolsetConfig):
     )
     """Named notification channels. Values can be a single Apprise URL or list of URLs."""
 
-    def get_provider(self) -> ResourceProvider:
+    def _get_provider(self) -> ResourceProvider:
         """Create notifications tools provider."""
         from agentpool_toolsets.notifications import NotificationsTools
 
@@ -612,7 +622,7 @@ class CustomToolsetConfig(BaseToolsetConfig):
     be used to override the default provider name.
     """
 
-    def get_provider(self) -> ResourceProvider:
+    def _get_provider(self) -> ResourceProvider:
         """Create custom provider from import path."""
         from agentpool.resource_providers import ResourceProvider
         from agentpool.utils.importing import import_class
@@ -651,7 +661,7 @@ class AggregatingToolsetConfig(BaseToolsetConfig):
     tool_mode: Literal["codemode"] | None = Field(None, title="Tool execution mode")
     """Optional tool mode. Set to 'codemode' to wrap all tools in Python execution."""
 
-    def get_provider(self) -> ResourceProvider:
+    def _get_provider(self) -> ResourceProvider:
         """Create aggregating provider."""
         from agentpool.resource_providers import AggregatingResourceProvider
 
@@ -680,7 +690,7 @@ class CodeModeToolsetConfig(BaseToolsetConfig):
     toolsets: list[ToolsetConfig] = Field(title="Wrapped toolsets")
     """List of toolsets to expose as a codemode toolset."""
 
-    def get_provider(self) -> ResourceProvider:
+    def _get_provider(self) -> ResourceProvider:
         """Create Codemode toolset.
 
         NOTE: This now delegates to AggregatingResourceProvider with tool_mode='codemode'.
@@ -712,7 +722,7 @@ class RemoteCodeModeToolsetConfig(BaseToolsetConfig):
     toolsets: list[ToolsetConfig] = Field(title="Wrapped toolsets")
     """List of toolsets to expose as a codemode toolset."""
 
-    def get_provider(self) -> ResourceProvider:
+    def _get_provider(self) -> ResourceProvider:
         """Create Codemode toolset."""
         from agentpool.resource_providers.codemode import RemoteCodeModeResourceProvider
 
@@ -750,7 +760,7 @@ class ImportToolsToolsetConfig(BaseToolsetConfig):
     )
     """List of tool configurations to import."""
 
-    def get_provider(self) -> ResourceProvider:
+    def _get_provider(self) -> ResourceProvider:
         """Create static provider with imported tools."""
         from agentpool.resource_providers import StaticResourceProvider
 
@@ -781,7 +791,7 @@ class ConfigCreationToolsetConfig(BaseToolsetConfig):
     markup: MarkupType = Field(default="yaml", title="Markup language")
     """Markup language for the configuration (yaml, json, toml)."""
 
-    def get_provider(self) -> ResourceProvider:
+    def _get_provider(self) -> ResourceProvider:
         """Create config creation toolset."""
         from agentpool_toolsets.config_creation import ConfigCreationTools
 
@@ -823,7 +833,7 @@ class PlanToolsetConfig(BaseToolsetConfig):
     )
     """Optional tool filter to enable/disable specific tools."""
 
-    def get_provider(self) -> ResourceProvider:
+    def _get_provider(self) -> ResourceProvider:
         """Create plan tools provider."""
         from agentpool.resource_providers import PlanProvider
 
@@ -852,7 +862,7 @@ class EventsToolsetConfig(BaseToolsetConfig):
     type: Literal["events"] = Field("events", init=False)
     """Events toolset."""
 
-    def get_provider(self) -> ResourceProvider:
+    def _get_provider(self) -> ResourceProvider:
         """Create events tools provider."""
         from agentpool_toolsets.builtin.events import EventsTools
 
@@ -879,7 +889,7 @@ class DebugToolsetConfig(BaseToolsetConfig):
     type: Literal["debug"] = Field("debug", init=False)
     """Debug toolset."""
 
-    def get_provider(self) -> ResourceProvider:
+    def _get_provider(self) -> ResourceProvider:
         """Create debug tools provider."""
         from agentpool_toolsets.builtin.debug import DebugTools
 
@@ -923,7 +933,7 @@ class MCPDiscoveryToolsetConfig(BaseToolsetConfig):
     )
     """Server names that cannot be used."""
 
-    def get_provider(self) -> ResourceProvider:
+    def _get_provider(self) -> ResourceProvider:
         """Create MCP discovery tools provider."""
         from agentpool_toolsets.mcp_discovery.toolset import MCPDiscoveryToolset
 
@@ -966,7 +976,7 @@ class CronToolsetConfig(BaseToolsetConfig):
     agents keeps each agent's jobs apart: every agent runs only its own.
     """
 
-    def get_provider(self) -> ResourceProvider:
+    def _get_provider(self) -> ResourceProvider:
         """Create cron tools provider."""
         from agentpool_toolsets.cron import CronTools
 

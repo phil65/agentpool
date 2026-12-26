@@ -41,4 +41,6 @@ tools:
     namespace: optional_prefix  # Prefix for tool names
 ```
 
-The `namespace` field helps prevent name collisions when using multiple toolsets.
+The `namespace` field prefixes each tool name with the namespace and an underscore.
+For example, two APIs that both define `list` can expose `crm_list` and `billing_list`.
+Use the original names in a toolset's `tools` filter. Filtering happens before prefixing.
