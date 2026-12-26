@@ -3,14 +3,14 @@
 import asyncio
 from pathlib import Path
 import sys
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from fastmcp import Client, FastMCP
 from fastmcp.client.transports import StdioTransport
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_headers
 from fastmcp.utilities.tests import run_server_async
-from pydantic import HttpUrl
+from pydantic import MISSING, HttpUrl
 import pytest
 
 from agentpool.agents.acp_agent.acp_converters import mcp_config_to_acp
@@ -24,8 +24,21 @@ from agentpool_config.mcp_server import (
 )
 
 
+if TYPE_CHECKING:
+    from aclientp.schema.v2 import McpServerStdio
+
+
 SERVER = Path(__file__).parent.parent / "mcp_server" / "filtered_server.py"
 TIMEOUT = 60
+
+
+def _start(server: McpServerStdio, cwd: Path) -> Client[StdioTransport]:
+    """Start a server as an ACP agent does."""
+    assert server.args is not MISSING
+    assert server.env is not MISSING
+    env = {variable.name: variable.value for variable in server.env}
+    transport = StdioTransport(server.command, list(server.args), env=env, cwd=str(cwd))
+    return Client(transport, init_timeout=TIMEOUT)
 
 
 @pytest.mark.parametrize(
@@ -42,12 +55,11 @@ async def test_an_acp_agent_gets_the_allowed_tools_only(
         **tools,  # ty: ignore[invalid-argument-type]
     )
     server = mcp_config_to_acp(config)
+    assert server.args is not MISSING
     assert not any("a;b=c" in arg for arg in server.args)  # Others can see the arguments
     # An agent starts it in its project, whose files must not be taken for modules
     (tmp_path / "fastmcp.py").write_text("raise RuntimeError")
-    env = {variable.name: variable.value for variable in server.env or []}
-    transport = StdioTransport(server.command, server.args, env=env, cwd=str(tmp_path))
-    async with asyncio.timeout(TIMEOUT), Client(transport, init_timeout=TIMEOUT) as client:
+    async with asyncio.timeout(TIMEOUT), _start(server, tmp_path) as client:
         assert {tool.name for tool in await client.list_tools()} == {"get", "started_with"}
         result = await client.call_tool("started_with")
         assert result.structured_content == {"args": ["--root", "/my docs"], "key": "a;b=c"}
