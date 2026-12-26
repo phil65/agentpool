@@ -74,6 +74,14 @@ class LSPProxy:
         self.process.stdin.write((header + payload).encode())
         await self.process.stdin.drain()
 
+    async def _read_lsp_response(self, msg_id: int) -> dict[str, Any] | None:
+        """Read messages until the response to the request with the given id arrives."""
+        while (message := await self._read_lsp_message()) is not None:
+            # Notifications and requests of the server have a method, responses don't
+            if "method" not in message and message.get("id") == msg_id:
+                return message
+        return None
+
     async def send_request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         """Send request to LSP and wait for response."""
         if not self.process:
@@ -86,7 +94,7 @@ class LSPProxy:
             await self._send_to_lsp(request)
 
             try:
-                response = await asyncio.wait_for(self._read_lsp_message(), timeout=30.0)
+                response = await asyncio.wait_for(self._read_lsp_response(msg_id), timeout=30.0)
             except TimeoutError:
                 # Check stderr for error info
                 if self.process.stderr:
