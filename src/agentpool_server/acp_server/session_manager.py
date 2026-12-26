@@ -65,6 +65,8 @@ class ACPSessionManager:
         """
         self._pool = pool
         self._active: dict[str, ACPSession] = {}
+        self.client_closed: set[str] = set()
+        """Sessions a client closed (``session/close``): no prompt until one resumes them."""
         self._lock = asyncio.Lock()
         self._command_update_task: asyncio.Task[None] | None = None
         self.client_mcp = SharedMCPConnections(name="client_mcp")
@@ -317,6 +319,7 @@ class ACPSessionManager:
         await self._closed(session_id)  # Closing for its idle timeout, maybe
         if delete:
             await self.storage.delete_session(session_id)
+            self.client_closed.discard(session_id)
             logger.info("Deleted session from store", session_id=session_id)
 
     async def update_session_agent(self, session_id: str, agent_name: str) -> None:
