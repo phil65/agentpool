@@ -5,10 +5,11 @@ from collections import deque
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, Self
 
+from pydantic_ai import ModelRequest, UserPromptPart
 from upathtools import list_files, read_path, to_upath
 
 from agentpool.log import get_logger
-from agentpool.messaging.spoken import spoken
+from agentpool.messaging.spoken import content_text, spoken
 from agentpool.storage import StorageManager
 from agentpool_config.session import SessionQuery
 
@@ -113,6 +114,15 @@ class MessageHistory:
         # What the recovered messages have already is not sent again. A limited query may have
         # left it out, and a source may have changed since.
         known = [said.text for said in spoken(self.chat_messages) if said.role == "user"]
+        # A prompt with a message of its own has the knowledge only in its request
+        known += [
+            content_text(part.content)
+            for message in self.chat_messages
+            for request in message.messages
+            if isinstance(request, ModelRequest)
+            for part in request.parts
+            if isinstance(part, UserPromptPart)
+        ]
         self.queue_knowledge([
             part
             for part in self.knowledge_parts
@@ -318,7 +328,7 @@ class MessageHistory:
         Args:
             path: Any UPath-supported path. With wildcards (``docs/**/*.md``): each file
                 that matches, in the order of their names
-            convert_to_md: Whether to convert content to markdown
+            convert_to_md: Whether to convert content to markdown, if a converter supports it
             **metadata: Additional metadata to include with the message
 
         Raises:
@@ -330,7 +340,7 @@ class MessageHistory:
             for file in await _matching_files(path_obj):
                 await self.add_context_from_path(file, convert_to_md=convert_to_md, **metadata)
             return
-        if convert_to_md:
+        if convert_to_md and self._converter.supports_file(path):
             content = await self._converter.convert_file(path)
             source = f"markdown:{path_obj.name}"
         else:

@@ -162,9 +162,17 @@ def _format_text(text: str, arguments: dict[str, Any]) -> str:
             return text
 
     def replace(match: re.Match[str]) -> str:
-        return match[0].format(**arguments) if match[1] in arguments else match[0]
+        if match["escaped"]:
+            return f"{{{match['escaped']}}}"
+        if match["name"] not in arguments:
+            return match[0]
+        try:
+            return match[0].format(**arguments)
+        except ValueError:  # Code, such as `{name: string}`
+            return match[0]
 
-    return re.sub(r"\{(\w+)(?:![rsa])?(?::[^{}]*)?\}", replace, text)
+    pattern = r"\{\{(?P<escaped>\w+)\}\}|\{(?P<name>\w+)(?:![rsa])?(?::[^{}]*)?\}"
+    return re.sub(pattern, replace, text)
 
 
 class StaticPrompt(BasePrompt):

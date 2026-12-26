@@ -157,3 +157,102 @@ async def test_recovered_session_knows_the_current_knowledge(
     assert "third" in seen[-1]
     assert ("first" in seen[-1]) is (limit is None)
     assert seen[-1].count("CHERRY" if edited else "BANANA") == 1
+
+
+async def test_sessions_stored_or_forked_before_their_first_turn_get_knowledge(
+    tmp_path: Path,
+) -> None:
+    """Servers (ACP, OpenCode) store a session when the client creates it, before any prompt."""
+    from agentpool import AgentPool, AgentsManifest
+
+    path = tmp_path / "facts.txt"
+    path.write_text("BANANA")
+    seen: list[str] = []
+
+    async def model(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        seen.append(str(messages))
+        yield "ok"
+
+    storage = {"title_generation_model": None, "providers": [{"type": "memory"}]}
+    async with AgentPool(AgentsManifest.model_validate({"storage": storage})) as pool:
+        knowledge = Knowledge(paths=[str(path)])
+        await pool.add_agent(
+            Agent(name="a", model=FunctionModel(stream_function=model), knowledge=knowledge)
+        )
+        agent = pool.get_agent("a")
+        created = pool.sessions.create("a")
+        await pool.storage.save_session(created.data)
+        pool.sessions.remove(created.session_id)
+        stored = await pool.sessions.open(created.session_id, "a")
+        await agent.run("stored", session=stored)
+        fresh = pool.sessions.create("a")
+        await agent.run("fork", session=pool.sessions.fork(fresh.session_id))
+    assert [request.count("BANANA") for request in seen] == [1, 1]
+
+
+async def test_a_recovered_fork_does_not_get_its_knowledge_twice(tmp_path: Path) -> None:
+    from agentpool import AgentPool, AgentsManifest
+    from agentpool_config.session import MemoryConfig, SessionQuery
+
+    path = tmp_path / "facts.txt"
+    path.write_text("BANANA")
+    provider = {"type": "sql", "url": f"sqlite:///{(tmp_path / 'history.db').as_posix()}"}
+    storage = {"title_generation_model": None, "providers": [provider]}
+    seen: list[str] = []
+
+    async def model(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        seen.append(str(messages))
+        yield "ok"
+
+    async def run(session: MemoryConfig | None, prompt: str) -> str:
+        async with AgentPool(AgentsManifest.model_validate({"storage": storage})) as pool:
+            agent = Agent(
+                name="a",
+                model=FunctionModel(stream_function=model),
+                knowledge=Knowledge(paths=[str(path)]),
+                session=session,
+                agent_pool=pool,
+            )
+            async with agent:
+                await agent.run(prompt)
+                return (await agent.fork_session()).session_id
+
+    session_id = await run(None, "first")
+    await run(MemoryConfig(session=SessionQuery(name=session_id)), "second")
+    assert "first" in seen[-1]
+    assert seen[-1].count("BANANA") == 1
+
+
+async def test_files_without_a_converter_are_read_as_they_are(tmp_path: Path) -> None:
+    from agentpool.prompts.conversion_manager import ConversionManager
+    from agentpool_config.converters import ConversionConfig
+
+    (tmp_path / "a.json").write_text('{"code": "BANANA"}')
+    (tmp_path / "b.html").write_text("<h1>CHERRY</h1>")
+    converter = ConversionManager(ConversionConfig())
+    async with MessageHistory(converter=converter) as history:
+        await history.add_context_from_path(str(tmp_path / "*"), convert_to_md=True)
+        context = str(history.get_pending_parts())
+    assert "BANANA" in context
+    assert "CHERRY" in context
+    assert "<h1>" not in context
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("{name}: {name: string}", "Ada: {name: string}"),
+        ('{{name}} and {"ok": true}', '{name} and {"ok": true}'),
+        ('{name!r:>6} {"a": {"b": 1}}', """ 'Ada' {"a": {"b": 1}}"""),
+    ],
+)
+async def test_prompts_keep_code_beside_their_arguments(text: str, expected: str) -> None:
+    from agentpool.prompts.prompts import StaticPrompt
+
+    prompt = StaticPrompt.model_validate({
+        "description": "example",
+        "arguments": [{"name": "name", "default": "Ada"}],
+        "messages": [{"role": "user", "content": text}],
+    })
+    [message] = await prompt.format()
+    assert message.get_text_content() == expected
