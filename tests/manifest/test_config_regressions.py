@@ -195,3 +195,39 @@ def test_config_show_reports_a_broken_project_config(
     result = CliRunner().invoke(config_cli, ["show", "--format", output_format])
     assert result.exit_code == 1
     assert "Error resolving config" in result.output
+
+
+@pytest.mark.parametrize("command", ["serve-acp", "serve-opencode"])
+def test_servers_find_prompt_files_next_to_the_config(
+    tmp_path: Path, no_env_config: Path, monkeypatch: pytest.MonkeyPatch, command: str
+):
+    """The working directory of a server is the opened project."""
+    from typer.testing import CliRunner
+
+    from agentpool import AgentPool, log
+    from agentpool_cli.__main__ import cli
+    from agentpool_server.acp_server import ACPServer
+
+    served: list[AgentsManifest] = []
+
+    def serve(manifest: AgentsManifest, **kwargs: object) -> None:
+        served.append(manifest)
+        raise SystemExit
+
+    monkeypatch.setattr(log, "configure_logging", lambda *_a, **_kw: None)
+    monkeypatch.setattr(ACPServer, "from_config", serve)
+    monkeypatch.setattr(AgentPool, "__init__", lambda _self, manifest, **kw: serve(manifest, **kw))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    for folder in ("config", "project"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "prompt.md").write_text(f"of the {folder}")
+    config = tmp_path / "config" / "pool.yml"
+    prompt = "[{type: file, path: prompt.md}]"
+    config.write_text(f"agents: {{a: {{model: test, system_prompt: {prompt}}}}}\n")
+    monkeypatch.chdir(tmp_path / "project")
+    CliRunner().invoke(cli, [command, str(config)])
+    [manifest] = served
+    assert manifest.config_file_path == str(config)
+    agent = manifest.agents["a"]
+    assert isinstance(agent, NativeAgentConfig)
+    assert agent.render_system_prompts() == ["of the config"]
