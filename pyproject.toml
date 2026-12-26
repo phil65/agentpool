@@ -128,7 +128,6 @@ coding = [
   "tree-sitter-json>=0.24.0",
   "tree-sitter-yaml>=0.6.0",
 ]  # Packages to allow coding functionality
-composio = ["composio"]  # Composio toolsets
 # git = ["fsspec[git]"]  # Git support (disabled: cffi doesn't support free-threaded 3.13)
 langfuse = ["langfuse"]  # Langfuse Prompt Hub
 mcp-discovery = ["model2vec>=0.11.0"]  # MCP Discovery Toolset with semantic search (local static embeddings)

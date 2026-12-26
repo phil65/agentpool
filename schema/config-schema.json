@@ -527,7 +527,6 @@
                     },
                     "code": "#/$defs/CodeToolsetConfig",
                     "code_mode": "#/$defs/CodeModeToolsetConfig",
-                    "composio": "#/$defs/ComposioToolSetConfig",
                     "config_creation": "#/$defs/ConfigCreationToolsetConfig",
                     "cron": "#/$defs/CronToolsetConfig",
                     "custom": "#/$defs/CustomToolsetConfig",
@@ -631,9 +630,6 @@
                   },
                   {
                     "$ref": "#/$defs/EntryPointToolsetConfig"
-                  },
-                  {
-                    "$ref": "#/$defs/ComposioToolSetConfig"
                   },
                   {
                     "$ref": "#/$defs/ProcessManagementToolsetConfig"
@@ -1985,7 +1981,6 @@
                 "aggregating": "#/$defs/AggregatingToolsetConfig",
                 "code": "#/$defs/CodeToolsetConfig",
                 "code_mode": "#/$defs/CodeModeToolsetConfig",
-                "composio": "#/$defs/ComposioToolSetConfig",
                 "config_creation": "#/$defs/ConfigCreationToolsetConfig",
                 "cron": "#/$defs/CronToolsetConfig",
                 "custom": "#/$defs/CustomToolsetConfig",
@@ -2014,9 +2009,6 @@
               },
               {
                 "$ref": "#/$defs/EntryPointToolsetConfig"
-              },
-              {
-                "$ref": "#/$defs/ComposioToolSetConfig"
               },
               {
                 "$ref": "#/$defs/ProcessManagementToolsetConfig"
@@ -3954,7 +3946,6 @@
                     },
                     "code": "#/$defs/CodeToolsetConfig",
                     "code_mode": "#/$defs/CodeModeToolsetConfig",
-                    "composio": "#/$defs/ComposioToolSetConfig",
                     "config_creation": "#/$defs/ConfigCreationToolsetConfig",
                     "cron": "#/$defs/CronToolsetConfig",
                     "custom": "#/$defs/CustomToolsetConfig",
@@ -4058,9 +4049,6 @@
                   },
                   {
                     "$ref": "#/$defs/EntryPointToolsetConfig"
-                  },
-                  {
-                    "$ref": "#/$defs/ComposioToolSetConfig"
                   },
                   {
                     "$ref": "#/$defs/ProcessManagementToolsetConfig"
@@ -7271,7 +7259,6 @@
                     },
                     "code": "#/$defs/CodeToolsetConfig",
                     "code_mode": "#/$defs/CodeModeToolsetConfig",
-                    "composio": "#/$defs/ComposioToolSetConfig",
                     "config_creation": "#/$defs/ConfigCreationToolsetConfig",
                     "cron": "#/$defs/CronToolsetConfig",
                     "custom": "#/$defs/CustomToolsetConfig",
@@ -7375,9 +7362,6 @@
                   },
                   {
                     "$ref": "#/$defs/EntryPointToolsetConfig"
-                  },
-                  {
-                    "$ref": "#/$defs/ComposioToolSetConfig"
                   },
                   {
                     "$ref": "#/$defs/ProcessManagementToolsetConfig"
@@ -7654,7 +7638,6 @@
                 "aggregating": "#/$defs/AggregatingToolsetConfig",
                 "code": "#/$defs/CodeToolsetConfig",
                 "code_mode": "#/$defs/CodeModeToolsetConfig",
-                "composio": "#/$defs/ComposioToolSetConfig",
                 "config_creation": "#/$defs/ConfigCreationToolsetConfig",
                 "cron": "#/$defs/CronToolsetConfig",
                 "custom": "#/$defs/CustomToolsetConfig",
@@ -7683,9 +7666,6 @@
               },
               {
                 "$ref": "#/$defs/EntryPointToolsetConfig"
-              },
-              {
-                "$ref": "#/$defs/ComposioToolSetConfig"
               },
               {
                 "$ref": "#/$defs/ProcessManagementToolsetConfig"
@@ -8515,7 +8495,6 @@
                     },
                     "code": "#/$defs/CodeToolsetConfig",
                     "code_mode": "#/$defs/CodeModeToolsetConfig",
-                    "composio": "#/$defs/ComposioToolSetConfig",
                     "config_creation": "#/$defs/ConfigCreationToolsetConfig",
                     "cron": "#/$defs/CronToolsetConfig",
                     "custom": "#/$defs/CustomToolsetConfig",
@@ -8619,9 +8598,6 @@
                   },
                   {
                     "$ref": "#/$defs/EntryPointToolsetConfig"
-                  },
-                  {
-                    "$ref": "#/$defs/ComposioToolSetConfig"
                   },
                   {
                     "$ref": "#/$defs/ProcessManagementToolsetConfig"
@@ -9047,80 +9023,6 @@
       },
       "title": "CompactionConfig",
       "type": "object"
-    },
-    "ComposioToolSetConfig": {
-      "additionalProperties": false,
-      "description": "Configuration for Composio toolsets.",
-      "properties": {
-        "namespace": {
-          "default": null,
-          "description": "Optional namespace prefix for tool names",
-          "examples": [
-            "web",
-            "files"
-          ],
-          "title": "Tool namespace",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "type": {
-          "const": "composio",
-          "default": "composio",
-          "description": "Composio Toolsets.",
-          "title": "Type",
-          "type": "string"
-        },
-        "api_key": {
-          "anyOf": [
-            {
-              "format": "password",
-              "type": "string",
-              "writeOnly": true
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Composio API Key.",
-          "title": "Composio API key"
-        },
-        "user_id": {
-          "default": "user@example.com",
-          "description": "User ID for composio tools.",
-          "examples": [
-            "user@example.com",
-            "admin@company.com"
-          ],
-          "format": "email",
-          "title": "User ID",
-          "type": "string"
-        },
-        "toolsets": {
-          "description": "List of toolsets to load.",
-          "examples": [
-            [
-              "github",
-              "slack"
-            ],
-            [
-              "gmail",
-              "calendar"
-            ]
-          ],
-          "items": {
-            "type": "string"
-          },
-          "title": "Toolset list",
-          "type": "array"
-        }
-      },
-      "title": "ComposioToolSetConfig",
-      "type": "object",
-      "x-doc-title": "Composio Toolset",
-      "x-icon": "octicon:apps-16"
     },
     "ConfigCreationToolsetConfig": {
       "additionalProperties": false,
@@ -25513,7 +25415,6 @@
                     },
                     "code": "#/$defs/CodeToolsetConfig",
                     "code_mode": "#/$defs/CodeModeToolsetConfig",
-                    "composio": "#/$defs/ComposioToolSetConfig",
                     "config_creation": "#/$defs/ConfigCreationToolsetConfig",
                     "cron": "#/$defs/CronToolsetConfig",
                     "custom": "#/$defs/CustomToolsetConfig",
@@ -25617,9 +25518,6 @@
                   },
                   {
                     "$ref": "#/$defs/EntryPointToolsetConfig"
-                  },
-                  {
-                    "$ref": "#/$defs/ComposioToolSetConfig"
                   },
                   {
                     "$ref": "#/$defs/ProcessManagementToolsetConfig"
@@ -29012,7 +28910,6 @@
                     },
                     "code": "#/$defs/CodeToolsetConfig",
                     "code_mode": "#/$defs/CodeModeToolsetConfig",
-                    "composio": "#/$defs/ComposioToolSetConfig",
                     "config_creation": "#/$defs/ConfigCreationToolsetConfig",
                     "cron": "#/$defs/CronToolsetConfig",
                     "custom": "#/$defs/CustomToolsetConfig",
@@ -29116,9 +29013,6 @@
                   },
                   {
                     "$ref": "#/$defs/EntryPointToolsetConfig"
-                  },
-                  {
-                    "$ref": "#/$defs/ComposioToolSetConfig"
                   },
                   {
                     "$ref": "#/$defs/ProcessManagementToolsetConfig"
@@ -31963,7 +31857,6 @@
                     },
                     "code": "#/$defs/CodeToolsetConfig",
                     "code_mode": "#/$defs/CodeModeToolsetConfig",
-                    "composio": "#/$defs/ComposioToolSetConfig",
                     "config_creation": "#/$defs/ConfigCreationToolsetConfig",
                     "cron": "#/$defs/CronToolsetConfig",
                     "custom": "#/$defs/CustomToolsetConfig",
@@ -32067,9 +31960,6 @@
                   },
                   {
                     "$ref": "#/$defs/EntryPointToolsetConfig"
-                  },
-                  {
-                    "$ref": "#/$defs/ComposioToolSetConfig"
                   },
                   {
                     "$ref": "#/$defs/ProcessManagementToolsetConfig"
@@ -32755,7 +32645,6 @@
                     },
                     "code": "#/$defs/CodeToolsetConfig",
                     "code_mode": "#/$defs/CodeModeToolsetConfig",
-                    "composio": "#/$defs/ComposioToolSetConfig",
                     "config_creation": "#/$defs/ConfigCreationToolsetConfig",
                     "cron": "#/$defs/CronToolsetConfig",
                     "custom": "#/$defs/CustomToolsetConfig",
@@ -32859,9 +32748,6 @@
                   },
                   {
                     "$ref": "#/$defs/EntryPointToolsetConfig"
-                  },
-                  {
-                    "$ref": "#/$defs/ComposioToolSetConfig"
                   },
                   {
                     "$ref": "#/$defs/ProcessManagementToolsetConfig"
@@ -33114,7 +33000,6 @@
                 "aggregating": "#/$defs/AggregatingToolsetConfig",
                 "code": "#/$defs/CodeToolsetConfig",
                 "code_mode": "#/$defs/CodeModeToolsetConfig",
-                "composio": "#/$defs/ComposioToolSetConfig",
                 "config_creation": "#/$defs/ConfigCreationToolsetConfig",
                 "cron": "#/$defs/CronToolsetConfig",
                 "custom": "#/$defs/CustomToolsetConfig",
@@ -33143,9 +33028,6 @@
               },
               {
                 "$ref": "#/$defs/EntryPointToolsetConfig"
-              },
-              {
-                "$ref": "#/$defs/ComposioToolSetConfig"
               },
               {
                 "$ref": "#/$defs/ProcessManagementToolsetConfig"

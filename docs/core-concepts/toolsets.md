@@ -42,7 +42,7 @@ for these, AgentPool serves the configured tools to the external agent over an M
 The tools of each toolset (generated from the toolset classes):
 
 /// mknodes
-{{ "agentpool_config.toolsets.ToolsetConfig" | toolset_tools_table(skip=["composio"]) }}
+{{ "agentpool_config.toolsets.ToolsetConfig" | toolset_tools_table }}
 ///
 
 ## Tool Confirmation

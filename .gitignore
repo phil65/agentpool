@@ -43,9 +43,6 @@ serve.toml
 # tach
 .tach
 
-# composio
-.composio.lock
-
 agentops.log
 
 acp_protocol/
