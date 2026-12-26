@@ -55,6 +55,7 @@ AgentPool accepts skills using them but does not implement their behavior.
 
 _SKILL_DIR_PLACEHOLDER = re.compile(r"\$\{(?:CLAUDE_)?SKILL_DIR\}")
 _LOCAL_PROTOCOLS = frozenset({"", "file", "local"})
+_FRONTMATTER_END = re.compile(r"^---[ \t\r]*$", re.MULTILINE)
 
 
 class SkillVerificationError(ValueError):
@@ -129,6 +130,13 @@ class Skill(BaseModel):
             raise ValueError(msg)
         return name
 
+    @field_validator("allowed_tools", mode="before")
+    @classmethod
+    def _join_allowed_tools(cls, v: Any) -> Any:
+        if isinstance(v, list) and all(isinstance(tool, str) for tool in v):
+            return ", ".join(v)
+        return v
+
     @model_validator(mode="before")
     @classmethod
     def _normalize_metadata(cls, data: Any) -> Any:
@@ -150,7 +158,8 @@ class Skill(BaseModel):
     ) -> Skill:
         """Build a Skill from parsed frontmatter.
 
-        Keys without a field on this model are kept in ``extra_frontmatter``. A name
+        Keys without a field on this model are kept in ``extra_frontmatter``. A local
+        skill without a name takes its directory's name. A name
         that differs from the skill directory's name is logged, and the skill still
         loads (lenient validation, as the Agent Skills client guide recommends).
 
@@ -169,6 +178,8 @@ class Skill(BaseModel):
         """
         known = {k: v for k, v in frontmatter.items() if k in cls.FRONTMATTER_FIELDS}
         extra = {k: v for k, v in frontmatter.items() if k not in cls.FRONTMATTER_FIELDS}
+        if server is None:
+            known.setdefault("name", skill_path.name)
         skill = cls(
             skill_path=skill_path,
             instructions=instructions,
@@ -413,21 +424,22 @@ def parse_frontmatter(content: str) -> tuple[dict[str, Any], str]:
     """
     import yamling
 
+    content = content.removeprefix("\ufeff")
     if not content.startswith("---"):
         raise ValueError("SKILL.md must start with YAML frontmatter (---)")
 
-    parts = content.split("---", 2)
-    if len(parts) < 3:  # noqa: PLR2004
+    end = _FRONTMATTER_END.search(content, 3)
+    if end is None:
         raise ValueError("SKILL.md frontmatter not properly closed with ---")
     try:
-        metadata = yamling.load_yaml(parts[1], mode="safe")
+        metadata = yamling.load_yaml(content[3 : end.start()], mode="safe")
     except yamling.YAMLError as e:
         raise ValueError(f"Invalid YAML in frontmatter: {e}") from e
 
     if not isinstance(metadata, dict):
         raise TypeError("SKILL.md frontmatter must be a YAML mapping")
 
-    return metadata, parts[2].strip()
+    return metadata, content[end.end() :].strip()
 
 
 def to_prompt(skills: list[Skill]) -> str:

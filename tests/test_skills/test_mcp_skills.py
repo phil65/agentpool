@@ -90,6 +90,29 @@ def test_name_directory_mismatch_still_loads(tmp_path: Path) -> None:
     assert skill.name == "other-name"
 
 
+def test_claude_code_frontmatter_variants_load(tmp_path: Path) -> None:
+    contents = {
+        "tools-list": "---\ndescription: D\nname: tools-list\nallowed-tools:\n"
+        "  - Read\n  - Bash(git *)\n---\nbody",
+        "no-name": "---\ndescription: D\n---\nbody",
+        "bom": "\ufeff---\nname: bom\ndescription: D\n---\nbody",
+        "dashes": "---\nname: dashes\ndescription: Cuts A --- and never B\n"
+        "disable-model-invocation: true\n---\nbody",
+    }
+
+    skills = {
+        name: Skill.from_skill_dir(to_upath(write_skill(tmp_path, name, content)))
+        for name, content in contents.items()
+    }
+
+    assert skills["tools-list"].allowed_tools == "Read, Bash(git *)"
+    assert skills["no-name"].name == "no-name"
+    assert skills["bom"].instructions == "body"
+    assert skills["dashes"].description == "Cuts A --- and never B"
+    assert skills["dashes"].disable_model_invocation
+    assert skills["dashes"].instructions == "body"
+
+
 def test_empty_compatibility_is_rejected(tmp_path: Path) -> None:
     content = "---\nname: compat\ndescription: Compat\ncompatibility: ''\n---\nBody"
     skill_dir = write_skill(tmp_path, "compat", content)
