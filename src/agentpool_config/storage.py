@@ -1,13 +1,12 @@
 """Storage configuration."""
 
 import os
-from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Final, Literal
+from pathlib import Path, PurePath
+from typing import TYPE_CHECKING, Annotated, Final, Literal, Self
 
 from platformdirs import user_data_dir
-from pydantic import ConfigDict, Field, SecretStr
+from pydantic import ConfigDict, Field, SecretStr, model_validator
 from schemez import Schema
-from yamling import FormatType
 
 from agentpool_config.model_names import ModelId
 
@@ -142,11 +141,22 @@ class FileStorageConfig(BaseStorageProviderConfig):
     path: str = Field(examples=["/data/storage.json", "~/data.yaml"], title="Storage file path")
     """Path to storage file (extension determines format unless specified)"""
 
-    format: FormatType = Field(default="auto", examples=["auto", "yaml"], title="Storage format")
-    """Storage format (auto=detect from extension)"""
+    format: Literal["auto", "yaml", "json"] = Field(
+        default="auto", examples=["auto", "yaml"], title="Storage format"
+    )
+    """Storage format: YAML or JSON (auto=detect from extension)"""
 
     encoding: str = Field(default="utf-8", examples=["utf-8", "ascii"], title="File encoding")
     """File encoding of the storage file."""
+
+    @model_validator(mode="after")
+    def validate_extension(self) -> Self:
+        """Reject a path whose extension selects a format which cannot hold the data."""
+        suffix = PurePath(self.path).suffix.lower()
+        if self.format == "auto" and suffix in {".toml", ".ini", ".toon"}:
+            msg = f"File storage supports only YAML and JSON, not {suffix!r} files"
+            raise ValueError(msg)
+        return self
 
     def get_provider(self) -> StorageProvider:
         """Create a file storage provider instance."""
