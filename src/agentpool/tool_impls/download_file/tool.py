@@ -11,6 +11,7 @@ import anyio
 from agentpool.agents.context import AgentContext  # noqa: TC001
 from agentpool.log import get_logger
 from agentpool.tools.base import Tool
+from agentpool.utils.file_locks import file_lock
 
 
 if TYPE_CHECKING:
@@ -83,7 +84,9 @@ class DownloadFileTool(Tool[dict[str, Any]]):
 
     async def _write(self, ctx: AgentContext, path: str, content: bytes) -> None:
         """Write bytes to a file."""
-        await self._get_fs(ctx)._pipe_file(path, content)
+        fs = self._get_fs(ctx)
+        async with file_lock(fs, path):
+            await fs._pipe_file(path, content)
 
     async def _download_file(
         self,

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from agentpool.tools.base import FunctionTool
 from agentpool.utils.diffs import compute_unified_diff, count_changed_lines
+from agentpool.utils.file_locks import file_lock
 
 
 if TYPE_CHECKING:
@@ -64,28 +65,29 @@ async def edit_file_tool(
         msg = f"Path is a directory, not a file: {path}"
         raise ValueError(msg)
 
-    # Read current content
-    try:
-        original_content = path.read_text(encoding="utf-8")
-    except UnicodeDecodeError:
-        original_content = path.read_text(encoding="latin-1")
+    async with file_lock(None, str(path)):
+        # Read current content
+        try:
+            original_content = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            original_content = path.read_text(encoding="latin-1")
 
-    # Handle empty file case
-    if old_string == "" and original_content == "":
-        new_content = new_string
-    else:
-        result = replace_content(original_content, old_string, new_string, replace_all)
-        new_content = result.content
+        # Handle empty file case
+        if old_string == "" and original_content == "":
+            new_content = new_string
+        else:
+            result = replace_content(original_content, old_string, new_string, replace_all)
+            new_content = result.content
 
-    # Generate diff
-    diff_text = compute_unified_diff(
-        original_content, new_content, fromfile=str(path), tofile=str(path)
-    )
-    # Write new content
-    try:
-        path.write_text(new_content, encoding="utf-8")
-    except Exception as e:
-        raise RuntimeError(f"Failed to write file: {e}") from e
+        # Generate diff
+        diff_text = compute_unified_diff(
+            original_content, new_content, fromfile=str(path), tofile=str(path)
+        )
+        # Write new content
+        try:
+            path.write_text(new_content, encoding="utf-8")
+        except Exception as e:
+            raise RuntimeError(f"Failed to write file: {e}") from e
 
     return {
         "success": True,

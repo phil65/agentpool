@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from agentpool.agents.context import AgentContext  # noqa: TC001
 from agentpool.log import get_logger
 from agentpool.tools.base import Tool
+from agentpool.utils.file_locks import file_lock
 
 
 if TYPE_CHECKING:
@@ -105,28 +106,26 @@ class DeletePathTool(Tool[dict[str, Any]]):
                 await ctx.events.file_operation("delete", path=path, success=False, error=msg)
                 return {"error": msg}
 
-            if path_type == "directory":
-                if not recursive:
-                    try:
-                        contents = await fs._ls(path)
-                        if contents:  # Check if directory is empty
-                            error_msg = (
-                                f"Directory {path} is not empty. "
-                                f"Use recursive=True to delete non-empty directories"
-                            )
+            if path_type == "directory" and not recursive:
+                try:
+                    contents = await fs._ls(path)
+                    if contents:  # Check if directory is empty
+                        error_msg = (
+                            f"Directory {path} is not empty. "
+                            f"Use recursive=True to delete non-empty directories"
+                        )
 
-                            # Emit failure event
-                            await ctx.events.file_operation(
-                                "delete", path=path, success=False, error=error_msg
-                            )
+                        # Emit failure event
+                        await ctx.events.file_operation(
+                            "delete", path=path, success=False, error=error_msg
+                        )
 
-                            return {"error": error_msg}
-                    except OSError, ValueError:
-                        pass  # Continue with deletion attempt
+                        return {"error": error_msg}
+                except OSError, ValueError:
+                    pass  # Continue with deletion attempt
 
-                await fs._rm(path, recursive=recursive)
-            else:  # It's a file
-                await fs._rm(path)
+            async with file_lock(fs, path):
+                await fs._rm(path, recursive=path_type == "directory" and recursive)
 
         except Exception as e:  # noqa: BLE001
             await ctx.events.file_operation("delete", path=path, success=False, error=str(e))

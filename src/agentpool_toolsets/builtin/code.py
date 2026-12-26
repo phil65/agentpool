@@ -9,6 +9,7 @@ from upathtools import is_directory
 from agentpool.agents.context import AgentContext  # noqa: TC001
 from agentpool.log import get_logger
 from agentpool.resource_providers import ResourceProvider
+from agentpool.utils.file_locks import file_lock
 from agentpool.utils.listing_filter import filter_listing_detail
 from agentpool_toolsets.fsspec_toolset.diagnostics import (
     DiagnosticsManager,
@@ -121,15 +122,16 @@ class CodeTools(ResourceProvider):
         start = time.perf_counter()
         try:
             fs = self._get_fs(agent_ctx)
-            content = await fs._cat_file(resolved)
-            original = content.encode() if isinstance(content, str) else content
-            text = original.decode("utf-8")
-            files = FileFormatter(self._get_env(agent_ctx), fs)
-            found = find_formatter(files.registry, resolved, text, language)
-            if found is None:
-                kind = language or PurePath(path).suffix or "unknown"
-                return f"❌ Unsupported language: {kind}"
-            changed, issues = await files.format_file(resolved, original, *found)
+            async with file_lock(fs, resolved):
+                content = await fs._cat_file(resolved)
+                original = content.encode() if isinstance(content, str) else content
+                text = original.decode("utf-8")
+                files = FileFormatter(self._get_env(agent_ctx), fs)
+                found = find_formatter(files.registry, resolved, text, language)
+                if found is None:
+                    kind = language or PurePath(path).suffix or "unknown"
+                    return f"❌ Unsupported language: {kind}"
+                changed, issues = await files.format_file(resolved, original, *found)
         except FileNotFoundError:
             return f"❌ File not found: {path}"
         except UnicodeDecodeError:
