@@ -256,7 +256,8 @@ async def _stream_task_to_fs(
         )
         return False
     else:
-        summary = (final_output or "".join(content_parts))[:500] or None
+        # The whole text: servers show it as the answer of the task
+        summary = final_output or "".join(content_parts) or None
         await ctx.events.emit_event(
             TaskFinishedEvent(
                 task_id=task_id, status="completed", summary=summary, output_ref=output_path
