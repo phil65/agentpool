@@ -70,6 +70,7 @@ from pydantic_ai.messages import LoadCapabilityReturnPart, ToolSearchReturnPart
 from pydantic_ai.usage import RunUsage
 
 from agentpool.log import get_logger
+from agentpool.messaging.spoken import content_text
 from agentpool_config.model_names import ModelId  # noqa: TC001
 
 
@@ -855,7 +856,7 @@ def _sent_text(msg: ModelMessage) -> str:
 
 
 def _extract_text_content(msg: ModelMessage) -> str:
-    """Extract text content from a message."""
+    """Extract text content from a message, with a placeholder for media."""
     parts_text: list[str] = []
 
     match msg:
@@ -865,14 +866,11 @@ def _extract_text_content(msg: ModelMessage) -> str:
                     case (
                         TextPart(content=content)
                         | ThinkingPart(content=content)
-                        | UserPromptPart(content=str() as content)
-                        | ToolReturnPart(content=content)
+                        | UserPromptPart(content=content)
                     ):
-                        parts_text.append(str(content))
-                    case UserPromptPart(content=list() as content):
-                        for item in content:
-                            if isinstance(item, str):
-                                parts_text.append(item)  # noqa: PERF401
+                        parts_text.append(content_text(content))
+                    case ToolReturnPart():
+                        parts_text.append(content_text(part.content_items(mode="str")))
 
     return "\n".join(parts_text)
 
@@ -887,10 +885,10 @@ def _format_session(messages: Sequence[ModelMessage]) -> str:
                 for request_part in parts:
                     match request_part:
                         case UserPromptPart(content=content):
-                            text = content if isinstance(content, str) else str(content)
-                            lines.append(f"User: {text}")
-                        case ToolReturnPart(tool_name=name, content=content):
-                            lines.append(f"Tool Result ({name}): {content}")
+                            lines.append(f"User: {content_text(content)}")
+                        case ToolReturnPart(tool_name=name):
+                            result = content_text(request_part.content_items(mode="str"))
+                            lines.append(f"Tool Result ({name}): {result}")
             case ModelResponse(parts=parts):
                 for response_part in parts:
                     match response_part:

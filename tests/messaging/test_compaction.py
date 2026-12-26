@@ -12,6 +12,7 @@ from pydantic_ai import (
     ToolReturnPart,
     UserPromptPart,
 )
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 import pytest
 
 from agentpool.messaging.compaction import (
@@ -24,6 +25,7 @@ from agentpool.messaging.compaction import (
     KeepFirstAndLast,
     KeepFirstMessages,
     KeepLastMessages,
+    Summarize,
     TokenBudget,
     TruncateTextParts,
     TruncateToolOutputs,
@@ -387,3 +389,31 @@ async def test_token_budget_counts_the_arguments_of_tool_calls() -> None:
         ModelResponse(parts=[TextPart("done")]),
     ]
     assert await TokenBudget(max_tokens=100).apply(messages) == messages[1:]
+
+
+async def test_summarize_and_token_budget_name_images() -> None:
+    """Not their bytes as Python code: hundreds of thousands of tokens."""
+    prompts: list[str] = []
+
+    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        [part] = messages[-1].parts
+        assert isinstance(part, UserPromptPart)
+        prompts.append(str(part.content))
+        return ModelResponse(parts=[TextPart("summary")])
+
+    image = BinaryContent(data=b"\x89PNG" * 1000, media_type="image/png")
+    history = [
+        ModelRequest(parts=[UserPromptPart(["Look at this", image])]),
+        ModelResponse(parts=[ToolCallPart(tool_name="crop", args={}, tool_call_id="1")]),
+        ModelRequest(
+            parts=[ToolReturnPart(tool_name="crop", content=["cut", image], tool_call_id="1")]
+        ),
+        ModelResponse(parts=[TextPart("done")]),
+    ]
+    step = Summarize(
+        model=FunctionModel(model), threshold=1, keep_recent=1, summary_prompt="{conversation}"
+    )
+    assert len(await step.apply(history)) == 2
+    said = "User: Look at this\n[image/png]\n\nTool Result (crop): cut\n[image/png]"
+    assert prompts == [said]
+    assert await TokenBudget(max_tokens=100).apply(history) == history
