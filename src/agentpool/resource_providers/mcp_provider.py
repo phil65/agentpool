@@ -70,6 +70,8 @@ class MCPResourceProvider(ResourceProvider):
         """Whether the server is used: a disabled one is disconnected and offers nothing."""
         self._error: str | None = None
         """Why the last connection attempt failed, if it did."""
+        self._lost: str | None = None
+        """Why the connection was lost, while restoring it has not succeeded."""
         self._lifecycle = asyncio.Lock()
         self.client = self._create_client()
 
@@ -126,6 +128,31 @@ class MCPResourceProvider(ResourceProvider):
         await self.exit_stack.aclose()
         self.exit_stack = AsyncExitStack()
         self._skills_fs = None
+        self._lost = None
+
+    async def _restore_connection(self) -> None:
+        """Connect again if an established connection was lost.
+
+        Never falls back to OAuth: nobody asked for this connection.
+        """
+        if not self.enabled or (self._lost or self.client.connection_error) is None:
+            return
+        async with self._lifecycle:
+            lost = self._lost or self.client.connection_error
+            if not self.enabled or lost is None:  # Disabled or restored meanwhile
+                return
+            await self._close()
+            client = self._create_client()
+            try:
+                await self.exit_stack.enter_async_context(client)
+            except Exception as e:  # noqa: BLE001
+                self._lost = lost  # The next use tries again
+                self._error = str(e) or type(e).__name__
+                logger.warning("Failed to reconnect MCP server", server=self.name, error=e)
+                return
+            self.client = client
+            self._error = None
+        await self._announce_changes()
 
     async def _announce_changes(self) -> None:
         """Drop the caches and tell subscribers that everything the server offers changed."""
@@ -190,7 +217,8 @@ class MCPResourceProvider(ResourceProvider):
     async def _on_tools_changed(self, _meta: dict[str, Any]) -> None:
         """Callback when tools change on the MCP server."""
         logger.info("MCP tool list changed, refreshing provider cache")
-        self._saved_enabled_states = {t.name: t.enabled for t in self._tools_cache or []}
+        if self._tools_cache is not None:  # Else keep the states saved before
+            self._saved_enabled_states = {t.name: t.enabled for t in self._tools_cache}
         self._tools_cache = None
         # Notify subscribers via signal
         await self.tools_changed.emit(self.create_change_event("tools"))
@@ -237,11 +265,11 @@ class MCPResourceProvider(ResourceProvider):
             self._tools_cache = all_tools
             logger.debug("Refreshed MCP tools cache", num_tools=len(all_tools))
         except Exception:
-            logger.exception("Failed to refresh MCP tools cache")
-            self._tools_cache = []
+            logger.exception("Failed to refresh MCP tools cache")  # Not cached: retried
 
     async def get_tools(self) -> Sequence[Tool]:
         """Get cached tools, refreshing if necessary."""
+        await self._restore_connection()
         if self._tools_cache is None:
             await self.refresh_tools_cache()
 
@@ -267,11 +295,11 @@ class MCPResourceProvider(ResourceProvider):
             self._prompts_cache = all_prompts
             logger.debug("Refreshed MCP prompts cache", num_prompts=len(all_prompts))
         except Exception:
-            logger.exception("Failed to refresh MCP prompts cache")
-            self._prompts_cache = []
+            logger.exception("Failed to refresh MCP prompts cache")  # Not cached: retried
 
     async def get_prompts(self) -> list[MCPClientPrompt]:  # type: ignore
         """Get cached prompts, refreshing if necessary."""
+        await self._restore_connection()
         if self._prompts_cache is None:
             await self.refresh_prompts_cache()
 
@@ -436,9 +464,9 @@ class MCPResourceProvider(ResourceProvider):
             return MCPServerStatus(name=self.name, status="disabled", server_type=transport)
         if self.client.connected:
             return MCPServerStatus(name=self.name, status="connected", server_type=transport)
-        if self._error is not None:
+        if error := self._error or self.client.connection_error:
             return MCPServerStatus(
-                name=self.name, status="failed", error=self._error, server_type=transport
+                name=self.name, status="failed", error=error, server_type=transport
             )
         return MCPServerStatus(name=self.name, status="disconnected", server_type=transport)
 

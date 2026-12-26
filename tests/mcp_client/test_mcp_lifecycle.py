@@ -5,7 +5,7 @@ import contextlib
 from pathlib import Path
 import sys
 from typing import Any
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from mcp.types import ElicitResult
 import pytest
@@ -80,6 +80,24 @@ async def test_toggling_and_exit_leave_no_server_process() -> None:
             await provider.reconnect()
             assert await _settled(ECHO, 1) == 1
         assert await _settled(ECHO, 0) == 0
+
+
+async def test_failed_listings_and_lost_connections_are_recovered() -> None:
+    """A failed list isn't cached; a server whose process ended is connected again."""
+    async with asyncio.timeout(TIMEOUT), MCPResourceProvider(server=_config()) as provider:
+        with patch.object(provider.client._client, "list_tools", side_effect=TimeoutError):
+            assert await provider.get_tools() == []
+        assert [tool.name for tool in await provider.get_tools()] == ["echo"]
+
+        for proc in _running(ECHO):
+            proc.kill()
+        assert await _settled(ECHO, 0) == 0
+        with pytest.raises(RuntimeError):
+            await provider.client.call_tool("echo", arguments={"text": "hi"})
+        assert provider.get_status().status != "connected"
+
+        assert [tool.name for tool in await provider.get_tools()] == ["echo"]
+        assert provider.get_status().status == "connected"
 
 
 async def test_a_failing_server_does_not_fail_the_manager() -> None:

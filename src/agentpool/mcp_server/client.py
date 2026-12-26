@@ -164,6 +164,8 @@ class MCPClient:
         """Retry a HTTP/SSE server that refuses the configured auth with OAuth (interactive)."""
         self._client = self._get_client(self.config)
         self._listen_task: asyncio.Task[None] | None = None
+        self._established = False
+        self._connection_error: str | None = None
 
     @property
     def fastmcp_client(self) -> fastmcp.Client[Any]:
@@ -174,7 +176,32 @@ class MCPClient:
     @property
     def connected(self) -> bool:
         """Check if client is connected by examining session state."""
-        return self._client.is_connected()
+        return self._connection_error is None and self._client.is_connected()
+
+    @property
+    def connection_error(self) -> str | None:
+        """Why an established connection stopped working, if it did."""
+        if self._established and not self._client.is_connected():
+            return self._connection_error or "Connection closed"
+        return self._connection_error
+
+    def _note_connection_loss(self, error: Exception) -> None:
+        """Remember if ``error`` means that the connection is gone."""
+        from fastmcp.exceptions import McpError
+        from mcp_types import CONNECTION_CLOSED
+
+        match error:
+            case McpError() if (
+                error.error.code == CONNECTION_CLOSED or error.error.message == "Session terminated"
+            ):
+                pass
+            case anyio.ClosedResourceError() | anyio.BrokenResourceError():
+                pass
+            case _ if not self._client.is_connected():
+                pass
+            case _:
+                return
+        self._connection_error = str(error) or type(error).__name__
 
     def _ensure_connected(self) -> None:
         """Ensure client is connected, raise RuntimeError if not."""
@@ -200,6 +227,8 @@ class MCPClient:
                 logger.info("Connected with OAuth fallback")
             except Exception:  # noqa: BLE001
                 raise first_error from None
+        self._established = True
+        self._connection_error = None
         self._start_listening()
         return self
 
@@ -235,8 +264,10 @@ class MCPClient:
 
     async def __aexit__(self, *args: object) -> None:
         """Exit context manager and cleanup (the server process too)."""
-        if (task := self._listen_task) is not None:
-            self._listen_task = None
+        self._established = False
+        task, self._listen_task = self._listen_task, None
+        # A change callback may close the client from within the listen task itself
+        if task is not None and task is not asyncio.current_task():
             task.cancel()
             try:
                 await task
@@ -481,26 +512,44 @@ class MCPClient:
         )
 
     async def list_tools(self) -> list[MCPTool]:
-        """Get available enabled tools directly from the server."""
+        """Get available enabled tools directly from the server.
+
+        Raises:
+            Exception: If listing fails
+        """
+        from fastmcp.exceptions import McpError
+        from mcp_types import METHOD_NOT_FOUND
+
         self._ensure_connected()
         try:
             tools = await self._client.list_tools()
             filtered = [t for t in tools if self.config.is_tool_allowed(t.name)]
             logger.debug("Listed tools from MCP server", total=len(tools), filtered=len(filtered))
-        except Exception as e:  # noqa: BLE001
-            logger.warning("Failed to list tools", error=e)
-            return []
+        except Exception as e:
+            self._note_connection_loss(e)
+            if isinstance(e, McpError) and e.error.code == METHOD_NOT_FOUND:
+                return []  # The server has no tools
+            raise
         else:
             return filtered
 
     async def list_prompts(self) -> list[MCPPrompt]:
-        """Get available prompts from the server."""
+        """Get available prompts from the server.
+
+        Raises:
+            Exception: If listing fails
+        """
+        from fastmcp.exceptions import McpError
+        from mcp_types import METHOD_NOT_FOUND
+
         self._ensure_connected()
         try:
             return await self._client.list_prompts()
-        except Exception as e:  # noqa: BLE001
-            logger.debug("Failed to list prompts", error=e)
-            return []
+        except Exception as e:
+            self._note_connection_loss(e)
+            if isinstance(e, McpError) and e.error.code == METHOD_NOT_FOUND:
+                return []  # The server has no prompts
+            raise
 
     async def list_resources(self) -> list[MCPResource]:
         """Get available resources from the server."""
@@ -746,10 +795,12 @@ class MCPClient:
         except ToolError as e:  # The tool failed (an isError result): the model sees it
             raise ToolFailed(str(e)) from e
         except McpError as e:
+            self._note_connection_loss(e)
             if e.error.code in _FATAL_MCP_ERRORS:  # Transport or server fault: ends the run
                 raise RuntimeError(f"MCP tool call failed: {e.error.message}") from e
             raise ModelRetry(str(e)) from e  # Refused (e.g. bad arguments): the model retries
         except Exception as e:  # Transport failures end the run
+            self._note_connection_loss(e)
             raise RuntimeError(f"MCP tool call failed: {e}") from e
         finally:
             if call_id is not None:
