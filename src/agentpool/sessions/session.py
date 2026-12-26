@@ -17,7 +17,9 @@ from agentpool.utils.identifiers import generate_session_id
 
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
+
+    from pydantic_ai import UserContent
 
     from agentpool.messaging import ChatMessage
     from agentpool.sessions.activity import ActivityFeed
@@ -286,9 +288,11 @@ class SessionRegistry:
         *,
         max_sessions: int = MAX_SESSIONS,
         activity: ActivityFeed | None = None,
+        knowledge: Callable[[str], Sequence[UserContent]] | None = None,
     ) -> None:
         self._storage = storage
         self._max_sessions = max_sessions
+        self._knowledge = knowledge
         self.activity = activity
         """Where new sessions are reported (the pool's activity feed)."""
         self._sessions: OrderedDict[str, Session] = OrderedDict()
@@ -340,6 +344,7 @@ class SessionRegistry:
             overrides=overrides,
             metadata=metadata,
         )
+        self._queue_knowledge(session)
         if self.activity is not None:
             self.activity.info(session.session_id, agent_name, parent_id=parent_id)
         return self.register(session)
@@ -406,7 +411,14 @@ class SessionRegistry:
         session = Session.from_session_data(stored, history=history, storage=self._storage)
         if session.agent_name != agent_name:
             session.rebind_agent(agent_name, agent_type=agent_type)
+        if not messages:  # Servers store a session before its first turn
+            self._queue_knowledge(session)
         return self.register(session)
+
+    def _queue_knowledge(self, session: Session) -> None:
+        """Stage the knowledge of the session's agent for the first request."""
+        if self._knowledge is not None:
+            session.history.queue_knowledge(self._knowledge(session.agent_name))
 
     def get(self, session_id: str) -> Session | None:
         """Look up a registered session by ID."""
@@ -432,6 +444,8 @@ class SessionRegistry:
             agent_name=agent_name,
             session_id=new_session_id,
         )
+        if not child.history.get_history():
+            self._queue_knowledge(child)
         return self.register(child)
 
     def children_of(self, parent_id: str) -> list[Session]:

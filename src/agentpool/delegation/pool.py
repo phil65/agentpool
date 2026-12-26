@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Sequence
     from types import TracebackType
 
+    from pydantic_ai import UserContent
     from upathtools import JoinablePathLike
 
     from agentpool.agents.base_agent import BaseAgent
@@ -117,7 +118,9 @@ class AgentPool[TPoolDeps = None](BaseRegistry[NodeName, MessageNode[Any, Any]])
         self.storage = StorageManager(self.manifest.storage)
         self.activity = ActivityFeed()
         """Session lifecycle and foreground state of the pool's agents (ACP v2 style)."""
-        self.sessions = SessionRegistry(storage=self.storage, activity=self.activity)
+        self.sessions = SessionRegistry(
+            storage=self.storage, activity=self.activity, knowledge=self._session_knowledge
+        )
         self.vfs_registry = VFSRegistry()
         for name, resource_config in self.manifest.resources.items():
             self.vfs_registry.register_from_config(name, resource_config)
@@ -161,6 +164,12 @@ class AgentPool[TPoolDeps = None](BaseRegistry[NodeName, MessageNode[Any, Any]])
         self.failed_nodes: dict[str, str] = {}
         """Nodes that failed to start (name -> error). The others run without them;
         using one raises that error (``check_node``)."""
+
+    def _session_knowledge(self, agent_name: str) -> Sequence[UserContent]:
+        from agentpool.agents.base_agent import BaseAgent
+
+        node = self._items.get(agent_name)
+        return node.conversation.knowledge_parts if isinstance(node, BaseAgent) else ()
 
     async def __aenter__(self) -> Self:
         """Enter async context and initialize all agents."""
