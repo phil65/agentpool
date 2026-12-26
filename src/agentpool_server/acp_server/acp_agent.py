@@ -615,6 +615,7 @@ class AgentPoolACPAgent(V2Agent):
                 except BaseException:  # Nobody may join a session restored halfway
                     await self.session_manager.close_session(params.session_id)
                     raise
+                self.session_manager.client_closed.discard(params.session_id)
         mcp_servers = params.mcp_servers if v2.is_set(params.mcp_servers) else ()
         try:
             with self._joining(params.session_id):
@@ -755,6 +756,7 @@ class AgentPoolACPAgent(V2Agent):
                 logger.info("Left session", session_id=session_id)
                 return v2.CloseSessionResponse()
         logger.info("Stopping session", session_id=session_id)
+        self.session_manager.client_closed.add(session_id)
         await self.session_manager.close_session(session_id)
         logger.info("Session stopped", session_id=session_id)
         return v2.CloseSessionResponse()
@@ -906,11 +908,14 @@ class AgentPoolACPAgent(V2Agent):
         An active session this connection is not attached to is attached (without replay).
 
         Raises:
-            RequestError: The session exists neither in memory nor in storage.
+            RequestError: The session exists neither in memory nor in storage, or a client
+                closed it and none resumed it since.
         """
         async with self.session_manager.opening(session_id):
             session = self.session_manager.get_session(session_id)
             if session is None:
+                if session_id in self.session_manager.client_closed:
+                    raise RequestError.session_not_found(session_id)
                 return await self._recreate_session(session_id)
         if not session.is_attached(self):
             try:

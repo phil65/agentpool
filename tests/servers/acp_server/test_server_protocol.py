@@ -281,6 +281,22 @@ async def test_prompt_for_stored_inactive_session_recreates_it(server: AgentPool
     assert idle.stop_reason == "end_turn"
 
 
+async def test_prompt_for_closed_session_fails_until_resumed(
+    server: AgentPoolACPAgent,
+) -> None:
+    session_id = await _new_session(server)
+    await server.close_session(v2.CloseSessionRequest(session_id=session_id))
+
+    with pytest.raises(RequestError) as exc_info:
+        await server.prompt(_prompt(session_id))
+    assert exc_info.value.code == RESOURCE_NOT_FOUND
+    assert server.session_manager.get_session(session_id) is None
+
+    await server.resume_session(v2.ResumeSessionRequest(session_id=session_id, cwd="/tmp"))
+    idle = await _run_prompt(server, _prompt(session_id))
+    assert idle.stop_reason == "end_turn"
+
+
 async def test_prompt_for_unknown_session_fails(server: AgentPoolACPAgent) -> None:
     with pytest.raises(RequestError) as exc_info:
         await server.prompt(_prompt("does-not-exist"))
