@@ -6,8 +6,10 @@ from textwrap import dedent
 from typing import TYPE_CHECKING
 
 import pytest
+from upathtools import UPath
 
 from agentpool.skills.registry import SkillsRegistry
+from agentpool.skills.skill import Skill, parse_frontmatter
 
 
 if TYPE_CHECKING:
@@ -56,3 +58,37 @@ def isolated_registry(temp_skills_dir):
         yield registry
     finally:
         SkillsRegistry.DEFAULT_SKILL_PATHS = original_paths
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        ("---\nname: s\ndescription: D\nallowed-tools: Read Grep\n---\nbody", ("D", "Read Grep")),
+        (
+            "---\nname: s\ndescription: D\nallowed-tools:\n  - Read\n  - Bash(git *)\n---\nbody",
+            ("D", "Read Bash(git *)"),
+        ),
+        ("---\ndescription: D\n---\nbody", ("D", None)),
+        ("\ufeff---\r\nname: s\r\ndescription: D\r\n---\r\nbody", ("D", None)),
+        (
+            "---\nname: s\ndescription: Cuts A --- and never B\nallowed-tools: Read\n--- \nbody",
+            ("Cuts A --- and never B", "Read"),
+        ),
+    ],
+)
+async def test_frontmatter_claude_code_accepts(
+    tmp_path: Path, content: str, expected: tuple[str, str | None]
+) -> None:
+    (tmp_path / "s").mkdir()
+    (tmp_path / "s" / "SKILL.md").write_bytes(content.encode())
+    registry = SkillsRegistry(skills_dirs=[])
+    await registry.register_skills_from_path(tmp_path)
+    for skill in (registry["s"], Skill.from_skill_dir(UPath(tmp_path / "s"))):
+        assert (skill.description, skill.allowed_tools) == expected
+        assert await skill.load_instructions() == "body"
+
+
+@pytest.mark.parametrize("content", ["name: s", "---\nname: s\n", "---\nname: s ---\n"])
+def test_frontmatter_that_is_not_closed(content: str) -> None:
+    with pytest.raises(ValueError, match=r"SKILL\.md"):
+        parse_frontmatter(content)

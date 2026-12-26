@@ -54,6 +54,8 @@ AgentPool accepts skills using them but does not implement their behavior.
 """
 
 _SKILL_DIR_PLACEHOLDER = re.compile(r"\$\{(?:CLAUDE_)?SKILL_DIR\}")
+_FRONTMATTER_FENCE = re.compile(r"^---[ \t]*\r?$", re.MULTILINE)
+"""The line before and after the frontmatter (its values can contain "---")."""
 _LOCAL_PROTOCOLS = frozenset({"", "file", "local"})
 
 
@@ -109,6 +111,12 @@ class Skill(BaseModel):
     """Whether the agent's own file and shell tools can reach ``skill_path``."""
     instructions: str | None = Field(default=None, exclude=True)
 
+    @field_validator("allowed_tools", mode="before")
+    @classmethod
+    def _join_allowed_tools(cls, v: Any) -> Any:
+        """Claude Code also takes a list."""
+        return " ".join(map(str, v)) if isinstance(v, list) else v
+
     @field_validator("name")
     @classmethod
     def _validate_name(cls, v: str) -> str:
@@ -150,9 +158,10 @@ class Skill(BaseModel):
     ) -> Skill:
         """Build a Skill from parsed frontmatter.
 
-        Keys without a field on this model are kept in ``extra_frontmatter``. A name
-        that differs from the skill directory's name is logged, and the skill still
-        loads (lenient validation, as the Agent Skills client guide recommends).
+        Keys without a field on this model are kept in ``extra_frontmatter``. Without a
+        name, the skill has its directory's, as in Claude Code. A name that differs from
+        that is logged, and the skill still loads (lenient validation, as the Agent
+        Skills client guide recommends).
 
         Args:
             skill_path: Path to the skill directory.
@@ -168,6 +177,8 @@ class Skill(BaseModel):
             ValidationError: If fields fail Pydantic validation.
         """
         known = {k: v for k, v in frontmatter.items() if k in cls.FRONTMATTER_FIELDS}
+        if known.get("name") is None:
+            known["name"] = skill_path.name
         extra = {k: v for k, v in frontmatter.items() if k not in cls.FRONTMATTER_FIELDS}
         skill = cls(
             skill_path=skill_path,
@@ -205,7 +216,7 @@ class Skill(BaseModel):
         if skill_file is None:
             raise FileNotFoundError(f"SKILL.md not found in {skill_dir}")
 
-        return cls.from_skill_md(skill_dir, skill_file.read_text("utf-8"))
+        return cls.from_skill_md(skill_dir, skill_file.read_text("utf-8-sig"))
 
     @classmethod
     def from_skill_md(cls, skill_dir: UPath, content: str) -> Skill:
@@ -265,7 +276,7 @@ class Skill(BaseModel):
             SkillVerificationError: If an MCP skill's frontmatter differs from its entry.
         """
         if self.instructions is None:
-            content = (await self.read_file(SKILL_FILE)).decode("utf-8")
+            content = (await self.read_file(SKILL_FILE)).decode("utf-8-sig")
             metadata, body = parse_frontmatter(content)
             if self.server is not None and _canonical(metadata) != _canonical(self.frontmatter):
                 msg = f"SKILL.md of {self.qualified_name!r} does not match its advertised entry"
@@ -413,21 +424,19 @@ def parse_frontmatter(content: str) -> tuple[dict[str, Any], str]:
     """
     import yamling
 
-    if not content.startswith("---"):
+    if not (start := _FRONTMATTER_FENCE.match(content)):
         raise ValueError("SKILL.md must start with YAML frontmatter (---)")
-
-    parts = content.split("---", 2)
-    if len(parts) < 3:  # noqa: PLR2004
+    if not (end := _FRONTMATTER_FENCE.search(content, start.end())):
         raise ValueError("SKILL.md frontmatter not properly closed with ---")
     try:
-        metadata = yamling.load_yaml(parts[1], mode="safe")
+        metadata = yamling.load_yaml(content[start.end() : end.start()], mode="safe")
     except yamling.YAMLError as e:
         raise ValueError(f"Invalid YAML in frontmatter: {e}") from e
 
     if not isinstance(metadata, dict):
         raise TypeError("SKILL.md frontmatter must be a YAML mapping")
 
-    return metadata, parts[2].strip()
+    return metadata, content[end.end() :].strip()
 
 
 def to_prompt(skills: list[Skill]) -> str:
