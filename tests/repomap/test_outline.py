@@ -250,3 +250,13 @@ def test_query_not_matching_the_grammar_yields_no_tags(
     broken.write_text("(no_such_node) @name.definition.class", encoding="utf-8")
     monkeypatch.setattr(languages, "get_scm_fname", lambda lang: broken)
     assert get_tags_from_content(PY_SOURCE, "mod.py") == []
+
+
+def test_form_feeds_do_not_shift_the_lines():
+    """Tree-sitter counts line feeds only; other line boundaries stand within a line."""
+    foo = "class Foo:\n    def bar(self):\n        return '\u2028'\n"
+    source = f"import os\n\f\n{foo}\f\ndef baz():\n    pass\n"
+    outline = get_file_map_from_content(source, "m.py")
+    assert outline is not None
+    for shown in ("class Foo:  # [3-5]", "def bar(self):  # [4-5]", "def baz():  # [7-8]"):
+        assert shown in outline

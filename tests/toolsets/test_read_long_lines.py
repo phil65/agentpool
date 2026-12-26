@@ -50,3 +50,11 @@ async def test_file_context_of_one_long_line_is_cut(tmp_path: Path) -> None:
     file.write_text("x" * 100_000, encoding="utf-8")
     context = await generate_file_context(file)
     assert context == "x" * 64_000 + "\n\n[Content truncated at 64000 bytes]"
+
+
+async def test_line_numbers_are_those_of_the_structure_map(tmp_path: Path) -> None:
+    """A form feed doesn't end a line, as in editors, ripgrep and the structure map."""
+    file = tmp_path / "data.py"
+    file.write_bytes(b"a = 1\r\n\fb = 2\r\nc = 3\r\n")
+    assert await _read(file, line=3) == "c = 3"
+    assert await _read(file, line=2, limit=1) == "\fb = 2"

@@ -32,6 +32,7 @@ from agentpool.tool_impls.list_directory import create_list_directory_tool
 from agentpool.tool_impls.read import create_read_tool
 from agentpool.tools.base import ToolResult  # noqa: TC001
 from agentpool.utils.diffs import get_changed_line_numbers
+from agentpool.utils.lines import file_lines
 from agentpool_toolsets.fsspec_toolset.diagnostics import (
     DiagnosticsConfig,
     DiagnosticsManager,
@@ -535,7 +536,7 @@ class FSSpecTools(ResourceProvider):
         try:
             # Read original content
             original_content = await self._read(agent_ctx, path)
-            lines = original_content.splitlines(keepends=True)
+            lines = file_lines(original_content, keepends=True)
             total_lines = len(lines)
             match start:
                 case int() if start < 1:
