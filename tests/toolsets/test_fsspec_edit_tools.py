@@ -140,6 +140,14 @@ async def test_regex_replace_allows_caret_anchor(memfs, agent_ctx):
     assert memfs.cat_file("/mem/code.py").decode().startswith("# def a():\n#     return 1\n")
 
 
+async def test_regex_replace_counts_lines_as_the_read_tool_does(memfs, agent_ctx):
+    """A form feed doesn't end a line."""
+    memfs.pipe("/mem/code.py", b"a\n\fb\nc\n")
+    result = await FSSpecTools(memfs).regex_replace_lines(agent_ctx, "/mem/code.py", 3, 3, "c", "d")
+    assert result.startswith("Successfully"), result
+    assert memfs.cat_file("/mem/code.py") == b"a\n\fb\nd\n"
+
+
 @pytest.mark.parametrize("pattern", [r".*", r"$", r"\d*"])
 async def test_regex_replace_empty_matches_raise_model_retry(memfs, agent_ctx, pattern: str):
     """Patterns matching twice per line raise ModelRetry instead of a plain string (#52.4b)."""

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import anyenv
 
 from agentpool.log import get_logger
+from agentpool.utils.lines import file_lines
 from agentpool.utils.listing_filter import filter_listing
 from agentpool_toolsets.fsspec_toolset.helpers import DEFAULT_MAX_SIZE
 
@@ -563,7 +564,7 @@ async def grep_with_fsspec(  # noqa: PLR0915
                 if b"\x00" in file_content[:8192]:
                     continue
                 text = file_content.decode("utf-8", errors="replace")
-                lines = text.splitlines()
+                lines = file_lines(text)
 
                 last_emitted = 0  # Last line number (1-based) added for this file
                 for idx, line in enumerate(lines):

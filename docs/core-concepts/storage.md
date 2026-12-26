@@ -50,6 +50,12 @@ Features:
 - Automatic schema management
 - Default provider if none specified
 
+PostgreSQL (`url: postgresql://user:password@host/database`) needs its driver as well:
+`pip install asyncpg`.
+
+When a provider can't store something, the error is logged, and a notice tells the
+session's user once that the conversation couldn't be saved.
+
 ### File Storage
 
 File-based storage using YAML or JSON formats:

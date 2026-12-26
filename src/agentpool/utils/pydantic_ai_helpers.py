@@ -141,6 +141,12 @@ def url_from_mime_type(
 
 
 def get_file_url_obj(url: str, mime: str) -> MultiModalContent | None:
+    """A media URL as content for the model (None: another type, or a local file).
+
+    Model providers can't open ``file://`` URLs: such files are for ``PathReference``.
+    """
+    if url.startswith("file://"):
+        return None
     if mime.startswith("image/"):
         return ImageUrl(url=url, media_type=mime)
     if mime.startswith("audio/"):
@@ -177,7 +183,7 @@ def to_user_content_or_path_ref(
     """Convert an OpenCode FilePartInput to pydantic-ai content or PathReference.
 
     Supports:
-    - file:// URLs with text/* or directory MIME -> PathReference (deferred resolution)
+    - file:// URLs -> PathReference (deferred resolution)
     - data: URIs -> BinaryContent
     - Images (image/*) -> ImageUrl or BinaryContent
     - Documents (application/pdf) -> DocumentUrl or BinaryContent
@@ -199,19 +205,11 @@ def to_user_content_or_path_ref(
     if url.startswith("data:"):
         return BinaryContent.from_data_uri(url)
 
-    # Handle file:// URLs for text files and directories -> PathReference
+    # Handle file:// URLs -> PathReference
     if url.startswith("file://"):
         parsed = urlparse(url)
         path = unquote(parsed.path)
-        # Text files and directories get deferred context resolution
         title = f"@{filename}" if filename else None
-        if mime.startswith("text/") or mime == "application/x-directory" or not mime:
-            return PathReference(path=path, fs=fs, mime_type=mime or None, display_name=title)
-
-        # Media files from local filesystem - use URL types
-        if content := get_file_url_obj(url, mime):
-            return content
-        # Unknown MIME for file:// - defer to PathReference
         return PathReference(path=path, fs=fs, mime_type=mime or None, display_name=title)
     # Handle regular URLs based on mime type. Fallback: treat as document
     return content if (content := get_file_url_obj(url, mime)) else DocumentUrl(url=url)

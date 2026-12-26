@@ -56,3 +56,11 @@ async def test_an_svg_image_is_read_as_text(tmp_path: Path) -> None:
     file = tmp_path / "logo.svg"
     file.write_text('<svg xmlns="http://www.w3.org/2000/svg"/>\n', encoding="utf-8")
     assert await _read(file) == '<svg xmlns="http://www.w3.org/2000/svg"/>'
+
+
+async def test_line_numbers_are_those_of_the_structure_map(tmp_path: Path) -> None:
+    """A form feed doesn't end a line, as in editors, ripgrep and the structure map."""
+    file = tmp_path / "data.py"
+    file.write_bytes(b"a = 1\r\n\fb = 2\r\nc = 3\r\n")
+    assert await _read(file, line=3) == "c = 3"
+    assert await _read(file, line=2, limit=1) == "\fb = 2"

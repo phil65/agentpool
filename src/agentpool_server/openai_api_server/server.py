@@ -1,5 +1,6 @@
 """OpenAI-compatible API server for AgentPool."""
 
+import asyncio
 from contextlib import AsyncExitStack, aclosing
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -76,7 +77,7 @@ from agentpool_server.served_turns.live_turns import (
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Mapping, Sequence
+    from collections.abc import AsyncGenerator, Coroutine, Mapping, Sequence
 
     from agentpool import AgentPool
     from agentpool.agents.base_agent import BaseAgent
@@ -146,6 +147,32 @@ def _check_supported(body: CreateResponseBody) -> None:
     if body.tool_choice not in (None, "auto"):
         msg = "Only tool_choice 'auto' is supported: the agent decides which tools it calls"
         raise ApiError(400, msg, param="tool_choice")
+
+
+async def _unless_client_leaves[T](request: Request, answer: Coroutine[Any, Any, T]) -> T | None:
+    """The result of ``answer``, or None if the client disconnects first (it is cancelled then).
+
+    A plain (not streamed) response isn't cancelled by the server framework: the turn would
+    go on for nobody, beside the one the client starts when it tries again.
+    """
+
+    async def client_left() -> None:
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+
+    answering = asyncio.ensure_future(answer)
+    leaving = asyncio.ensure_future(client_left())
+    try:
+        await asyncio.wait({answering, leaving}, return_when=asyncio.FIRST_COMPLETED)
+        return await answering if answering.done() else None
+    finally:
+        for task in (answering, leaving):
+            task.cancel()
+        await asyncio.wait({answering, leaving})
+
+
+CLIENT_LEFT = 499
+"""Status of a response nobody receives (nginx's "client closed request"), for access logs."""
 
 
 class OpenAIAPIServer(BaseServer):
@@ -327,7 +354,9 @@ class OpenAIAPIServer(BaseServer):
         except ConversationConflictError as e:
             raise ApiError(409, str(e), param="previous_response_id") from e
 
-    async def create_chat_completion(self, request: ChatCompletionRequest) -> Response:
+    async def create_chat_completion(
+        self, request: ChatCompletionRequest, http_request: Request
+    ) -> Response:
         """Handle chat completion requests (stateless: the client sends the conversation)."""
         _check_chat_supported(request)
         try:
@@ -355,10 +384,13 @@ class OpenAIAPIServer(BaseServer):
             )
         try:
             async with stack:
-                response = await turn.final_message(request_input.prompt)
+                answer = turn.final_message(request_input.prompt)
+                response = await _unless_client_leaves(http_request, answer)
         except Exception as e:
             self.log.exception("Error processing chat completion")
             raise ApiError(500, f"Error: {e!s}", error_type="model_error") from e
+        if response is None:
+            return Response(status_code=CLIENT_LEFT)
         message = ChatCompletionMessage(role="assistant", content=str(response.content))
         completion_response = ChatCompletion(
             id=f"chatcmpl-{response.message_id}",
@@ -375,7 +407,11 @@ class OpenAIAPIServer(BaseServer):
     async def create_response(self, body: CreateResponseBody, request: Request) -> Response:
         """Handle response creation requests (Open Responses over HTTP)."""
         prepared = await self.prepare_response(body, request.headers)
-        return await self._serve(prepared.live, prepared.builder, stream=bool(body.stream))
+        live, builder = prepared.live, prepared.builder
+        if body.stream:
+            return StreamingResponse(self._sse(live, builder), media_type="text/event-stream")
+        completed = await _unless_client_leaves(request, self._plain(live, builder))
+        return completed or Response(status_code=CLIENT_LEFT)
 
     async def prepare_response(
         self,
@@ -513,18 +549,23 @@ class OpenAIAPIServer(BaseServer):
             client_tools=client_tools.names if client_tools else frozenset(),
         )
 
-    async def _serve(self, live: LiveTurn, builder: ResponseBuilder, *, stream: bool) -> Response:
-        if stream:
+    async def _sse(self, live: LiveTurn, builder: ResponseBuilder) -> AsyncGenerator[str]:
+        """The response's events as a stream.
 
-            async def _sse() -> AsyncGenerator[str]:
-                # Closed with the stream (a client gone stops the turn now, not once the
-                # generator is collected)
-                async with aclosing(self.response_events(live, builder)) as events:
-                    async for event in events:
-                        yield sse(event)
+        Closed with it (a client gone stops the turn now, not once the generator is collected).
+        """
+        async with aclosing(self.response_events(live, builder)) as events:
+            async for event in events:
+                yield sse(event)
 
-            return StreamingResponse(_sse(), media_type="text/event-stream")
-        events = [event async for event in self.response_events(live, builder)]
+    async def _plain(self, live: LiveTurn, builder: ResponseBuilder) -> Response:
+        """The whole response, once it is complete.
+
+        Raises:
+            ApiError: The turn failed
+        """
+        async with aclosing(self.response_events(live, builder)) as stream:
+            events = [event async for event in stream]
         if (
             failed := next((e for e in events if e["type"] == "response.failed"), None)
         ) is not None:

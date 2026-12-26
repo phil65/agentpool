@@ -12,6 +12,7 @@ approves it in T3 Code.
 """
 
 from contextlib import AsyncExitStack
+from functools import partial
 import time
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, cast
 from uuid import uuid4
@@ -32,7 +33,7 @@ from agentpool.tools.decisions import Approve, Deny
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Sequence
+    from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
     from types import TracebackType
 
     from exxec import ExecutionEnvironment
@@ -73,6 +74,12 @@ CANCEL_GRACE_SECONDS = 15.0
 
 LIVE_READ_INTERVAL = 5.0
 """With live updates: the longest a turn goes without reading the thread over ``/mcp``."""
+
+READ_RETRY_SECONDS = 300.0
+"""How long a turn goes on trying to read its thread while T3 Code can't be reached."""
+
+MAX_RETRY_PAUSE = 10.0
+"""The longest pause between two of these tries."""
 
 
 def prompt_text(prompts: Sequence[UserContent]) -> str:
@@ -495,7 +502,11 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
             read_now = True
             while True:
                 if read_now:
-                    read = await self._read_items(client, thread_id, read_after)
+                    read = await self._reach(
+                        thread_id, partial(self._read_items, client, thread_id, read_after)
+                    )
+                    if read is None:
+                        break  # Interrupted while T3 Code can't be reached
                     items = [item for item in read.items if item.run_id == run_id]
                     for event in tracker.update(items):
                         reconstructor.observe(event)
@@ -609,6 +620,39 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
         """The thread's items after position ``after``, oldest first (see ``threads``)."""
         return await threads.read_items(client, thread_id, after, view)
 
+    async def _reach[T](self, thread_id: str, read: Callable[[], Awaitable[T]]) -> T | None:
+        """Read something of a running turn's thread; None: interrupted while that fails.
+
+        The run goes on in T3 Code whether this side can read it or not. So a lost
+        connection, or a server or proxy that is restarting, is waited for.
+
+        Raises:
+            RuntimeError: T3 Code couldn't be reached for ``READ_RETRY_SECONDS``
+        """
+        from pyt3client import T3ConnectionError, T3HttpError
+
+        pause = max(self._poll_interval, 0.01)
+        started = time.monotonic()
+        while True:
+            try:
+                return await read()
+            except (T3ConnectionError, T3HttpError) as error:
+                if isinstance(error, T3HttpError) and not (
+                    error.status in {408, 429} or error.status >= 500  # noqa: PLR2004
+                ):
+                    raise
+                if self._cancelled:
+                    return None
+                if time.monotonic() - started > READ_RETRY_SECONDS:
+                    msg = (
+                        f"T3 Code can't be reached ({error}). The run may go on there,"
+                        f" in thread {thread_id}"
+                    )
+                    raise RuntimeError(msg) from error
+                self.log.warning("Reading the T3 thread failed, trying again", error=str(error))
+            await anyio.sleep(pause)
+            pause = min(pause * 2, MAX_RETRY_PAUSE)
+
     async def _answer_questions(
         self,
         client: T3Client,
@@ -625,9 +669,10 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
 
         from agentpool.agents.t3_agent.questions import PendingQuestions, PendingRequestIds
 
-        listed = await client.call(
-            PENDING_REQUEST, PendingRequestInput(action="list", thread_id=thread_id)
-        )
+        params = PendingRequestInput(action="list", thread_id=thread_id)
+        listed = await self._reach(thread_id, partial(client.call, PENDING_REQUEST, params))
+        if listed is None:
+            return True  # Interrupted
         request_ids = PendingRequestIds.model_validate(listed.root).request_ids
         for request_id in request_ids:
             if request_id in answered:
@@ -636,10 +681,10 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
             if provider is None:
                 self.log.warning("T3 asks a question, but there is no input provider")
                 continue
-            read = await client.call(
-                PENDING_REQUEST,
-                PendingRequestInput(action="read", thread_id=thread_id, request_id=request_id),
-            )
+            params = PendingRequestInput(action="read", thread_id=thread_id, request_id=request_id)
+            read = await self._reach(thread_id, partial(client.call, PENDING_REQUEST, params))
+            if read is None:
+                break  # Interrupted
             pending = PendingQuestions.model_validate(read.root)
             with self.awaiting_user():
                 answers = await _ask(pending.questions, provider, request_id)

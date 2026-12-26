@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from pydantic_ai import RunUsage
-from sqlalchemy import Column, and_
+from sqlalchemy import Column, and_, inspect
 from sqlmodel import desc, select
 
 from agentpool.log import get_logger
@@ -18,14 +18,13 @@ from agentpool_storage.sql_provider.models import Conversation
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from sqlalchemy import Connection
     from sqlmodel.sql.expression import SelectOfScalar
 
     from agentpool_config.session import SessionQuery
     from agentpool_storage.sql_provider.models import Message
 
 
-# Track migrated databases to skip redundant migration attempts
-_migrated_databases: set[str] = set()
 logger = get_logger(__name__)
 
 
@@ -65,11 +64,85 @@ def to_chat_message(db_message: Message) -> ChatMessage[str]:
     )
 
 
-def run_alembic_migrations(connection: Any) -> None:
-    """Run Alembic migrations using an existing database connection.
+MIGRATIONS_DIR = Path(__file__).parent / "migrations"
+"""Shipped inside the package (the wheel has no repository root)."""
 
-    This function is idempotent. It tracks which databases have been migrated
-    in the current process to avoid redundant migration attempts.
+_LOCK_KEY = 0x6167656E74706F6F  # "agentpoo"
+"""Key of the PostgreSQL advisory lock around the setup of a database."""
+
+_LOCK_TIMEOUT_MS = 60_000
+"""How long a process waits for another one that sets up the same SQLite database."""
+
+
+def init_database(connection: Connection, *, migrate: bool) -> None:
+    """Create or migrate the tables of a database, if it needs that.
+
+    Processes that start at the same time wait for each other: the first one sets the
+    database up, the others then find it done. Everything happens in the connection's
+    transaction, so a failure leaves the database as it was (SQLite and PostgreSQL).
+
+    Args:
+        connection: Connection in a transaction that nothing was written in yet
+        migrate: Whether to run Alembic migrations (else only missing tables are created)
+    """
+    from sqlmodel import SQLModel
+
+    if migrate and not MIGRATIONS_DIR.exists():
+        logger.warning("Migrations directory not found, skipping Alembic migrations")
+        migrate = False
+
+    def is_done() -> bool:
+        if not SQLModel.metadata.tables.keys() <= set(inspect(connection).get_table_names()):
+            return False
+        return not migrate or _is_at_head(connection)
+
+    if is_done():  # Without the lock: a database may be read-only, or busy
+        return
+    _lock(connection)
+    if is_done():
+        return
+    if migrate:
+        run_alembic_migrations(connection)
+    SQLModel.metadata.create_all(connection)
+
+
+def _lock(connection: Connection) -> None:
+    """Keep other processes from setting up the database until the transaction ends."""
+    match connection.dialect.name:
+        case "sqlite":
+            earlier = connection.exec_driver_sql("PRAGMA busy_timeout").scalar_one()
+            connection.exec_driver_sql(f"PRAGMA busy_timeout = {_LOCK_TIMEOUT_MS}")
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            connection.exec_driver_sql(f"PRAGMA busy_timeout = {earlier}")
+        case "postgresql":
+            connection.exec_driver_sql(f"SELECT pg_advisory_xact_lock({_LOCK_KEY})")
+        case _:
+            pass
+
+
+def _is_at_head(connection: Connection) -> bool:
+    """Whether all migrations ran on the database.
+
+    Raises:
+        RuntimeError: A newer agentpool migrated it
+    """
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    applied = set(MigrationContext.configure(connection).get_current_heads())
+    script = ScriptDirectory(str(MIGRATIONS_DIR))
+    if unknown := applied - {revision.revision for revision in script.walk_revisions()}:
+        msg = (
+            f"The database {connection.engine.url} was changed by a newer version of agentpool"
+            f" (unknown migration {', '.join(sorted(unknown))}): update agentpool, or set"
+            " another storage url"
+        )
+        raise RuntimeError(msg)
+    return applied == set(script.get_heads())
+
+
+def run_alembic_migrations(connection: Connection) -> None:
+    """Run the Alembic migrations a database lacks, using an existing connection.
 
     Args:
         connection: SQLAlchemy connection (sync)
@@ -79,22 +152,8 @@ def run_alembic_migrations(connection: Any) -> None:
     from alembic.script import ScriptDirectory
     from sqlmodel import SQLModel
 
-    # Get database URL for tracking
-    db_url = str(connection.engine.url)
-    # Check if already migrated in this process (fast path)
-    if db_url in _migrated_databases:
-        logger.debug("Skipping migrations, already completed for this database")
-        return
-
-    # Shipped inside the package (the wheel has no repository root)
-    migrations_dir = Path(__file__).parent / "migrations"
-    if not migrations_dir.exists():
-        logger.warning("Migrations directory not found, skipping Alembic migrations")
-        _migrated_databases.add(db_url)
-        return
-
     alembic_cfg = Config()
-    alembic_cfg.set_main_option("script_location", str(migrations_dir))
+    alembic_cfg.set_main_option("script_location", str(MIGRATIONS_DIR))
     alembic_cfg.attributes["connection"] = connection
     script = ScriptDirectory.from_config(alembic_cfg)
 
@@ -112,10 +171,7 @@ def run_alembic_migrations(connection: Any) -> None:
         env_context.configure(connection=connection, target_metadata=SQLModel.metadata)
         with env_context.begin_transaction():
             env_context.run_migrations()
-
-    # Mark this database as migrated
-    _migrated_databases.add(db_url)
-    logger.debug("Migrations completed for database", db_url=db_url)
+    logger.debug("Migrations completed for database", db_url=str(connection.engine.url))
 
 
 def parse_model_info(model: str | None) -> tuple[str | None, str | None]:

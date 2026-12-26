@@ -4583,7 +4583,7 @@
         },
         "space_key": {
           "default": null,
-          "description": "Arize space key.",
+          "description": "ID of the Arize space (from its settings).",
           "examples": [
             "default",
             "team-space",
@@ -4597,7 +4597,7 @@
         },
         "model_id": {
           "default": null,
-          "description": "Arize model ID.",
+          "description": "Name of the Arize project (formerly: model ID). If not set, the service name.",
           "examples": [
             "gpt-4",
             "claude-3",
@@ -4752,7 +4752,7 @@
             }
           ],
           "default": null,
-          "description": "Axiom region. If not set, uses default cloud endpoint.",
+          "description": "Region (edge deployment) of the dataset. If not set, the US one.",
           "examples": [
             "us",
             "eu"
@@ -21370,7 +21370,7 @@
         },
         "region": {
           "default": "us",
-          "description": "Logfire region.",
+          "description": "Logfire region. If not set, the token's own region.",
           "enum": [
             "us",
             "eu"

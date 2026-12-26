@@ -30,6 +30,13 @@ _QUOTE_HEADER = re.compile(
     r"^(On\b.*\bwrote:|Am\b(?=.*:$).*\bschrieb.*|-{2,}\s*Original Message\s*-{2,}|_{20,})\s*$",
     re.IGNORECASE,
 )
+MAX_HEADER_LINE = 500
+"""Longer lines are no header of a quoted mail."""
+_WRAPPED_START = re.compile(r"^(On|Am)\s", re.IGNORECASE)
+_DATED = re.compile(r"\b(19|20)\d\d\b|@")
+_FROM = re.compile(r"^\*?(From|Von):", re.IGNORECASE)
+_SENT = re.compile(r"^\*?(Sent|Date|Gesendet|Datum):", re.IGNORECASE)
+_SUBJECT = re.compile(r"^\*?(Subject|Betreff):", re.IGNORECASE)
 _SCRIPT = re.compile(r"<(script|style)\b.*?(?:</\1>|\Z)", re.IGNORECASE | re.DOTALL)
 _LINE_END = re.compile(r"<\s*br\s*/?>|<\s*/\s*p\s*>", re.IGNORECASE)
 _TAG = re.compile(r"<[^>]+>")
@@ -61,19 +68,56 @@ def is_automatic(mail: Message) -> bool:
 
 
 def strip_quoted(body: str) -> str:
-    """The new part of a reply, without the quoted mail below it.
+    """The new part of a reply, without the quoted mail and the signature (below ``-- ``).
 
-    Drops ``> ...`` lines and everything from ``On ... wrote:`` or ``-----Original
-    Message-----`` on. The whole body if nothing else is left.
+    Drops ``> ...`` lines and everything from the header of a quoted mail on (``On ...
+    wrote:``, ``-----Original Message-----``, ``From: ... Sent: ...``). If nothing stands
+    above that header, the part below the quote is the new one. The whole body if nothing
+    else is left.
     """
-    lines: list[str] = []
-    for line in body.splitlines():
-        if _QUOTE_HEADER.match(line.strip()):
-            break
-        if not line.lstrip().startswith(">"):
-            lines.append(line)
-    stripped = "\n".join(lines).strip()
-    return stripped or body.strip()
+    lines = body.splitlines()
+    if (end := next((i for i, line in enumerate(lines) if line == "-- "), 0)) > 0:
+        lines = lines[:end]
+    header = next((i for i in range(len(lines)) if _starts_quote(lines, i)), len(lines))
+    above = "\n".join(line for line in lines[:header] if not _is_quoted(line)).strip()
+    return above or _below_quote(lines[header:]) or body.strip()
+
+
+def _is_quoted(line: str) -> bool:
+    return line.lstrip().startswith(">")
+
+
+def _starts_quote(lines: list[str], index: int) -> bool:
+    """Whether the header of a quoted mail starts at a line."""
+    line = lines[index].strip()
+    if _QUOTE_HEADER.match(line):
+        return True
+    following = [text.strip()[:MAX_HEADER_LINE] for text in lines[index + 1 : index + 6]]
+    if not following or len(line) > MAX_HEADER_LINE:
+        return False
+    if _WRAPPED_START.match(line):  # "On <date>, <name> <address>" / "wrote:"
+        joined = f"{line} {following[0]}"
+        return _DATED.search(joined) is not None and _QUOTE_HEADER.match(joined) is not None
+    return _FROM.match(line) is not None and all(
+        any(field.match(text) for text in following) for field in (_SENT, _SUBJECT)
+    )
+
+
+def _below_quote(lines: list[str]) -> str:
+    """The answer below a quote whose lines start with ``>`` ("" if that isn't clear).
+
+    Never a part of the quote itself, whose text can say how to approve a tool call: a
+    blank line has to separate the answer from it, and other text within the quote (lines
+    a mail program wrapped, or answers to each point) makes it unclear.
+    """
+    quoted = [i for i, line in enumerate(lines) if _is_quoted(line)]
+    if not quoted:
+        return ""
+    first, last = quoted[0], quoted[-1]
+    if any(line.strip() and not _is_quoted(line) for line in lines[first:last]):
+        return ""
+    below = lines[last + 1 :]
+    return "" if below and below[0].strip() else "\n".join(below).strip()
 
 
 def _decode(payload: bytes, charset: str | None) -> str:
@@ -158,7 +202,14 @@ class EmailChannel(ChatChannel):
         await self.host.receive(self, incoming)
 
     def fetch_new(self) -> list[ReceivedMail]:
-        """Unread mail of the mailbox (blocking: run in a thread); marked read."""
+        """Unread mail of the mailbox (blocking: run in a thread); marked read.
+
+        If the connection is lost on the way, the mails read so far.
+
+        Raises:
+            OSError: The connection failed before a mail was read
+            IMAP4.error: The server refused the login, say
+        """
         config = self.config
         client_type = imaplib.IMAP4_SSL if config.imap_use_ssl else imaplib.IMAP4
         client = client_type(config.imap_host, config.imap_port, timeout=IMAP_TIMEOUT)
@@ -177,10 +228,10 @@ class EmailChannel(ChatChannel):
                 if uid in self._seen_uids:
                     continue
                 try:
-                    status, fetched = client.uid("FETCH", raw_uid, "(RFC822)")
-                    client.uid("STORE", raw_uid, "+FLAGS", "(\\Seen)")
+                    # PEEK: a mail whose transfer breaks off stays unread
+                    status, fetched = client.uid("FETCH", raw_uid, "(BODY.PEEK[])")
                     mail = self._parse(uid, fetched) if status == "OK" else None
-                except OSError, imaplib.IMAP4.abort:  # The connection: the next poll tries again
+                except OSError, imaplib.IMAP4.abort:
                     raise
                 except Exception:  # Only this mail: the others are still handled
                     self.log.exception("Reading a mail failed", uid=uid)
@@ -188,6 +239,16 @@ class EmailChannel(ChatChannel):
                 self._remember(uid)
                 if mail is not None:
                     mails.append(mail)
+                try:
+                    client.uid("STORE", raw_uid, "+FLAGS", "(\\Seen)")
+                except OSError, imaplib.IMAP4.abort:
+                    raise
+                except imaplib.IMAP4.error:
+                    self.log.warning("Marking a mail as read failed", uid=uid, exc_info=True)
+        except OSError, imaplib.IMAP4.abort:  # The connection: the next poll tries again
+            if not mails:
+                raise
+            self.log.warning("Lost the connection to the mailbox", exc_info=True)
         finally:
             self._imap = None
             with suppress(Exception):

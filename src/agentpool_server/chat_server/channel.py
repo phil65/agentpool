@@ -21,6 +21,13 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
+CONNECT_BACKOFF = 1.0
+"""The pause before the second try to connect; it doubles with each one."""
+
+MAX_CONNECT_BACKOFF = 60.0
+"""The longest pause between two tries to connect (unless the platform asks for more)."""
+
+
 @dataclass(frozen=True, slots=True)
 class ReplyRef:
     """The message an answer refers to (platform-specific IDs)."""
@@ -142,6 +149,29 @@ class ChatChannel(ABC):
 
         Reconnects after transient failures; raises on fatal ones (a rejected token).
         """
+
+    async def connecting[T](
+        self, connect: Callable[[], Awaitable[T]], wait_after: Callable[[Exception], float | None]
+    ) -> T:
+        """Connect for the first time, trying again while the platform can't be reached.
+
+        The server may start before the network is up, say.
+
+        Args:
+            connect: One try
+            wait_after: The least seconds to wait after an error, None for a fatal one
+        """
+        backoff = CONNECT_BACKOFF
+        while True:
+            try:
+                return await connect()
+            except Exception as e:
+                if (least := wait_after(e)) is None:
+                    raise
+                pause = max(least, backoff)
+                self.log.warning("Connecting failed, trying again", error=str(e), seconds=pause)
+            await asyncio.sleep(pause)
+            backoff = min(backoff * 2, MAX_CONNECT_BACKOFF)
 
     # --- Sending ----------------------------------------------------------------------
 

@@ -3,6 +3,8 @@
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
+from agentpool.utils.lines import file_lines
+
 
 if TYPE_CHECKING:
     from fsspec.asyn import AsyncFileSystem
@@ -85,7 +87,7 @@ def truncate_with_notice(
     Returns:
         Truncated content with notice about omitted lines
     """
-    lines = content.splitlines()
+    lines = file_lines(content)
     total = len(lines)
 
     if total > head_lines + tail_lines:

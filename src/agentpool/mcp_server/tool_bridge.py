@@ -50,14 +50,16 @@ from agentpool.sessions.environment import (
 from agentpool.utils.network import BearerAuth, wait_until_started
 from agentpool.utils.signatures import (
     annotation_names,
+    create_modified_signature,
     filter_schema_params,
     get_forwardref_signature,
     get_params_matching_predicate,
+    update_signature,
 )
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Mapping, Sequence
 
     from fastmcp import Context, FastMCP
     from fastmcp.tools import Tool as FastMCPTool, ToolResult as FastMCPToolResult
@@ -286,6 +288,55 @@ def _extract_claude_tool_call_id(context: Context | None) -> str | None:
 def _extract_tool_call_id(context: Context | None) -> str:
     """Extract Claude's original tool_call_id from request metadata, else a fresh UUID."""
     return _extract_claude_tool_call_id(context) or str(uuid4())
+
+
+def _converted_arguments(
+    tool: Tool, args: dict[str, Any], contexts: Collection[str]
+) -> dict[str, Any]:
+    """``args`` (JSON values) as the types the tool's function is annotated with.
+
+    A native agent's tool calls go through the same pydantic-ai schema. Tools with a schema
+    of their own (MCP and client tools) and functions pydantic has no schema for get their
+    arguments as they are.
+
+    Args:
+        tool: The tool to call
+        args: The arguments of the call
+        contexts: Names of the function's context parameters (injected, not part of ``args``)
+
+    Raises:
+        ToolError: The arguments don't fit
+    """
+    from fastmcp.exceptions import ToolError
+    from pydantic import PydanticSchemaGenerationError, PydanticUserError, ValidationError
+    from pydantic_ai import Tool as PydanticAiTool, UserError
+
+    if tool.schema_override:
+        return args
+
+    def call(**kwargs: Any) -> None: ...
+
+    try:
+        signature = create_modified_signature(tool.get_callable(), remove=list(contexts))
+        update_signature(call, signature)
+        schema = PydanticAiTool(call, takes_ctx=False, name=tool.name).function_schema
+    except (
+        PydanticSchemaGenerationError,
+        PydanticUserError,
+        UserError,
+        ValueError,
+        TypeError,
+    ) as e:
+        logger.debug("No argument types for a tool", tool=tool.name, error=str(e))
+        return args
+    if schema.single_arg_name is not None and schema.single_arg_name not in args:
+        return args  # Its default
+    try:
+        # Not ``validator``: that one takes a single model's fields without its parameter name
+        return schema.revalidate(args)
+    except ValidationError as e:
+        msg = f"Tool {tool.name!r} called with invalid args.\n\nValidation error: {e}"
+        raise ToolError(msg) from e
 
 
 def _annotations_resolve(fn: Any) -> bool:
@@ -873,6 +924,11 @@ class ToolManagerBridge:
         # so tools like ClientTools can accept arbitrary keyword argument names like "ctx").
         agent_params = _get_context_params(fn, "AgentContext")
         run_params = _get_context_params(fn, "RunContext")
+        contexts = {p.name: p.kind for p in (*agent_params, *run_params)}
+        for name, kind in contexts.items():
+            if kind != inspect.Parameter.POSITIONAL_ONLY:  # The caller's value isn't used
+                kwargs.pop(name, None)
+        kwargs = _converted_arguments(tool, kwargs, contexts)
         stub_run_ctx = _create_stub_run_context(ctx, prompt=prompt) if run_params else None
         pos_args: list[Any] = []
         param_values: dict[str, Any] = {p.name: ctx for p in agent_params}

@@ -67,6 +67,7 @@ def test_commands_are_parsed():
     assert parse_command("/new") == "new"
     assert parse_command("/new@my_bot") == "new"
     assert parse_command("!HELP") == "help"
+    assert parse_command("/new\n\nBest regards\nJohn") == "new"
     assert parse_command("/new please") is None
     assert parse_command("hello") is None
     assert parse_command("/") is None

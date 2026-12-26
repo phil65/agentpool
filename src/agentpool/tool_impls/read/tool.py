@@ -10,6 +10,7 @@ from agentpool.agents.context import AgentContext  # noqa: TC001
 from agentpool.log import get_logger
 from agentpool.mime_utils import guess_type, is_binary_content, is_binary_mime
 from agentpool.tools.base import Tool, ToolResult
+from agentpool.utils.lines import file_lines
 
 
 if TYPE_CHECKING:
@@ -157,7 +158,7 @@ class ReadTool(Tool[ToolResult]):
         budget = min(max_file_size, self.large_file_tokens * 4)  # Bytes
         if len(markdown.encode()) <= budget:
             return markdown
-        lines = markdown.splitlines()
+        lines = file_lines(markdown)
         tokens_approx = len(markdown) // 4
         shown, _ = truncate_lines(lines, 0, None, budget)
         if not shown:
@@ -181,7 +182,7 @@ class ReadTool(Tool[ToolResult]):
         """The lines of `content` from `line` on, cut off (with a note) at `max_file_size`."""
         from agentpool_toolsets.fsspec_toolset.helpers import truncate_content, truncate_lines
 
-        lines = content.splitlines()
+        lines = file_lines(content)
         offset = (line if line < 0 else line - 1) if line else 0
         shown, was_truncated = truncate_lines(lines, offset, limit, max_file_size)
         if was_truncated and not shown:

@@ -37,9 +37,14 @@ SKIP = frozenset({"skip", "-"})
 
 def _first_word(answer: str) -> tuple[str, str]:
     """The answer's first word (lowercase, without punctuation) and the rest."""
-    head, _, rest = answer.strip().partition(" ")
+    head, rest = [*answer.split(None, 1), "", ""][:2]
     word = head.strip(".,;:!").lower()
-    return word, rest.strip(" ,;:-")
+    return word, rest.strip(" \r\n,;:-")
+
+
+def _first_line(answer: str) -> str:
+    """The answer without what an email has below it (greetings, a name)."""
+    return next(iter(answer.strip().splitlines()), "").strip()
 
 
 def confirmation_question(context: AgentContext[Any], tool_description: str = "") -> str:
@@ -76,8 +81,9 @@ def parse_decision(answer: str | None, context: AgentContext[Any]) -> ToolDecisi
         return Approve()
     if word in ALWAYS and offers_whole_tool(context.rules, once_only=context.once_only):
         return Approve(scope="session")
-    if word == "rule" and rest.isdigit() and 1 <= int(rest) <= len(context.rules):
-        return Approve(rule=context.rules[int(rest) - 1])
+    number = _first_line(rest)
+    if word == "rule" and number.isdecimal() and 1 <= int(number) <= len(context.rules):
+        return Approve(rule=context.rules[int(number) - 1])
     if word in STOP:
         return Deny(stop=True)
     if word in NO:
@@ -91,6 +97,8 @@ def _coerce(answer: str, spec: dict[str, Any]) -> object:  # noqa: PLR0911
     Raises:
         ValueError: The answer doesn't fit
     """
+    if spec.get("enum") or spec.get("type") in {"integer", "number"}:
+        answer = _first_line(answer)
     if options := spec.get("enum"):
         names = spec.get("enumNames") or options
         by_text = {str(o).lower(): o for o in options} | {
