@@ -177,10 +177,16 @@ class EmailChannel(ChatChannel):
                 if uid in self._seen_uids:
                     continue
                 try:
-                    status, fetched = client.uid("FETCH", raw_uid, "(RFC822)")
-                    client.uid("STORE", raw_uid, "+FLAGS", "(\\Seen)")
+                    status, fetched = client.uid("FETCH", raw_uid, "(BODY.PEEK[])")
                     mail = self._parse(uid, fetched) if status == "OK" else None
                 except OSError, imaplib.IMAP4.abort:  # The connection: the next poll tries again
+                    if mails:
+                        self.log.warning(
+                            "Checking the mailbox failed mid-poll; delivering fetched mails",
+                            fetched=len(mails),
+                            exc_info=True,
+                        )
+                        return mails
                     raise
                 except Exception:  # Only this mail: the others are still handled
                     self.log.exception("Reading a mail failed", uid=uid)
@@ -188,6 +194,20 @@ class EmailChannel(ChatChannel):
                 self._remember(uid)
                 if mail is not None:
                     mails.append(mail)
+                try:
+                    client.uid("STORE", raw_uid, "+FLAGS", "(\\Seen)")
+                except OSError, imaplib.IMAP4.abort:
+                    if mails:
+                        self.log.warning(
+                            "Marking mail read failed mid-poll; delivering fetched mails",
+                            uid=uid,
+                            fetched=len(mails),
+                            exc_info=True,
+                        )
+                        return mails
+                    raise
+                except Exception:
+                    self.log.exception("Marking a mail read failed", uid=uid)
         finally:
             self._imap = None
             with suppress(Exception):
