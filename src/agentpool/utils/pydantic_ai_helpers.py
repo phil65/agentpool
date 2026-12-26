@@ -23,7 +23,6 @@ if TYPE_CHECKING:
     from fsspec.asyn import AsyncFileSystem
     from mcp.types import ToolAnnotations
     from pydantic_ai import (
-        FileUrl,
         MultiModalContent,
         ToolCallPartDelta,
         UserContent,
@@ -125,7 +124,9 @@ def safe_args_as_dict(
         return {"_raw_args": part.args} if part.args else {}
 
 
-def url_from_mime_type(uri: str, mime_type: str | None) -> FileUrl:
+def url_from_mime_type(
+    uri: str, mime_type: str | None
+) -> ImageUrl | AudioUrl | VideoUrl | DocumentUrl:
     """Convert URI to appropriate pydantic-ai URL type based on MIME type."""
     if not mime_type:
         return DocumentUrl(url=uri)
