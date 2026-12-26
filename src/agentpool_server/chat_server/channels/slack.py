@@ -52,10 +52,10 @@ class SlackChannel(ChatChannel):
         from slack_sdk.socket_mode.websockets import SocketModeClient
         from slack_sdk.web.async_client import AsyncWebClient
 
-        web = AsyncWebClient(token=self.config.bot_token.get_secret_value())
+        web = AsyncWebClient(token=self.config.resolved_bot_token())
         auth = await web.auth_test()  # Fails on a bad token: fatal
         self.web, self.bot_user_id = web, auth.get("user_id")
-        client = SocketModeClient(self.config.app_token.get_secret_value(), web_client=web)
+        client = SocketModeClient(self.config.resolved_app_token(), web_client=web)
         client.socket_mode_request_listeners.append(self._on_request)
         await client.connect()  # Reconnects by itself (auto_reconnect_enabled)
         self.log.info("Slack app connected", bot_user_id=self.bot_user_id)
@@ -103,7 +103,7 @@ class SlackChannel(ChatChannel):
             text = re.sub(rf"{re.escape(mention)}\s*", "", text).strip()
         attachments = []
         if files := event.get("files"):
-            token = self.config.bot_token.get_secret_value()
+            token = self.config.resolved_bot_token()
             async with httpx2.AsyncClient(timeout=60.0, follow_redirects=True) as http:
                 for item in files:
                     if not (url := item.get("url_private_download") or item.get("url_private")):
