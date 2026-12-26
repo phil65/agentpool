@@ -61,6 +61,11 @@ def _any_case(text: str) -> str:
     return f"%{re.sub(r'[^\x00-\x7f]', '_', escaped)}%"
 
 
+def _without_nul(text: str) -> str:
+    """``text`` with NUL characters replaced: PostgreSQL can't store them."""
+    return text.replace("\x00", "\N{REPLACEMENT CHARACTER}")
+
+
 class SQLModelProvider(StorageProvider):
     """Storage provider using SQLModel.
 
@@ -145,7 +150,7 @@ class SQLModelProvider(StorageProvider):
                 session_id=message.session_id or "",
                 id=message.message_id,
                 parent_id=message.parent_id,
-                content=str(message.content),
+                content=_without_nul(str(message.content)),
                 role=message.role,
                 name=message.name,
                 model=message.model_name,
@@ -377,7 +382,7 @@ class SQLModelProvider(StorageProvider):
             history = CommandHistory(
                 session_id=session_id,
                 agent_name=agent_name,
-                command=command,
+                command=_without_nul(command),
                 context_type=context_type.__name__ if context_type else None,
                 context_metadata=metadata or {},
             )

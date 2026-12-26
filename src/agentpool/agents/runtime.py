@@ -664,6 +664,9 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
                             )
                             announced = True
                             await self._announce_turn(turn)
+                            if notice := self._storage_notice(effective_session_id):
+                                await resolved_handler(context, notice)
+                                yield notice
                         else:
                             await resolved_handler(context, event)
                         self._record_file_changes(event)
@@ -762,6 +765,17 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
             if (session := self._explicit_session) is not None:
                 session.data.touch()
         await agent.message_sent.emit(final_message)
+
+    def _storage_notice(self, session_id: str | None) -> NoticeEvent | None:
+        """Tell the user when the conversation isn't stored (once, until it is again)."""
+        storage = self.agent.storage if self.agent.enable_db_logging else None
+        if not storage or not session_id or not (failures := storage.untold_failures(session_id)):
+            return None
+        return NoticeEvent(
+            title="This conversation couldn't be saved",
+            severity="warning",
+            description=f"Failing storage: {', '.join(failures)}. The log has the details.",
+        )
 
     async def _stop_backend(self) -> None:
         """Tell the agent's backend to stop a turn that was cancelled from outside.

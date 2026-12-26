@@ -3,6 +3,8 @@
 import asyncio
 from typing import Any
 
+from agentpool import Agent
+from agentpool.agents.events import NoticeEvent
 from agentpool.messaging import ChatMessage
 from agentpool.storage.manager import StorageManager
 from agentpool_config.storage import MemoryStorageConfig
@@ -60,3 +62,22 @@ async def test_providers_are_written_at_once():
     message = ChatMessage[str](content="hi", role="user", session_id="s1")
     await asyncio.wait_for(manager.log_message(message), timeout=5)
     assert first.logged == second.logged == ["hi"]
+
+
+async def test_the_user_is_told_once_that_a_conversation_is_not_saved():
+    """A notice in the turn, not only a log entry; again after a time in which it was."""
+    broken = _Recorder(fail=True)
+    storage = StorageManager(providers=[broken, _Recorder()])
+
+    async def notices(agent: Agent[None]) -> list[str | None]:
+        events = [event async for event in agent.run_stream("hi")]
+        return [e.description for e in events if isinstance(e, NoticeEvent)]
+
+    async with Agent(name="a", model="test", storage=storage) as agent:
+        told = await notices(agent)
+        assert told == ["Failing storage: memory (OSError). The log has the details."]
+        assert await notices(agent) == []
+        broken.fail = False
+        assert await notices(agent) == []
+        broken.fail = True
+        assert await notices(agent) == told
