@@ -67,6 +67,7 @@ from pydantic_ai import (
 )
 from pydantic_ai.messages import LoadCapabilityReturnPart, ToolSearchReturnPart
 
+from agentpool_config.model_configs import BaseModelConfig
 from agentpool_config.model_names import ModelId  # noqa: TC001
 
 
@@ -556,8 +557,8 @@ class Summarize(CompactionStep):
     summarized into a single message while recent ones are kept intact.
     """
 
-    model: ModelId | str = "openai:gpt-4o-mini"
-    """Model to use for summarization."""
+    model: ModelId | str | BaseModelConfig = "openai:gpt-4o-mini"
+    """Model to use for summarization: an id, or a model config (e.g. a model variant)."""
 
     threshold: int = 15
     """Minimum message count before summarization kicks in."""
@@ -584,7 +585,11 @@ class Summarize(CompactionStep):
         # agentpool's model ids (test models, fallbacks, ...), not only pydantic-ai's
         from agentpool.llm import infer_model
 
-        agent = Agent(model=infer_model(self.model))
+        if isinstance(self.model, BaseModelConfig):
+            settings = self.model.get_model_settings()
+            agent = Agent(model=self.model.get_model(), model_settings=settings)
+        else:
+            agent = Agent(model=infer_model(self.model))
         # Generate summary
         prompt = self.summary_prompt.format(conversation=conversation_text)
         result = await agent.run(prompt)

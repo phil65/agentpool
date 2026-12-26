@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from pydantic import TypeAdapter
+from pydantic_ai import ModelRequest, ModelResponse, TextPart, UserPromptPart
 import pytest
 
 from agentpool import AgentPool, AgentsManifest
@@ -36,6 +37,29 @@ async def test_an_agent_uses_its_model_variant() -> None:
     async with AgentPool(manifest) as pool:
         result = await pool.get_agent("a").run("hello")
     assert result.content == "hi"
+
+
+async def test_model_variants_work_in_fallbacks_and_summaries() -> None:
+    """Variant names resolve in a fallback's models and in the summarize step."""
+    manifest = AgentsManifest.model_validate({
+        "model_variants": {"smart": {"type": "test", "custom_output_text": "hi"}},
+        "agents": {"a": {"model": {"type": "fallback", "models": ["smart", "test"]}}},
+        "compaction": {
+            "steps": [{"type": "summarize", "model": "smart", "threshold": 1, "keep_recent": 1}]
+        },
+    })
+    async with AgentPool(manifest) as pool:
+        result = await pool.get_agent("a").run("hello")
+        pipeline = pool.compaction_pipeline
+        assert pipeline is not None
+        messages = await pipeline.apply([
+            ModelRequest(parts=[UserPromptPart("x")]),
+            ModelResponse(parts=[TextPart("y")]),
+        ])
+    assert result.content == "hi"
+    summary = messages[0].parts[0]
+    assert isinstance(summary, UserPromptPart)
+    assert summary.content == "[Conversation Summary]\nhi"
 
 
 def test_a_job_defaults_to_text_and_takes_imported_tools() -> None:

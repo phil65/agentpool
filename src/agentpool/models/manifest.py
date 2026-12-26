@@ -26,6 +26,7 @@ from agentpool_config.mcp_server import BaseMCPServerConfig, MCPServerConfig
 from agentpool_config.model_configs import (
     AnyModelConfig,
     BaseSettingsModelConfig,
+    FallbackModelConfig,
     StringModelConfig,
 )
 from agentpool_config.observability import ObservabilityConfig
@@ -442,7 +443,8 @@ class AgentsManifest(Schema):
         A variant name (plain, or as a string model config: agent configs wrap their
         model strings) resolves to the variant; settings the string config sets apply on
         top of the variant's, if the variant takes settings. Other strings become a
-        StringModelConfig; other configs are returned unchanged.
+        StringModelConfig. The models of a fallback (inline, or a variant) are resolved
+        the same way; other configs are returned unchanged.
 
         Args:
             model: Model identifier, variant name, or config
@@ -450,17 +452,33 @@ class AgentsManifest(Schema):
         Returns:
             AnyModelConfig
         """
+        return self._resolve_model(model, frozenset())
+
+    def _resolve_model(
+        self, model: AnyModelConfig | str, expanded: frozenset[str]
+    ) -> AnyModelConfig:
+        """Resolve a model; names of variants being expanded are taken as model ids."""
         match model:
-            case str() if model in self.model_variants:
-                return self.model_variants[model]
+            case str() if model in self.model_variants and model not in expanded:
+                variant = self.model_variants[model]
+                if isinstance(variant, FallbackModelConfig):
+                    return self._resolve_model(variant, expanded | {model})
+                return variant
             case str():
                 return StringModelConfig(identifier=model)
-            case StringModelConfig(identifier=name) if name in self.model_variants:
+            case StringModelConfig(identifier=name) if (
+                name in self.model_variants and name not in expanded
+            ):
                 variant = self.model_variants[name]
+                if isinstance(variant, FallbackModelConfig):
+                    return self._resolve_model(variant, expanded | {name})
                 settings = model.model_dump(exclude={"type", "identifier"}, exclude_unset=True)
                 if settings and isinstance(variant, BaseSettingsModelConfig):
                     return variant.model_copy(update=settings)
                 return variant
+            case FallbackModelConfig(models=models):
+                resolved = [self._resolve_model(m, expanded) for m in models]
+                return model.model_copy(update={"models": resolved})
             case _:
                 return model
 
@@ -610,7 +628,20 @@ class AgentsManifest(Schema):
         """
         if self.compaction is None:
             return None
-        return self.compaction.build()
+        from agentpool.messaging.compaction import Summarize, WhenMessageCountExceeds
+
+        pipeline = self.compaction.build()
+        for step in pipeline.steps:
+            inner = step
+            while isinstance(inner, WhenMessageCountExceeds):
+                inner = inner.step
+            if (
+                isinstance(inner, Summarize)
+                and isinstance(inner.model, str)
+                and inner.model in self.model_variants
+            ):
+                inner.model = self.resolve_model(inner.model)
+        return pipeline
 
     # @model_validator(mode="after")
     # def validate_response_types(self) -> AgentsManifest:
