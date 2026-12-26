@@ -398,7 +398,7 @@ def _parse_ripgrep_json_output(
     - "summary": final statistics
     """
     entries: list[dict[str, Any]] = []
-    for line in stdout.splitlines():
+    for line in file_lines(stdout):
         if not line.strip():
             continue
         try:
@@ -469,7 +469,7 @@ def _parse_gnu_grep_output(
     line_pattern = re.compile(r"^(.*?)\0(\d+)([:-])(.*)$")
     entries = [
         {"path": path, "line": int(line_num), "content": content, "is_match": sep == ":"}
-        for line in stdout.splitlines()
+        for line in file_lines(stdout)
         if line.strip() and line != "--" and (match := line_pattern.match(line))
         for path, line_num, sep, content in [match.groups()]
     ]

@@ -47,6 +47,18 @@ async def test_subprocess_grep_searches_a_single_file(project: Path, backend: An
     assert f"| {path} | 3 | after |" in result["matches"]
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("separator", ["\f", "\x85", "\u2028"])
+async def test_subprocess_grep_shows_whole_lines(tmp_path: Path, backend: Any, separator: str):
+    """Only a line feed ends a line, also in the output of ripgrep and grep."""
+    file = tmp_path / "data.txt"
+    file.write_bytes(f"first\nneedle{separator}end\n".encode())
+    async with LocalExecutionEnvironment() as env:
+        result = await grep_with_subprocess(env, "needle", str(file), backend=backend)
+    assert result["match_count"] == 1
+    assert f"needle{separator}end |" in result["matches"]
+
+
 async def test_fsspec_grep_searches_a_single_file(project: Path):
     path = str(project / "app.py")
     result = await grep_with_fsspec(to_async_fs(LocalFileSystem()), "needle", path)
