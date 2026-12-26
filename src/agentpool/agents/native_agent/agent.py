@@ -294,9 +294,6 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
         aggregating_provider = self.mcp.get_aggregating_provider()
         self.tools.add_provider(aggregating_provider)
         # Override conversation with Agent-specific MessageHistory (with storage, etc.)
-        resources = list(resources)
-        if knowledge:
-            resources.extend(knowledge.get_resources())
         manifest = agent_pool.manifest if agent_pool else AgentsManifest()
         effective_storage = self.storage or StorageManager()
         self.conversation = MessageHistory(
@@ -304,6 +301,7 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
             converter=ConversionManager(config=manifest.conversion),
             session_config=memory_cfg,
             resources=resources,
+            knowledge=knowledge,
         )
         self.model_settings = model_settings
         if isinstance(model, str):

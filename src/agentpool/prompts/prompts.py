@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import field
 import inspect
 import os
+import re
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Self, assert_never
 
 from pydantic import ConfigDict, Field
@@ -151,6 +152,29 @@ class BasePrompt(Schema):
         raise NotImplementedError
 
 
+def _format_text(text: str, arguments: dict[str, Any]) -> str:
+    """Substitute named arguments without interpreting JSON examples as fields."""
+    # Keep working templates, including escaped braces and format specifications.
+    try:
+        return text.format(**arguments)
+    except KeyError, IndexError, ValueError:
+        if not arguments:
+            return text
+
+    def replace(match: re.Match[str]) -> str:
+        if match["escaped"]:
+            return f"{{{match['escaped']}}}"
+        if match["name"] not in arguments:
+            return match[0]
+        try:
+            return match[0].format(**arguments)
+        except ValueError:  # Code, such as `{name: string}`
+            return match[0]
+
+    pattern = r"\{\{(?P<escaped>\w+)\}\}|\{(?P<name>\w+)(?:![rsa])?(?::[^{}]*)?\}"
+    return re.sub(pattern, replace, text)
+
+
 class StaticPrompt(BasePrompt):
     """Static prompt defined by message list."""
 
@@ -214,16 +238,16 @@ class StaticPrompt(BasePrompt):
             match msg.content:
                 case str():
                     content: MessageContent | list[MessageContent] = MessageContent(
-                        type="text", content=msg.content.format(**args)
+                        type="text", content=_format_text(msg.content, args)
                     )
                 case MessageContent() if msg.content.type == "text":
-                    msg_content = msg.content.content.format(**args)
+                    msg_content = _format_text(msg.content.content, args)
                     content = MessageContent(type="text", content=msg_content)
                 case list():
                     content = [
                         MessageContent(
                             type=item.type,
-                            content=item.content.format(**args)
+                            content=_format_text(item.content, args)
                             if item.type == "text"
                             else item.content,
                             alt_text=item.alt_text,
@@ -570,11 +594,7 @@ class FilePrompt(BasePrompt):
             env = Environment(autoescape=True, undefined="silent", trim_blocks=False)
             content = env.render_string(content, **args)
         else:
-            # Use simple string formatting
-            try:
-                content = content.format(**args)
-            except KeyError as exc:
-                raise ValueError(f"Missing argument in template: {exc}") from exc
+            content = _format_text(content, args)
         msg_content = MessageContent(type="text", content=content)
         return [PromptMessage(role="user", content=msg_content)]
 

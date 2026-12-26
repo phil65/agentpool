@@ -9,8 +9,14 @@ icon: material/database
 ---
 
 Knowledge defines context sources that are loaded when the agent starts: files and URLs
-(`paths`) and prompts (`prompts`) whose content is added to the agent's context. Resources that
-tools read on demand are configured separately (see [Resources](resources.md)).
+(`paths`) and prompts (`prompts`). The agent reads them once and includes their content in
+the first request of each new pool session, including sessions created by `serve-api`.
+Resuming or forking a conversation keeps the knowledge in its history.
+
+Set `convert_to_markdown: true` to convert documents with the configured converters.
+Plain text and Markdown prompts can include literal JSON alongside named arguments
+such as `{name}`. Resources that tools read on demand are configured separately
+(see [Resources](resources.md)).
 
 ```yaml
 agents:
