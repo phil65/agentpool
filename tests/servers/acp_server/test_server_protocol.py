@@ -804,6 +804,61 @@ async def test_acp_sessions_record_the_definition_version(server: AgentPoolACPAg
     assert stored.metadata.get("protocol") == "acp"  # The server's record is kept
 
 
+async def test_fork_is_only_advertised_by_a_capable_default_agent(
+    server: AgentPoolACPAgent,
+) -> None:
+    """An ACP agent cannot fork the remote conversation."""
+    from agentpool.agents.acp_agent.acp_agent import ACPAgent
+
+    native = await server.initialize(_init_req())
+    assert isinstance(native.capabilities, v2.AgentCapabilities)
+    assert isinstance(native.capabilities.session, v2.SessionCapabilities)
+    assert v2.is_set(native.capabilities.session.fork)
+
+    server.default_agent = ACPAgent(name="remote", command="true", agent_pool=server.agent_pool)
+    remote = await server.initialize(_init_req())
+    assert isinstance(remote.capabilities, v2.AgentCapabilities)
+    assert isinstance(remote.capabilities.session, v2.SessionCapabilities)
+    assert not v2.is_set(remote.capabilities.session.fork)
+
+
+@pytest.mark.parametrize("closed", [False, True])
+async def test_fork_rejects_a_source_without_native_fork(
+    server: AgentPoolACPAgent, closed: bool
+) -> None:
+    """The default may support forks even when the source's agent cannot."""
+    from agentpool.agents.acp_agent.acp_agent import ACPAgent
+
+    pool = server.agent_pool
+    pool.register("remote", ACPAgent(name="remote", command="true", agent_pool=pool))
+    sid = await _new_session(server)
+    source = server.session_manager.get_session(sid)
+    assert source is not None
+    await source.switch_active_agent("remote")
+    if closed:
+        await server.close_session(v2.CloseSessionRequest(session_id=sid))
+
+    with pytest.raises(RequestError) as exc_info:
+        await server.fork_session(v2.ForkSessionRequest(session_id=sid, cwd="/tmp"))
+
+    assert exc_info.value.code == -32600
+    assert "remote" in str(exc_info.value.data)
+    assert await server.session_manager.list_sessions() == [sid]
+
+
+async def test_failed_backend_fork_does_not_create_a_blank_session(
+    server: AgentPoolACPAgent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sid = await _new_session(server)
+    monkeypatch.setattr(server.default_agent, "_fork_backend", AsyncMock(side_effect=ValueError))
+
+    with pytest.raises(RequestError) as exc_info:
+        await server.fork_session(v2.ForkSessionRequest(session_id=sid, cwd="/tmp"))
+
+    assert exc_info.value.code == -32600
+    assert await server.session_manager.list_sessions() == [sid]
+
+
 async def test_fork_session_rejects_unissued_cursor_id(server: AgentPoolACPAgent) -> None:
     """Forking with a cursorId the server never issued must fail with -32602."""
     session_id = await _new_session(server)

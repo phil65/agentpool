@@ -89,6 +89,22 @@ async def test_team_task_results(team: str, expected: str, *, background: bool) 
             assert result == expected
 
 
+async def test_background_task_names_its_own_output_tool() -> None:
+    from agentpool_config.toolsets import SubagentToolsetConfig
+
+    worker = Agent(name="worker", model=TestModel(custom_output_text="done"))
+    async with await _pool(worker, SubagentTools()) as pool:
+        boss = pool.get_agent("boss")
+        assert isinstance(boss, Agent)
+        boss.tools.add_provider(SubagentToolsetConfig(namespace="team").get_provider())
+        ctx = _context(boss, pool.sessions.create("boss"))
+        task = await boss.tools.get_tool("team_task")
+        told = await task.run(
+            ctx=ctx, agent_or_team="worker", prompt="work", description="Job", async_mode=True
+        )
+        assert "team_read_task_output tool" in told
+
+
 async def test_list_and_read_while_it_runs_and_after() -> None:
     release, tools = asyncio.Event(), SubagentTools()
     async with await _pool(_worker(release), tools) as pool:

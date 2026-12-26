@@ -23,6 +23,7 @@ from agentpool.agents.native_agent import Agent
 from agentpool.log import get_logger
 from agentpool_server import BaseServer
 from agentpool_server.base import is_loopback_host
+from agentpool_server.openai_api_server.answer import answer_text
 from agentpool_server.openai_api_server.compaction import compact_context
 from agentpool_server.openai_api_server.completions.helpers import (
     completion_usage,
@@ -391,7 +392,7 @@ class OpenAIAPIServer(BaseServer):
             raise ApiError(500, f"Error: {e!s}", error_type="model_error") from e
         if response is None:
             return Response(status_code=CLIENT_LEFT)
-        message = ChatCompletionMessage(role="assistant", content=str(response.content))
+        message = ChatCompletionMessage(role="assistant", content=answer_text(response.content))
         completion_response = ChatCompletion(
             id=f"chatcmpl-{response.message_id}",
             object="chat.completion",

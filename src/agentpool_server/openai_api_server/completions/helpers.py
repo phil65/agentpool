@@ -14,6 +14,7 @@ from agentpool.agents.events import (
     ToolCallStartEvent,
 )
 from agentpool.log import get_logger
+from agentpool_server.openai_api_server.answer import answer_text
 from agentpool_server.openai_api_server.errors import error_body
 
 
@@ -93,11 +94,14 @@ async def stream_response(
     try:
         yield _chunk({"role": "assistant"})
         announced: set[str] = set()
+        streamed_text = False
         async for event in turn.run_stream(prompt):
             match event:
                 case PartStartEvent(part=TextPart(content=delta)) if delta:
+                    streamed_text = True
                     yield _chunk({"content": delta})
                 case PartDeltaEvent(delta=TextPartDelta(content_delta=delta)) if delta:
+                    streamed_text = True
                     yield _chunk({"content": delta})
                 # Canonical tool lifecycle (all agent types); repeated starts only update
                 case ToolCallStartEvent(tool_call_id=tc_id, tool_name=name, raw_input=args) if (
@@ -114,6 +118,9 @@ async def stream_response(
                     yield _chunk({"content": event.format()})
                 case StreamCompleteEvent(message=message):
                     usage = message.usage
+                    # A structured answer never arrives as text events: it is sent here, as JSON
+                    if not isinstance(message.content, str) and not streamed_text:
+                        yield _chunk({"content": answer_text(message.content)})
     except Exception as e:
         logger.exception("Error during streaming response")
         body = error_body(str(e), "model_error")
