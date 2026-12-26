@@ -28088,6 +28088,22 @@
             "http://localhost:8080"
           ],
           "title": "Base URL override"
+        },
+        "headers": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Headers for API operations. Values can reference environment variables with ``${VAR}``.",
+          "title": "HTTP headers"
         }
       },
       "required": [
