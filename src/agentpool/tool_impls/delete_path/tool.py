@@ -1,8 +1,9 @@
 """Delete path tool implementation."""
 
 from dataclasses import dataclass
+import glob
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from agentpool.agents.context import AgentContext  # noqa: TC001
 from agentpool.log import get_logger
@@ -17,6 +18,27 @@ if TYPE_CHECKING:
 
 
 logger = get_logger(__name__)
+
+
+@runtime_checkable
+class _SupportsRmdir(Protocol):
+    async def _rmdir(self, path: str) -> None: ...
+
+
+async def _delete_literal_directory(fs: AsyncFileSystem, path: str, *, recursive: bool) -> None:
+    """Delete a directory without reading any name in it as a glob pattern."""
+    if recursive:
+        for entry in await fs._ls(path, detail=True):
+            if entry["type"] == "directory" and not entry.get("islink"):
+                await _delete_literal_directory(fs, entry["name"], recursive=True)
+            else:
+                await fs._rm_file(entry["name"])
+    # Directories which only exist as a path prefix are gone together with their files
+    if await fs._exists(path):
+        if isinstance(fs, _SupportsRmdir):
+            await fs._rmdir(path)
+        else:
+            await fs._rm(glob.escape(path), recursive=recursive)
 
 
 @dataclass
@@ -105,6 +127,10 @@ class DeletePathTool(Tool[dict[str, Any]]):
                 await ctx.events.file_operation("delete", path=path, success=False, error=msg)
                 return {"error": msg}
 
+            # fsspec's _rm takes the path for a glob pattern, so names like "[id].tsx"
+            # must not be passed to it: it would delete the files matching the pattern.
+            is_pattern = glob.escape(path) != path
+
             if path_type == "directory":
                 if not recursive:
                     try:
@@ -124,9 +150,23 @@ class DeletePathTool(Tool[dict[str, Any]]):
                     except OSError, ValueError:
                         pass  # Continue with deletion attempt
 
-                await fs._rm(path, recursive=recursive)
+                if not is_pattern:
+                    await fs._rm(path, recursive=recursive)
+                elif info.get("islink"):
+                    await fs._rm_file(path)
+                else:
+                    await _delete_literal_directory(fs, path, recursive=recursive)
+            elif is_pattern:
+                await fs._rm_file(path)
             else:  # It's a file
                 await fs._rm(path)
+
+            if is_pattern and await fs._exists(path):
+                error_msg = f"Path still exists after deletion: {path}"
+                await ctx.events.file_operation(
+                    "delete", path=path, success=False, error=error_msg
+                )
+                return {"error": error_msg}
 
         except Exception as e:  # noqa: BLE001
             await ctx.events.file_operation("delete", path=path, success=False, error=str(e))
