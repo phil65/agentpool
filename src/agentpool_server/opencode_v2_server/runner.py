@@ -7,6 +7,7 @@ existing conversations, ``start_new_session`` for new ones) before running it.
 """
 
 import asyncio
+from collections import deque
 import contextlib
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -259,6 +260,12 @@ class SessionRunner:
         """Converter of a turn the agent took on its own, while it runs."""
         self._background_done = asyncio.Event()
         self._background_done.set()
+        self._in_turn = False
+        """Whether an item of the inbox is being worked on."""
+        self._background_events: deque[RichAgentStreamEvent[Any]] = deque()
+        """Those still to handle: they wait while a turn of ours runs."""
+        self._handling = asyncio.Lock()
+        """Held while they are handled, one after the other."""
 
     def _job_changed(self, job: JobShell | JobSubagent) -> None:
         self.session.emit_sink(ExperimentalJobUpdated, ExperimentalJobUpdatedData(info=job))
@@ -286,12 +293,25 @@ class SessionRunner:
     async def on_background_event(self, event: RichAgentStreamEvent[Any]) -> None:
         """An event the session's agent produced between turns.
 
+        Also those it emits as a turn of ours ends: they are handled after that.
+        """
+        self._background_events.append(event)
+        await self._handle_background_events()
+
+    async def _handle_background_events(self) -> None:
+        async with self._handling:
+            while self._background_events and not self._in_turn:
+                await self._handle_background_event(self._background_events.popleft())
+
+    async def _handle_background_event(self, event: RichAgentStreamEvent[Any]) -> None:
+        """Show an event that belongs to no turn of ours.
+
         A turn the agent took on its own (Claude Code reacting to a finished background
         task) is framed by ``RunStartedEvent`` / ``StreamCompleteEvent`` and becomes an
         execution of the session, like an OpenCode wake. Other events update the session's
         tasks; notices are shown as toasts.
         """
-        if await self.children.observe(event, self._background or self.converter):
+        if await self.children.observe(event, self._background):
             self.tasks.observe(event)
             return
         self.tasks.observe(event)
@@ -314,7 +334,7 @@ class SessionRunner:
                 pass
 
     async def _begin_background_turn(self, agent_name: str | None) -> None:
-        if self._background is not None or self.running:
+        if self._background is not None:
             return
         node = self.catalog.get_node(agent_name) if agent_name else self._current_node()
         if node is None:
@@ -551,22 +571,35 @@ class SessionRunner:
             item = self._next_item()
             if item is None:
                 return
-            work = (
-                self._compact(item)
-                if isinstance(item, SessionInboxCompaction)
-                else self._execute(item)
-            )
+            work = self._work_on(item)
             self._run_task = asyncio.create_task(work, name=f"v2-turn-{self.session.id}")
             try:
                 await self._run_task
             finally:
                 self._run_task = None
                 self._interrupt_reason = None
+            await self._handle_background_events()
             if self.on_turn_finished is not None:
                 try:
                     await self.on_turn_finished(self.session)
                 except Exception:  # The turn itself is done: go on with the inbox
                     logger.exception("Saving the session failed", session_id=self.session.id)
+
+    async def _work_on(
+        self, item: SessionInboxUser | SessionInboxSynthetic | SessionInboxCompaction
+    ) -> None:
+        while not self._in_turn:
+            # A turn the agent took on its own finishes first (the agent waits for it anyway)
+            await self._background_done.wait()
+            async with self._handling:
+                self._in_turn = self._background_done.is_set()
+        try:
+            if isinstance(item, SessionInboxCompaction):
+                await self._compact(item)
+            else:
+                await self._execute(item)
+        finally:
+            self._in_turn = False
 
     def _status(self, busy: bool) -> None:
         status = SessionStatusBusy() if busy else SessionStatusIdle()
@@ -595,8 +628,6 @@ class SessionRunner:
 
     async def _execute(self, item: SessionInboxUser | SessionInboxSynthetic) -> None:
         session = self.session
-        # A turn the agent took on its own finishes first (the agent waits for it anyway)
-        await self._background_done.wait()
         has_history = any(isinstance(m, SessionMessageUser) for m in session.projection.messages)
         session.emit(SessionExecutionStarted, SessionExecutionStartedData(session_id=session.id))
         self._status(busy=True)

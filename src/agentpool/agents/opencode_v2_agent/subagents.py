@@ -146,6 +146,8 @@ class V2Subagents:
                 call = tracker.tool_call(data.id)
             case _:
                 return
+        if data.session_id != tracker.session_id:  # Call IDs are only unique per session
+            return
         if call is None or call.name != _SUBAGENT_TOOL:
             return
         match data.metadata:
@@ -226,6 +228,8 @@ class V2Subagents:
                 finish_reason=tracker.finish_reason,
             )
             yield child.wrap(StreamCompleteEvent(message=message))
+        child.text.clear()
+        tracker.forget_tools()
         # Not wrapped: who started it may be idle by now
         yield TaskFinishedEvent(
             task_id=child.session_id, status=outcome, summary=child.error or text or None

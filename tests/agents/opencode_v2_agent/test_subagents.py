@@ -1,11 +1,14 @@
 """OpenCode's own ``subagent`` tool: its sessions within the one that called it (#149)."""
 
 import asyncio
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 
 import httpx2
+from pydantic import TypeAdapter
 
 from agentpool.agents.events import (
+    NoticeEvent,
     PartDeltaEvent,
     PartStartEvent,
     StreamCompleteEvent,
@@ -14,19 +17,40 @@ from agentpool.agents.events import (
     TaskStartedEvent,
     UserMessageEvent,
 )
+from agentpool.agents.opencode_v2_agent.events import V2EventTracker
+from agentpool.agents.opencode_v2_agent.inbox import V2Inbox
+from agentpool.agents.opencode_v2_agent.subagents import V2Subagents
 from agentpool_server.opencode_v2_server.event_store import EventStore
 from agentpool_server.opencode_v2_server.server import create_app
+from opencode_v2_sdk.models import V2Event
 from tests.agents.opencode_v2_agent.test_external_prompts import _agent
 from tests.agents.opencode_v2_agent.test_opencode_v2_agent import _FakeV2Server
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import AsyncIterator, Callable
     from pathlib import Path
 
     import pytest
 
     from agentpool.agents.base_agent import BaseAgent
+    from agentpool.agents.opencode_v2_agent import OpenCodeV2Agent
+
+
+def _raw_event(number: int, session_id: str, kind: str, data: dict[str, Any]) -> dict[str, Any]:
+    event: dict[str, Any] = {
+        "id": f"evt_{number}",
+        "created": 1000,
+        "type": f"session.{kind}",
+        "data": {"sessionID": session_id, **data},
+    }
+    if kind not in ("text.delta", "tool.progress"):  # Those have no sequence number
+        event["durable"] = {"aggregateID": session_id, "seq": number}
+    return event
+
+
+def _event(session_id: str, kind: str, **data: Any) -> Any:
+    return TypeAdapter[Any](V2Event).validate_python(_raw_event(1, session_id, kind, data))
 
 
 class _Server(_FakeV2Server):
@@ -38,15 +62,7 @@ class _Server(_FakeV2Server):
 
     def push(self, session_id: str, kind: str, **data: Any) -> None:
         self.sequence += 1
-        event: dict[str, Any] = {
-            "id": f"evt_{self.sequence}",
-            "created": 1000,
-            "type": f"session.{kind}",
-            "data": {"sessionID": session_id, **data},
-        }
-        if kind not in ("text.delta", "tool.progress"):  # Those have no sequence number
-            event["durable"] = {"aggregateID": session_id, "seq": self.sequence}
-        self.push_event(event)
+        self.push_event(_raw_event(self.sequence, session_id, kind, data))
 
     def text(self, session_id: str, text: str) -> None:
         self.push(session_id, "text.delta", assistantMessageID="msg_a", ordinal=0, delta=text)
@@ -305,6 +321,35 @@ async def test_a_subagents_end_is_not_lost_with_the_turn() -> None:
     assert background == ["1 call_1 found it", "1 call_1 complete: found it", end]
 
 
+async def test_a_turn_right_after_one_cut_short_is_shown() -> None:
+    def script(server: _Server) -> None:
+        server.call_subagent("ses_1", "call_2", "ses_late", "look there")
+        server.end("ses_1")
+        server.begin("ses_1")
+        server.text("ses_1", "woken")
+        server.end("ses_1")
+
+    background = await _paused_run(script, stop=True, until="complete: woken")
+    assert background == ["start ses_late", "woken", "complete: woken"]
+
+
+async def test_nested_subagents_go_on_after_a_turn_cut_short() -> None:
+    def script(server: _Server) -> None:
+        server.call_subagent("ses_child", "call_2", "ses_nested", "look closer")
+        server.begin("ses_nested", "msg_call_2")
+        server.text("ses_nested", "deep")
+        server.end("ses_nested")
+
+    end = "finish ses_nested completed: deep"
+    background = await _paused_run(script, stop=True, until=end)
+    assert background == [
+        "1 call_1 start ses_nested",
+        "2 call_2 deep",
+        "2 call_2 complete: deep",
+        end,
+    ]
+
+
 async def test_messages_to_a_subagent_of_another_clients_turn() -> None:
     server = _Server()
     background: list[Any] = []
@@ -332,70 +377,165 @@ async def test_messages_to_a_subagent_of_another_clients_turn() -> None:
     assert sent[-1] == "also there"
 
 
+async def test_events_keep_their_order_after_a_sessions_last_task() -> None:
+    """Its runtime stays until what the run left is out: what comes meanwhile follows."""
+    async with _agent(_Server()) as agent, asyncio.timeout(10):
+        assert agent.agent_pool is not None
+        session = agent.agent_pool.sessions.create("oc")
+        seen: list[Any] = []
+
+        async def watch(background: BaseAgent.BackgroundEvent) -> None:
+            seen.append(background.event)
+            if isinstance(background.event, TaskFinishedEvent):
+                with agent.use_session(session):
+                    await agent.emit_event(NoticeEvent(title="newer"))
+
+        agent.background_event.connect(watch)
+        runtime = agent.runtime(session)
+        started = TaskStartedEvent(task_id="t", kind="agent", description="", background=True)
+        runtime.track_task(started)
+        runtime.events.put_nowait(TaskFinishedEvent(task_id="t", status="completed"))
+        runtime.events.put_nowait(NoticeEvent(title="older"))
+        async with runtime._turn_lock:  # As at the end of a run
+            await runtime._emit_late_events(session.session_id, completed=True)
+        titles = [event.title for event in seen if isinstance(event, NoticeEvent)]
+        assert titles == ["older", "newer"]
+
+
+def test_call_ids_are_only_unique_per_session() -> None:
+    def tracker(session_id: str) -> V2EventTracker:
+        return V2EventTracker(
+            session_id=session_id, agent_name="oc", message_id="m", directory="/", inbox=V2Inbox()
+        )
+
+    ours, others = tracker("ses_1"), tracker("ses_2")
+    subagents = V2Subagents()
+    call = {"assistantMessageID": "msg_a", "id": "call_1"}
+    events = [
+        _event(session_id, kind, **call, **data)
+        for session_id in ("ses_1", "ses_2")
+        for kind, data in (
+            ("tool.input.started", {"name": "subagent"}),
+            ("tool.called", {"input": {"agent": "explore"}, "executed": False}),
+        )
+    ]
+    events.append(_event("ses_2", "tool.progress", **call, metadata={"sessionID": "ses_other"}))
+    for event in events:
+        list(subagents.handle(event, ours))
+    assert subagents.children == {}
+    for event in events:
+        list(subagents.handle(event, others))
+    assert list(subagents.children) == ["ses_other"]
+
+
+@asynccontextmanager
+async def _served(
+    agent: OpenCodeV2Agent[Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[tuple[httpx2.AsyncClient, str]]:
+    """A client of ``serve-opencode`` for ``agent``, and the URL of a session there."""
+    monkeypatch.delenv("OPENCODE_PASSWORD", raising=False)
+    monkeypatch.delenv("OPENCODE_SERVER_PASSWORD", raising=False)
+    assert agent.agent_pool is not None
+    store = EventStore(tmp_path / "events")
+    app = create_app(agent.agent_pool, working_dir=str(tmp_path), store=store)
+    transport = httpx2.ASGITransport(app=app)
+    async with (
+        app.router.lifespan_context(app),
+        httpx2.AsyncClient(transport=transport, base_url="http://test") as client,
+    ):
+        created = await client.post("/api/session", json={})
+        yield client, f"/api/session/{created.json()['data']['id']}"
+
+
+async def test_a_served_session_shows_the_turn_right_after_ours(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = _Server()
+
+    async def ending(turn: Any) -> None:
+        await asyncio.sleep(0.1)  # The next one starts before ours is through
+
+    async with (
+        _agent(server) as agent,
+        _served(agent, tmp_path, monkeypatch) as (client, url),
+        asyncio.timeout(10),
+    ):
+        agent.turn_completed.connect(ending)
+        await client.post(f"{url}/prompt", json={"text": "go"})
+        while not any(p.endswith("/prompt") for _, p, _ in server.calls):
+            await asyncio.sleep(0.01)
+        for text in ("ours", "woken"):
+            server.begin("ses_1")
+            server.text("ses_1", text)
+            server.end("ses_1")
+        answers: list[str] = []
+        while answers != ["ours", "woken"]:
+            await asyncio.sleep(0.01)
+            messages = (await client.get(f"{url}/message")).json()["data"]
+            answers = [
+                part["text"]
+                for message in reversed(messages)
+                if message["type"] == "assistant"
+                for part in message["content"]
+            ]
+
+
 async def test_served_session_has_the_subagents_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The card links the child from the start; the child has the prompt and the answers."""
-    monkeypatch.delenv("OPENCODE_PASSWORD", raising=False)
-    monkeypatch.delenv("OPENCODE_SERVER_PASSWORD", raising=False)
     server = _Server()
-    async with _agent(server) as agent, asyncio.timeout(20):
-        assert agent.agent_pool is not None
-        store = EventStore(tmp_path / "events")
-        app = create_app(agent.agent_pool, working_dir=str(tmp_path), store=store)
-        transport = httpx2.ASGITransport(app=app)
-        async with (
-            app.router.lifespan_context(app),
-            httpx2.AsyncClient(transport=transport, base_url="http://test") as client,
-        ):
+    async with (
+        _agent(server) as agent,
+        _served(agent, tmp_path, monkeypatch) as (client, url),
+        asyncio.timeout(20),
+    ):
 
-            async def data(path: str) -> Any:
-                response = await client.get(path)
-                assert response.is_success, response.text
-                return response.json()["data"]
+        async def data(path: str) -> Any:
+            response = await client.get(path)
+            assert response.is_success, response.text
+            return response.json()["data"]
 
-            created = await client.post("/api/session", json={})
-            session_id = created.json()["data"]["id"]
-            url = f"/api/session/{session_id}"
-            await client.post(f"{url}/prompt", json={"text": "go"})
-            while not any(p.endswith("/prompt") for _, p, _ in server.calls):
-                await asyncio.sleep(0.01)
-            server.begin("ses_1")
-            server.call_subagent("ses_1", "call_1", "ses_child", "look")
-            server.end("ses_1")
-            await client.post(f"/api/experimental/session/{session_id}/wait")
+        session_id = url.rsplit("/", 1)[-1]
+        await client.post(f"{url}/prompt", json={"text": "go"})
+        while not any(p.endswith("/prompt") for _, p, _ in server.calls):
+            await asyncio.sleep(0.01)
+        server.begin("ses_1")
+        server.call_subagent("ses_1", "call_1", "ses_child", "look")
+        server.end("ses_1")
+        await client.post(f"/api/experimental/session/{session_id}/wait")
 
-            [tool] = [
-                part
-                for message in await data(f"{url}/message")
-                if message["type"] == "assistant"
-                for part in message["content"]
-                if part["type"] == "tool"
+        [tool] = [
+            part
+            for message in await data(f"{url}/message")
+            if message["type"] == "assistant"
+            for part in message["content"]
+            if part["type"] == "tool"
+        ]
+        assert tool["state"]["status"] == "completed"
+        assert tool["state"]["metadata"]["sessionID"] == "ses_child"
+        assert (await data("/api/session/ses_child"))["parentID"] == session_id
+
+        server.begin("ses_child", "msg_call_1")  # After the turn of its parent
+        server.text("ses_child", "one")
+        server.end("ses_child")
+        server.begin("ses_child")
+        server.text("ses_child", "two")
+        server.end("ses_child")
+
+        async def transcript() -> list[str]:
+            return [
+                message["text"]
+                if message["type"] == "user"
+                else "".join(part["text"] for part in message["content"])
+                for message in reversed(await data("/api/session/ses_child/message"))
+                if message["type"] != "idle"
             ]
-            assert tool["state"]["status"] == "completed"
-            assert tool["state"]["metadata"]["sessionID"] == "ses_child"
-            assert (await data("/api/session/ses_child"))["parentID"] == session_id
 
-            server.begin("ses_child", "msg_call_1")  # After the turn of its parent
-            server.text("ses_child", "one")
-            server.end("ses_child")
-            server.begin("ses_child")
-            server.text("ses_child", "two")
-            server.end("ses_child")
+        while (await transcript())[-1] != "two":
+            await asyncio.sleep(0.01)
+        assert await transcript() == ["look", "one", "two"]
 
-            async def transcript() -> list[str]:
-                return [
-                    message["text"]
-                    if message["type"] == "user"
-                    else "".join(part["text"] for part in message["content"])
-                    for message in reversed(await data("/api/session/ses_child/message"))
-                    if message["type"] != "idle"
-                ]
-
-            while (await transcript())[-1] != "two":
-                await asyncio.sleep(0.01)
-            assert await transcript() == ["look", "one", "two"]
-
-            response = await client.post(f"{url}/background")
-            assert response.status_code == 503  # The fake server has no such route
-            assert ("POST", "/api/session/ses_1/background", None) in server.calls
+        response = await client.post(f"{url}/background")
+        assert response.status_code == 503  # The fake server has no such route
+        assert ("POST", "/api/session/ses_1/background", None) in server.calls

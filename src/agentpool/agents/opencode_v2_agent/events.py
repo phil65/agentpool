@@ -579,6 +579,10 @@ class V2EventTracker:
                     error=data.error.message,
                 )
 
+    def forget_tools(self) -> None:
+        """Free the tool calls (with their inputs) of an execution that is over."""
+        self._tools.clear()
+
     def flush_open_tools(self) -> Iterator[RichAgentStreamEvent[Any]]:
         """Close any tool calls started during the turn that never reached completion."""
         for state in list(self._tools.values()):

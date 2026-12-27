@@ -713,10 +713,12 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
         if self.active_runs or self.draining:
             return
         self.draining = True
+        cut_short = 0 if completed else self.events.qsize()  # Later ones aren't the run's
         try:
             while not self.active_runs and not self.events.empty():
                 queued = self.events.get_nowait()
-                if not completed and of_foreground_task(self.tasks, queued):
+                cut_short -= 1
+                if cut_short >= 0 and of_foreground_task(self.tasks, queued):
                     continue
                 self.track_task(queued)
                 late = self.agent.BackgroundEvent(
@@ -729,7 +731,7 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
     def track_task(self, event: RichAgentStreamEvent[Any]) -> None:
         """Record a task event; drop this runtime once its last task ends between turns."""
         track_task(self.tasks, event, self.session.session_id)
-        if not self.is_default and self.idle:
+        if not self.is_default and self.idle and not self.running:
             self.agent._runtimes.pop(self.session.session_id, None)
 
     def _record_file_changes(self, event: RichAgentStreamEvent[Any]) -> None:

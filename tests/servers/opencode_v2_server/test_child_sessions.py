@@ -537,7 +537,6 @@ async def test_a_task_that_ends_while_its_child_opens(
 ) -> None:
     """Its events come through the turn and as background events at once."""
     from agentpool.agents.events import TaskFinishedEvent, TaskStartedEvent
-    from agentpool_server.opencode_v2_server.children import SubagentSessions
 
     opening = asyncio.Event()
 
@@ -548,13 +547,15 @@ async def test_a_task_that_ends_while_its_child_opens(
 
     sid = await create_session(client, agent="lead")
     root = await state.get_session(sid)
-    children = SubagentSessions(root=root, catalog=state.catalog, open_child=slow_open)
+    runner = state.runner(root)
+    children = runner.children
+    children.open_child = slow_open
     started = TaskStartedEvent(
         task_id="k1", kind="agent", description="Scan", tool_call_id="t1", background=True
     )
-    start = asyncio.create_task(children.observe(started, None))
+    start = asyncio.create_task(runner.on_background_event(started))
     await opening.wait()
-    await children.observe(TaskFinishedEvent(task_id="k1", status="completed"), None)
+    await runner.on_background_event(TaskFinishedEvent(task_id="k1", status="completed"))
     await start
     [child] = children.children.values()
     assert child.background

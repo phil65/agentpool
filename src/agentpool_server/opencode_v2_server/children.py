@@ -22,7 +22,6 @@ same child session, and its history is the pool session's. So it is with OpenCod
 subagents, by the ID of their session on the agent's server. Other runs get a new ID.
 """
 
-import asyncio
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
@@ -138,9 +137,6 @@ class SubagentSessions:
     """Child session ID of the latest run of each (parent session, key).
 
     Tool call IDs are only unique per agent (a subagent may reuse its parent's)."""
-    _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    """Held while an event is handled: opening a child takes time, and its events can come
-    through the turn's stream and as background events at once."""
     _tool_calls: dict[tuple[str, int], str] = field(default_factory=dict)
     """Child session of tool calls made inside children, by (tool call ID, child depth)."""
 
@@ -157,6 +153,8 @@ class SubagentSessions:
     ) -> bool:
         """Route an event of the root session's turn (``converter``: its converter).
 
+        One after the other: opening a child takes time.
+
         Returns:
             True if the event was a subagent's own (it belongs to the child, not the turn).
         """
@@ -166,19 +164,14 @@ class SubagentSessions:
             case _ if self.open_child is None:
                 return False
             case SubAgentEvent():
-                async with self._lock:
-                    await self._on_subagent_event(event, converter)
+                await self._on_subagent_event(event, converter)
                 return True
             case _:
-                async with self._lock:
-                    await self._on_task_event(event, converter)
+                await self._on_task_event(event, converter)
                 return False
 
     async def end_turn(self, *, cancelled: bool = False, error: str | None = None) -> None:
-        """The root's turn ended: its foreground children end with it.
-
-        Without the lock: an interrupted turn doesn't wait for a child that is opening.
-        """
+        """The root's turn ended: its foreground children end with it."""
         outcome: Outcome = "interrupted" if cancelled else "failed" if error else "succeeded"
         for child in list(self.children.values()):
             if child.active and not child.background:

@@ -25,6 +25,9 @@ from agentpool.agents.events import (
     RunStartedEvent,
     SteerInsertedEvent,
     StreamCompleteEvent,
+    SubAgentEvent,
+    TaskFinishedEvent,
+    TaskStartedEvent,
     UserMessageEvent,
 )
 from agentpool.agents.events.reconstructor import MessageReconstructor
@@ -1131,19 +1134,24 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                     await self._continue_idle_turn(state, event)
 
     async def _handle_late_events(self, state: V2SessionState, turn: V2Turn) -> None:
-        """Forward what happened since the end of ``turn`` (it comes after this run).
+        """Forward what ``turn`` left in its queue (it comes after this run).
 
         Its subagents work on, and the next turn of the session may have started: another
         client's, or one the server runs as a background job finished.
         """
         while not turn.queue.empty():
-            match event := turn.queue.get_nowait():
+            event = turn.queue.get_nowait()
+            if event is _STREAM_CLOSED:
+                continue
+            if not turn.tracker.done:  # The rest of a turn cut short: only its subagents count
+                for late in state.subagents.handle(event, turn.tracker):
+                    if isinstance(late, TaskStartedEvent | TaskFinishedEvent | SubAgentEvent):
+                        await self.emit_event(late)
+                continue
+            match event:
                 case SessionExecutionStarted(data=data) if data.session_id == turn.session_id:
-                    if turn.tracker.done:  # Else it is the start of ours, cut short
-                        await self._start_idle_turn(turn.session_id)
-                case _ if event is not _STREAM_CLOSED and (
-                    state.idle is not None or state.subagents.owns(event)
-                ):
+                    await self._start_idle_turn(turn.session_id)
+                case _ if state.idle is not None or state.subagents.owns(event):
                     await self._continue_idle_turn(state, event)
 
     def _last_used_session(self) -> Session | None:
