@@ -17,8 +17,13 @@ The storage configuration defines how agent interactions, messages, and tool usa
 ///
 
 Besides AgentPool's own SQL and file storage, providers read and write the native session
-stores of Claude Code, Codex, Zed, T3 Code, Google Antigravity and ACP agents, so their
+stores of Claude Code, Codex, OpenCode, Zed, T3 Code, Google Antigravity and ACP agents, so their
 conversations show up as AgentPool sessions.
+
+The `codex`, `opencode` and `zed` providers are read-only and need none of these tools running:
+they read their files with [tracestore](https://github.com/phil65/tracestore). A Codex thread or
+an OpenCode session is read as the tool shows it: also what was said before a compaction, but not
+what was rolled back or reverted.
 
 The `antigravity` provider is read-only and needs neither a running app nor the Antigravity
 SDK: it lists the conversations of the desktop app and the `agy` CLI from their index

@@ -1,4 +1,4 @@
-"""Codex storage provider - read-only session access via Codex protocol."""
+"""Codex storage provider: reads Codex' threads from their files."""
 
 from agentpool_storage.codex_provider.provider import CodexStorageProvider
 

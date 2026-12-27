@@ -1,149 +1,89 @@
-"""Codex storage provider - read-only session access via Codex protocol."""
+"""Codex storage provider: reads the threads in ~/.codex, without a running Codex."""
 
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, override
 
-from agentpool.log import get_logger
+from tracestore import codex
+
 from agentpool_config.storage import CodexStorageConfig
-from agentpool_storage.base import StorageProvider
-from agentpool_storage.models import ConversationData
+from agentpool_storage.trace_provider import TraceInfo, TraceStorageProvider, Used
 
 
 if TYPE_CHECKING:
-    from codexed.client import CodexClient
-    from codexed.models import Turn
+    from collections.abc import Iterable, Sequence
 
-    from agentpool.messaging import ChatMessage
-    from agentpool_storage.models import QueryFilters
+    import tracestore
 
-
-logger = get_logger(__name__)
-
-PAGE_SIZE = 100
-"""Threads or turns per request to the app-server."""
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
-class CodexStorageProvider(StorageProvider):
-    """Read-only storage provider that queries a Codex server for sessions.
+def _thread_id(rollout: Path) -> str:
+    """The thread's ID in ``rollout-<time>-<thread ID>[_<rollout ID>].jsonl[.zst]``."""
+    return rollout.name[len("rollout-2026-12-01T10-00-00-") :].partition(".")[0].partition("_")[0]
 
-    This provider delegates session listing and message loading to a connected
-    Codex server. All write operations are no-ops since the Codex server handles
-    persistence internally.
+
+class CodexStorageProvider(TraceStorageProvider):
+    """Reads Codex' threads from their files (``sessions/**/rollout-*.jsonl``).
+
+    A turn is a prompt and an answer, with the IDs that Codex' server gives them
+    (``<turn>-user``, ``<turn>-assistant``).
     """
 
-    can_load_history: bool = True
-    owns_data = False
+    tool = "codex"
 
-    def __init__(
-        self,
-        config: CodexStorageConfig | None = None,
-        *,
-        client: CodexClient | None = None,
-        agent_name: str | None = None,
-        cwd: str | None = None,
-    ) -> None:
+    def __init__(self, config: CodexStorageConfig | None = None) -> None:
         """Initialize Codex storage provider.
 
         Args:
-            config: Codex storage configuration
-            client: Codex client (can be set later via set_client)
-            agent_name: Name of the agent using this provider
-            cwd: Working directory for session operations
+            config: Configuration for the provider
         """
-        super().__init__(config or CodexStorageConfig())
-        self._client = client
-        self._agent_name = agent_name
-        self._cwd = cwd
+        config = config or CodexStorageConfig()
+        super().__init__(config)
+        self.home = Path(config.path).expanduser()
 
-    def set_client(self, client: CodexClient) -> None:
-        """Set the Codex client after initialization.
+    def _paths(self, session_id: str | None = None) -> list[Path]:
+        paths = codex.rollouts(self.home)
+        return paths if session_id is None else [p for p in paths if _thread_id(p) == session_id]
 
-        Args:
-            client: Connected Codex client
-        """
-        self._client = client
-
-    @property
-    def is_connected(self) -> bool:
-        """Whether the provider has an active client."""
-        return self._client is not None
-
-    async def get_sessions(self, filters: QueryFilters) -> list[ConversationData]:
-        """Get sessions from the Codex server: its threads, every page of them.
-
-        Args:
-            filters: Query filters to apply
-        """
-        if not self._client:
-            return []
-
-        result: list[ConversationData] = []
-        cursor: str | None = None
+    @override
+    def _key(self, session_id: str) -> str | None:
         try:
-            while True:
-                response = await self._client.thread_list(cursor=cursor, limit=PAGE_SIZE)
-                for thread_data in response.data:
-                    thread_cwd = thread_data.cwd or self._cwd or ""
-                    if filters.cwd is not None and thread_cwd != filters.cwd:
-                        continue
-                    created_at = datetime.fromtimestamp(thread_data.created_at, tz=UTC)
-                    result.append(
-                        ConversationData(
-                            id=thread_data.id,
-                            agent=self._agent_name or "codex",
-                            title=thread_data.preview or None,
-                            start_time=created_at.isoformat(),
-                            messages=[],
-                            token_usage=None,
-                        )
-                    )
-                    if filters.limit is not None and len(result) >= filters.limit:
-                        return result
-                cursor = response.next_cursor
-                if not cursor:
-                    return result
-        except Exception:
-            logger.exception("Failed to list Codex threads")
-            return result
+            paths = self._paths(session_id)
+        except OSError:
+            return None
+        return str(paths[0]) if paths else None
 
-    async def get_session_messages(
-        self,
-        session_id: str,
-        *,
-        include_ancestors: bool = False,
-    ) -> list[ChatMessage[Any]]:
-        """Load session messages from the Codex server, without resuming the thread.
+    @override
+    def _list(self, since: datetime | None) -> list[TraceInfo]:
+        return [
+            TraceInfo(
+                id=thread.id,
+                key=str(thread.path),
+                title=thread.title,
+                started_at=thread.started_at,
+                cwd=thread.cwd,
+            )
+            for thread in codex.thread_infos(self._paths())
+            if since is None or thread.updated_at is None or thread.updated_at >= since
+        ]
 
-        Reads every page of the thread's turns with their full items
-        (``thread/turns/list``: Codex's paginated threads deprecate reading the whole
-        history at once, and the default view holds summaries only).
+    @override
+    def _load(self, keys: Sequence[str], filters: dict[str, Any]) -> tracestore.Batch:
+        return codex.read_many(keys, **filters)
 
-        Args:
-            session_id: Thread ID to load messages for
-            include_ancestors: Ignored (Codex handles ancestry internally)
-        """
-        from agentpool.agents.codex_agent.codex_converters import turns_to_chat_messages
+    @override
+    def _find(
+        self, message_id: str, session_id: str | None
+    ) -> tuple[str, tracestore.Message] | None:
+        found = codex.find_message(self._paths(session_id), message_id)
+        if found is None:
+            return None
+        path, message = found
+        return _thread_id(path), message
 
-        if not self._client:
-            return []
-
-        turns: list[Turn] = []
-        cursor: str | None = None
-        try:
-            while True:
-                page = await self._client.thread_turns_list(
-                    session_id,
-                    cursor=cursor,
-                    limit=PAGE_SIZE,
-                    items_view="full",
-                    sort_direction="asc",
-                )
-                turns.extend(page.data)
-                cursor = page.next_cursor
-                if not cursor:
-                    break
-        except Exception:
-            logger.exception("Failed to load Codex thread", session_id=session_id)
-            return []
-
-        return turns_to_chat_messages(turns, session_id)
+    @override
+    def _used(self, since: datetime | None) -> Iterable[Used]:
+        for row in codex.usage(self._paths(), since or EPOCH):
+            hour = datetime.fromisoformat(f"{row.hour}:00:00+00:00")
+            yield Used(hour, row.model, row.responses, row.usage)

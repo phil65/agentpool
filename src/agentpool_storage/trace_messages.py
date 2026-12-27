@@ -1,5 +1,6 @@
 """Messages that ``tracestore`` read from another tool's history, as agentpool's."""
 
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, assert_never
 
 from pydantic_ai import (
@@ -100,36 +101,52 @@ def _prompt(message: tracestore.Message, timestamp: datetime) -> list[ModelMessa
 def _answer(
     message: tracestore.Message, model: str | None, timestamp: datetime
 ) -> list[ModelMessage]:
-    parts: list[TextPart | ThinkingPart | ToolCallPart] = []
-    returns: list[ToolReturnPart] = []
+    """The answer as responses, each followed by the results of its tool calls, if any.
+
+    Some tools store all of a turn as one message: what was used is on its last response.
+    """
+    rounds: list[_Round] = []
     for part in message.parts:
+        if isinstance(part, tracestore.Content):
+            continue  # Not in answers
+        if not rounds or (rounds[-1].returns and not isinstance(part, tracestore.ToolResult)):
+            rounds.append(_Round())
+        said, returns = rounds[-1].said, rounds[-1].returns
         match part:
             case tracestore.Text(text):
-                parts.append(TextPart(content=text))
+                said.append(TextPart(content=text))
             case tracestore.Thinking(text, signature):
-                parts.append(ThinkingPart(content=text, signature=signature))
+                said.append(ThinkingPart(content=text, signature=signature))
             case tracestore.ToolCall(call_id, tool_name, args):
-                parts.append(ToolCallPart(tool_name=tool_name, args=args, tool_call_id=call_id))
+                said.append(ToolCallPart(tool_name=tool_name, args=args, tool_call_id=call_id))
             case tracestore.ToolResult():
                 returns.append(_tool_return(part, timestamp))
-            case tracestore.Content():
-                pass  # Not in answers
             case _ as unreachable:
                 assert_never(unreachable)
     messages: list[ModelMessage] = []
-    if parts:
-        usage = RequestUsage(
+    last: ModelResponse | None = None
+    for said, returns in ((r.said, r.returns) for r in rounds):
+        if said:
+            last = ModelResponse(parts=said, model_name=model, timestamp=timestamp)
+            messages.append(last)
+        if returns:
+            messages.append(ModelRequest(parts=returns, timestamp=timestamp))
+    if last:
+        last.usage = RequestUsage(
             input_tokens=total_input(message.usage),
             output_tokens=message.usage.output,
             cache_read_tokens=message.usage.cache_read,
             cache_write_tokens=message.usage.cache_write,
         )
-        messages.append(
-            ModelResponse(parts=parts, usage=usage, model_name=model, timestamp=timestamp)
-        )
-    if returns:
-        messages.append(ModelRequest(parts=returns, timestamp=timestamp))
     return messages
+
+
+@dataclass
+class _Round:
+    """What a model said and the results of the tools it called."""
+
+    said: list[TextPart | ThinkingPart | ToolCallPart] = field(default_factory=list)
+    returns: list[ToolReturnPart] = field(default_factory=list)
 
 
 def _tool_return(result: tracestore.ToolResult, timestamp: datetime) -> ToolReturnPart:
@@ -160,7 +177,9 @@ def _content(item: tracestore.ContentItem) -> Content:
             return ImageUrl(url=url)
         case tracestore.Url(_, url):
             return DocumentUrl(url=url)
-        case tracestore.FileRef(file_id, name):  # Only its ID is stored: Anthropic has the file
-            return f"[Document {name or file_id!r}, uploaded to Anthropic's Files API]"
+        case tracestore.FileRef(
+            file_id, name
+        ):  # Only its ID is stored: the model's provider has the file
+            return f"[File {name or file_id!r}, uploaded to the model's provider]"
         case _ as unreachable:
             assert_never(unreachable)

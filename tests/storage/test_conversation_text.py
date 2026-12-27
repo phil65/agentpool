@@ -28,15 +28,15 @@ from agentpool.messaging.spoken import content_text, spoken
 from agentpool.storage import StorageManager
 from agentpool_config.session import SessionQuery
 from agentpool_config.storage import (
+    ACPStorageConfig,
     ClaudeStorageConfig,
-    CodexStorageConfig,
     FileStorageConfig,
     MemoryStorageConfig,
     SQLStorageConfig,
     StorageConfig,
 )
+from agentpool_storage.acp_provider import ACPStorageProvider
 from agentpool_storage.claude_provider import ClaudeStorageProvider
-from agentpool_storage.codex_provider import CodexStorageProvider
 from agentpool_storage.models import QueryFilters, StatsFilters
 
 
@@ -216,7 +216,7 @@ async def test_a_search_in_claudes_sessions_ignores_case(tmp_path: Path) -> None
 
 
 async def test_a_store_that_asks_an_agent_says_so() -> None:
-    provider = CodexStorageProvider(CodexStorageConfig())
+    provider = ACPStorageProvider(ACPStorageConfig())
     with pytest.raises(RuntimeError, match="isn't connected"):
         await provider.get_filtered_conversations()
 

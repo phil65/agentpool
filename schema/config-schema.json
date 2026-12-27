@@ -8719,12 +8719,12 @@
     },
     "CodexStorageConfig": {
       "additionalProperties": false,
-      "description": "Codex server storage configuration.\n\nRead-only provider that queries a connected Codex server for session history.\nThe connection is established at runtime by the agent, not from config.",
+      "description": "Codex native storage configuration.\n\nReads the threads of Codex (CLI, app and IDE extension) from their files. Codex doesn't\nhave to run.\n\nThis is a READ-ONLY provider - it cannot write back to Codex' format.",
       "properties": {
         "type": {
           "const": "codex",
           "default": "codex",
-          "description": "Codex server storage configuration.",
+          "description": "Codex native storage configuration.",
           "title": "Type",
           "type": "string"
         },
@@ -8762,6 +8762,16 @@
           "description": "Whether to log command executions",
           "title": "Log commands",
           "type": "boolean"
+        },
+        "path": {
+          "default": "~/.codex",
+          "description": "Codex' folder (``CODEX_HOME``).",
+          "examples": [
+            "~/.codex",
+            "/home/user/.codex"
+          ],
+          "title": "Codex data directory",
+          "type": "string"
         }
       },
       "title": "CodexStorageConfig",
@@ -28315,6 +28325,67 @@
       "title": "OpenCodePermissionRuleConfig",
       "type": "object"
     },
+    "OpenCodeStorageConfig": {
+      "additionalProperties": false,
+      "description": "OpenCode native storage configuration.\n\nReads the sessions of OpenCode (version 2) from its database.\n\nThis is a READ-ONLY provider - it cannot write back to OpenCode's format.",
+      "properties": {
+        "type": {
+          "const": "opencode",
+          "default": "opencode",
+          "description": "OpenCode native storage configuration.",
+          "title": "Type",
+          "type": "string"
+        },
+        "log_messages": {
+          "default": true,
+          "description": "Whether to log messages",
+          "title": "Log messages",
+          "type": "boolean"
+        },
+        "agents": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional set of agent names to include. If None, logs all agents.",
+          "title": "Agent filter"
+        },
+        "log_sessions": {
+          "default": true,
+          "description": "Whether to log conversations",
+          "title": "Log conversations",
+          "type": "boolean"
+        },
+        "log_commands": {
+          "default": true,
+          "description": "Whether to log command executions",
+          "title": "Log commands",
+          "type": "boolean"
+        },
+        "path": {
+          "default": "~/.local/share/opencode/opencode.db",
+          "description": "Path to OpenCode's database (or the folder it is in).",
+          "examples": [
+            "~/.local/share/opencode/opencode.db",
+            "~/.local/share/opencode"
+          ],
+          "title": "OpenCode database path",
+          "type": "string"
+        }
+      },
+      "title": "OpenCodeStorageConfig",
+      "type": "object",
+      "x-doc-title": "OpenCode Storage"
+    },
     "OpenCodeV2AgentConfig": {
       "additionalProperties": false,
       "description": "Configuration for OpenCode V2 (v2.3+) agents.\n\nTalks to an OpenCode V2 HTTP/SSE server (``opencode serve`` or any compatible\nOpenCode V2 endpoint such as ``agentpool serve-opencode``). When ``url`` is\nomitted, AgentPool spawns and manages a private ``opencode serve`` process\nautomatically.\n\nExample:\n    ```yaml\n    agents:\n      opencode_local:\n        type: opencode_v2\n        model: anthropic/claude-sonnet-4-5\n        variant: high\n        permission_mode: ask\n        tools:\n          - type: agent_management\n\n      opencode_remote:\n        type: opencode_v2\n        url: http://127.0.0.1:4096\n        password: ${OPENCODE_PASSWORD}\n        agent: build\n        permission_mode: allow\n    ```",
@@ -36183,6 +36254,7 @@
                     "codex": "#/$defs/CodexStorageConfig",
                     "file": "#/$defs/FileStorageConfig",
                     "memory": "#/$defs/MemoryStorageConfig",
+                    "opencode": "#/$defs/OpenCodeStorageConfig",
                     "sql": "#/$defs/SQLStorageConfig",
                     "t3": "#/$defs/T3StorageConfig",
                     "zed": "#/$defs/ZedStorageConfig"
@@ -36210,6 +36282,9 @@
                   },
                   {
                     "$ref": "#/$defs/CodexStorageConfig"
+                  },
+                  {
+                    "$ref": "#/$defs/OpenCodeStorageConfig"
                   },
                   {
                     "$ref": "#/$defs/T3StorageConfig"

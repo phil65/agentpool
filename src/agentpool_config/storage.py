@@ -265,22 +265,58 @@ class ACPStorageConfig(BaseStorageProviderConfig):
 
 
 class CodexStorageConfig(BaseStorageProviderConfig):
-    """Codex server storage configuration.
+    """Codex native storage configuration.
 
-    Read-only provider that queries a connected Codex server for session history.
-    The connection is established at runtime by the agent, not from config.
+    Reads the threads of Codex (CLI, app and IDE extension) from their files. Codex doesn't
+    have to run.
+
+    This is a READ-ONLY provider - it cannot write back to Codex' format.
     """
 
     model_config = ConfigDict(json_schema_extra={"x-doc-title": "Codex Storage"})
 
     type: Literal["codex"] = Field("codex", init=False)
-    """Codex server storage configuration."""
+    """Codex native storage configuration."""
+
+    path: str = Field(
+        default="~/.codex",
+        examples=["~/.codex", "/home/user/.codex"],
+        title="Codex data directory",
+    )
+    """Codex' folder (``CODEX_HOME``)."""
 
     def get_provider(self) -> StorageProvider:
         """Create a Codex storage provider instance."""
         from agentpool_storage.codex_provider import CodexStorageProvider
 
         return CodexStorageProvider(self)
+
+
+class OpenCodeStorageConfig(BaseStorageProviderConfig):
+    """OpenCode native storage configuration.
+
+    Reads the sessions of OpenCode (version 2) from its database.
+
+    This is a READ-ONLY provider - it cannot write back to OpenCode's format.
+    """
+
+    model_config = ConfigDict(json_schema_extra={"x-doc-title": "OpenCode Storage"})
+
+    type: Literal["opencode"] = Field("opencode", init=False)
+    """OpenCode native storage configuration."""
+
+    path: str = Field(
+        default="~/.local/share/opencode/opencode.db",
+        examples=["~/.local/share/opencode/opencode.db", "~/.local/share/opencode"],
+        title="OpenCode database path",
+    )
+    """Path to OpenCode's database (or the folder it is in)."""
+
+    def get_provider(self) -> StorageProvider:
+        """Create an OpenCode storage provider instance."""
+        from agentpool_storage.opencode_provider import OpenCodeStorageProvider
+
+        return OpenCodeStorageProvider(self)
 
 
 class T3StorageConfig(BaseStorageProviderConfig):
@@ -382,6 +418,7 @@ StorageProviderConfig = Annotated[
     | ZedStorageConfig
     | ACPStorageConfig
     | CodexStorageConfig
+    | OpenCodeStorageConfig
     | T3StorageConfig
     | AntigravityStorageConfig,
     Field(discriminator="type"),

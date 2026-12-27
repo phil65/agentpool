@@ -277,7 +277,7 @@ requires-dist = [
     { name = "structlog", specifier = ">=25.5.0" },
     { name = "sublime-search", specifier = ">=0.5.7" },
     { name = "tiktoken", marker = "extra == 'tiktoken'" },
-    { name = "tracestore", specifier = ">=0.1.0" },
+    { name = "tracestore", specifier = ">=0.2.0" },
     { name = "tree-sitter", marker = "extra == 'coding'", specifier = ">=0.25.2" },
     { name = "tree-sitter-c", marker = "extra == 'coding'", specifier = ">=0.24.1" },
     { name = "tree-sitter-cpp", marker = "extra == 'coding'", specifier = ">=0.23.0" },
@@ -5648,20 +5648,20 @@ wheels = [
 
 [[package]]
 name = "tracestore"
-version = "0.1.0"
+version = "0.2.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/35/0d/e8a533c81ffb0ea94b60ee8a2a1356ea771b578953326057dff68a8006fc/tracestore-0.1.0.tar.gz", hash = "sha256:899aaaad2e1126eb85d4a2d97f0adcdc03954ab30ae1ca153754bacce37c4604", size = 53719, upload-time = "2026-12-27T07:10:02.993Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9f/09/de88295a71fe725bebc7431298240bf4a456e4739b3513b28f2055c28e25/tracestore-0.2.0.tar.gz", hash = "sha256:22c378e2bb500551cdfda44b617cbbff3a3398e5c4e0511e3c4695f0617cc136", size = 85615, upload-time = "2026-12-27T08:16:16.976Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/70/2c/e41231e7f46f5c1a52d5d3f9a590e390b49a0241176b87c1f4718b1f9925/tracestore-0.1.0-cp314-abi3-macosx_10_12_x86_64.whl", hash = "sha256:c795c764233c84026cb83fd6b02bb4b6d9cfd3755d98702554436a3d1b662961", size = 2650504, upload-time = "2026-12-27T07:09:47.442Z" },
-    { url = "https://files.pythonhosted.org/packages/eb/19/cbdf3c5037e51dc2c645ba319b86c4b5daafe1060807ecb9c4da12367823/tracestore-0.1.0-cp314-abi3-macosx_11_0_arm64.whl", hash = "sha256:925d5505cd627ab201c5028814011ee51b633174859b101bff7f063a2576eebd", size = 2419059, upload-time = "2026-12-27T07:09:49.153Z" },
-    { url = "https://files.pythonhosted.org/packages/3a/54/ee750b4d4eac6d747f2faaa6a59f9d1831fd30f636b034fa5af26a13d41e/tracestore-0.1.0-cp314-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:a962d7e09cbe0d84658008f89c12fdf4467b51981765843360a4c2411403882e", size = 2616974, upload-time = "2026-12-27T07:09:50.885Z" },
-    { url = "https://files.pythonhosted.org/packages/bc/c4/f5107a4bdf543a94d6796acc4fde80f365705817093320cdfd341d0dd467/tracestore-0.1.0-cp314-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:bbe86cdbb2fdc69f362a7f766f86d998cd3dab1b12f06170adeb1034f99f02ad", size = 2808272, upload-time = "2026-12-27T07:09:52.334Z" },
-    { url = "https://files.pythonhosted.org/packages/0f/75/efa5b92a4008b1f9f7afad84691ecc4729299322335e7f920cd46b759eaa/tracestore-0.1.0-cp314-abi3-win_amd64.whl", hash = "sha256:865b9eef5ebbe2557e7815a7f8ad04e7afcaeb450f44a1a925051a7d09ec191d", size = 2598284, upload-time = "2026-12-27T07:09:53.775Z" },
-    { url = "https://files.pythonhosted.org/packages/ad/2c/7c6c0beff170dcdc9255dec2663dea86612c2fbbee2f9df7b1be9592f584/tracestore-0.1.0-cp314-cp314t-macosx_10_12_x86_64.whl", hash = "sha256:548a9bf3c54096816e8e549255722d39c6a266f67f257eab39bc91e1f39b4af6", size = 2637677, upload-time = "2026-12-27T07:09:55.301Z" },
-    { url = "https://files.pythonhosted.org/packages/e4/88/e395e87de423895f3a7e16c469413004de2bee5e78385b44b64a7922b2af/tracestore-0.1.0-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:b238ee216742acaee2827bbc4900d9f686f6dd466d6e196e943a74de376dbbe9", size = 2406035, upload-time = "2026-12-27T07:09:56.756Z" },
-    { url = "https://files.pythonhosted.org/packages/e9/3f/1c0b0360a8f9d7398fc071052edcb4e16e4faa410bbeea23af35027ab424/tracestore-0.1.0-cp314-cp314t-manylinux_2_28_aarch64.whl", hash = "sha256:2d9eba58fbd756079f494cb81545396b5e8fb3f23c4572c156221c7a6ced3976", size = 2607834, upload-time = "2026-12-27T07:09:58.308Z" },
-    { url = "https://files.pythonhosted.org/packages/b5/2d/38b2604f7a41bdff94f96ca3101e2fa097e1260b3ff6e57b1e2e04a36e2e/tracestore-0.1.0-cp314-cp314t-manylinux_2_28_x86_64.whl", hash = "sha256:3a684f64884555f0ae8ed162c2f2f693d14928d4db5a77a86e4f45d2190e9f8e", size = 2796519, upload-time = "2026-12-27T07:09:59.906Z" },
-    { url = "https://files.pythonhosted.org/packages/b4/59/bc94b425fa4930c603a952ebe8c0b80c1657f370c4e0d01f2467f1fb278b/tracestore-0.1.0-cp314-cp314t-win_amd64.whl", hash = "sha256:3e2a763dff6e39a2464ddd22d853ef129aaa2d3dfc490e818efae0e6db849c71", size = 2587110, upload-time = "2026-12-27T07:10:01.619Z" },
+    { url = "https://files.pythonhosted.org/packages/c1/1c/ee87458d33cf779fad834254664c6b64db2e0294a513ae7695755939f719/tracestore-0.2.0-cp314-abi3-macosx_10_12_x86_64.whl", hash = "sha256:19c14a3fde3fbbad770a144ed25cd07fda317e158822cc97dcf59738dc72738f", size = 3135749, upload-time = "2026-12-27T08:15:59.594Z" },
+    { url = "https://files.pythonhosted.org/packages/56/06/2501cff6697ff9651badc57195efff66315029688df777561fb095396499/tracestore-0.2.0-cp314-abi3-macosx_11_0_arm64.whl", hash = "sha256:9a60f124a47c0f63e2dfb72f0149cfb01ee9f41108a3be9b35e571536f17fc64", size = 2815237, upload-time = "2026-12-27T08:16:01.49Z" },
+    { url = "https://files.pythonhosted.org/packages/f7/58/bcf8131a3176004500d550ae77986eeef5b8c1ddbe847adfa679ea9e581c/tracestore-0.2.0-cp314-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:42630b3df4462eb2b13547618c6aa9fda343e89f8c26533444891eb878741ff1", size = 3016209, upload-time = "2026-12-27T08:16:03.051Z" },
+    { url = "https://files.pythonhosted.org/packages/75/27/cb3b40637d14f089aac3831752f5fff15767b70d1f67f533583720821680/tracestore-0.2.0-cp314-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:2435772c1ce3d0de1f22dcb8634ccb8d72c67275b08b4de3654cb7509ccf7ee6", size = 3292707, upload-time = "2026-12-27T08:16:04.667Z" },
+    { url = "https://files.pythonhosted.org/packages/61/6a/a20ce054e0af2da99f87e4941db6ae00c0a47671c8c7d9567fa25696f637/tracestore-0.2.0-cp314-abi3-win_amd64.whl", hash = "sha256:20c8c7a2d6af5fbf9c26b0f77e0a14b753b905f0a760eb8d2f1c74c7c8104fae", size = 3141143, upload-time = "2026-12-27T08:16:06.53Z" },
+    { url = "https://files.pythonhosted.org/packages/6a/26/514bc68baebbc0cda8e4161ec456f8cdaf75ede8703f05cc95c537611394/tracestore-0.2.0-cp314-cp314t-macosx_10_12_x86_64.whl", hash = "sha256:23f97bd18e0bb749381de237b8f0db79411ddbd9b5045cb9dc02bb4f0fe94130", size = 3120574, upload-time = "2026-12-27T08:16:08.453Z" },
+    { url = "https://files.pythonhosted.org/packages/46/34/a412911cc47fef3cf3510e23df685e6843e1b2e0a7c07804a790479e1482/tracestore-0.2.0-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:3f162b980863a80c629473f2d039480630c6eaa45bf54dcf0bfe1ac2fea8955c", size = 2801587, upload-time = "2026-12-27T08:16:10.122Z" },
+    { url = "https://files.pythonhosted.org/packages/55/1c/f4a0f5a8c1290d62d7dad00cbd5f207fbf4705fc13ac0b3cc37d8ae0fdec/tracestore-0.2.0-cp314-cp314t-manylinux_2_28_aarch64.whl", hash = "sha256:89bd03608116b5f2e856927966bf9644f2bc81c59731ed0a7eb29f880d044a48", size = 3008343, upload-time = "2026-12-27T08:16:12.015Z" },
+    { url = "https://files.pythonhosted.org/packages/fe/33/4dcc91a5bd3d91461ea6e9b384ef0695d28f93161c9206816daa70dc4647/tracestore-0.2.0-cp314-cp314t-manylinux_2_28_x86_64.whl", hash = "sha256:215af17e79d76a63007ac78553849b1c866eddc7eeb57f8715baeabe6662c2e6", size = 3279775, upload-time = "2026-12-27T08:16:13.897Z" },
+    { url = "https://files.pythonhosted.org/packages/8c/93/a5221ad3f1c10e9f035ea2f1e99de50f2a73dce421bf004352092ad3b414/tracestore-0.2.0-cp314-cp314t-win_amd64.whl", hash = "sha256:36da3b86dc433305e530b9bad9c08ff7de7eccd8066bb1ba2891d8b984af8bc6", size = 3128682, upload-time = "2026-12-27T08:16:15.47Z" },
 ]
 
 [[package]]
