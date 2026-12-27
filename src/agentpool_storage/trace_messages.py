@@ -1,0 +1,166 @@
+"""Messages that ``tracestore`` read from another tool's history, as agentpool's."""
+
+from typing import TYPE_CHECKING, assert_never
+
+from pydantic_ai import (
+    BinaryContent,
+    DocumentUrl,
+    ImageUrl,
+    ModelRequest,
+    ModelResponse,
+    RequestUsage,
+    RunUsage,
+    TextPart,
+    ThinkingPart,
+    ToolCallPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
+import tracestore
+
+from agentpool.messaging import ChatMessage
+from agentpool.utils.time_utils import get_now
+
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from datetime import datetime
+
+    from pydantic_ai import ModelMessage
+
+    type Content = str | BinaryContent | ImageUrl | DocumentUrl
+
+
+def aware(value: datetime) -> datetime:
+    """A time with a time zone, as tracestore needs it: local time if it has none."""
+    return value.astimezone() if value.tzinfo is None else value
+
+
+def to_chat_message(
+    message: tracestore.Message, session_id: str, *, name: str, model: str | None
+) -> ChatMessage[str]:
+    """Convert a message.
+
+    Args:
+        message: The message
+        session_id: The session it is in
+        name: The name of the agent, for its answers
+        model: The model's name, as agentpool has it
+    """
+    timestamp = message.timestamp or get_now()
+    answered = message.role == "assistant"
+    messages = _answer(message, model, timestamp) if answered else _prompt(message, timestamp)
+    usage = message.usage
+    return ChatMessage[str](
+        content=message.text,
+        session_id=session_id,
+        role=message.role,
+        message_id=message.id,
+        name=name if answered else None,
+        model_name=model if answered else None,
+        usage=RunUsage(input_tokens=total_input(usage), output_tokens=usage.output),
+        timestamp=timestamp,
+        parent_id=message.parent_id,
+        messages=messages,
+        provider_details={"finish_reason": message.stop_reason} if message.stop_reason else {},
+    )
+
+
+def total_input(usage: tracestore.Usage) -> int:
+    """The input tokens as pydantic-ai counts them: with the cache's reads and writes."""
+    return usage.input + usage.cache_read + usage.cache_write
+
+
+def run_usage(usage: tracestore.Usage) -> RunUsage:
+    return RunUsage(
+        input_tokens=total_input(usage),
+        output_tokens=usage.output,
+        cache_read_tokens=usage.cache_read,
+        cache_write_tokens=usage.cache_write,
+    )
+
+
+def _prompt(message: tracestore.Message, timestamp: datetime) -> list[ModelMessage]:
+    parts: list[UserPromptPart | ToolReturnPart] = []
+    for part in message.parts:
+        match part:
+            case tracestore.Text(text):
+                parts.append(UserPromptPart(content=text, timestamp=timestamp))
+            case tracestore.Content(items):
+                parts.append(UserPromptPart(content=_contents(items), timestamp=timestamp))
+            case tracestore.ToolResult():
+                parts.append(_tool_return(part, timestamp))
+            case tracestore.Thinking() | tracestore.ToolCall():
+                pass  # Not in prompts
+            case _ as unreachable:
+                assert_never(unreachable)
+    return [ModelRequest(parts=parts, timestamp=timestamp)] if parts else []
+
+
+def _answer(
+    message: tracestore.Message, model: str | None, timestamp: datetime
+) -> list[ModelMessage]:
+    parts: list[TextPart | ThinkingPart | ToolCallPart] = []
+    returns: list[ToolReturnPart] = []
+    for part in message.parts:
+        match part:
+            case tracestore.Text(text):
+                parts.append(TextPart(content=text))
+            case tracestore.Thinking(text, signature):
+                parts.append(ThinkingPart(content=text, signature=signature))
+            case tracestore.ToolCall(call_id, tool_name, args):
+                parts.append(ToolCallPart(tool_name=tool_name, args=args, tool_call_id=call_id))
+            case tracestore.ToolResult():
+                returns.append(_tool_return(part, timestamp))
+            case tracestore.Content():
+                pass  # Not in answers
+            case _ as unreachable:
+                assert_never(unreachable)
+    messages: list[ModelMessage] = []
+    if parts:
+        usage = RequestUsage(
+            input_tokens=total_input(message.usage),
+            output_tokens=message.usage.output,
+            cache_read_tokens=message.usage.cache_read,
+            cache_write_tokens=message.usage.cache_write,
+        )
+        messages.append(
+            ModelResponse(parts=parts, usage=usage, model_name=model, timestamp=timestamp)
+        )
+    if returns:
+        messages.append(ModelRequest(parts=returns, timestamp=timestamp))
+    return messages
+
+
+def _tool_return(result: tracestore.ToolResult, timestamp: datetime) -> ToolReturnPart:
+    """A tool's result: its text, and its files if it has any."""
+    items = _contents(result.content)
+    texts = [item for item in items if isinstance(item, str)]
+    only_text = len(texts) == len(items)
+    return ToolReturnPart(
+        tool_name=result.name,
+        content="\n".join(texts) if only_text else [item for item in items if item != ""],
+        tool_call_id=result.call_id,
+        timestamp=timestamp,
+        outcome="failed" if result.is_error else "success",
+    )
+
+
+def _contents(items: Sequence[tracestore.ContentItem]) -> list[Content]:
+    return [_content(item) for item in items]
+
+
+def _content(item: tracestore.ContentItem) -> Content:
+    match item:
+        case str():
+            return item
+        case tracestore.Binary(media_type, data):
+            return BinaryContent(data, media_type=media_type)
+        case tracestore.Url("image", url):
+            return ImageUrl(url=url)
+        case tracestore.Url(_, url):
+            return DocumentUrl(url=url)
+        case tracestore.FileRef(file_id, name):  # Only its ID is stored: Anthropic has the file
+            return f"[Document {name or file_id!r}, uploaded to Anthropic's Files API]"
+        case _ as unreachable:
+            assert_never(unreachable)

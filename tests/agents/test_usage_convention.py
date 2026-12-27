@@ -61,6 +61,7 @@ from opencode_v2_sdk.models import (
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
+    from pathlib import Path
 
 
 # --- OpenCode V2 -------------------------------------------------------------------
@@ -365,20 +366,26 @@ def test_reconstructor_keeps_usage_of_a_step_without_parts_off_older_responses()
     assert response.usage == RequestUsage()  # Step 1 never reported usage
 
 
-def test_claude_storage_round_trip_keeps_cache_inside_input() -> None:
+async def test_claude_storage_round_trip_keeps_cache_inside_input(tmp_path: Path) -> None:
     """Claude Code's JSONL holds Anthropic's counts; loaded responses use pydantic-ai's."""
-    from agentpool_storage.claude_provider.converters import entry_to_chat_message
+    from agentpool_config.storage import ClaudeStorageConfig
+    from agentpool_storage.claude_provider import ClaudeStorageProvider
     from agentpool_storage.claude_provider.transcript import message_entries
 
     usage = RunUsage(
         input_tokens=11_010, output_tokens=100, cache_read_tokens=10_000, cache_write_tokens=1_000
     )
-    message = ChatMessage[str](content="hi", role="assistant", usage=usage, model_name="m")
+    message = ChatMessage[str](
+        content="hi", role="assistant", usage=usage, model_name="m", session_id="s"
+    )
     [entry] = message_entries(message, "s", "/work")
-    assert entry.message.usage.input_tokens == 10  # type: ignore[union-attr]  # ty:ignore[unresolved-attribute]
-    loaded = entry_to_chat_message(entry, "s")
-    assert loaded is not None
+    assert entry.message.usage is not None
+    assert entry.message.usage.input_tokens == 10
+    provider = ClaudeStorageProvider(ClaudeStorageConfig(path=str(tmp_path)))
+    await provider.log_message(message=message)
+    [loaded] = await provider.get_session_messages("s")
     (response,) = loaded.messages
     assert isinstance(response, ModelResponse)
     assert response.usage.input_tokens == 11_010
+    assert response.usage.cache_read_tokens == 10_000
     assert loaded.usage.input_tokens == 11_010

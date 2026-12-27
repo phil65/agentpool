@@ -2,6 +2,8 @@
 
 import asyncio
 from datetime import timedelta
+import os
+from pathlib import Path
 import sqlite3
 from typing import TYPE_CHECKING, Any, Self
 
@@ -27,13 +29,11 @@ from agentpool_storage.file_provider.provider import FileProvider
 from agentpool_storage.memory_provider.provider import MemoryStorageProvider
 from agentpool_storage.sql_provider import SQLModelProvider
 from agentpool_storage.sql_provider.models import Message
-from agentpool_storage.zed_provider import provider as zed_module
 from agentpool_storage.zed_provider.provider import ZedStorageProvider
 
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
-    from pathlib import Path
 
     from agentpool_storage.base import StorageProvider
 
@@ -284,35 +284,26 @@ def test_project_provider_implements_projects(tmp_path: Path) -> None:
 # --- Zed / T3 -------------------------------------------------------------------------
 
 
-async def test_zed_connection_is_read_only_and_closed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_zed_database_is_left_as_it_was_and_closed(tmp_path: Path) -> None:
     db = tmp_path / "threads.db"
     with sqlite3.connect(db) as conn:
-        conn.execute("CREATE TABLE threads (id TEXT, data_type TEXT, data BLOB)")
-        conn.execute("INSERT INTO threads VALUES ('t1', 'json', x'00')")
+        conn.execute(
+            "CREATE TABLE threads"
+            " (id TEXT, summary TEXT, updated_at TEXT, data_type TEXT, data BLOB)"
+        )
+        conn.execute("INSERT INTO threads VALUES ('t1', '', '', 'json', x'00')")  # Corrupt
+        conn.execute("INSERT INTO threads VALUES ('t2', '', '', 'json', '{\"messages\": []}')")
     conn.close()
-    opened: list[sqlite3.Connection] = []
-    real_connect = sqlite3.connect
-
-    def connect(*args: Any, **kwargs: Any) -> sqlite3.Connection:
-        connection = real_connect(*args, **kwargs)
-        opened.append(connection)
-        return connection
-
-    def broken(*args: Any) -> bytes:
-        raise ValueError("corrupt")
-
-    monkeypatch.setattr(zed_module.sqlite3, "connect", connect)
-    monkeypatch.setattr(zed_module.helpers, "decompress", broken)
+    before = db.read_bytes()
     provider = ZedStorageProvider(ZedStorageConfig(path=str(db)))
-    with pytest.raises(ValueError, match="corrupt"):
-        await provider.get_session_counts()
-    [connection] = opened
-    with pytest.raises(sqlite3.ProgrammingError):  # closed
-        connection.execute("SELECT 1")
-    with provider._get_connection() as ro, pytest.raises(sqlite3.OperationalError):
-        ro.execute("DELETE FROM threads")
+    assert await provider.get_session_counts() == (1, 0)
+    assert await provider.get_session_messages("t1") == []
+    assert db.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [db]  # No journal
+    descriptors = Path("/proc/self/fd")
+    if descriptors.is_dir():  # Linux
+        open_files = [os.path.realpath(entry) for entry in descriptors.iterdir()]
+        assert str(db.resolve()) not in open_files
 
 
 async def test_t3_failed_enter_closes_the_client(monkeypatch: pytest.MonkeyPatch) -> None:

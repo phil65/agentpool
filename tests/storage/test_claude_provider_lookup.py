@@ -140,14 +140,14 @@ async def test_session_files_are_parsed_off_the_event_loop(
     from agentpool_storage.claude_provider import provider as module
     from agentpool_storage.models import QueryFilters
 
-    parse = module._parse_session_full
+    read_many = module.claude.read_many
     threads: set[int] = set()
 
-    def recording(*args: Any) -> Any:
+    def recording(*args: Any, **kwargs: Any) -> Any:
         threads.add(threading.get_ident())
-        return parse(*args)
+        return read_many(*args, **kwargs)
 
-    monkeypatch.setattr(module, "_parse_session_full", recording)
+    monkeypatch.setattr(module.claude, "read_many", recording)
     assert await provider.filter_messages(SessionQuery())
     assert await provider.get_sessions(QueryFilters())
     assert threads

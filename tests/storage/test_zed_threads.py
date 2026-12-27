@@ -10,7 +10,7 @@ import pytest
 
 from agentpool_config.session import SessionQuery
 from agentpool_config.storage import ZedStorageConfig
-from agentpool_storage.zed_provider.models import ZedTokenUsage
+from agentpool_storage.models import QueryFilters
 from agentpool_storage.zed_provider.provider import ZedStorageProvider
 
 
@@ -104,13 +104,23 @@ async def test_a_limit_gives_the_newest_messages(
     assert [m.content for m in await provider.filter_messages(query)] == expected
 
 
-def test_cached_tokens_are_part_of_the_input() -> None:
+async def test_cached_tokens_are_part_of_the_input(tmp_path: Path) -> None:
     """Zed counts them apart from the input, like Anthropic."""
-    usage = ZedTokenUsage(
-        input_tokens=20,
-        output_tokens=300,
-        cache_creation_input_tokens=4000,
-        cache_read_input_tokens=50_000,
-    ).to_run_usage()
-    assert (usage.input_tokens, usage.total_tokens) == (54_020, 54_320)
-    assert (usage.cache_write_tokens, usage.cache_read_tokens) == (4000, 50_000)
+    provider = _provider(tmp_path, thread=[_message(1, "user", "hi")])
+    usage = {
+        "input_tokens": 20,
+        "output_tokens": 300,
+        "cache_creation_input_tokens": 4000,
+        "cache_read_input_tokens": 50_000,
+    }
+    with closing(sqlite3.connect(provider.db_path)) as db:
+        db.execute(
+            "UPDATE threads SET data = json_set(data, '$.cumulative_token_usage', json(?))",
+            (json.dumps(usage),),
+        )
+        db.commit()
+    [session] = await provider.get_sessions(QueryFilters())
+    used = session["token_usage"]
+    assert used is not None
+    assert (used.input_tokens, used.total_tokens) == (54_020, 54_320)
+    assert (used.cache_write_tokens, used.cache_read_tokens) == (4000, 50_000)

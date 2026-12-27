@@ -2,26 +2,26 @@
 
 from contextlib import closing
 from datetime import UTC, datetime
+import json
 import sqlite3
 from typing import TYPE_CHECKING, Any
 
 from pydantic_ai import ModelRequest, UserPromptPart
+from tracestore import zed
 
 from agentpool_config.session import SessionQuery
 from agentpool_config.storage import ZedStorageConfig
 from agentpool_storage.models import QueryFilters
-from agentpool_storage.zed_provider import helpers
-from agentpool_storage.zed_provider.helpers import COMPACTION_PREAMBLE, thread_to_chat_messages
-from agentpool_storage.zed_provider.models import ZedThread
 from agentpool_storage.zed_provider.provider import ZedStorageProvider
 
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
-
     from agentpool.messaging import ChatMessage
+
+
+PREAMBLE = "The previous conversation was compacted. Use this summary as context:\n\n"
 
 
 def _user(text: str, message_id: str) -> dict[str, Any]:
@@ -32,16 +32,16 @@ def _agent(text: str) -> dict[str, Any]:
     return {"Agent": {"content": [{"Text": text}], "tool_results": {}}}
 
 
-def _thread(*messages: Any) -> ZedThread:
-    return ZedThread.model_validate({
+def _thread(*messages: Any, updated_at: str = "2026-12-01T10:00:00Z") -> dict[str, Any]:
+    return {
         "title": "t",
         "messages": list(messages),
-        "updated_at": "2026-12-01T10:00:00Z",
+        "updated_at": updated_at,
         "version": "0.3.0",
-    })
+    }
 
 
-def test_a_summary_compaction_is_the_user_message_zed_sends() -> None:
+async def test_a_summary_compaction_is_the_user_message_zed_sends(tmp_path: Path) -> None:
     """Zed continues from a compaction with its summary as a user message: so does history."""
     thread = _thread(
         _user("first", "u1"),
@@ -50,10 +50,10 @@ def test_a_summary_compaction_is_the_user_message_zed_sends() -> None:
         _user("second", "u2"),
         _agent("two"),
     )
-    messages = thread_to_chat_messages(thread, "thread-1")
+    messages = await _messages(tmp_path / "threads.db", thread)
     assert [m.role for m in messages] == ["user", "assistant", "user", "user", "assistant"]
     compaction = messages[2]
-    assert compaction.content == f"{COMPACTION_PREAMBLE}We talked about one."
+    assert compaction.content == f"{PREAMBLE}We talked about one."
     [request] = compaction.messages
     assert isinstance(request, ModelRequest)
     [part] = request.parts
@@ -61,15 +61,15 @@ def test_a_summary_compaction_is_the_user_message_zed_sends() -> None:
     assert part.content == compaction.content
 
 
-def test_a_provider_native_compaction_adds_no_message() -> None:
+async def test_a_provider_native_compaction_adds_no_message(tmp_path: Path) -> None:
     """Its items are the provider's own (Zed sends nothing for them either)."""
     native = {"ProviderNative": {"provider": "openai", "items": [{"type": "compaction"}]}}
     thread = _thread(_user("first", "u1"), {"Compaction": native}, _agent("one"))
-    messages = thread_to_chat_messages(thread, "thread-1")
+    messages = await _messages(tmp_path / "threads.db", thread)
     assert [m.content for m in messages] == ["first", "one"]
 
 
-def _database(path: Path, threads: dict[str, ZedThread]) -> None:
+def _database(path: Path, threads: dict[str, Any]) -> None:
     columns = (
         "id TEXT, summary TEXT, updated_at TEXT, data_type TEXT, data BLOB, parent_id TEXT,"
         " worktree_branch TEXT, folder_paths TEXT, folder_paths_order TEXT, created_at TEXT"
@@ -77,29 +77,28 @@ def _database(path: Path, threads: dict[str, ZedThread]) -> None:
     with closing(sqlite3.connect(path)) as conn:
         conn.execute(f"CREATE TABLE threads ({columns})")
         for thread_id, thread in threads.items():
-            data = thread.model_dump_json(by_alias=True).encode()
+            data = json.dumps(thread).encode()
             conn.execute(
                 "INSERT INTO threads (id, summary, updated_at, data_type, data)"
                 " VALUES (?, ?, ?, ?, ?)",
-                (thread_id, thread.title, thread.updated_at, "plain", data),
+                (thread_id, "t", thread["updated_at"], "plain", data),
             )
         conn.commit()
 
 
-async def test_a_thread_that_fails_to_convert_hides_no_other(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def _messages(path: Path, thread: dict[str, Any]) -> list[ChatMessage[str]]:
+    _database(path, {"thread-1": thread})
+    provider = ZedStorageProvider(ZedStorageConfig(path=str(path)))
+    return await provider.get_session_messages("thread-1")
+
+
+async def test_a_thread_that_cant_be_read_hides_no_other(tmp_path: Path) -> None:
     db = tmp_path / "threads.db"
     good = _thread(_user("hello", "u1"), _agent("hi"))
-    _database(db, {"good": good, "broken": good})
-    convert = helpers.thread_to_chat_messages
-
-    def failing(thread: ZedThread, thread_id: str) -> list[ChatMessage[str]]:
-        if thread_id == "broken":
-            raise ValueError("a shape this version can't convert")
-        return convert(thread, thread_id)
-
-    monkeypatch.setattr(helpers, "thread_to_chat_messages", failing)
+    _database(db, {"good": good, "broken": {**good, "messages": "a shape this version can't read"}})
+    [(key, error)] = zed.read_many(db, ["good", "broken"]).errors
+    assert key == "broken"
+    assert error
     async with ZedStorageProvider(ZedStorageConfig(path=str(db))) as provider:
         sessions = await provider.get_sessions(QueryFilters())
         broken = await provider.get_session_messages("broken")
@@ -111,7 +110,7 @@ async def test_filter_messages_until_a_time_period(tmp_path: Path) -> None:
     db = tmp_path / "threads.db"
     old = _thread(_user("old", "u1"))
     now = datetime.now(UTC).isoformat()
-    recent = _thread(_user("recent", "u2")).model_copy(update={"updated_at": now})
+    recent = _thread(_user("recent", "u2"), updated_at=now)
     _database(db, {"old": old, "recent": recent})
     async with ZedStorageProvider(ZedStorageConfig(path=str(db))) as provider:
         messages = await provider.filter_messages(SessionQuery(until="1h"))

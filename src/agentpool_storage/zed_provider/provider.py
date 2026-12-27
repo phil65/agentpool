@@ -1,32 +1,53 @@
 """Zed IDE storage provider - reads from ~/.local/share/zed/threads format."""
 
+import asyncio
 from collections import defaultdict
-from contextlib import closing
-from datetime import datetime
+from itertools import batched
 from pathlib import Path
-import sqlite3
 from typing import TYPE_CHECKING, Any
 
-import anyenv
 from pydantic_ai import RunUsage
+from tracestore import zed
 
 from agentpool.log import get_logger
 from agentpool.messaging.spoken import mentions
-from agentpool.utils.time_utils import get_now, parse_iso_timestamp
+from agentpool.utils.time_utils import get_now
 from agentpool_config.storage import ZedStorageConfig
 from agentpool_storage.base import StorageProvider
 from agentpool_storage.helpers import newest_messages
 from agentpool_storage.models import ConversationData
-from agentpool_storage.zed_provider import helpers
-from agentpool_storage.zed_provider.models import ZedThread
+from agentpool_storage.trace_messages import aware, run_usage, to_chat_message
 
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+    from datetime import datetime
+
+    import tracestore
+
     from agentpool.messaging import ChatMessage
     from agentpool_config.session import SessionQuery
     from agentpool_storage.models import QueryFilters, StatsFilters
 
 logger = get_logger(__name__)
+
+THREADS_AT_ONCE = 32
+"""Threads read at once where a limit can end the search."""
+
+
+def _is_named(thread: tracestore.ThreadInfo, name: str | None) -> bool:
+    """Whether a thread has this ID or title (any has without a name)."""
+    return not name or name in (thread.id, thread.title)
+
+
+def _chat_message(message: tracestore.Message, thread_id: str) -> ChatMessage[str]:
+    return to_chat_message(message, thread_id, name="zed", model=message.model)
+
+
+def _chat_messages(session: tracestore.Session) -> list[ChatMessage[str]]:
+    if session.skipped:  # Of a kind this version doesn't know
+        logger.warning("Skipped Zed messages", thread_id=session.key, count=session.skipped)
+    return [_chat_message(message, session.key) for message in session.messages]
 
 
 class ZedStorageProvider(StorageProvider):
@@ -69,108 +90,45 @@ class ZedStorageProvider(StorageProvider):
             # If path is directory, add default db location
             self.db_path = self.db_path / "threads" / "threads.db"
 
-    def _get_connection(self) -> closing[sqlite3.Connection]:
-        """Open Zed's live database read-only; use as a context manager (closes it)."""
-        if not self.db_path.exists():
-            msg = f"Zed threads database not found: {self.db_path}"
-            raise FileNotFoundError(msg)
-        uri = f"{self.db_path.resolve().as_uri()}?mode=ro"
-        return closing(sqlite3.connect(uri, uri=True))
-
-    def _list_threads(
-        self,
-        *,
-        since: datetime | None = None,
-        limit: int | None = None,
-    ) -> list[tuple[str, str, str, str | None, str | None, str | None, str | None, str | None]]:
-        """List threads with optional filtering.
-
-        Args:
-            since: Only return threads updated after this time
-            limit: Maximum number of threads to return
-
-        Returns:
-            List of (id, summary, updated_at, created_at, parent_id,
-            worktree_branch, folder_paths, folder_paths_order) tuples
-        """
+    def _threads(self, since: datetime | None = None) -> list[tracestore.ThreadInfo]:
+        """The threads, the last updated first; none without a (readable) database."""
         try:
-            with self._get_connection() as conn:
-                query = (
-                    "SELECT id, summary, updated_at, created_at, parent_id,"
-                    " worktree_branch, folder_paths, folder_paths_order FROM threads"
-                )
-                params: list[Any] = []
-                if since:
-                    query += " WHERE updated_at >= ?"
-                    params.append(since.isoformat())
-                query += " ORDER BY updated_at DESC"
-                if limit:
-                    query += " LIMIT ?"
-                    params.append(limit)
-                cursor = conn.execute(query, params)
-                threads = cursor.fetchall()
-        except FileNotFoundError:
-            return []
-        except sqlite3.Error as e:
+            return zed.threads(self.db_path, since=aware(since) if since else None)
+        except OSError as e:
             logger.warning("Failed to list Zed threads", error=str(e))
             return []
-        else:
-            return threads
 
-    def _load_thread(self, thread_id: str) -> ZedThread | None:
-        """Load a single thread by ID."""
+    def _read(self, thread_ids: Sequence[str], **filters: Any) -> list[tracestore.Session]:
+        """The threads that have (matching) messages; one that is broken doesn't hide others."""
         try:
-            with self._get_connection() as conn:
-                query = "SELECT data_type, data FROM threads WHERE id = ? LIMIT 1"
-                cursor = conn.execute(query, (thread_id,))
-                row = cursor.fetchone()
-            if row is None:
-                return None
-
-            data_type, data = row
-            return ZedThread.from_compressed(data, data_type)
-        except FileNotFoundError:
-            return None
-        except (sqlite3.Error, Exception) as e:  # noqa: BLE001
-            logger.warning("Failed to load Zed thread", thread_id=thread_id, error=str(e))
-            return None
-
-    def _messages(self, thread: ZedThread, thread_id: str) -> list[ChatMessage[str]]:
-        """A thread's messages; none if it can't be converted (one never hides the others)."""
-        try:
-            return helpers.thread_to_chat_messages(thread, thread_id)
-        except Exception as e:  # noqa: BLE001
-            logger.warning("Failed to convert Zed thread", thread_id=thread_id, error=str(e))
+            batch = zed.read_many(self.db_path, thread_ids, **filters)
+        except OSError as e:
+            logger.warning("Failed to load Zed threads", error=str(e))
             return []
+        for thread_id, error in batch.errors:
+            logger.warning("Failed to load Zed thread", thread_id=thread_id, error=error)
+        return batch.sessions
 
     async def filter_messages(self, query: SessionQuery) -> list[ChatMessage[str]]:
         """Filter messages based on query."""
-        messages: list[ChatMessage[str]] = []
-        # Narrow thread list when a specific name is requested
-        threads = self._list_threads()
-        if query.name:
-            threads = [t for t in threads if query.name in (t[0], t[1])]
-        for thread_id, _summary, _updated_at, *_rest in reversed(threads):  # The newest last
-            thread = self._load_thread(thread_id)
-            if thread is None:
-                continue
-            for msg in self._messages(thread, thread_id):
-                # Apply filters
-                if query.agents and msg.name not in query.agents:
-                    continue
-                cutoff = query.get_time_cutoff()
-                if query.since and cutoff and msg.timestamp and msg.timestamp < cutoff:
-                    continue
-                until = query.get_time_limit()
-                if until and msg.timestamp and msg.timestamp > until:
-                    continue
-                if query.contains and query.contains not in msg.content:
-                    continue
-                if query.roles and msg.role not in query.roles:
-                    continue
-                messages.append(msg)
 
-        return newest_messages(messages, query.limit)
+        def read() -> list[ChatMessage[str]]:
+            threads = self._threads()
+            sessions = self._read(
+                [t.id for t in reversed(threads) if _is_named(t, query.name)],  # The newest last
+                contains=query.contains,
+                role=next(iter(query.roles)) if query.roles and len(query.roles) == 1 else None,
+                since=query.get_time_cutoff(),
+                until=aware(limit) if (limit := query.get_time_limit()) else None,
+            )
+            return [
+                message
+                for session in sessions
+                for message in _chat_messages(session)
+                if not query.agents or message.name in query.agents
+            ]
+
+        return newest_messages(await asyncio.to_thread(read), query.limit)
 
     async def log_message(self, *, message: ChatMessage[Any]) -> None:
         """Log a message - NOT SUPPORTED (read-only provider)."""
@@ -192,37 +150,39 @@ class ZedStorageProvider(StorageProvider):
 
     async def get_sessions(self, filters: QueryFilters) -> list[ConversationData]:
         """Get filtered conversations with their messages."""
+        return await asyncio.to_thread(self._get_sessions, filters)
+
+    def _get_sessions(self, filters: QueryFilters) -> list[ConversationData]:
         result: list[ConversationData] = []
-        # Use SQL-level filtering for efficiency
-        for thread_id, summary, updated_at_str, created_at_str, *_rest in self._list_threads(
-            since=filters.since
-        ):
-            updated_at = parse_iso_timestamp(updated_at_str)
-            thread = self._load_thread(thread_id)
-            if thread is None:
-                continue
-            messages = self._messages(thread, thread_id)
-            if not messages:
-                continue
-            if filters.agent_name and not any(m.name == filters.agent_name for m in messages):
-                continue
-            if filters.query and not any(mentions(m, filters.query) for m in messages):
-                continue
-            # Use created_at for start_time when available, fall back to updated_at
-            start_time = parse_iso_timestamp(created_at_str) if created_at_str else updated_at
-            conv_data = ConversationData(
-                id=thread_id,
-                agent="zed",
-                title=summary or thread.title,
-                start_time=start_time.isoformat(),
-                messages=messages,
-                token_usage=thread.cumulative_token_usage.to_run_usage(),
-            )
-
-            result.append(conv_data)
-            if filters.limit and len(result) >= filters.limit:
-                break
-
+        # A search may have to go through many to find a few
+        size = (
+            THREADS_AT_ONCE
+            if filters.query
+            else min(filters.limit or THREADS_AT_ONCE, THREADS_AT_ONCE)
+        )
+        for threads in batched(self._threads(since=filters.since), size, strict=False):
+            infos = {thread.id: thread for thread in threads}
+            for session in self._read(list(infos), mentions=filters.query):
+                info = infos[session.key]
+                messages = _chat_messages(session)
+                if not messages:
+                    continue
+                if filters.agent_name and not any(m.name == filters.agent_name for m in messages):
+                    continue
+                if filters.query and not any(mentions(m, filters.query) for m in messages):
+                    continue
+                start_time = info.created_at or info.updated_at or get_now()
+                conversation = ConversationData(
+                    id=info.id,
+                    agent="zed",
+                    title=info.title or session.title,
+                    start_time=start_time.isoformat(),
+                    messages=messages,
+                    token_usage=run_usage(session.usage),
+                )
+                result.append(conversation)
+                if filters.limit and len(result) >= filters.limit:
+                    return result
         return result
 
     async def get_session_stats(self, filters: StatsFilters) -> dict[str, dict[str, Any]]:
@@ -230,13 +190,9 @@ class ZedStorageProvider(StorageProvider):
         stats: dict[str, dict[str, Any]] = defaultdict(
             lambda: {"usage": RunUsage(), "messages": 0, "models": set()}
         )
-        # Use SQL-level filtering for efficiency
-        for thread_id, _summary, updated_at_str, *_rest in self._list_threads(since=filters.cutoff):
-            timestamp = parse_iso_timestamp(updated_at_str)
-            thread = self._load_thread(thread_id)
-            if thread is None:
-                continue
-            model = f"{thread.model.provider}:{thread.model.model}" if thread.model else "unknown"
+        for row in await asyncio.to_thread(self._usage, filters.cutoff):
+            timestamp = row.updated_at or get_now()
+            model = row.model or "unknown"
             # Group by specified criterion
             match filters.group_by:
                 case "model":
@@ -248,8 +204,8 @@ class ZedStorageProvider(StorageProvider):
                 case _:
                     key = "zed"  # Default agent grouping
 
-            stats[key]["messages"] += len(thread.messages)
-            stats[key]["usage"] += thread.cumulative_token_usage.to_run_usage()
+            stats[key]["messages"] += row.message_count
+            stats[key]["usage"] += run_usage(row.usage)
             stats[key]["models"].add(model)
 
         # Convert sets to lists for JSON serialization
@@ -258,6 +214,13 @@ class ZedStorageProvider(StorageProvider):
 
         return dict(stats)
 
+    def _usage(self, since: datetime | None = None) -> list[tracestore.ThreadUsage]:
+        try:
+            return zed.usage(self.db_path, since=aware(since) if since else None)
+        except OSError as e:
+            logger.warning("Failed to read the usage of Zed threads", error=str(e))
+            return []
+
     async def reset(self, *, agent_name: str | None = None, hard: bool = False) -> tuple[int, int]:
         """Reset storage - NOT SUPPORTED (read-only provider)."""
         logger.warning("ZedStorageProvider is read-only, cannot reset")
@@ -265,25 +228,13 @@ class ZedStorageProvider(StorageProvider):
 
     async def get_session_counts(self, *, agent_name: str | None = None) -> tuple[int, int]:
         """Get counts of conversations and messages."""
-        conv_count = 0
-        msg_count = 0
-        try:
-            with self._get_connection() as conn:
-                for data_type, data in conn.execute("SELECT data_type, data FROM threads"):
-                    json_data = helpers.decompress(data, data_type)
-                    thread_dict = anyenv.load_json(json_data, return_type=dict)
-                    if (messages := thread_dict.get("messages")) is not None:
-                        conv_count += 1
-                        msg_count += len(messages)
-        except FileNotFoundError:
-            pass
-        except sqlite3.Error as e:
-            logger.warning("Failed to count Zed threads", error=str(e))
-        return conv_count, msg_count
+        rows = await asyncio.to_thread(self._usage)
+        return len(rows), sum(row.message_count for row in rows)
 
     async def get_session_title(self, session_id: str) -> str | None:
         """Get the title of a conversation."""
-        return thread.title if (thread := self._load_thread(session_id)) else None
+        sessions = await asyncio.to_thread(self._read, [session_id])
+        return sessions[0].title if sessions else None
 
     async def get_session_messages(
         self,
@@ -304,13 +255,8 @@ class ZedStorageProvider(StorageProvider):
         Note:
             Zed threads don't have parent_id chain, so include_ancestors has no effect.
         """
-        if thread := self._load_thread(session_id):
-            messages = self._messages(thread, session_id)
-            # Sort by timestamp (though they should already be in order)
-            now = get_now()
-            messages.sort(key=lambda m: m.timestamp or now)
-            return messages
-        return []
+        sessions = await asyncio.to_thread(self._read, [session_id])
+        return [message for session in sessions for message in _chat_messages(session)]
 
     async def get_message(
         self,
@@ -330,13 +276,14 @@ class ZedStorageProvider(StorageProvider):
         Note:
             Zed doesn't store individual message IDs, so this searches threads.
         """
-        threads = [(session_id,)] if session_id else self._list_threads()
-        for thread_id, *_rest in threads:
-            if thread := self._load_thread(thread_id):
-                for msg in self._messages(thread, thread_id):
-                    if msg.message_id == message_id:
-                        return msg
-        return None
+        try:
+            found = await asyncio.to_thread(
+                zed.find_message, self.db_path, message_id, thread=session_id
+            )
+        except OSError as e:
+            logger.warning("Failed to search Zed threads", error=str(e))
+            return None
+        return _chat_message(found[1], found[0]) if found else None
 
     async def get_message_ancestry(
         self,

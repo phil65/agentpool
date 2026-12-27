@@ -7,6 +7,6 @@ See ARCHITECTURE.md for detailed documentation of the storage format and
 design decisions.
 """
 
-from agentpool_storage.claude_provider.provider import ClaudeStorageProvider, SessionMetadata
+from agentpool_storage.claude_provider.provider import ClaudeStorageProvider
 
-__all__ = ["ClaudeStorageProvider", "SessionMetadata"]
+__all__ = ["ClaudeStorageProvider"]

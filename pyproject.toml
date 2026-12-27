@@ -47,7 +47,7 @@ dependencies = [
   "genai-prices>=0.3.0",  # What runs cost
   "httpx2>=2.16",
   "jinjarope>=2.0.0",
-  "jsonlscan>=0.1.0",  # Claude storage: session metadata, stats and search in parallel (Rust)
+  "jsonlscan>=0.1.0",  # Storage: scans and searches transcripts in parallel (Rust)
   "keyring>=25.6.0",
   "logfire[fastapi]>=6.3.0",  # 6.3.0: servers start with FastAPI >= 0.166
   "mcp>=2.0.0",
@@ -71,6 +71,7 @@ dependencies = [
   "sqlmodel>=0.0.22",
   "structlog>=25.5.0",
   "sublime-search>=0.5.7",  # diffs with several hunks, changed lines starting with "--"
+  "tracestore>=0.1.0",  # Reads the sessions of Claude Code and Zed (Rust)
   "typer",
   "upathtools[httpx2]>=1.26.2",  # 1.26.2: no brotli (keeps the GIL off on free-threaded Python)
   "uvicorn[standard]",

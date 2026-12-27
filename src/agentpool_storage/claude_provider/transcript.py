@@ -26,18 +26,15 @@ from clawd_code_sdk.models import (
     ToolResultBlock as ClaudeToolResultBlock,
     ToolUseBlock as ClaudeToolUseBlock,
 )
-from clawd_code_sdk.storage.chain import resolve_chain
 from clawd_code_sdk.storage.helpers import _entry_to_json
 from clawd_code_sdk.storage.models import (
     ClaudeApiMessage,
     ClaudeAssistantEntry,
     ClaudeCompactBoundaryEntry,
-    ClaudeEntry,
     ClaudeEntryBase,
     ClaudeUsage,
     ClaudeUserEntry,
     ClaudeUserMessage,
-    chain_entry_types,
 )
 import jsonlscan
 from pydantic_ai import (
@@ -83,9 +80,6 @@ ENTRYPOINT = "agentpool"
 
 LEGACY_VERSION = "agentpool"
 """``version`` of the lines agentpool wrote before: only the answers, without a chain."""
-
-CONVERSATION_TYPES = frozenset({"user", "assistant", "system"})
-"""What it takes to tell the conversation: system entries mark compactions and withdrawals."""
 
 TAIL_CHUNK = 1 << 16
 _IMAGE_TYPES = frozenset(get_args(_MediaType.__value__))
@@ -528,83 +522,3 @@ def _result_content(items: Sequence[Any]) -> str | list[dict[str, Any]]:
     return [
         block.model_dump(mode="json", exclude_none=True) for block in _content_blocks(list(items))
     ]
-
-
-def conversation(path: Path, entries: Sequence[ClaudeJSONLEntry]) -> list[ClaudeEntry]:
-    """The messages of the conversation as it is now, without what the user rewound.
-
-    Like in Claude Code: the thread that ends at the last message, which starts with the
-    summary after a compaction (then come the last messages before it, if they were kept). All
-    messages if the thread can't be followed (entries it leads through are missing, or
-    agentpool wrote answers without their prompts).
-
-    Args:
-        path: The transcript
-        entries: Its entries of the ``CONVERSATION_TYPES``
-    """
-    starts = [
-        index
-        for index, entry in enumerate(entries)
-        if isinstance(entry, ClaudeCompactBoundaryEntry) and entry.entrypoint == ENTRYPOINT
-    ]
-    if starts:  # What was there before start_over() isn't part of the conversation
-        entries = entries[starts[-1] :]
-    messages = [entry for entry in entries if isinstance(entry, ClaudeEntry)]
-    if any(
-        "parent_uuid" not in m.model_fields_set
-        or (m.version == LEGACY_VERSION and m.entrypoint != ENTRYPOINT)
-        for m in messages
-    ):
-        return messages
-    known = {entry.uuid: entry for entry in entries if isinstance(entry, ClaudeEntryBase)}
-    if any(e.parent_uuid is not None and e.parent_uuid not in known for e in known.values()):
-        # It leads through other entries (attachments, mostly): only their links are read
-        parents = _parents(path, chain_entry_types() - CONVERSATION_TYPES)
-        for entry in list(known.values()):
-            parent = entry.parent_uuid
-            seen: set[str] = set()
-            while parent is not None and parent not in known and parent in parents.keys() - seen:
-                seen.add(parent)
-                parent = parents[parent]
-            if parent != entry.parent_uuid:
-                known[entry.uuid] = entry.model_copy(update={"parent_uuid": parent})
-    thread = resolve_chain(known.values())
-    if not thread or thread[0].parent_uuid is not None:
-        return messages
-    kept = {entry.uuid for entry in thread}
-    said = [message for message in messages if message.uuid in kept]
-    start = next((e for e in reversed(thread) if isinstance(e, ClaudeCompactBoundaryEntry)), None)
-    anchor, uuids = _kept_verbatim(start)
-    index = next((i for i, message in enumerate(said) if message.uuid == anchor), None)
-    if index is not None:
-        before = [m for m in messages if m.uuid in uuids and m.uuid not in kept]
-        said[index + 1 : index + 1] = before
-    return said
-
-
-def _kept_verbatim(boundary: ClaudeCompactBoundaryEntry | None) -> tuple[str | None, set[str]]:
-    """The last messages before a compaction, which Claude Code keeps besides the summary.
-
-    They stay where they are in the file. The boundary has their IDs (``preservedMessages``)
-    and the entry they follow in the conversation now: the summary.
-    """
-    metadata = boundary.compact_metadata if boundary is not None else None
-    match (metadata or {}).get("preservedMessages"):
-        case {"anchorUuid": str(anchor), "uuids": list(uuids)}:
-            return anchor, {uuid for uuid in uuids if isinstance(uuid, str)}
-        case _:
-            return None, set()
-
-
-def _parents(path: Path, types: Iterable[str]) -> dict[str, str | None]:
-    """The parent of each entry of ``types`` in a transcript."""
-    table = jsonlscan.scan(
-        [str(path)],
-        {"uuid": "uuid", "parent": "parentUuid"},
-        where=jsonlscan.field("type").is_in(sorted(types)),
-    )
-    return {
-        uuid: parent if isinstance(parent, str) else None
-        for uuid, parent in table.rows
-        if isinstance(uuid, str)
-    }

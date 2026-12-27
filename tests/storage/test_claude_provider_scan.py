@@ -94,12 +94,12 @@ def provider(tmp_path: Path) -> ClaudeStorageProvider:
 
 
 def test_session_metadata(provider: ClaudeStorageProvider) -> None:
-    meta = {m.session_id: m for m in provider.list_session_metadata()}
+    meta = {m.path.stem: m for m in provider.list_session_metadata()}
     assert set(meta) == {"session-a", "session-b"}
     a = meta["session-a"]
     assert a.message_count == 3
-    assert a.first_timestamp == "2026-12-01T10:00:00.000Z"
-    assert a.last_timestamp == "2026-12-02T11:30:00.123456Z"
+    assert a.started_at == datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+    assert a.updated_at == datetime(2026, 12, 2, 11, 30, 0, 123456, tzinfo=UTC)
     assert a.cwd == "/work/project"
     assert a.title == "Fix the parser"
     b = meta["session-b"]
@@ -223,12 +223,35 @@ async def test_stats_cutoff(provider: ClaudeStorageProvider) -> None:
     assert later == {}
 
 
-def test_sessions_containing(provider: ClaudeStorageProvider) -> None:
-    assert [sid for sid, _ in provider._sessions_containing("msg_a4")] == ["session-b"]
-    assert sorted(sid for sid, _ in provider._sessions_containing('"uuid"')) == [
-        "session-a",
-        "session-b",
-    ]
-    assert list(provider._sessions_containing("no-such-id")) == []
-    assert list(provider._sessions_containing("a\nb")) == []
-    assert list(provider._sessions_containing("")) == []
+async def test_an_id_no_transcript_can_have_finds_nothing(provider: ClaudeStorageProvider) -> None:
+    found = await provider.get_message("a4")
+    assert found is not None
+    assert found.session_id == "session-b"
+    for message_id in ("no-such-id", "a\nb", ""):
+        assert await provider.get_message(message_id) is None
+
+
+async def test_times_without_a_zone_are_local(provider: ClaudeStorageProvider) -> None:
+    old, future = datetime(2000, 1, 1), datetime(2100, 1, 1)
+    assert await provider.get_session_stats(StatsFilters(cutoff=old, group_by="day"))
+    assert not await provider.get_session_stats(StatsFilters(cutoff=future, group_by="day"))
+    assert await provider.get_sessions(QueryFilters(since=old))
+    assert not await provider.get_sessions(QueryFilters(since=future))
+
+
+async def test_a_transcript_that_cant_be_read_is_logged(
+    provider: ClaudeStorageProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentpool_storage.claude_provider import provider as module
+
+    logged: list[str] = []
+    monkeypatch.setattr(module.logger, "warning", lambda event, **_: logged.append(event))
+    path = provider._find_session_path("session-a")
+    assert path is not None
+    (path.parent / "broken.jsonl").mkdir()  # Can't be read, whoever runs the tests
+    assert {s["id"] for s in await provider.get_sessions(QueryFilters())} >= {"session-a"}
+    assert logged.count("Could not read Claude transcript") == 1
+    assert "Skipped broken lines" in logged  # In session-a
+    monkeypatch.setattr(provider, "_find_session_path", lambda _: path.with_name("gone.jsonl"))
+    assert await provider.get_session_messages("gone") == []
+    assert logged.count("Could not read Claude transcript") == 2
