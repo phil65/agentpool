@@ -1,6 +1,6 @@
 """Tool wrapping utilities for pydantic-ai integration."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import wraps
 import inspect
 import time
@@ -32,15 +32,12 @@ if TYPE_CHECKING:
     from pydantic_ai.tools import DeferredToolApprovalResult, ToolDefinition
 
     from agentpool.agents.native_agent.hook_manager import NativeAgentHookManager
-    from agentpool.hooks import HookResult
     from agentpool.tools.base import Tool
+    from agentpool.tools.decisions import RememberedDecision
 
 
 HOOK_INPUT_KEY = "hook_input"
-"""Approval metadata key of the pre-tool hooks' input changes (applied once approved).
-
-Its presence says that the hooks have run for the call.
-"""
+"""Approval metadata key of the pre-tool hooks' input changes, by the tool they ran for."""
 
 ASKED_BY_AGENT_KEY = "asked_by_agent"
 """Approval metadata key: the agent asks (its confirmation mode or a hook), no capability."""
@@ -88,7 +85,8 @@ def wrap_tool[TReturn](
     """Wrap a tool for pydantic-ai: AgentContext injection and our ``ToolResult``.
 
     pydantic-ai sees a RunContext first (injected if the tool takes none) and never the
-    AgentContext, which is injected per call. Hooks and approval are up to :class:`ToolGate`.
+    AgentContext, which is injected per call. Hooks are up to :class:`ToolGate`, approval to
+    :class:`Confirmation`.
 
     Args:
         tool: The tool to wrap.
@@ -152,11 +150,12 @@ async def _call[T](fn: Callable[..., T | Awaitable[T]], /, *args: Any, **kwargs:
 
 @dataclass
 class ToolGate(AbstractCapability[Any]):
-    """The agent's tool hooks and confirmation mode, for every tool of a run.
+    """The agent's tool hooks, for every tool of a run.
 
     That is agentpool's own tools as well as those pydantic-ai capabilities bring. It is the
     outermost of the capabilities: the pre-tool hooks see a call first, and what they change
-    is what the other capabilities (``Permissions``, ...) judge.
+    is what the other capabilities (``Permissions``, ...) judge. :class:`Confirmation` asks
+    the user after them.
     """
 
     agent_ctx: AgentContext
@@ -167,6 +166,12 @@ class ToolGate(AbstractCapability[Any]):
 
     hooks: NativeAgentHookManager | None = None
     """The agent's pre and post tool hooks."""
+
+    asked_by_hook: set[str] = field(default_factory=set)
+    """IDs of the calls a pre-tool hook wants the user to decide on."""
+
+    _started: dict[tuple[str, str], float] = field(default_factory=dict)
+    """When a call started, by its ID and tool (a tool may call another under its own ID)."""
 
     def get_ordering(self) -> CapabilityOrdering:
         return CapabilityOrdering(position="outermost")
@@ -180,24 +185,43 @@ class ToolGate(AbstractCapability[Any]):
         args: dict[str, Any],
         handler: WrapToolExecuteHandler,
     ) -> Any:
-        """Pre-tool hooks and the user's decision, then the call, then the post-tool hooks.
+        """The pre-tool hooks, then the other capabilities and the call.
 
-        A hook's denial is returned as ``ToolDenied``: the model is told and goes on.
+        A denial, by a hook or by the user for the session, is returned as ``ToolDenied``: the
+        model is told and goes on. The hooks run once per call: one that waits for the user
+        comes back approved, with what they changed kept in the approval.
 
         Raises:
             ApprovalRequired: The call waits for the user's decision (:func:`approval_handler`)
         """
-        changes = await self._before(ctx, call.tool_name, tool_def, args)
-        if isinstance(changes, ToolDenied):
-            return changes
-        args = args | changes
-        start_time = time.perf_counter()
+        name = call.tool_name
+        if self.decided_for_session(name) == "deny":
+            return ToolDenied(Deny().reason(name))
+        kept = ctx.tool_call_metadata if ctx.tool_call_approved else None
+        hooked = _hook_changes(kept)
+        if name not in hooked:
+            changes = await self.run_pre_hooks(call, args)
+            if isinstance(changes, ToolDenied):
+                return changes
+            hooked = {**hooked, name: changes}
+        self._started[call.tool_call_id, name] = time.perf_counter()
         try:
-            result = await handler(args)
-        except ApprovalRequired as request:  # A capability asks: the hooks have run already
-            raise ApprovalRequired(
-                metadata={**(request.metadata or {}), HOOK_INPUT_KEY: changes}
-            ) from request
+            return await handler(args | hooked[name])
+        except ApprovalRequired as request:
+            metadata = {**(request.metadata or {}), HOOK_INPUT_KEY: hooked}
+            raise ApprovalRequired(metadata=metadata) from request
+
+    async def after_tool_execute(
+        self,
+        ctx: RunContext[Any],
+        *,
+        call: ToolCallPart,
+        tool_def: ToolDefinition,
+        args: dict[str, Any],
+        result: Any,
+    ) -> Any:
+        """The post-tool hooks, also for a tool's question to the user once it is answered."""
+        started = self._started.pop((call.tool_call_id, call.tool_name), None)
         if self.hooks is None or isinstance(result, ToolDenied):
             return result
         post_result = await self.hooks.run_post_tool_hooks(
@@ -205,7 +229,7 @@ class ToolGate(AbstractCapability[Any]):
             tool_name=self._configured_name(call.tool_name),
             tool_input=args,
             tool_output=result,
-            duration_ms=(time.perf_counter() - start_time) * 1000,
+            duration_ms=(time.perf_counter() - started) * 1000 if started is not None else 0,
             session_id=self.agent_ctx.turn_session_id,
             env=self.agent_ctx.agent.env,
         )
@@ -213,56 +237,85 @@ class ToolGate(AbstractCapability[Any]):
             return _inject_additional_context(result, additional)
         return result
 
-    async def _before(
-        self, ctx: RunContext[Any], called: str, tool_def: ToolDefinition, args: dict[str, Any]
+    async def run_pre_hooks(
+        self, call: ToolCallPart, args: dict[str, Any]
     ) -> dict[str, Any] | ToolDenied:
-        """Pre-tool hooks and the user's decision: the hooks' input changes, or their denial.
+        """Run the pre-tool hooks for a call: their input changes, or their denial."""
+        if self.hooks is None:
+            return {}
+        name = self._configured_name(call.tool_name)
+        pre_result = await self.hooks.run_pre_tool_hooks(
+            agent_name=self.agent_ctx.node_name,
+            tool_name=name,
+            tool_input=dict(args),
+            session_id=self.agent_ctx.turn_session_id,
+            env=self.agent_ctx.agent.env,
+        )
+        match pre_result.get("decision"):
+            case "deny":
+                reason = pre_result.get("reason", "Blocked by pre-tool hook")
+                return ToolDenied(f"Tool {name!r} was blocked: {reason}")
+            case "ask":
+                self.asked_by_hook.add(call.tool_call_id)
+            case _:
+                pass
+        return pre_result.get("modified_input") or {}
 
-        The hooks run once per call. Asking defers the call through pydantic-ai; the approved
-        call comes back (``tool_call_approved``) with the hooks' changes kept in the approval.
-        A call approved before the hooks saw it (``requires_approval``, or a capability that
-        asks while validating it) goes through them now, but isn't asked about again.
-        """
-        if ctx.tool_call_approved:
-            approval = ctx.tool_call_metadata
-            if isinstance(approval, dict) and isinstance(
-                kept := approval.get(HOOK_INPUT_KEY), dict
-            ):
-                return kept
-        name = self._configured_name(called)
-        pre_result: HookResult = {}
-        if self.hooks:
-            pre_result = await self.hooks.run_pre_tool_hooks(
-                agent_name=self.agent_ctx.node_name,
-                tool_name=name,
-                tool_input=dict(args),
-                session_id=self.agent_ctx.turn_session_id,
-                env=self.agent_ctx.agent.env,
-            )
-        changes = pre_result.get("modified_input") or {}
-        decision = pre_result.get("decision")
-        if decision == "deny":
-            reason = pre_result.get("reason", "Blocked by pre-tool hook")
-            return ToolDenied(f"Tool {name!r} was blocked: {reason}")
-        asks = decision == "ask" or needs_approval(self.tools.get(called), self.agent_ctx, tool_def)
-        if asks and not ctx.tool_call_approved and not self._approved_for_session(called):
-            raise ApprovalRequired(metadata={HOOK_INPUT_KEY: changes, ASKED_BY_AGENT_KEY: True})
-        return changes
+    def decided_for_session(self, tool_name: str) -> RememberedDecision | None:
+        """What the user decided on every call of a tool for the session."""
+        session = self.agent_ctx.session
+        return session.overrides.tool_decisions.get(tool_name) if session is not None else None
 
     def _configured_name(self, called: str) -> str:
         """The name hooks know a tool by (a schema override may rename one for the model)."""
         return tool.name if (tool := self.tools.get(called)) else called
 
-    def _approved_for_session(self, tool_name: str) -> bool:
-        """Whether the user allowed every call of a tool for the session.
 
-        Such a call isn't deferred: coming back as approved, it would pass a capability that
-        has yet to ask about it (a risky command, a protected path).
+@dataclass
+class Confirmation(AbstractCapability[Any]):
+    """Asks the user about the calls the confirmation mode or a hook wants confirmed.
+
+    It is the innermost of the capabilities. So a capability that asks about a call itself
+    (``Permissions``: a risky command, a protected path) has done so: the user is asked once,
+    and allowing a whole tool for the session never answers for the capability.
+    """
+
+    gate: ToolGate
+    """The run's tool gate."""
+
+    def get_ordering(self) -> CapabilityOrdering:
+        return CapabilityOrdering(position="innermost")
+
+    async def before_tool_execute(
+        self,
+        ctx: RunContext[Any],
+        *,
+        call: ToolCallPart,
+        tool_def: ToolDefinition,
+        args: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Defer a call that waits for the user, unless they allowed the tool for the session.
+
+        Raises:
+            ApprovalRequired: The call waits for the user's decision (:func:`approval_handler`)
         """
-        session = self.agent_ctx.session
-        if session is None:
-            return False
-        return session.overrides.tool_decisions.get(tool_name) == "approve"
+        gate = self.gate
+        asks = call.tool_call_id in gate.asked_by_hook or needs_approval(
+            gate.tools.get(call.tool_name), gate.agent_ctx, tool_def
+        )
+        if (
+            asks
+            and not ctx.tool_call_approved
+            and gate.decided_for_session(call.tool_name) != "approve"
+        ):
+            raise ApprovalRequired(metadata={ASKED_BY_AGENT_KEY: True})
+        return args
+
+
+def _hook_changes(metadata: object) -> dict[str, dict[str, Any]]:
+    """What the pre-tool hooks changed, by tool, as kept in a call's approval metadata."""
+    changes = metadata.get(HOOK_INPUT_KEY) if isinstance(metadata, dict) else None
+    return changes if isinstance(changes, dict) else {}
 
 
 def needs_approval(tool: Tool | None, agent_ctx: AgentContext, tool_def: ToolDefinition) -> bool:
@@ -284,7 +337,7 @@ def needs_approval(tool: Tool | None, agent_ctx: AgentContext, tool_def: ToolDef
             return tool is not None and tool.requires_confirmation
 
 
-def approval_handler(agent_ctx: AgentContext, tools: Mapping[str, Tool]) -> HandleDeferredToolCalls:
+def approval_handler(gate: ToolGate) -> HandleDeferredToolCalls:
     """The capability that asks the user about the tool calls awaiting approval.
 
     An approved call runs (with the user's arguments, if edited); a denied one is reported
@@ -296,51 +349,60 @@ def approval_handler(agent_ctx: AgentContext, tools: Mapping[str, Tool]) -> Hand
     it nor can the user give one. pydantic-ai-harness's ``Permissions`` remembers approvals
     itself, by command or path; those are offered as a rule.
 
+    A call may be deferred before the gate saw it: its tool is marked ``requires_approval``, a
+    capability asks while validating it, or another tool makes the call. Its pre-tool hooks
+    run here then, so that the user is asked about what would run.
+
     Args:
-        agent_ctx: The run's agent context
-        tools: agentpool's own tools by the name the model calls them
+        gate: The run's tool gate
     """
+    agent_ctx = gate.agent_ctx
 
     async def decide(ctx: RunContext[Any], requests: DeferredToolRequests) -> DeferredToolResults:
         decisions: dict[str, bool | DeferredToolApprovalResult] = {}
         metadata: dict[str, dict[str, Any]] = {}
         stopped = False
         for call in requests.approvals:
+            name = call.tool_name
             if stopped:
-                decisions[call.tool_call_id] = ToolDenied(Deny(stop=True).reason(call.tool_name))
+                decisions[call.tool_call_id] = ToolDenied(Deny(stop=True).reason(name))
                 continue
             request = requests.metadata.get(call.tool_call_id) or {}
-            hook_input = request.get(HOOK_INPUT_KEY)
-            tool_def = ctx.tools.get(call.tool_name)
-            by_capability = not request.get(ASKED_BY_AGENT_KEY) and not (
-                # The tool itself needs approval, and nobody else has a say in the call
-                tool_def is not None and tool_def.kind == "unapproved" and not request
-            )
-            rule = _permission_rule(request) if by_capability else None
+            args = safe_args_as_dict(call)
+            hooked = _hook_changes(request)
+            # Asked by the agent, and about this tool: the capabilities had their say
+            by_agent = bool(request.get(ASKED_BY_AGENT_KEY)) and name in hooked
+            if name not in hooked:
+                changes = await gate.run_pre_hooks(call, args)
+                if isinstance(changes, ToolDenied):
+                    decisions[call.tool_call_id] = changes
+                    continue
+                hooked = {**hooked, name: changes}
+            rule = None if by_agent else _permission_rule(request)
             call_ctx = replace(
                 agent_ctx,
-                tool_name=call.tool_name,
+                tool_name=name,
                 tool_call_id=call.tool_call_id,
-                tool_input=safe_args_as_dict(call) | (hook_input or {}),  # What would run
+                tool_input=args | hooked[name],  # What would run
                 rules=(rule,) if rule else (),
-                once_only=by_capability,
+                once_only=not by_agent,
             )
-            tool = tools.get(call.tool_name)
+            tool, tool_def = gate.tools.get(name), ctx.tools.get(name)
             description = (tool.description if tool else None) or (
                 tool_def.description if tool_def else None
             )
             match await call_ctx.decide_tool(description or ""):
-                case Approve(args=args, rule=picked):
-                    decisions[call.tool_call_id] = ToolApproved(override_args=args)
-                    # Who approved it: harness's `Permissions` runs some calls for a person only
-                    approval = {"approved_by": "person", "remember": picked is not None}
-                    metadata[call.tool_call_id] = {"approval": approval}
-                    if hook_input is not None:
-                        # Not on top of the user's arguments, which they edited as changed
-                        changes = hook_input if args is None else {}
-                        metadata[call.tool_call_id][HOOK_INPUT_KEY] = changes
+                case Approve(args=edited, rule=picked):
+                    decisions[call.tool_call_id] = ToolApproved(override_args=edited)
+                    if edited is not None:  # The user edited them as changed by the hooks
+                        hooked = {**hooked, name: {}}
+                    metadata[call.tool_call_id] = {
+                        # Who approved it: harness's `Permissions` runs some calls for a person only
+                        "approval": {"approved_by": "person", "remember": picked is not None},
+                        HOOK_INPUT_KEY: hooked,
+                    }
                 case Deny() as denial:
-                    decisions[call.tool_call_id] = ToolDenied(denial.reason(call.tool_name))
+                    decisions[call.tool_call_id] = ToolDenied(denial.reason(name))
                     stopped = denial.stop
         if stopped:
             agent_ctx.stop_turn()

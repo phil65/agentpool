@@ -636,6 +636,7 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
         """Create pydantic-ai agent from current state."""
         from agentpool.agents.native_agent.helpers import filter_builtin_tools
         from agentpool.agents.native_agent.tool_wrapping import (
+            Confirmation,
             ToolGate,
             approval_handler,
             wrap_tool,
@@ -658,12 +659,14 @@ class Agent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT]):
         tools_by_name = {t.name: t for t in tools} | {
             name: t for t in tools if t.schema_override and (name := t.schema_override.get("name"))
         }
+        gate = ToolGate(context_for_tools, tools_by_name, self._hook_manager)
         capabilities: list[AbstractCapability[Any]] = [
             *(NativeTool(tool) for tool in builtin_tools),
             *(ProcessHistory(processor) for processor in self._history_processors),
-            ToolGate(context_for_tools, tools_by_name, self._hook_manager),
-            approval_handler(context_for_tools, tools_by_name),
+            gate,
+            approval_handler(gate),
             *self._capabilities,
+            Confirmation(gate),  # Last: after a capability that is innermost too
         ]
         output_retries = self._retries if self._output_retries is None else self._output_retries
         retries: AgentRetries = {"tools": self._retries, "output": output_retries}

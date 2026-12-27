@@ -5,7 +5,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from pydantic_ai.capabilities import AbstractCapability
-from pydantic_ai.exceptions import ApprovalRequired
+from pydantic_ai.exceptions import ApprovalRequired, CallDeferred
 from pydantic_ai.messages import ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from pydantic_ai.toolsets import FunctionToolset
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
     from pydantic_ai import RunContext
     from pydantic_ai.messages import ModelMessage, ToolCallPart
-    from pydantic_ai.tools import ToolDefinition
+    from pydantic_ai.tools import DeferredToolRequests, DeferredToolResults, ToolDefinition
 
     from agentpool.agents.context import AgentContext
     from agentpool.hooks import HookResult
@@ -78,9 +78,22 @@ class AskAbout(AbstractCapability[Any]):
         return args
 
 
-def _calling(*commands: str) -> FunctionModel:
-    """A model that runs each command in a step of its own, then answers (every turn)."""
+def _calling(*commands: str, at_once: bool = False, gated: bool = False) -> FunctionModel:
+    """A model that runs each command in a step of its own, then answers (every turn).
+
+    Args:
+        commands: The commands
+        at_once: Run them all in one step
+        gated: Go through the tool pydantic-ai offers for tools of less authority
+    """
     left: list[str] = []
+
+    def call(info: AgentInfo, call_id: str) -> DeltaToolCall:
+        name, args = "run_command", json.dumps({"command": left.pop(0)})
+        if gated:
+            [name] = [tool.name for tool in info.function_tools]
+            args = json.dumps({"tool_name": "run_command", "args_json": args})
+        return DeltaToolCall(name=name, json_args=args, tool_call_id=call_id)
 
     async def stream(
         messages: list[ModelMessage], info: AgentInfo
@@ -90,9 +103,8 @@ def _calling(*commands: str) -> FunctionModel:
         if not left:
             yield "done"
             return
-        args = json.dumps({"command": left.pop(0)})
-        call_id = f"call_{len(messages)}"
-        yield {0: DeltaToolCall(name="run_command", json_args=args, tool_call_id=call_id)}
+        for index in range(len(left) if at_once else 1):
+            yield {index: call(info, f"call_{len(messages)}_{index}")}
 
     return FunctionModel(stream_function=stream)
 
@@ -106,12 +118,16 @@ def _returns(message: ChatMessage[Any]) -> list[ToolReturnPart]:
     ]
 
 
-def _hooks(seen: list[Any], **result: Any) -> AgentHooks:
+def _hooks(seen: list[Any], only: str | None = None, **result: Any) -> AgentHooks:
     def pre(tool_name: str, tool_input: dict[str, Any], **_: object) -> HookResult:
+        if only not in (None, tool_name):
+            return {"decision": "allow"}
         seen.append((tool_name, tool_input))
         return {"decision": "allow", **result}  # type: ignore[typeddict-item]
 
     def post(tool_name: str, tool_output: Any, **_: object) -> HookResult:
+        if only not in (None, tool_name):
+            return {"decision": "allow"}
         seen.append((tool_name, tool_output))
         return {"decision": "allow", "additional_context": "from the hook"}
 
@@ -167,18 +183,51 @@ async def test_hooks_come_before_a_capability_that_asks(own_tool: bool) -> None:
     assert len(seen) == 2  # Once before and once after the call
 
 
-async def test_hooks_see_a_call_approved_before_them() -> None:
-    commands = Commands(requires_approval=True)
-    provider = MockInputProvider(tool_confirmation=Approve())
-    async with Agent(
-        name="a",
-        model=_calling("ls"),
-        capabilities=[commands],
-        hooks=_hooks([], decision="deny", reason="no"),
-        input_provider=provider,
-    ) as agent:
-        await agent.run("go")
-    assert commands.ran == []
+@dataclass
+class HoldsEarly(AskAbout):
+    """Asks while the call is validated, as `Permissions` does about protected files."""
+
+    async def after_tool_validate(
+        self,
+        ctx: RunContext[Any],
+        *,
+        call: ToolCallPart,
+        tool_def: ToolDefinition,
+        args: dict[str, Any],
+    ) -> dict[str, Any]:
+        return await self.before_tool_execute(ctx, call=call, tool_def=tool_def, args=args)
+
+
+@pytest.mark.parametrize("deferred", ["by the tool", "while validating", "by a gate tool"])
+async def test_hooks_come_before_the_user(deferred: str) -> None:
+    """The user isn't asked about a blocked call, sees a hook's changes, and has the last word."""
+    gated = deferred == "by a gate tool"  # pydantic-ai's, for tools of less authority
+
+    async def run(answer: Approve, **hook_result: Any) -> tuple[list[str], list[Any]]:
+        commands, seen = Commands(requires_approval=deferred == "by the tool"), []
+        caps: list[AbstractCapability[Any]] = [
+            commands.with_authority("none") if gated else commands,
+            *([HoldsEarly(person_only=True)] if deferred == "while validating" else []),
+        ]
+        provider = MockInputProvider(tool_confirmation=answer)
+        async with Agent(
+            name="a",
+            model=_calling("ls", gated=gated),
+            capabilities=caps,
+            hooks=_hooks(seen, only="run_command", **hook_result),
+            input_provider=provider,
+        ) as agent:
+            await agent.set_tool_confirmation_mode("always")
+            await agent.run("go")
+        assert len(seen) == (1 if hook_result.get("decision") == "deny" else 2)
+        return commands.ran, [call.args[0].tool_input for call in provider.calls]
+
+    assert await run(Approve(), decision="deny", reason="no") == ([], [])
+    changed = {"command": "ls -a"}
+    assert await run(Approve(), modified_input=changed) == (["ls -a"], [changed])
+    if not gated:  # pydantic-ai refuses edits there
+        edited = {"command": "ls -l"}
+        assert await run(Approve(args=edited), modified_input=changed) == (["ls -l"], [changed])
 
 
 async def test_the_user_sees_what_the_tool_does() -> None:
@@ -225,6 +274,92 @@ async def test_an_approval_of_the_tool_does_not_answer_a_capability() -> None:
         await agent.run("go")
     assert len(provider.calls) == 2
     assert commands.ran == ["rm a", "rm b"] * 2
+
+
+@pytest.mark.parametrize("requires_approval", [True, False])
+async def test_allowing_the_tool_in_a_batch_does_not_answer_a_capability(
+    requires_approval: bool,
+) -> None:
+    """The first call's "always" isn't taken for a person's approval of the protected second."""
+
+    @dataclass
+    class Protects(AskAbout):
+        async def before_tool_execute(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+            if kwargs["args"]["command"] == "ls":
+                return kwargs["args"]
+            return await super().before_tool_execute(*args, **kwargs)
+
+    commands = Commands(requires_approval=requires_approval)
+    provider = MockInputProvider(tool_confirmation=Approve(scope="session"))
+    async with Agent(
+        name="a",
+        model=_calling("ls", "rm secret", at_once=True),
+        capabilities=[commands, Protects(person_only=True)],
+        input_provider=provider,
+    ) as agent:
+        await agent.set_tool_confirmation_mode("always")
+        await agent.run("go")
+        await agent.run("again")
+    asked = [call.args[0].tool_input["command"] for call in provider.calls]
+    if requires_approval:  # The capability asks: about each call
+        assert asked == ["ls", "rm secret"] * 2
+    else:
+        assert asked == ["ls", "rm secret", "rm secret"]
+
+
+async def test_a_denial_for_the_session_holds_for_calls_nobody_asks_about() -> None:
+    commands, asking = Commands(), AskAbout(remembered={"rm a"})
+    provider = MockInputProvider(tool_confirmation=Deny(scope="session"))
+    async with Agent(
+        name="a",
+        model=_calling("rm b", "rm a"),
+        capabilities=[commands, asking],
+        input_provider=provider,
+    ) as agent:
+        result = await agent.run("go")
+    assert commands.ran == []
+    assert [part.outcome for part in _returns(result)] == ["denied", "denied"]
+
+
+async def test_the_user_is_asked_once_when_the_agent_and_a_capability_would_ask() -> None:
+    """The capability's request wins: it can remember the command."""
+    commands = Commands()
+    provider = _PicksTheRule()
+    async with Agent(
+        name="a",
+        model=_calling("rm a"),
+        capabilities=[AskAbout(), commands],
+        input_provider=provider,
+    ) as agent:
+        await agent.set_tool_confirmation_mode("always")
+        await agent.run("go")
+    [asked] = provider.calls
+    assert asked.args[0].rules[0].label == "Allow `rm a` for this session"
+    assert commands.ran == ["rm a"]
+
+
+async def test_post_hooks_see_the_answer_to_a_tools_question() -> None:
+    seen: list[Any] = []
+
+    @dataclass
+    class Asks(AbstractCapability[Any]):
+        def get_toolset(self) -> FunctionToolset[Any]:
+            def run_command(command: str) -> str:
+                raise CallDeferred(kind="question")
+
+            return FunctionToolset[Any]([run_command])
+
+        async def handle_deferred_tool_calls(
+            self, ctx: RunContext[Any], *, requests: DeferredToolRequests
+        ) -> DeferredToolResults | None:
+            return requests.build_results(calls={c.tool_call_id: "blue" for c in requests.calls})
+
+    async with Agent(
+        name="a", model=_calling("ls"), capabilities=[Asks()], hooks=_hooks(seen)
+    ) as agent:
+        result = await agent.run("go")
+    assert seen == [("run_command", {"command": "ls"}), ("run_command", "blue")]
+    assert "from the hook" in str(result.to_pydantic_ai())
 
 
 class _PicksTheRule(MockInputProvider):
