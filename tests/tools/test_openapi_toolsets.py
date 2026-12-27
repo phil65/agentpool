@@ -126,6 +126,22 @@ def api_requests(monkeypatch):
             "http://pets.example.com:8080/v1",
         ),
         ({"swagger": "2.0", "basePath": "/v1"}, "https://docs.example.com/v1"),
+        (
+            {"swagger": "2.0", "schemes": ["ws", "http", "https"], "host": "pets.example.com"},
+            "https://pets.example.com",
+        ),
+        (
+            {
+                "openapi": "3.0.3",
+                "servers": [
+                    {
+                        "url": "https://pets.example.com:{port}/v1",
+                        "variables": {"port": {"default": 8443}},
+                    }
+                ],
+            },
+            "https://pets.example.com:8443/v1",
+        ),
     ],
 )
 async def test_generated_tool_uses_the_spec_server(location, expected, api_requests, monkeypatch):
@@ -166,6 +182,20 @@ async def test_openapi_config_sends_headers_to_the_selected_server(
     assert str(request.url) == f"{override or BASE_URL}/pet/7"
     assert request.headers["X-Region"] == "west"
     assert request.headers["X-Mode"] == "compact"
+
+
+async def test_absolute_path_does_not_receive_the_headers(tmp_path, api_requests):
+    """A path in the document can't send the configured headers past the base URL."""
+    operation = PETSTORE_SPEC["paths"]["/pet/{petId}"]
+    path = tmp_path / "pets.json"
+    paths = {"https://other.example.com/pet/{petId}": operation}
+    path.write_text(anyenv.dump_json({**PETSTORE_SPEC, "paths": paths}))
+    headers = {"Authorization": "Bearer secret"}
+    async with OpenAPITools(spec=str(path), base_url=BASE_URL, headers=headers) as provider:
+        (tool,) = await provider.get_tools()
+        with pytest.raises(ValueError, match="relative to the server"):
+            await tool.run(petId=7)
+    assert not api_requests
 
 
 async def test_local_spec_without_server_still_lists_tools(tmp_path, api_requests):

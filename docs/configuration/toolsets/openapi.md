@@ -43,8 +43,8 @@ By default the toolset uses the first OpenAPI 3 server and substitutes the defau
 of its URL variables. A relative URL resolves against the document URL. If a remote
 document has no servers, requests use the root of the same origin.
 
-For Swagger 2, the toolset uses the first scheme, `host` and `basePath`. Omitted
-scheme and host values come from the remote document URL.
+For Swagger 2, the toolset uses `host`, `basePath` and `https` if `schemes` lists it,
+else `http`. Omitted scheme and host values come from the remote document URL.
 
 Set `base_url` to override the server or to call operations from a local file that
 does not specify an absolute server URL.
@@ -63,6 +63,9 @@ tools:
 `headers` apply to API calls. The toolset expands environment references in their
 values when it creates the provider. A missing variable raises an error. Use `$$`
 for a literal dollar sign.
+
+Without `base_url`, the document decides which server receives these headers. Set
+`base_url` if they hold credentials and you don't control the document.
 
 ## Generated Tools
 
