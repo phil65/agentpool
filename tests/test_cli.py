@@ -107,10 +107,12 @@ if __name__ == "__main__":
     pytest.main([__file__])
 
 
-def test_exit_skips_the_last_garbage_collection(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_exit_skips_the_last_garbage_collection(
+    config_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """With everything imported it took seconds: serve-acp has to end soon after its client."""
     at_exit: list[object] = []
     monkeypatch.setattr(atexit, "register", at_exit.append)
-    result = CliRunner().invoke(cli, ["list-agents"])
+    result = CliRunner().invoke(cli, ["list-agents", "--config", str(config_file)])
     assert result.exit_code == 0, result.output
     assert gc.freeze in at_exit
