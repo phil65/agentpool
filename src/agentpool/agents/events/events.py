@@ -817,7 +817,8 @@ class TaskStartedEvent:
     stoppable: bool = False
     """Whether ``BaseAgent.stop_task`` can stop it (servers offer cancelling its tool call)."""
     session_id: str | None = None
-    """Pool session the task runs in (a subagent's child session), if it has its own."""
+    """Session the task runs in (a subagent's child session), if it has its own: a pool
+    session, or one of the agent's backend."""
     started_at: datetime = field(default_factory=get_now, compare=False)
     """What ``session_id`` has from before is an earlier task's, which this one continues."""
     event_kind: Literal["task_started"] = "task_started"

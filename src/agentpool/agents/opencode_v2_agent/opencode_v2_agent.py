@@ -1006,10 +1006,13 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
 
         The tracker of the turn they reach announces them (see :class:`V2Inbox`).
         """
-        inbox_id = event.data.inbox_id
-        if (state := self._live_state(event.data.session_id)) is None:
+        inbox_id, v2_session_id = event.data.inbox_id, event.data.session_id
+        if (state := self._live_state(v2_session_id)) is not None:
+            inbox = state.inbox
+        elif (parent := self._known_parent(v2_session_id)) and (state := self._live_state(parent)):
+            inbox = state.subagents.inboxes[v2_session_id]  # A subagent's
+        else:
             return
-        inbox = state.inbox
         match event:
             case SessionInboxEnqueued(data=data) if inbox_id not in inbox.silent:
                 if (waiting := to_message_event(inbox_id, data.item)) is not None:
@@ -1024,7 +1027,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             case SessionInboxDelivered() if inbox_id not in inbox.others:
                 # Sent before we listened: it is a message of the session by now
                 try:
-                    page = await client.list_messages(state.session_id, limit=20, order="desc")
+                    page = await client.list_messages(v2_session_id, limit=20, order="desc")
                 except (OpenCodeV2Error, httpx2.HTTPError) as exc:
                     self.log.warning("Failed to look up an OpenCode V2 message", error=str(exc))
                     return
@@ -1089,7 +1092,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
     async def _handle_idle_event(self, event: Any) -> None:
         """Forward events of sessions without a turn of ours via ``BaseAgent.emit_event``."""
         match event:
-            case SessionExecutionStarted(data=data):
+            case SessionExecutionStarted(data=data) if self._live_state(data.session_id):
                 if data.session_id not in self._turns:
                     await self._start_idle_turn(data.session_id)
             case TuiToastShow(data=toast) if not self._turns:
@@ -1109,12 +1112,14 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                     await self.emit_event(notice)
             case _:
                 for state in list(self._states.values()):
-                    if state.idle is None or state.session_id in self._turns:
+                    if state.session_id in self._turns:
+                        continue
+                    if state.idle is None and not state.subagents.owns(event):
                         continue
                     if self._live_state(state.session_id) is None:  # Closed meanwhile
                         state.idle = None
                         continue
-                    await self._continue_idle_turn(state, state.idle, event)
+                    await self._continue_idle_turn(state, event)
 
     def _last_used_session(self) -> Session | None:
         """The session whose OpenCode session was used last (None: the default one).
@@ -1155,15 +1160,22 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                 )
             )
 
-    async def _continue_idle_turn(self, state: V2SessionState, idle: IdleTurn, event: Any) -> None:
-        with self.use_session(idle.session):
-            for native_event in idle.tracker.handle(event):
-                if isinstance(native_event, UserMessageEvent):
+    async def _continue_idle_turn(self, state: V2SessionState, event: Any) -> None:
+        """Emit what an event means for a session without a turn of ours.
+
+        In the turn another client drives, or of subagents working on without one.
+        """
+        idle = state.idle
+        with self.use_session(state.owner() if state.owner is not None else None):
+            for native_event in state.subagents.handle(event, idle.tracker if idle else None):
+                if idle is None:
+                    pass
+                elif isinstance(native_event, UserMessageEvent):
                     idle.reconstructor.add_user_prompt(native_event.text)
                 else:
                     idle.reconstructor.observe(native_event)
                 await self.emit_event(native_event)
-            if idle.tracker.done:
+            if idle is not None and idle.tracker.done:
                 state.idle = None
                 await self._finish_idle_turn(idle)
 
@@ -1277,12 +1289,14 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             model_name=self.model_name,
             provider_name="opencode_v2",
         )
+        state = self._states[v2_session_id]
+        subagents = state.subagents
         tracker = V2EventTracker(
             session_id=v2_session_id,
             agent_name=self.name,
             message_id=reply_id,
             directory=self._session_directory,
-            inbox=self._states[v2_session_id].inbox,
+            inbox=state.inbox,
         )
         provider = input_provider or self._input_provider
         run_context = self.get_context(data=deps, input_provider=provider)
@@ -1297,10 +1311,9 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         )
         outer = self._turns.get(v2_session_id)  # Of a turn this one runs nested in
         self._turns[v2_session_id] = turn
-        if (state := self._states.get(v2_session_id)) is not None:
-            state.idle = None  # Its events are this turn's from here on
-            state.input_provider = provider
-            state.environment = current_session_environment()
+        state.idle = None  # Its events are this turn's from here on
+        state.input_provider = provider
+        state.environment = current_session_environment()
         try:
             async with self._tool_bridge.set_run_context(
                 run_context, prompt=prompts, route=v2_session_id
@@ -1319,7 +1332,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                     if isinstance(item, InvalidV2Event) and item.ends_execution_of(v2_session_id):
                         # The turn's end can't be read: fail instead of waiting forever
                         raise OpenCodeV2Error(item.describe())
-                    for native_event in tracker.handle(item):
+                    for native_event in subagents.handle(item, tracker):
                         if isinstance(native_event, SteerInsertedEvent | UserMessageEvent):
                             reconstructor.add_user_prompt(native_event.text)
                         else:
@@ -1331,6 +1344,9 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                 self._turns[v2_session_id] = outer
             else:
                 self._turns.pop(v2_session_id, None)
+            while not turn.queue.empty():  # What subagents, who work on, did since its end
+                for late in subagents.handle(turn.queue.get_nowait(), None):
+                    await self.emit_event(late)  # Comes after this run
             await self._cleanup_turn_steers(client, v2_session_id, tracker)
 
         for event in tracker.flush_open_tools():
@@ -1578,6 +1594,15 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         except (OpenCodeV2Error, httpx2.HTTPError, ValidationError) as exc:
             self.log.warning("Failed to get the raw context from OpenCode V2", error=str(exc))
             return None
+
+    async def background_tools(self, v2_session_id: str) -> None:
+        """Move the tools an OpenCode session waits for to the background.
+
+        Raises:
+            OpenCodeV2Error: The server refused
+            httpx2.HTTPError: The server can't be reached
+        """
+        await self._require_client().background_session(v2_session_id)
 
     async def list_sessions(
         self,

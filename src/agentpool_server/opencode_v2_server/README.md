@@ -150,7 +150,8 @@ Owner decisions to revisit, not planned yet:
 - **Background shells** (OpenCode's ctrl+b and its background-shell list/read/kill API): could map
   onto AgentPool's process tools (exxec). Not now (2026-12-12): OpenCode's model is a persistent
   terminal, AgentPool's process tools run piped processes, so the semantics differ; the routes
-  answer "not supported" until someone needs this from the OpenCode UI.
+  answer "not supported" until someone needs this from the OpenCode UI. Only for `opencode_v2`
+  nodes `POST /api/session/{id}/background` works: it is passed on to the node's own server.
 - **Shared, self-registering OpenCode servers** (a `service.json` registration with a password
   that rotates on restart, issue #82 finding 7): AgentPool spawns its own `opencode serve` or uses
   a fixed URL and password. Waiting for the reporter on how common that setup is.

@@ -698,10 +698,10 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
                 # Events queued after the stream stopped draining (e.g. a background task
                 # finishing as the run ends) are not held back for the next run
                 while not self.events.empty():
+                    queued = self.events.get_nowait()
+                    self.track_task(queued)
                     late = BaseAgent.BackgroundEvent(
-                        agent_name=agent.name,
-                        session_id=effective_session_id,
-                        event=self.events.get_nowait(),
+                        agent_name=agent.name, session_id=effective_session_id, event=queued
                     )
                     await agent.background_event.emit(late)
             if not announced:  # The stream ended without an answer

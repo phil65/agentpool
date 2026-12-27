@@ -12,14 +12,17 @@ started it in its immediate parent), the run's task as ``TaskStartedEvent`` /
 for runs without a task), and its execution ends when the run completes, its task
 finishes, the delegating call completes, or the parent's turn ends (interrupted when the
 turn is cancelled). A background task's child goes on after the turn and ends with its
-``TaskFinishedEvent`` (its activity is not streamed).
+``TaskFinishedEvent``; what it does until then is shown as far as the agent streams it
+(OpenCode's own subagents do).
 
 A subagent of an agent that runs several sessions (native agents and most external ones)
 runs in a pool child session; its child session has that session's ID
 (``TaskStartedEvent.session_id``), so continuing the task (``session_id``) continues the
-same child session, and its history is the pool session's. Other runs get a new ID.
+same child session, and its history is the pool session's. So it is with OpenCode's own
+subagents, by the ID of their session on the agent's server. Other runs get a new ID.
 """
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
@@ -115,6 +118,8 @@ class _Child:
     task_id: str | None = None
     background: bool = False
     active: bool = True
+    joined: list[tuple[RunEventConverter, str]] = field(default_factory=list)
+    """Later tool calls that gave it more to do while it ran (and their converters)."""
 
 
 @dataclass
@@ -133,6 +138,9 @@ class SubagentSessions:
     """Child session ID of the latest run of each (parent session, key).
 
     Tool call IDs are only unique per agent (a subagent may reuse its parent's)."""
+    _opening: asyncio.Lock = field(default_factory=asyncio.Lock)
+    """Held while a child is looked up or opened: its events can come through the turn's
+    stream and as background events at once."""
     _tool_calls: dict[tuple[str, int], str] = field(default_factory=dict)
     """Child session of tool calls made inside children, by (tool call ID, child depth)."""
 
@@ -257,11 +265,34 @@ class SubagentSessions:
         source: str | None = None,
     ) -> _Child:
         """The active child of ``key``, opened (and its execution started) if there is none."""
+        async with self._opening:
+            return await self._find_or_open(
+                key, owner, call_id=call_id, depth=depth, start=start, source=source
+            )
+
+    async def _find_or_open(
+        self,
+        key: str,
+        owner: RunEventConverter | None,
+        *,
+        call_id: str | None,
+        depth: int,
+        start: TaskStartedEvent | None,
+        source: str | None,
+    ) -> _Child:
         parent = self._session(owner)
         if (child_id := self._by_key.get((parent.id, key))) is not None:
             child = self.children[child_id]
             if child.active:
                 return child
+        again = child_id is not None  # Goes on without a new prompt
+        running = self.children.get(start.session_id) if start and start.session_id else None
+        if running is not None and running.active and call_id is not None:
+            self._by_key[parent.id, key] = running.session.id
+            if owner is not None:
+                running.joined.append((owner, call_id))
+                owner.link_child(call_id, running.session.id, "running")
+            return running
         args = owner.tool_args(call_id) if owner is not None and call_id else {}
         agent = (start.agent_type if start else None) or source
         title = (
@@ -298,7 +329,7 @@ class SubagentSessions:
         )
         self.children[session.id] = child
         self._by_key[parent.id, key] = session.id
-        _begin(session, _text(args.get("prompt")))
+        _begin(session, _text(args.get("prompt")) if not again else None)
         if owner is not None and call_id is not None:
             owner.link_child(call_id, session.id, "running")
         return child
@@ -344,6 +375,8 @@ class SubagentSessions:
         _status(session, busy=False)
         if child.owner is not None and child.tool_call_id is not None:
             child.owner.link_child(child.tool_call_id, session.id, _LINK_STATUS[outcome])
+        for owner, call_id in child.joined:
+            owner.link_child(call_id, session.id, _LINK_STATUS[outcome])
         if self.on_finished is not None:
             try:
                 await self.on_finished(session)

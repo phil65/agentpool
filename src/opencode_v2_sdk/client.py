@@ -500,6 +500,13 @@ class OpenCodeV2Client:
         )
         return SessionInterruptResponse.model_validate_json(resp.content).interrupted
 
+    async def background_session(self, session_id: str) -> None:
+        """Move the tools a session waits for to the background.
+
+        ``POST /api/session/{sessionID}/background``; nothing happens if none runs.
+        """
+        await self._request("POST", f"/api/session/{quote(session_id, safe='')}/background")
+
     async def compact_session(
         self,
         session_id: str,
