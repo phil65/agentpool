@@ -48,6 +48,7 @@ from agentpool.agents.events import (
     StepCompletedEvent,
     StepStartedEvent,
     StreamCompleteEvent,
+    SyntheticMessageEvent,
     TerminalContentItem,
     TextContentItem,
     ToolCallCompleteEvent,
@@ -77,7 +78,9 @@ from opencode_v2_sdk.models import (
     SessionInboxDeliveredData,
     SessionInboxEnqueued,
     SessionInboxEnqueuedData,
+    SessionInboxItemSynthetic,
     SessionInboxItemUser,
+    SessionInboxSyntheticPayload,
     SessionInboxUserPayload,
     SessionReasoningDelta,
     SessionReasoningDeltaData,
@@ -770,6 +773,12 @@ class RunEventConverter:
                     payload=SessionInboxUserPayload(text=text), delivery="steer"
                 )
                 self._deliver(message_id, item)
+            case SyntheticMessageEvent(message_id=message_id):
+                payload = SessionInboxSyntheticPayload(
+                    text=event.text, description=event.description, metadata=event.metadata
+                )
+                item = SessionInboxItemSynthetic(payload=payload, delivery="steer")
+                self._deliver(message_id, item)
             case StreamCompleteEvent(message=message):
                 self.final_message = message
             case StepStartedEvent():
@@ -806,7 +815,7 @@ class RunEventConverter:
                 pass
 
     def _deliver(self, message_id: str, item: SessionInboxItem) -> None:
-        """Show a message another client of the agent's backend sent, at its delivery.
+        """Show a message others wrote into the agent's backend session, at its delivery.
 
         What the model writes from here on answers it: that is a step of its own.
         """

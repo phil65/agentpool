@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Literal
 from fastapi import APIRouter, Query
 from fastapi.responses import Response, StreamingResponse
 
+from agentpool_server.opencode_v2_server.backend import backend_session
 from agentpool_server.opencode_v2_server.bus import sse_frame
 from agentpool_server.opencode_v2_server.catalog import model_ref_key
 from agentpool_server.opencode_v2_server.context_usage import (
@@ -516,12 +517,13 @@ async def session_context_usage(
     top_items: str | None = Query(default=None, alias="topItems"),
     include_text: str | None = Query(default=None, alias="includeText"),
 ) -> Response:
-    """Context occupancy of the active epoch: measured steps and an estimated breakdown.
+    """Context occupancy of the active epoch: measured steps and a breakdown.
 
-    ``includeText`` is accepted; there is no system prompt or tool text to include
-    (``prompt`` stays empty, see ``context_usage``).
+    That of an OpenCode node's own session comes from its server. For other agents it is
+    estimated; ``includeText`` is accepted then, but there is no system prompt or tool text
+    to include (``prompt`` stays empty, see ``context_usage``).
     """
-    _flag(include_text, "includeText")
+    with_text = _flag(include_text, "includeText")
     count = DEFAULT_TOP_ITEMS
     if top_items is not None:
         try:
@@ -530,6 +532,13 @@ async def session_context_usage(
             count = 0
         if not 1 <= count <= MAX_TOP_ITEMS:
             raise invalid_request("topItems must be an integer from 1 to 50", field="topItems")
+    if (backend := await backend_session(state, session)) is not None:
+        agent, backend_id = backend
+        usage = await agent.context_usage(backend_id, top_items=count, include_text=with_text)
+        if usage is not None:
+            ours = {"session_id": session.id, "through_seq": session.seq}
+            data = usage.model_copy(update=ours)
+            return ok(ExperimentalSessionContextUsageResponse(data=data))
     info = context_usage(
         session.id,
         session.seq,
@@ -551,10 +560,20 @@ async def session_context_usage(
 @router.get("/api/experimental/session/{session_id}/context/raw")
 async def session_context_raw(
     session: SessionDep,
+    state: StateDep,
     include_prompt: str | None = Query(default=None, alias="includePrompt"),
 ) -> Response:
-    """Estimated request parts of the active epoch in request order (no system/tool parts)."""
-    _flag(include_prompt, "includePrompt")
+    """Request parts of the active epoch in request order.
+
+    Estimated and without system and tool parts, except for an OpenCode node's.
+    """
+    with_prompt = _flag(include_prompt, "includePrompt")
+    if (backend := await backend_session(state, session)) is not None:
+        agent, backend_id = backend
+        raw = await agent.context_raw(backend_id, include_prompt=with_prompt)
+        if raw is not None:
+            ours = {"session_id": session.id, "through_seq": session.seq}
+            return ok(ExperimentalSessionContextRawResponse(data=raw.model_copy(update=ours)))
     info = context_raw(
         session.id,
         session.seq,

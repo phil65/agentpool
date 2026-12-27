@@ -936,6 +936,25 @@ class UserMessageEvent:
 
 
 @dataclass(kw_only=True)
+class SyntheticMessageEvent:
+    """A message the backend itself wrote for the model reached it.
+
+    E.g. what a finished background job of an OpenCode session returned.
+    """
+
+    message_id: str
+    """The backend's ID of the message."""
+    text: str
+    """What the model reads."""
+    description: str | None = None
+    """Short label to show instead of the text."""
+    metadata: dict[str, Any] | None = None
+    """What the backend stored with it (e.g. which job it is from)."""
+    event_kind: Literal["synthetic_message"] = "synthetic_message"
+    """Event type identifier."""
+
+
+@dataclass(kw_only=True)
 class StepStartedEvent:
     """A model request (one step of an agent turn) started.
 
@@ -1032,6 +1051,7 @@ type RichAgentStreamEvent[OutputDataT] = (
     | RunErrorEvent
     | SteerInsertedEvent
     | UserMessageEvent
+    | SyntheticMessageEvent
     | StepStartedEvent
     | StepCompletedEvent
     | ToolCallStartEvent
