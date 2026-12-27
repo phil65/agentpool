@@ -53,6 +53,7 @@ from agentpool.agents.events import (
     ToolCallCompleteEvent,
     ToolCallProgressEvent,
     ToolCallStartEvent,
+    UserMessageEvent,
 )
 from agentpool.log import get_logger
 from agentpool.utils.time_utils import now_ms
@@ -72,6 +73,12 @@ from opencode_v2_sdk.models import (
     SessionCompactionFailedData,
     SessionCompactionStarted,
     SessionCompactionStartedData,
+    SessionInboxDelivered,
+    SessionInboxDeliveredData,
+    SessionInboxEnqueued,
+    SessionInboxEnqueuedData,
+    SessionInboxItemUser,
+    SessionInboxUserPayload,
     SessionReasoningDelta,
     SessionReasoningDeltaData,
     SessionReasoningEnded,
@@ -133,7 +140,7 @@ if TYPE_CHECKING:
         ToolCallContentItem,
     )
     from agentpool.messaging import ChatMessage
-    from opencode_v2_sdk.models import ModelRef
+    from opencode_v2_sdk.models import ModelRef, SessionInboxItem
 
 
 logger = get_logger(__name__)
@@ -758,6 +765,11 @@ class RunEventConverter:
                     tool = self._start_tool(call_id, name)
                     self._call_tool(tool, tool_input)
                 self._finish_tool(tool, result, error or _result_error(result))
+            case UserMessageEvent(message_id=message_id, text=text):
+                item = SessionInboxItemUser(
+                    payload=SessionInboxUserPayload(text=text), delivery="steer"
+                )
+                self._deliver(message_id, item)
             case StreamCompleteEvent(message=message):
                 self.final_message = message
             case StepStartedEvent():
@@ -792,6 +804,25 @@ class RunEventConverter:
                     self._tool_progress(tool)
             case _:  # Subagent events go to child sessions (``children.py``)
                 pass
+
+    def _deliver(self, message_id: str, item: SessionInboxItem) -> None:
+        """Show a message another client of the agent's backend sent, at its delivery.
+
+        What the model writes from here on answers it: that is a step of its own.
+        """
+        if (step := self.step) is not None and not self._has_running_tools():
+            finish = step.finish or ("tool-calls" if step.tools_called else "stop")
+            self._end_step(finish, tokens=step.tokens, cost=step.cost or 0.0)
+        if not message_id.startswith("msg_"):  # The ID of another kind of backend
+            message_id = new_message_id()
+        self.emit(
+            SessionInboxEnqueued,
+            SessionInboxEnqueuedData(session_id=self.session_id, inbox_id=message_id, item=item),
+        )
+        self.emit(
+            SessionInboxDelivered,
+            SessionInboxDeliveredData(session_id=self.session_id, inbox_id=message_id),
+        )
 
     def _on_step_started(self) -> None:
         """An explicit step begins: close the previous one with its reported usage."""

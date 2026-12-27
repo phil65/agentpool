@@ -920,6 +920,22 @@ class SteerInsertedEvent:
 
 
 @dataclass(kw_only=True)
+class UserMessageEvent:
+    """A user message another client of the agent's backend sent reached the model.
+
+    The prompts of agentpool's own turns (and steers, see :class:`SteerInsertedEvent`)
+    don't come as events: who sent them knows them.
+    """
+
+    message_id: str
+    """The backend's ID of the message."""
+    text: str
+    """Text of the message."""
+    event_kind: Literal["user_message"] = "user_message"
+    """Event type identifier."""
+
+
+@dataclass(kw_only=True)
 class StepStartedEvent:
     """A model request (one step of an agent turn) started.
 
@@ -1015,6 +1031,7 @@ type RichAgentStreamEvent[OutputDataT] = (
     | RunStartedEvent
     | RunErrorEvent
     | SteerInsertedEvent
+    | UserMessageEvent
     | StepStartedEvent
     | StepCompletedEvent
     | ToolCallStartEvent
