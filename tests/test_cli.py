@@ -85,6 +85,20 @@ def test_set_agent_command(mock_store: mock.MagicMock, config_file: Path):
     mock_store.set_active.assert_called_once_with("test")
 
 
+def test_config_show_rejects_unknown_format():
+    """It printed nothing and exited with 0."""
+    result = runner.invoke(cli, ["config", "show", "--format", "jsno"])
+    assert result.exit_code == 2
+    assert "'jsno'" in result.output
+
+
+@pytest.mark.parametrize("output_format", ["text", "json", "yaml"])
+def test_config_show_formats(output_format: str):
+    result = runner.invoke(cli, ["config", "show", "--format", output_format])
+    assert result.exit_code == 0, result.output
+    assert result.stdout.strip()
+
+
 # Create runner once
 runner = CliRunner()
 if __name__ == "__main__":

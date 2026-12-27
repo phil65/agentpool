@@ -6,8 +6,8 @@ from typing import TYPE_CHECKING, Annotated
 import typer as t
 
 from agentpool_cli import log, resolve_agent_config
-from agentpool_cli.cli_types import GroupBy
-from agentpool_cli.common import OutputFormat, format_output, output_format_opt
+from agentpool_cli.cli_types import GroupBy, OutputFormat
+from agentpool_cli.common import format_output, output_format_opt
 
 
 if TYPE_CHECKING:

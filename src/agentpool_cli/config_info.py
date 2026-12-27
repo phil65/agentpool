@@ -5,6 +5,7 @@ from typing import Annotated
 import typer as t
 
 from agentpool_cli import log
+from agentpool_cli.cli_types import OutputFormat
 
 
 logger = log.get_logger(__name__)
@@ -19,8 +20,8 @@ def show_config(
         t.Argument(help="Optional explicit config path to include"),
     ] = None,
     format_output: Annotated[
-        str,
-        t.Option("--format", "-f", help="Output format: text, json, yaml"),
+        OutputFormat,
+        t.Option("--format", "-f", help="Output format"),
     ] = "text",
 ) -> None:
     """Show configuration resolution status."""
@@ -61,7 +62,7 @@ def show_config(
         if resolved.data:
             t.echo(f"Top-level keys: {', '.join(sorted(resolved.data.keys()))}")
 
-    elif format_output in ("json", "yaml"):
+    else:
         import anyenv
         import yamling
 

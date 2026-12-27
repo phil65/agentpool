@@ -6,7 +6,7 @@ import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import sys
-from typing import TYPE_CHECKING, Any, Literal, assert_never
+from typing import TYPE_CHECKING, Any, assert_never
 
 import platformdirs
 import typer as t
@@ -15,10 +15,10 @@ import typer as t
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-OutputFormat = Literal["text", "json", "yaml"]
+    from agentpool_cli.cli_types import OutputFormat
 
 CONFIG_HELP = "Path to config file or name of stored config"
-OUTPUT_FORMAT_HELP = "Output format. One of: text, json, yaml"
+OUTPUT_FORMAT_HELP = "Output format"
 VERBOSE_HELP = "Enable debug logging"
 # Command options
 OUTPUT_FORMAT_CMDS = "-o", "--output-format"
@@ -95,11 +95,6 @@ def complete_config_names() -> list[str]:
     return [name for name, _ in agent_store.list_configs()]
 
 
-def complete_output_formats() -> list[str]:
-    """Complete output format options."""
-    return ["text", "json", "yaml"]
-
-
 def verbose_callback(ctx: t.Context, _param: t.CallbackParam, value: bool) -> bool:
     """Handle verbose flag."""
     if value:
@@ -107,12 +102,7 @@ def verbose_callback(ctx: t.Context, _param: t.CallbackParam, value: bool) -> bo
     return value
 
 
-output_format_opt = t.Option(
-    "text",
-    *OUTPUT_FORMAT_CMDS,
-    help=OUTPUT_FORMAT_HELP,
-    autocompletion=complete_output_formats,
-)
+output_format_opt = t.Option("text", *OUTPUT_FORMAT_CMDS, help=OUTPUT_FORMAT_HELP)
 verbose_opt = t.Option(False, *VERBOSE_CMDS, help=VERBOSE_HELP, callback=verbose_callback)
 
 
