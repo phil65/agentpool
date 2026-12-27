@@ -292,6 +292,7 @@ async def test_openapi_tool_names_are_allowed_by_model_apis(tmp_path):
         {
             "/issues": {"get": {"operationId": "issues/list", "responses": {}}},
             "/tasks/{taskId}": {"get": {"responses": {}}},
+            "/task": {"get": {"operationId": "get_task_{id}", "responses": {}}},
             "/long": {"get": {"operationId": long_id, "responses": {}}},
             "/longer": {"get": {"operationId": f"{long_id}er", "responses": {}}},
             "/pets": {"get": {"operationId": "find-Pets_2", "responses": {}}},
@@ -299,11 +300,12 @@ async def test_openapi_tool_names_are_allowed_by_model_apis(tmp_path):
     )
 
     assert tools["issues/list"].name == "issues_list"
-    assert tools["get_tasks_{taskId}"].name == "get_tasks__taskId_"
+    assert tools["get_task_{id}"].name == "get_task__id_"
+    assert tools["get_tasks_taskId"].name == "get_tasks_taskId"  # schemez makes the id
     assert tools["find-Pets_2"].name == "find-Pets_2"
     assert tools[long_id].name.startswith("list_very_")
     names = [tool.name for tool in tools.values()]
-    assert len(set(names)) == len(tools) == 5
+    assert len(set(names)) == len(tools) == 6
     assert all(re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", name) for name in names)
     assert [tool.schema["function"]["name"] for tool in tools.values()] == names
 

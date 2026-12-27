@@ -5123,7 +5123,7 @@ wheels = [
 
 [[package]]
 name = "schemez"
-version = "4.0.0"
+version = "4.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "docstring-parser" },
@@ -5134,9 +5134,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "universal-pathlib" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/2f/0e/36a123ea42c80f802d476685f87f1f1b262bc03d25a3dc84ca60f61f6218/schemez-4.0.0.tar.gz", hash = "sha256:c8303a85be074f556edc1b58aa067c64f78898121b1153db9d2574df465235c3", size = 87667, upload-time = "2026-12-23T11:58:20.68Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e1/7b/d11f8018cf0672b66c2e82d687b74a96e5e1da3634ed1c811cb0615c0d9e/schemez-4.1.0.tar.gz", hash = "sha256:1d98de8ab61e8a3107e46683792da941c363552edd00881e87fe6f8983ee0415", size = 104611, upload-time = "2026-12-27T02:48:25.438Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3b/70/d85f04e22679a35895cc17ade798bdd29c5c4802307c337d3df2b42af4c9/schemez-4.0.0-py3-none-any.whl", hash = "sha256:529bcd84508f2d008452cb1c224441017fdfc0c57a38fc5509a9ea4a0ceb99a6", size = 97191, upload-time = "2026-12-23T11:58:19.181Z" },
+    { url = "https://files.pythonhosted.org/packages/3a/38/551201cd9302a9459b2602e4d4359543cddfae36e2d8d1cdf15c9957f254/schemez-4.1.0-py3-none-any.whl", hash = "sha256:fc3ea0ee6f6cd356dc779195f0a0c2dee32446e4d724147477e6805874b12d83", size = 115232, upload-time = "2026-12-27T02:48:24.033Z" },
 ]
 
 [package.optional-dependencies]
