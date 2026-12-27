@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 class V2Inbox:
     """The prompts of one OpenCode session that wait for their delivery."""
 
-    ours: set[str] = field(default_factory=set)
-    """IDs of those we sent."""
+    silent: set[str] = field(default_factory=set)
+    """IDs of what is not announced: the prompts we sent, and what is no message."""
     others: dict[str, UserMessageEvent] = field(default_factory=dict)
     """Those of other clients by ID, as the events that announce their delivery."""

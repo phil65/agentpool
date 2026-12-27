@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 
 from aclientp.schema import v2
 import httpx2
-from pydantic_ai import UserPromptPart
+from pydantic_ai import TextPart, TextPartDelta, UserPromptPart
 
 from agentpool import AgentPool
 from agentpool.agents.events import (
@@ -25,6 +25,9 @@ from opencode_v2_sdk.models import (
     SessionInboxDelivered,
     SessionInboxEnqueued,
     SessionInboxEnqueuedData,
+    SessionStepStarted,
+    SessionTextEnded,
+    SessionTextEndedData,
 )
 from tests.agents.opencode_v2_agent.test_opencode_v2_agent import _FakeV2Server
 
@@ -152,6 +155,17 @@ async def test_withdrawn_prompt_is_not_shown() -> None:
     assert _script(events) == []
 
 
+async def test_compactions_are_no_prompts_to_look_up() -> None:
+    server = _FakeV2Server()
+    item = {"type": "compaction", "payload": {}, "delivery": "queue"}
+    compaction = ("inbox.enqueued", {"inboxID": "msg_c", "item": item})
+    seen = await _idle_events(
+        server, compaction, STARTED, _delivered("msg_c"), _text("answer"), SUCCEEDED
+    )
+    assert _script(seen) == ["agent: answer"]
+    assert [path for _, path, _ in server.calls].count("/api/session/ses_1/message") == 1  # Loaded
+
+
 async def test_own_turn_shows_only_the_prompts_of_others() -> None:
     """Our own prompt isn't repeated; one another client queues into our turn is shown."""
     server = _FakeV2Server()
@@ -228,3 +242,25 @@ def test_prompt_reaches_the_opencode_client() -> None:
     assert isinstance(enqueued, SessionInboxEnqueuedData)
     assert (enqueued.session_id, enqueued.inbox_id) == ("ses_served", "msg_1")
     assert enqueued.item.payload.text == "typed in the TUI"
+
+
+def test_a_prompt_mid_turn_starts_a_new_message_of_the_model() -> None:
+    """Also from an agent without explicit steps, whose message IDs aren't OpenCode's."""
+    emitted: list[tuple[type[BaseModel], BaseModel]] = []
+    converter = RunEventConverter(
+        session_id="ses_served",
+        agent_id="oc",
+        model_ref=ModelRef(id="m", provider_id="p"),
+        emit=lambda event_cls, data: emitted.append((event_cls, data)),
+    )
+    converter.handle(PartStartEvent(index=0, part=TextPart("one")))
+    converter.handle(UserMessageEvent(message_id="0f8fad5b", text="and this"))
+    converter.handle(PartDeltaEvent(index=0, delta=TextPartDelta("two")))
+    converter.finish()
+    script = [
+        data.text if isinstance(data, SessionTextEndedData) else event_cls
+        for event_cls, data in emitted
+        if event_cls in (SessionStepStarted, SessionTextEnded, SessionInboxDelivered)
+    ]
+    step = SessionStepStarted
+    assert script == [step, "one", SessionInboxDelivered, step, "two"]

@@ -1009,15 +1009,17 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             return
         inbox = state.inbox
         match event:
-            case SessionInboxEnqueued(data=data) if inbox_id not in inbox.ours:
+            case SessionInboxEnqueued(data=data) if inbox_id not in inbox.silent:
                 if isinstance(data.item, SessionInboxItemUser):
                     text = data.item.payload.text
                     inbox.others[inbox_id] = UserMessageEvent(message_id=inbox_id, text=text)
+                else:  # A compaction, ...
+                    inbox.silent.add(inbox_id)
             case SessionInboxCancelled():
-                inbox.ours.discard(inbox_id)
+                inbox.silent.discard(inbox_id)
                 inbox.others.pop(inbox_id, None)
-            case SessionInboxDelivered() if inbox_id in inbox.ours:
-                inbox.ours.discard(inbox_id)
+            case SessionInboxDelivered() if inbox_id in inbox.silent:
+                inbox.silent.discard(inbox_id)
             case SessionInboxDelivered() if inbox_id not in inbox.others:
                 # Sent before we listened: it is a message of the session by now
                 try:
@@ -1034,7 +1036,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         """An ID for a prompt we send, by which its delivery is known as ours."""
         inbox_id = identifiers.ascending("message")
         if (state := self._states.get(v2_session_id)) is not None:
-            state.inbox.ours.add(inbox_id)
+            state.inbox.silent.add(inbox_id)
         return inbox_id
 
     async def _apply_title(self, v2_session_id: str, title: str) -> None:

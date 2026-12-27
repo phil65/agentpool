@@ -806,7 +806,15 @@ class RunEventConverter:
                 pass
 
     def _deliver(self, message_id: str, item: SessionInboxItem) -> None:
-        """Show a message another client of the agent's backend sent, at its delivery."""
+        """Show a message another client of the agent's backend sent, at its delivery.
+
+        What the model writes from here on answers it: that is a step of its own.
+        """
+        if (step := self.step) is not None and not self._has_running_tools():
+            finish = step.finish or ("tool-calls" if step.tools_called else "stop")
+            self._end_step(finish, tokens=step.tokens, cost=step.cost or 0.0)
+        if not message_id.startswith("msg_"):  # The ID of another kind of backend
+            message_id = new_message_id()
         self.emit(
             SessionInboxEnqueued,
             SessionInboxEnqueuedData(session_id=self.session_id, inbox_id=message_id, item=item),
