@@ -586,6 +586,38 @@ async def test_cancel_request_after_insertion_returns_message_id(tmp_path: Any) 
     assert [m.message_id for m in client.of(v2.UserMessage)] == [resp.message_id]
 
 
+async def test_cancel_request_during_insertion_does_not_fail_the_prompt(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its user_message is out already: the prompt succeeds and its turn runs."""
+    from aclientp.v2.idempotency import PromptClaim
+
+    recording, recorded = asyncio.Event(), asyncio.Event()
+
+    async def record(self: PromptClaim, message_id: str) -> None:
+        recording.set()
+        await recorded.wait()
+
+    monkeypatch.setattr(PromptClaim, "record", record)
+
+    async def reply(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        yield "ok"
+
+    async with _serve(FunctionModel(stream_function=reply)) as (conn, client, _):
+        sid = await _new_session(conn, str(tmp_path))
+        prompt = {"sessionId": sid, "prompt": [{"type": "text", "text": "hi"}]}
+        request_id, request = await _send_prompt_with_id(conn, prompt)
+        await asyncio.wait_for(recording.wait(), TIMEOUT)
+        await conn.connection.cancel_request(request_id)
+        await asyncio.sleep(0.05)
+        recorded.set()
+        answer = await asyncio.wait_for(request, TIMEOUT)
+        idle = await client.next_idle()
+
+    assert [m.message_id for m in client.of(v2.UserMessage)] == [answer["messageId"]]
+    assert idle.stop_reason == "end_turn"
+
+
 # --- Connection close drops pending prompts ---------------------------------------
 
 

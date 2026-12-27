@@ -110,9 +110,10 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
   (`subagent_update` on the parent, `SessionReference` on the starting tool call, updates
   under the child's session ID, state mirrored on the association, child `session/cancel`
   stopping its task, all other methods refused on children with `-32602`).
-- `replay.py`: `model_messages_to_session_updates` — replays stored `ModelMessage` history as
-  v2 `SessionUpdate`s with per-turn message IDs (followed by `ReplayComplete` on
-  `session/resume` with `replayFrom`).
+- `replay.py`: `history_to_session_updates` — replays stored history as v2 `SessionUpdate`s
+  with per-turn message IDs (a user's prompt keeps its own), followed by `ReplayComplete` on
+  `session/resume` with `replayFrom`. `whole_first` sets each replayed message, tool call and
+  terminal as a whole before chunks append to it.
 - `input_provider.py`: `ACPInputProvider` — v2 `session/request_permission` and
   `elicitation/create` / `elicitation/complete` (with permission-option fallbacks when a
   client does not advertise elicitation capabilities or the schema uses unsupported nested

@@ -440,9 +440,11 @@ async def test_titles_and_replay_leave_out_the_injected_rules(
         await conn.resume_session(request)
 
     replayed = "".join(
-        u.content.text
+        block.text
         for u in recorder.updates
-        if isinstance(u, v2.UserMessageChunk) and isinstance(u.content, v2.TextContent)
+        if isinstance(u, v2.UserMessage) and v2.is_set(u.content)
+        for block in u.content or ()
+        if isinstance(block, v2.TextContent)
     )
     assert replayed == prompt
 
@@ -497,9 +499,11 @@ async def test_a_fork_has_the_history_and_the_options(connected: Any, tmp_path: 
     )
     await conn.resume_session(resume)
     replayed = "".join(
-        u.content.text
+        block.text
         for u in recorder.updates
-        if isinstance(u, v2.UserMessageChunk) and isinstance(u.content, v2.TextContent)
+        if isinstance(u, v2.UserMessage) and v2.is_set(u.content)
+        for block in u.content or ()
+        if isinstance(block, v2.TextContent)
     )
     assert replayed == "remember this"
 
@@ -614,9 +618,11 @@ async def test_list_and_resume_with_replay(connected: Any, tmp_path: Any) -> Non
     # The history comes first, then replay_complete (commands may follow later)
     done = next(i for i, u in enumerate(recorder.updates) if isinstance(u, v2.ReplayComplete))
     replayed = "".join(
-        u.content.text
+        block.text
         for u in recorder.updates[:done]
-        if isinstance(u, v2.UserMessageChunk) and isinstance(u.content, v2.TextContent)
+        if isinstance(u, v2.UserMessage) and v2.is_set(u.content)
+        for block in u.content or ()
+        if isinstance(block, v2.TextContent)
     )
     assert "remember this" in replayed
 

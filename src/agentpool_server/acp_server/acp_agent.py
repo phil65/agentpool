@@ -39,7 +39,7 @@ from agentpool_server.acp_server.converters import (
 )
 from agentpool_server.acp_server.delivery import PendingPrompt
 from agentpool_server.acp_server.idempotency import idempotency_store
-from agentpool_server.acp_server.replay import model_messages_to_session_updates
+from agentpool_server.acp_server.replay import history_to_session_updates, whole_first
 from agentpool_server.acp_server.session import (
     SessionClosedError,
     get_all_commands,
@@ -50,9 +50,7 @@ from agentpool_server.acp_server.v2_output import acp_commands
 
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Generator
-
-    from pydantic_ai import ModelMessage
+    from collections.abc import Awaitable, Callable, Coroutine, Generator
 
     from agentpool import AgentPool
     from agentpool.agents.base_agent import BaseAgent
@@ -666,18 +664,18 @@ class AgentPoolACPAgent(V2Agent):
         session = await self._open_stored_session(params)
         conversation = await self._restore_session(session, "resume")
         if replay:
-            model_messages: list[ModelMessage] = [
-                model_msg
-                for chat_msg in conversation.chat_messages
-                for model_msg in chat_msg.messages
-            ]
-            for update in model_messages_to_session_updates(model_messages):
-                await session.send_update(update)
+            messages = list(conversation.chat_messages)
+            replayed = (
+                v2.UpdateSessionNotification(session_id=session.session_id, update=update)
+                for update in history_to_session_updates(messages)
+            )
+            for notification in whole_first(replayed):
+                await session.send_update(notification.update)
             await session.send_update(v2.ReplayComplete())
             logger.info(
                 "Conversation replayed",
                 session_id=params.session_id,
-                message_count=len(model_messages),
+                message_count=len(messages),
             )
         await session.send_update(info_update)
         if (viewer := session.viewer(self)) is not None:
@@ -988,23 +986,46 @@ class AgentPoolACPAgent(V2Agent):
                 session.start_waiting_turns()  # The turn may have ended meanwhile
             else:
                 session.begin_turn()  # Idle session: claim the turn slot before any await
-                try:
-                    await session.send_update(
-                        v2.UserMessage(message_id=message_id, content=params.prompt)
-                    )
-                    await claim.record(message_id)
-                except BaseException:
-                    session.abandon_turn()
-                    raise
+
+                async def start() -> None:
+                    message = v2.UserMessage(message_id=message_id, content=params.prompt)
+                    try:
+                        await session.send_update(message)
+                        await claim.record(message_id)
+                    except BaseException:
+                        session.abandon_turn()
+                        raise
+                    session.start_turns(contents, user_message_id=message_id)
+
+                await self._past_cancellation(start())
         if waiting is not None:
             with self._withdrawable(session, waiting):
                 message_id = await queue.wait_or_withdraw(
                     waiting, keep_on_cancel=self._connection_gone
                 )
-        else:
-            session.start_turns(contents, user_message_id=message_id)
-        await session.flushed(self)  # Its user_message comes first
+        # Its user_message comes first
+        await self._past_cancellation(session.flushed(self))
         return v2.PromptResponse(message_id=message_id)
+
+    async def _past_cancellation(self, step: Coroutine[Any, Any, None]) -> None:
+        """Finish ``step`` of an inserted prompt, whose ``session/prompt`` has to succeed.
+
+        ``$/cancel_request`` comes too late for it and is ignored. If the request is
+        cancelled because its connection went away, it ends cancelled after ``step``.
+        """
+        task = asyncio.create_task(step)
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                if task.cancelled():
+                    raise
+                if self._connection_gone():
+                    await asyncio.wait([task])
+                    raise
+                if (request := asyncio.current_task()) is not None:
+                    request.uncancel()
+        task.result()
 
     @contextlib.contextmanager
     def _withdrawable(self, session: ACPSession, pending: PendingPrompt) -> Generator[None]:

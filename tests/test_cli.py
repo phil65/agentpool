@@ -1,3 +1,5 @@
+import atexit
+import gc
 import logging
 from typing import TYPE_CHECKING
 from unittest import mock
@@ -103,3 +105,12 @@ def test_config_show_formats(output_format: str):
 runner = CliRunner()
 if __name__ == "__main__":
     pytest.main([__file__])
+
+
+def test_exit_skips_the_last_garbage_collection(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With everything imported it took seconds: serve-acp has to end soon after its client."""
+    at_exit: list[object] = []
+    monkeypatch.setattr(atexit, "register", at_exit.append)
+    result = CliRunner().invoke(cli, ["list-agents"])
+    assert result.exit_code == 0, result.output
+    assert gc.freeze in at_exit

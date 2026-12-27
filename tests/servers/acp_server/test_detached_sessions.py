@@ -79,11 +79,15 @@ class _Client(Client):
         return next(i for i, item in enumerate(self.log) if predicate(item))
 
     def text(self) -> str:
-        return "".join(
-            u.content.text
-            for u in self.of(v2.AgentMessageChunk)
-            if isinstance(u.content, v2.TextContent)
-        )
+        """The agent's messages as a client shows them: a whole one replaces its text."""
+        messages: dict[str, str] = {}
+        for update in self.log:
+            match update:
+                case v2.AgentMessage(message_id=id_):
+                    messages[id_] = _agent_text(update)
+                case v2.AgentMessageChunk(message_id=id_):
+                    messages[id_] = messages.get(id_, "") + _agent_text(update)
+        return "".join(messages.values())
 
     async def wait_for(self, predicate: Callable[[_Client], bool]) -> None:
         async with asyncio.timeout(TIMEOUT):
@@ -219,11 +223,18 @@ def _is_user(text: str) -> Callable[[Any], bool]:
     return lambda u: isinstance(u, v2.UserMessage | v2.UserMessageChunk) and _user_text(u) == text
 
 
-def _is_chunk(text: str) -> Callable[[Any], bool]:
+def _agent_text(update: v2.AgentMessage | v2.AgentMessageChunk) -> str:
+    match update:
+        case v2.AgentMessageChunk(content=block):
+            blocks = [block]
+        case v2.AgentMessage(content=content):
+            blocks = list(content or ()) if v2.is_set(content) else []
+    return "".join(block.text for block in blocks if isinstance(block, v2.TextContent))
+
+
+def _has_text(text: str) -> Callable[[Any], bool]:
     return lambda u: (
-        isinstance(u, v2.AgentMessageChunk)
-        and isinstance(u.content, v2.TextContent)
-        and text in u.content.text
+        isinstance(u, v2.AgentMessage | v2.AgentMessageChunk) and text in _agent_text(u)
     )
 
 
@@ -274,7 +285,7 @@ async def test_turn_finishes_after_disconnect_and_resume_replays_it(tmp_path: An
     assert _user_texts_of(client) == ["hello"]
     assert client.text() == "first part. second part."
     replayed = client.index(_is_state(v2.ReplayComplete))
-    assert client.index(_is_chunk("second part.")) < replayed
+    assert client.index(_has_text("second part.")) < replayed
     assert client.index(_is_state(v2.IdleStateSessionUpdate)) > replayed  # Current state
     assert not client.of(v2.RunningStateSessionUpdate)
 
@@ -302,12 +313,12 @@ async def test_resume_mid_turn_gets_history_buffer_state_then_live_updates(
     assert _user_texts_of(client) == ["one", "two"]
     order = [
         client.index(_is_user("one")),
-        client.index(_is_chunk("reply 1")),
+        client.index(_has_text("reply 1")),
         client.index(_is_user("two")),
-        client.index(_is_chunk("first part.")),
+        client.index(_has_text("first part.")),
         client.index(_is_state(v2.ReplayComplete)),
         client.index(_is_state(v2.RunningStateSessionUpdate)),
-        client.index(_is_chunk("second part.")),
+        client.index(_has_text("second part.")),
         client.index(_is_state(v2.IdleStateSessionUpdate)),
     ]
     assert order == sorted(order)

@@ -965,6 +965,10 @@ class _PendingToolCall:
     completed: bool = False
 
 
+def _text_of(blocks: Sequence[ContentBlock] | None) -> str:
+    return "".join(block.text for block in blocks or () if isinstance(block, TextContent))
+
+
 @dataclass
 class ACPMessageAccumulator:
     """Accumulates ACP v2 session updates into ChatMessage objects.
@@ -989,8 +993,9 @@ class ACPMessageAccumulator:
     """Optional model name for generated messages."""
 
     _current_role: Literal["user", "assistant"] | None = field(default=None, repr=False)
-    _text_buffer: list[str] = field(default_factory=list, repr=False)
-    _thinking_buffer: list[str] = field(default_factory=list, repr=False)
+    _text_buffer: dict[str, str] = field(default_factory=dict, repr=False)
+    """The text of the current message, by ACP message ID (a turn can have several)."""
+    _thinking_buffer: dict[str, str] = field(default_factory=dict, repr=False)
     _pending_tool_calls: dict[str, _PendingToolCall] = field(default_factory=dict, repr=False)
     _completed_tool_calls: list[_PendingToolCall] = field(default_factory=list, repr=False)
     _messages: list[ChatMessage[str]] = field(default_factory=list, repr=False)
@@ -1014,7 +1019,7 @@ class ACPMessageAccumulator:
             return
         message_id = str(uuid4())
         if self._current_role == "user":
-            content = "".join(self._text_buffer)
+            content = "".join(self._text_buffer.values())
             parts: list[UserPromptPart] = [UserPromptPart(content=content)]
             model_message = ModelRequest(parts=parts, run_id=message_id)
 
@@ -1030,8 +1035,7 @@ class ACPMessageAccumulator:
         else:
             all_messages: list[ModelMessage] = []
             response_parts: list[ModelResponsePart] = []
-            if self._thinking_buffer:
-                thinking_content = "".join(self._thinking_buffer)
+            if thinking_content := "".join(self._thinking_buffer.values()):
                 response_parts.append(ThinkingPart(content=thinking_content))
 
             for tc in self._completed_tool_calls:
@@ -1059,8 +1063,7 @@ class ACPMessageAccumulator:
                 for tc in self._pending_tool_calls.values()
             )
 
-            if self._text_buffer:
-                text_content = "".join(self._text_buffer)
+            if text_content := "".join(self._text_buffer.values()):
                 response_parts.append(TextPart(content=text_content))
 
             if response_parts:
@@ -1072,7 +1075,7 @@ class ACPMessageAccumulator:
                 all_messages.append(final_response)
 
             msg = ChatMessage(
-                content="".join(self._text_buffer),
+                content=text_content,
                 role="assistant",
                 message_id=message_id,
                 session_id=self.session_id,
@@ -1099,47 +1102,38 @@ class ACPMessageAccumulator:
     def process(self, update: SessionUpdate) -> None:
         """Process a single ACP v2 session update."""
         match update:
-            case UserMessageChunk(content=content_block):
+            case UserMessageChunk(message_id=mid, content=content_block):
                 self._switch_role("user")
                 if isinstance(content_block, TextContent):
-                    self._text_buffer.append(content_block.text)
+                    text = self._text_buffer.get(mid, "") + content_block.text
+                    self._text_buffer[mid] = text
 
-            case UserMessage(content=blocks):
+            case UserMessage(message_id=mid, content=blocks):
                 self._switch_role("user")
                 if is_set(blocks):
-                    self._text_buffer.clear()
-                    if blocks:
-                        self._text_buffer.extend(
-                            b.text for b in blocks if isinstance(b, TextContent)
-                        )
+                    self._text_buffer[mid] = _text_of(blocks)
 
-            case AgentMessageChunk(content=content_block):
+            case AgentMessageChunk(message_id=mid, content=content_block):
                 self._switch_role("assistant")
                 if isinstance(content_block, TextContent):
-                    self._text_buffer.append(content_block.text)
+                    text = self._text_buffer.get(mid, "") + content_block.text
+                    self._text_buffer[mid] = text
 
-            case AgentMessage(content=blocks):
+            case AgentMessage(message_id=mid, content=blocks):
                 self._switch_role("assistant")
                 if is_set(blocks):
-                    self._text_buffer.clear()
-                    if blocks:
-                        self._text_buffer.extend(
-                            b.text for b in blocks if isinstance(b, TextContent)
-                        )
+                    self._text_buffer[mid] = _text_of(blocks)
 
-            case AgentThoughtChunk(content=content_block):
+            case AgentThoughtChunk(message_id=mid, content=content_block):
                 self._switch_role("assistant")
                 if isinstance(content_block, TextContent):
-                    self._thinking_buffer.append(content_block.text)
+                    text = self._thinking_buffer.get(mid, "") + content_block.text
+                    self._thinking_buffer[mid] = text
 
-            case AgentThought(content=blocks):
+            case AgentThought(message_id=mid, content=blocks):
                 self._switch_role("assistant")
                 if is_set(blocks):
-                    self._thinking_buffer.clear()
-                    if blocks:
-                        self._thinking_buffer.extend(
-                            b.text for b in blocks if isinstance(b, TextContent)
-                        )
+                    self._thinking_buffer[mid] = _text_of(blocks)
 
             case ToolCallSessionUpdate() as tc_update:
                 self._switch_role("assistant")

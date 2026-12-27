@@ -63,7 +63,7 @@ from agentpool_server.acp_server.converters import (
 from agentpool_server.acp_server.delivery import PendingPrompt, SessionDeliveryQueue
 from agentpool_server.acp_server.input_provider import ACPInputProvider
 from agentpool_server.acp_server.mcp_over_acp import AcpMcpTransport
-from agentpool_server.acp_server.replay import model_messages_to_session_updates
+from agentpool_server.acp_server.replay import history_to_session_updates, whole_first
 from agentpool_server.acp_server.v2_output import V2SessionOutput
 from agentpool_server.acp_server.v2_subagents import SubagentSessions
 
@@ -571,9 +571,8 @@ class ACPSession:
             finished = list(history.chat_messages)
             if (mark := self.turn_buffer.history_mark) is not None:
                 finished = finished[:mark]  # The running turn is in the buffer
-            model_messages = [msg for chat in finished for msg in chat.messages]
-            updates += [own(update) for update in model_messages_to_session_updates(model_messages)]
-            updates += self.turn_buffer.entries
+            replayed = [own(update) for update in history_to_session_updates(finished)]
+            updates += whole_first([*replayed, *self.turn_buffer.entries])
             updates.append(own(v2.ReplayComplete()))
         updates.append(own(self.current_state()))
         viewer = self._join(handler, mcp_servers)
