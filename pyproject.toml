@@ -222,7 +222,9 @@ filterwarnings = [
   "ignore::DeprecationWarning:pydantic.*:",
   "ignore::DeprecationWarning:typer.*",
 ]
-log_cli = true
+# Not live: printing a record swaps sys.stderr, which closes the streams of a CliRunner.
+# A failed test shows its records anyway.
+log_cli = false
 log_date_format = "%Y-%m-%d %H:%M:%S"
 log_format = "%(asctime)s %(levelname)s %(message)s"
 log_level = "ERROR"
