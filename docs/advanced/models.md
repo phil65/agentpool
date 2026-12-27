@@ -50,6 +50,9 @@ for example `openrouter:anthropic/claude-sonnet-4.5` (`OPENROUTER_API_KEY`),
 pydantic-ai's `xai` extra), `github-copilot:gpt-5` (`GITHUB_COPILOT_API_KEY`) and
 `openai-codex:gpt-5` (after `codex login`).
 
+OpenRouter's activity page shows the requests as those of `agentpool`. `OPENROUTER_APP_URL` and
+`OPENROUTER_APP_TITLE` name your own app instead.
+
 ## OpenAI-compatible services
 
 Any service with an OpenAI-compatible API (LM Studio, Perplexity, Requesty, OpenCode Zen, a

@@ -51,6 +51,29 @@ def test_provider_configs_accept_unlisted_identifiers() -> None:
     assert GeminiModelConfig(identifier="gemini-future-9").identifier == "gemini-future-9"
 
 
+@pytest.mark.parametrize(
+    ("env", "url", "title"),
+    [
+        ({}, "https://github.com/phil65/agentpool", "agentpool"),
+        ({"TITLE": "mine"}, "https://github.com/phil65/agentpool", "mine"),
+        ({"URL": "https://x.test", "TITLE": "mine"}, "https://x.test", "mine"),
+        ({"URL": "https://x.test"}, "https://x.test", None),
+    ],
+)
+def test_openrouter_gets_the_apps_name(
+    env: dict[str, str], url: str, title: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test_key")
+    for name in ("URL", "TITLE"):
+        monkeypatch.delenv(f"OPENROUTER_APP_{name}", raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(f"OPENROUTER_APP_{name}", value)
+    config = OpenRouterModelConfig(identifier="openai/gpt-4o")
+    for model in (infer_model("openrouter:openai/gpt-4o"), config.get_model()):
+        headers = model.client.default_headers
+        assert (headers.get("HTTP-Referer"), headers.get("X-Title")) == (url, title)
+
+
 def test_nested_config_settings_reach_the_inner_models() -> None:
     from agentpool_config.model_configs import FallbackModelConfig, OpenAIModelConfig
 

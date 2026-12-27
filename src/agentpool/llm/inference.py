@@ -1,5 +1,6 @@
 """Model inference from string identifiers."""
 
+import os
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ImportString
@@ -8,7 +9,10 @@ from pydantic_ai.models import infer_model as infer_model_
 
 if TYPE_CHECKING:
     from pydantic_ai.models import Model
+    from pydantic_ai.providers import Provider
 
+
+_APP_URL = "https://github.com/phil65/agentpool"
 
 _OPENAI_COMPATIBLE = "use a model config of `type: openai-compatible` with its base_url"
 _REMOVED_PREFIXES = {
@@ -105,4 +109,23 @@ def _infer_single_model(model: str | Model) -> Model:
     prefix, sep, name = model.partition(":")
     if sep and prefix in _RENAMED_PREFIXES:
         model = f"{_RENAMED_PREFIXES[prefix]}:{name}"
-    return infer_model_(model)
+    return infer_model_(model, _infer_provider) if prefix == "openrouter" else infer_model_(model)
+
+
+def _infer_provider(name: str) -> Provider[Any]:
+    from pydantic_ai.providers import infer_provider
+
+    return openrouter_provider() if name == "openrouter" else infer_provider(name)
+
+
+def openrouter_provider() -> Provider[Any]:
+    """OpenRouter, with the app its activity page names (it says "Unknown" otherwise).
+
+    ``OPENROUTER_APP_URL`` and ``OPENROUTER_APP_TITLE`` name another one.
+    """
+    from pydantic_ai.providers.openrouter import OpenRouterProvider
+
+    if os.getenv("OPENROUTER_APP_URL"):  # Not our name for an app with its own URL
+        return OpenRouterProvider()
+    title = os.getenv("OPENROUTER_APP_TITLE") or "agentpool"
+    return OpenRouterProvider(app_url=_APP_URL, app_title=title)

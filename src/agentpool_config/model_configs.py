@@ -799,7 +799,9 @@ class OpenRouterModelConfig(BaseSettingsModelConfig):
     def get_model(self) -> Any:
         from pydantic_ai.models.openrouter import OpenRouterModel
 
-        return OpenRouterModel(self.identifier)
+        from agentpool.llm.inference import openrouter_provider
+
+        return OpenRouterModel(self.identifier, provider=openrouter_provider())
 
 
 class AnthropicModelConfig(BaseSettingsModelConfig):
