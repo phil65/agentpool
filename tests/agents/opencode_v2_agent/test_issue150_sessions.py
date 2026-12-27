@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
 from aclientp.schema import v2
+import anyio
 import httpx2
 
 from agentpool import AgentPool
@@ -14,6 +15,7 @@ from agentpool.agents.opencode_v2_agent import OpenCodeV2Agent
 from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
 from agentpool_server.opencode_v2_server.event_store import EventStore
 from agentpool_server.opencode_v2_server.server import create_app
+from agentpool_server.served_turns.conversations import Conversations
 from opencode_v2_sdk.client import OpenCodeV2Client
 from tests.agents.opencode_v2_agent.test_opencode_v2_agent import _FakeV2Server
 
@@ -25,6 +27,7 @@ if TYPE_CHECKING:
     import pytest
 
     from agentpool.agents.base_agent import BaseAgent
+    from agentpool.sessions import SessionData
 
 
 MODEL = {"id": "claude-sonnet-4-5", "providerID": "anthropic"}
@@ -77,7 +80,8 @@ class _SharedServer(_FakeV2Server):
             case "GET", []:
                 json = {"data": list(self.sessions.values()), "cursor": {}}
             case "POST", []:
-                json = {"data": self.add("ses_made", body)}
+                number = sum(made.startswith("ses_made") for made in self.sessions)
+                json = {"data": self.add(f"ses_made{number or ''}", body)}
             case "POST", [session_id, "fork"]:
                 json = {"data": self.add("ses_fork", self.sessions[session_id])}
             case "GET", [_, "message"]:
@@ -187,6 +191,43 @@ async def test_history_stays_when_our_turn_starts_meanwhile() -> None:
         assert len(agent.conversation.get_history()) == len(known) + 2
 
 
+async def test_turns_missed_while_disconnected_are_loaded() -> None:
+    """Also those run after the history was reloaded, before the event stream is back."""
+    server = _SharedServer()
+    server.add_turn(1, "asked first", "answered first")
+    async with _serving(server) as agent:
+        assert await agent.load_session("ses_user") is not None
+        state = agent._states["ses_user"]
+        server.event_queue.put_nowait(None)  # The stream ends
+        async with asyncio.timeout(5):
+            while state.turns_elsewhere == 0:
+                await asyncio.sleep(0)
+            await agent.refresh_history(is_idle=lambda: True)
+            assert state.history_as_of == state.turns_elsewhere == 1
+            server.add_turn(2, "asked elsewhere", "answered elsewhere")
+            while state.turns_elsewhere == 1:
+                await asyncio.sleep(0.01)
+        await agent.refresh_history(is_idle=lambda: True)
+        assert agent.conversation.get_history()[-1].content == "answered elsewhere"
+
+
+async def test_a_cancelled_reload_is_made_up_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    server = _SharedServer()
+    server.add_turn(1, "asked first", "answered first")
+    async with _serving(server) as agent:
+        assert await agent.load_session("ses_user") is not None
+        await _external_turn(server, agent, "ses_user")
+        client = agent._require_client()
+        with monkeypatch.context() as patched:
+            patched.setattr(client, "list_all_messages", lambda _: asyncio.sleep(60))
+            loading = asyncio.create_task(agent.refresh_history(is_idle=lambda: True))
+            await asyncio.sleep(0)
+            loading.cancel()
+            await asyncio.wait([loading])
+        await agent.refresh_history(is_idle=lambda: True)
+        assert agent.conversation.get_history()[-1].content == "answered elsewhere"
+
+
 async def test_made_session_is_listed_as_ours() -> None:
     """One conversation is one entry, under the ID it can be continued with."""
     async with _serving(_SharedServer()) as agent:
@@ -206,6 +247,70 @@ async def test_deleting_an_acp_session_deletes_the_made_one() -> None:
         await acp.close_session(v2.CloseSessionRequest(session_id=created.session_id))
         assert "ses_made" in server.sessions
         await acp.delete_session(v2.DeleteSessionRequest(session_id=created.session_id))
+        assert list(server.sessions) == ["ses_user"]
+
+
+async def test_deleting_an_acp_session_keeps_its_fork() -> None:
+    """A fork is a session of its own, a subagent's session goes with its parent."""
+    server = _SharedServer()
+    async with _serving(server) as agent:
+        assert agent.agent_pool is not None
+        acp, _ = await _acp(agent)
+        created = await acp.new_session(v2.NewSessionRequest(cwd="/work"))
+        assert await _server_session(agent, created.session_id) == "ses_made"
+        parent = agent.agent_pool.sessions.get(created.session_id)
+        assert parent is not None
+        task = agent.agent_pool.sessions.register(parent.child("oc"))
+        assert await _server_session(agent, task.session_id) == "ses_made1"
+        fork = v2.ForkSessionRequest(session_id=created.session_id, cwd="/work")
+        forked = await acp.fork_session(fork)
+        assert "ses_fork" in server.sessions
+        await acp.delete_session(v2.DeleteSessionRequest(session_id=created.session_id))
+        assert list(server.sessions) == ["ses_user", "ses_fork"]
+        await acp.delete_session(v2.DeleteSessionRequest(session_id=forked.session_id))
+        assert list(server.sessions) == ["ses_user"]
+
+
+async def test_a_deleted_session_cannot_be_reopened_while_the_server_deletes_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server = _SharedServer()
+    async with _serving(server) as agent:
+        assert agent.agent_pool is not None
+        storage = agent.agent_pool.storage
+        acp, _ = await _acp(agent)
+        created = await acp.new_session(v2.NewSessionRequest(cwd="/work"))
+        await _server_session(agent, created.session_id)
+        delete = OpenCodeV2Agent.delete_backend_session
+        stored: list[SessionData | None] = []
+
+        async def deleting(self: OpenCodeV2Agent, session: SessionData) -> None:
+            stored.append(await storage.load_session(session.session_id))
+            await delete(self, session)
+
+        monkeypatch.setattr(OpenCodeV2Agent, "delete_backend_session", deleting)
+        # Only the live session knows the server's
+        unsaved = await storage.load_session(created.session_id)
+        assert unsaved is not None
+        await storage.save_session(unsaved.model_copy(update={"sdk_session_id": None}))
+        await acp.delete_session(v2.DeleteSessionRequest(session_id=created.session_id))
+        assert stored == [None]
+        assert list(server.sessions) == ["ses_user"]
+
+
+async def test_a_dropped_turns_session_is_deleted_when_its_client_left() -> None:
+    """Of a turn that stores nothing (`store: false`), whose request is cancelled."""
+    server = _SharedServer()
+    async with _serving(server) as agent:
+        pool = agent.agent_pool
+        assert pool is not None
+        await _server_session(agent, "turn")
+        session = pool.sessions.get("turn")
+        assert session is not None
+        with anyio.CancelScope() as request:
+            request.cancel()
+            await Conversations(pool, agent, None)._drop(session)
+        assert "turn" not in pool.sessions
         assert list(server.sessions) == ["ses_user"]
 
 
@@ -231,7 +336,7 @@ async def test_fork_belongs_to_the_session_it_was_made_for() -> None:
         source = agent.agent_pool.sessions.get("source")
         forked = await agent.fork_session(session=source)
         assert forked.sdk_session_id == "ses_fork"
-        await agent.agent_pool.delete_backend_session(forked.session_id)
+        await agent.agent_pool.delete_backend_session(forked.data)
         assert list(server.sessions) == ["ses_user", "ses_made"]
 
 

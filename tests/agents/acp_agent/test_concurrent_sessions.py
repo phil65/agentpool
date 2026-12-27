@@ -32,6 +32,7 @@ from agentpool.sessions import Session
 from agentpool.sessions.environment import SessionEnvironment, use_session_environment
 from agentpool.tools.decisions import Approve, Deny
 from agentpool.ui.mock_provider import MockInputProvider
+from agentpool_server.opencode_v2_server.session_environment import SessionEnvironments
 
 
 if TYPE_CHECKING:
@@ -244,3 +245,15 @@ async def test_sessions_work_in_their_own_directory(tmp_path: Path) -> None:
         await agent._create_session()
     directories = [call.args[0].cwd for call in connection.new_session.call_args_list]
     assert directories == [str(tmp_path / "project"), str(tmp_path / "configured")]
+
+
+async def test_serve_opencode_works_in_the_sessions_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also when that is the process's own, not the agent's configured one."""
+    monkeypatch.chdir(tmp_path)
+    agent = ACPAgent(command="true", name="nested", cwd="../configured")
+    env = await SessionEnvironments().get(agent, str(tmp_path), {})
+    with use_session_environment(SessionEnvironment(env)):
+        assert agent._resolve_cwd() == str(tmp_path)
+    assert agent._resolve_cwd() == str(tmp_path.parent / "configured")

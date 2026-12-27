@@ -935,6 +935,8 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                         self._sse_error = None
                         failures = 0
                         if isinstance(event, V2EventServerConnected):
+                            for state in self._states.values():  # Turns while we were not
+                                state.turns_elsewhere += 1
                             continue
                         try:
                             await self._dispatch_sse_event(client, event)
@@ -953,7 +955,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                     self.log.debug("OpenCode V2 event stream ended, reconnecting")
                 self._sse_ready.set()
                 for state in self._states.values():  # Turns until we are connected again
-                    state.history_outdated = True
+                    state.turns_elsewhere += 1
                 for turn in self._turns.values():
                     turn.queue.put_nowait(_STREAM_CLOSED)
                 delay = _SSE_RECONNECT_DELAY_SECONDS * 2 ** max(failures - 1, 0)
@@ -1136,7 +1138,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         """Follow a turn another client started on ``v2_session_id``, if that is ours."""
         if (state := self._live_state(v2_session_id)) is None:
             return
-        state.history_outdated = True
+        state.turns_elsewhere += 1
         session = state.owner() if state.owner is not None else None
         with self.use_session(session):
             message_id = str(uuid4())
@@ -1672,14 +1674,14 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         """Reload the history from the server if another client ran turns on the session."""
         v2_session_id = self._sdk_session_id
         state = self._live_state(v2_session_id) if v2_session_id is not None else None
-        if self._client is None or state is None or not state.history_outdated:
+        if self._client is None or state is None:
+            return
+        if (as_of := state.turns_elsewhere) == state.history_as_of:
             return
         session_id = self._acting_session_id or state.session_id
-        state.history_outdated = state.idle is not None  # What starts meanwhile sets it again
         try:
             raw_messages = await self._client.list_all_messages(state.session_id)
         except (OpenCodeV2Error, httpx2.HTTPError) as exc:
-            state.history_outdated = True
             self.log.warning(
                 "Failed to reload an OpenCode V2 session",
                 v2_session_id=state.session_id,
@@ -1687,12 +1689,13 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             )
             return
         if not is_idle():
-            state.history_outdated = True
             return
         messages = v2_messages_to_chat_messages(
             raw_messages, session_id=session_id, agent_name=self.name
         )
         self._history.set_history(messages)
+        if state.idle is None:  # Else the running turn is still to come
+            state.history_as_of = as_of
 
     async def load_session(self, session_id: str) -> SessionData | None:
         """Bind to an existing OpenCode V2 session and restore its conversation history."""
@@ -1704,6 +1707,8 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             if pool_session is not None and pool_session.sdk_session_id
             else session_id
         )
+        known = self._states.get(v2_id)
+        as_of = known.turns_elsewhere if known is not None else 0
         try:
             info = await self._client.get_session(v2_id)
             raw_messages = await self._client.list_all_messages(v2_id)
@@ -1717,7 +1722,8 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
 
         state = self._bind_state(info.id)
         state.directory = info.location.directory
-        state.history_outdated = state.idle is not None
+        if state.idle is None:
+            state.history_as_of = as_of
         if info.agent:
             self._opencode_agent = info.agent
         if info.model is not None:

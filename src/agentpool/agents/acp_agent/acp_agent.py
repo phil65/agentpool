@@ -32,6 +32,7 @@ import contextlib
 from dataclasses import replace
 from datetime import datetime
 from importlib.metadata import metadata as pkg_metadata
+import os
 from pathlib import Path
 import time
 from typing import TYPE_CHECKING, Any, ClassVar, Self
@@ -408,7 +409,7 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
         """
         environment = current_session_environment()
         cwd = (environment.env.cwd if environment is not None else None) or self._cwd
-        return str(Path(cwd).absolute()) if cwd else str(Path.cwd())
+        return os.path.normpath(Path(cwd or "").absolute())
 
     @property
     def _state(self) -> ACPSessionState | None:

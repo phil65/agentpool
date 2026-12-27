@@ -63,7 +63,8 @@ class SessionEnvironments:
         if not isinstance(own, LocalExecutionEnvironment):
             return own
         directory = os.path.normpath(directory)
-        if _directory_of(own) == directory and not env_vars:
+        # Without a directory of its own, an agent may fall back to one other than ours
+        if own.cwd is not None and _directory_of(own) == directory and not env_vars:
             return own
         wanted = {**own.env_vars, **env_vars}
         cached = self._envs.get(agent.name)

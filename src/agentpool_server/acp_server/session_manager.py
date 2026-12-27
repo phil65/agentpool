@@ -320,18 +320,23 @@ class ACPSessionManager:
         if (creating := self._creating.get(session_id)) is not None:
             await asyncio.wait({creating})
         session = self._active.pop(session_id, None)
-        tasks = self._pool.sessions.children_of(session_id)  # Forgotten with it
+        live = self._pool.sessions.get(session_id)
+        # Subagents' sessions are forgotten with it, forks are sessions of their own
+        children = self._pool.sessions.children_of(session_id)
+        tasks = [child for child in children if child.session_id not in self._active]
         self._stop_idle_timer(session_id)
         if session:
             await self._close(session)
             logger.info("Closed ACP session", session_id=session_id)
         await self._closed(session_id)  # Closing for its idle timeout, maybe
         if delete:
-            for deleted in (*(task.data for task in tasks), session_id):
-                await self._pool.delete_backend_session(deleted)
+            data = live.data if live else await self.storage.load_session(session_id)
             await self.storage.delete_session(session_id)
             self.client_closed.discard(session_id)
             logger.info("Deleted session from store", session_id=session_id)
+            for deleted in (*(task.data for task in tasks), data):
+                if deleted is not None:
+                    await self._pool.delete_backend_session(deleted)
 
     async def update_session_agent(self, session_id: str, agent_name: str) -> None:
         """Update the agent for a session and persist.

@@ -419,23 +419,14 @@ class AgentPool[TPoolDeps = None](BaseRegistry[NodeName, MessageNode[Any, Any]])
         """Get all agents (regular, ACP, and AG-UI)."""
         return self.get_agents()
 
-    async def delete_backend_session(self, session: str | SessionData) -> None:
-        """Delete what the agent's backend keeps of a session that is being deleted.
+    async def delete_backend_session(self, session: SessionData) -> None:
+        """Delete what the agent's backend keeps of a session that was deleted.
 
-        See :meth:`BaseAgent.delete_backend_session`. Call it once the session has stopped;
-        by ID only while it is still known (to :attr:`sessions` or the storage).
+        See :meth:`BaseAgent.delete_backend_session`. Call it once the session has stopped
+        and the storage has forgotten it: until then, it could be opened again meanwhile.
         """
-        data: SessionData | None
-        if not isinstance(session, str):
-            data = session
-        elif (live := self.sessions.get(session)) is not None:
-            data = live.data
-        else:
-            data = await self.storage.load_session(session)
-        if data is None:
-            return
-        if (agent := self.all_agents.get(data.agent_name)) is not None:
-            await agent.delete_backend_session(data)
+        if (agent := self.all_agents.get(session.agent_name)) is not None:
+            await agent.delete_backend_session(session)
 
     @property
     def main_agent(self) -> BaseAgent[Any, Any]:
