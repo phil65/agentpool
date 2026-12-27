@@ -20,6 +20,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Self
 from uuid import uuid4
 
+import anyio
 from pydantic_ai import ModelResponse, TextPart
 
 from agentpool.agents.agui_agent import AGUIAgent
@@ -341,7 +342,7 @@ class Conversations:
         finally:
             self._busy.discard(session.session_id)
             if created and not store:
-                await self._drop(session.session_id)
+                await self._drop(session)
 
     async def messages_until(self, response_id: str) -> list[ChatMessage[Any]]:
         """The conversation of a response, up to and including it.
@@ -458,7 +459,9 @@ class Conversations:
         if target and self.agent.model_name != target:
             await self.agent.set_model(target)
 
-    async def _drop(self, session_id: str) -> None:
-        """Forget a session made for a turn that stored nothing."""
-        self.pool.sessions.remove(session_id)
-        await self.pool.storage.delete_session(session_id)
+    async def _drop(self, session: Session) -> None:
+        """Forget a session made for a turn that stored nothing (also if the client left)."""
+        self.pool.sessions.remove(session.session_id)
+        with anyio.CancelScope(shield=True):
+            await self.pool.storage.delete_session(session.session_id)
+            await self.pool.delete_backend_session(session.data)

@@ -9,6 +9,7 @@ from aclientp.schema.v2 import (
     CommandPermissionSubject,
     ConfigOptionUpdate,
     Cost,
+    NewSessionResponse,
     PermissionOption,
     ReplayComplete,
     RequestPermissionRequest,
@@ -21,17 +22,22 @@ from aclientp.schema.v2 import (
     UpdateSessionNotification,
     UsageUpdate,
 )
+from exxec import LocalExecutionEnvironment
 import pytest
 
 from agentpool.agents.acp_agent import ACPAgent
 from agentpool.agents.acp_agent.client_handler import ACPClientHandler
 from agentpool.agents.modes import ConfigOptionChanged
 from agentpool.sessions import Session
+from agentpool.sessions.environment import SessionEnvironment, use_session_environment
 from agentpool.tools.decisions import Approve, Deny
 from agentpool.ui.mock_provider import MockInputProvider
+from agentpool_server.opencode_v2_server.session_environment import SessionEnvironments
 
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from agentpool.tools.decisions import ToolDecision
 
 
@@ -220,3 +226,34 @@ async def test_decisions_pick_the_agents_option_of_their_kind(
             assert selected == option_id
         case _:
             assert option_id is None
+
+
+async def test_sessions_work_in_their_own_directory(tmp_path: Path) -> None:
+    """Each ACP session is made in the working directory of the session it is for (#150)."""
+    agent = ACPAgent(command="true", name="nested", cwd=str(tmp_path / "configured"))
+    connection = AsyncMock()
+    connection.new_session.side_effect = [
+        NewSessionResponse(session_id="acp-1"),
+        NewSessionResponse(session_id="acp-2"),
+    ]
+    agent._connection = connection
+    env = LocalExecutionEnvironment(cwd=str(tmp_path / "project"))
+    project = SessionEnvironment(env)
+    with agent.use_session(Session.create("nested")), use_session_environment(project):
+        await agent._create_session()
+    with agent.use_session(Session.create("nested")):
+        await agent._create_session()
+    directories = [call.args[0].cwd for call in connection.new_session.call_args_list]
+    assert directories == [str(tmp_path / "project"), str(tmp_path / "configured")]
+
+
+async def test_serve_opencode_works_in_the_sessions_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also when that is the process's own, not the agent's configured one."""
+    monkeypatch.chdir(tmp_path)
+    agent = ACPAgent(command="true", name="nested", cwd="../configured")
+    env = await SessionEnvironments().get(agent, str(tmp_path), {})
+    with use_session_environment(SessionEnvironment(env)):
+        assert agent._resolve_cwd() == str(tmp_path)
+    assert agent._resolve_cwd() == str(tmp_path.parent / "configured")

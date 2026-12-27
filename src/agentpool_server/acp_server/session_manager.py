@@ -310,13 +310,8 @@ class ACPSessionManager:
         """Get an active session by ID."""
         return self._active.get(session_id)
 
-    async def close_session(self, session_id: str, *, delete: bool = False) -> None:
-        """Close and optionally delete a session.
-
-        Args:
-            session_id: Session identifier to close
-            delete: Whether to also delete from persistent storage
-        """
+    async def close_session(self, session_id: str) -> None:
+        """Close a session, if it is active."""
         if (creating := self._creating.get(session_id)) is not None:
             await asyncio.wait({creating})
         session = self._active.pop(session_id, None)
@@ -325,10 +320,25 @@ class ACPSessionManager:
             await self._close(session)
             logger.info("Closed ACP session", session_id=session_id)
         await self._closed(session_id)  # Closing for its idle timeout, maybe
-        if delete:
+
+    async def delete_session(self, session_id: str) -> None:
+        """Close and delete a session and those of its tasks. Forks of it stay."""
+        async with self.opening(session_id):  # Who opens it meanwhile finds it deleted
+            if (creating := self._creating.get(session_id)) is not None:
+                await asyncio.wait({creating})
+            live = self._pool.sessions.get(session_id)
+            tasks = self._pool.sessions.tasks_of(session_id)
+            await self.close_session(session_id)
+            data = live.data if live else await self.storage.load_session(session_id)
+            deleted = [task.data for task in tasks]
+            for task in tasks:
+                await self.storage.delete_session(task.session_id)
             await self.storage.delete_session(session_id)
             self.client_closed.discard(session_id)
             logger.info("Deleted session from store", session_id=session_id)
+        for each in (*deleted, data):
+            if each is not None:
+                await self._pool.delete_backend_session(each)
 
     async def update_session_agent(self, session_id: str, agent_name: str) -> None:
         """Update the agent for a session and persist.

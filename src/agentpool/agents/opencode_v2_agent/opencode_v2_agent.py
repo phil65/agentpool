@@ -4,6 +4,7 @@ import asyncio
 from collections import deque
 from contextlib import nullcontext, suppress
 from contextvars import Context, copy_context
+from http import HTTPStatus
 import os
 from pathlib import Path
 import secrets
@@ -38,6 +39,8 @@ from agentpool.agents.opencode_v2_agent.converters import (
     format_model_ref,
     from_usage_info,
     mcp_config_to_v2,
+    owner_metadata,
+    owner_of,
     parse_model_ref,
     sanitize_mcp_name,
     to_agent_model_info,
@@ -811,6 +814,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             model=model_ref,
             location=LocationPublicRef(directory=directory),
             permissions=self._permission_rules(),
+            metadata=owner_metadata(self._acting_session_id),
         )
         info = await client.create_session(body)
         state = self._bind_state(info.id)
@@ -1477,6 +1481,14 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             raise UnsupportedOperationError(self.name, "fork this", str(e)) from e
         state = self._states.get(v2_session_id)
         with self.use_session(target):
+            # The copy has the metadata of the original, also who it belongs to
+            metadata = {**(forked_info.metadata or {}), **owner_metadata(self._acting_session_id)}
+            try:
+                await self._client.update_session(
+                    forked_info.id, SessionUpdateBody(metadata=metadata)
+                )
+            except (OpenCodeV2Error, httpx2.HTTPError) as e:  # It works without
+                self.log.warning("Failed to mark a forked OpenCode V2 session", error=str(e))
             forked = self._bind_state(forked_info.id)
             forked.directory = forked_info.location.directory
             if state is not None:  # The server's copy runs what the original does
@@ -1641,7 +1653,11 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         cwd: str | None = None,
         limit: int | None = None,
     ) -> list[SessionData]:
-        """List sessions from the OpenCode V2 server."""
+        """List sessions from the OpenCode V2 server.
+
+        One made for a session of ours is listed as that session: under its own ID, it
+        would be continued as another one.
+        """
         if self._client is None:
             return []
         listed: dict[str, SessionInfo] = {}
@@ -1662,7 +1678,19 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                     break
         except Exception:  # What the pages before it had is still listed
             self.log.exception("Failed to list OpenCode V2 sessions")
-        return [to_session_data(info, agent_name=self.name) for info in listed.values()]
+        return [
+            to_session_data(info, agent_name=self.name).model_copy(
+                update={"session_id": await self._our_session_of(info) or info.id}
+            )
+            for info in listed.values()
+        ]
+
+    async def _our_session_of(self, info: SessionInfo) -> str | None:
+        """ID of the stored session of ours ``info`` was made for, if it still runs on it."""
+        if self.storage is None or (session_id := owner_of(info)) is None:
+            return None
+        stored = await self.storage.load_session(session_id)
+        return session_id if stored is not None and stored.sdk_session_id == info.id else None
 
     async def has_backend_session(self, session_id: str) -> bool:
         """Whether the OpenCode V2 server has a session ``session_id``."""
@@ -1675,6 +1703,46 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                 return False  # 404, or 400 for an ID that isn't one of the server's
             raise
         return True
+
+    async def delete_backend_session(self, session: SessionData) -> None:
+        """Delete the OpenCode V2 session made for ``session``."""
+        if self._client is None or (v2_session_id := session.sdk_session_id) is None:
+            return
+        try:
+            info = await self._client.get_session(v2_session_id)
+            if owner_of(info) == session.session_id:  # Else the user's own
+                await self._client.delete_session(v2_session_id)
+        except (OpenCodeV2Error, httpx2.HTTPError) as exc:
+            if isinstance(exc, OpenCodeV2Error) and exc.status_code == HTTPStatus.NOT_FOUND:
+                return
+            self.log.warning(
+                "Failed to delete an OpenCode V2 session",
+                v2_session_id=v2_session_id,
+                error=str(exc),
+            )
+
+    async def refresh_history(self, *, is_idle: Callable[[], bool]) -> None:
+        """Reload the history from the server: other clients may have run turns there."""
+        v2_session_id = self._sdk_session_id
+        state = self._live_state(v2_session_id) if v2_session_id is not None else None
+        if self._client is None or state is None:
+            return
+        session_id = self._acting_session_id or state.session_id
+        async with state.reloading:
+            try:
+                raw_messages = await self._client.list_all_messages(state.session_id)
+            except (OpenCodeV2Error, httpx2.HTTPError) as exc:
+                self.log.warning(
+                    "Failed to reload an OpenCode V2 session",
+                    v2_session_id=state.session_id,
+                    error=str(exc),
+                )
+                return
+            if is_idle():
+                messages = v2_messages_to_chat_messages(
+                    raw_messages, session_id=session_id, agent_name=self.name
+                )
+                self._history.set_history(messages)
 
     async def load_session(self, session_id: str) -> SessionData | None:
         """Bind to an existing OpenCode V2 session and restore its conversation history."""

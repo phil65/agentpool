@@ -765,7 +765,7 @@ class AgentPoolACPAgent(V2Agent):
         if (session := self.session_manager.get_session(params.session_id)) is not None:
             self._refuse_elsewhere(session)
         logger.info("Deleting session", session_id=params.session_id)
-        await self.session_manager.close_session(params.session_id, delete=True)
+        await self.session_manager.delete_session(params.session_id)
         return v2.DeleteSessionResponse()
 
     async def list_sessions(self, params: v2.ListSessionsRequest) -> v2.ListSessionsResponse:

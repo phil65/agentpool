@@ -75,3 +75,5 @@ class V2SessionState:
     """OpenCode's own subagents working for it."""
     idle: IdleTurn | None = None
     """The turn another client drives on it, if one runs."""
+    reloading: asyncio.Lock = field(default_factory=asyncio.Lock)
+    """Held while its history is reloaded: the reload that started last wins."""

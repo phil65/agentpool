@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from agentpool.delegation.teamrun import TeamRun
     from agentpool.messaging.compaction import CompactionPipeline
     from agentpool.models.manifest import AgentsManifest
+    from agentpool.sessions import SessionData
     from agentpool.ui.base import InputProvider
     from agentpool_config.task import Job
 
@@ -417,6 +418,15 @@ class AgentPool[TPoolDeps = None](BaseRegistry[NodeName, MessageNode[Any, Any]])
     def all_agents(self) -> dict[str, BaseAgent[Any, Any]]:
         """Get all agents (regular, ACP, and AG-UI)."""
         return self.get_agents()
+
+    async def delete_backend_session(self, session: SessionData) -> None:
+        """Delete what the agent's backend keeps of a session that was deleted.
+
+        See :meth:`BaseAgent.delete_backend_session`. Call it once the session has stopped
+        and the storage has forgotten it: until then, it could be opened again meanwhile.
+        """
+        if (agent := self.all_agents.get(session.agent_name)) is not None:
+            await agent.delete_backend_session(session)
 
     @property
     def main_agent(self) -> BaseAgent[Any, Any]:

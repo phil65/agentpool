@@ -257,15 +257,18 @@ async def test_codex_and_opencode_v2_native_compact_and_fork() -> None:
         def __init__(self) -> None:
             self.compacted: list[str] = []
             self.forked: list[tuple[str, str | None]] = []
+            self.updated: list[str] = []
 
         async def compact_session(self, session_id: str) -> None:
             self.compacted.append(session_id)
 
         async def fork_session(self, session_id: str, *, before: str | None = None) -> Any:
             self.forked.append((session_id, before))
-            return SimpleNamespace(
-                id="ses_v2_fork", model=None, location=SimpleNamespace(directory="/work")
-            )
+            location = SimpleNamespace(directory="/work")
+            return SimpleNamespace(id="ses_v2_fork", model=None, metadata=None, location=location)
+
+        async def update_session(self, session_id: str, body: Any) -> None:
+            self.updated.append(session_id)
 
     v2_client = _FakeV2Client()
     oc = OpenCodeV2Agent(
@@ -278,6 +281,7 @@ async def test_codex_and_opencode_v2_native_compact_and_fork() -> None:
     assert v2_client.compacted == ["ses_v2_1"]
     oc_fork = await oc.fork_session()
     assert v2_client.forked == [("ses_v2_1", None)]
+    assert v2_client.updated == ["ses_v2_fork"]  # Marked as agentpool's
     assert oc_fork.sdk_session_id == "ses_v2_fork"
 
 

@@ -454,12 +454,16 @@ class ServerState:
         session.emit(SessionDeleted, SessionDeletedData(session_id=session_id))
         session.deleted = True
         session.close_followers()
-        self.sessions.pop(session_id, None)
-        self.pool.sessions.remove(session_id)
-        self.pool.file_ops.drop_session(session_id)
-        await self.store.delete(session_id)
-        await self.storage.delete_session(session_id)
-        await self.storage.delete_session_messages(session_id)
+        async with self._load_lock:  # Who opens it meanwhile finds it deleted
+            self.sessions.pop(session_id, None)
+            live = self.pool.sessions.remove(session_id)
+            data = live.data if live else await self.storage.load_session(session_id)
+            self.pool.file_ops.drop_session(session_id)
+            await self.store.delete(session_id)
+            await self.storage.delete_session(session_id)
+            await self.storage.delete_session_messages(session_id)
+        if data is not None:
+            await self.pool.delete_backend_session(data)
 
     # --- runners -------------------------------------------------------------------------
 

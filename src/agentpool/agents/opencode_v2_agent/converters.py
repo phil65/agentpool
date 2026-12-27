@@ -369,6 +369,22 @@ def to_message_event(
             return None
 
 
+def owner_metadata(session_id: str | None) -> dict[str, Any]:
+    """Metadata of an OpenCode session agentpool makes: that, and for which of its sessions."""
+    return {"agentpool": {"sessionID": session_id}}
+
+
+def owner_of(info: SessionInfo) -> str | None:
+    """ID of the agentpool session ``info`` was made for (None: made by another client).
+
+    A fork another client made of it has the same metadata: compare it with the session.
+    """
+    match info.metadata:
+        case {"agentpool": {"sessionID": str(session_id)}}:
+            return session_id
+    return None
+
+
 def to_session_data(info: SessionInfo, *, agent_name: str) -> SessionData:
     """Convert an OpenCode V2 ``SessionInfo`` to AgentPool ``SessionData``."""
     created_ms = info.time.created if isinstance(info.time.created, (int, float)) else 0
