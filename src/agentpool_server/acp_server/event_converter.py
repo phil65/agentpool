@@ -50,6 +50,7 @@ from agentpool.agents.events import (
     ToolCallCompleteEvent,
     ToolCallProgressEvent,
     ToolCallStartEvent,
+    UserMessageEvent,
 )
 from agentpool.log import get_logger
 from agentpool.messaging.message_utils import context_tokens
@@ -231,6 +232,11 @@ class ACPEventConverter:
 
             case PartStartEvent(part=part):
                 logger.debug("Received unhandled PartStartEvent", part=part)
+
+            # A prompt another client of the backend sent
+            case UserMessageEvent(message_id=message_id, text=text):
+                yield v2.UserMessage(message_id=message_id, content=[v2.TextContent(text=text)])
+                self._current_message_id = str(uuid.uuid4())  # The answer comes after it
 
             # Tool call streaming delta
             case PartDeltaEvent(delta=ToolCallPartDelta() as delta):

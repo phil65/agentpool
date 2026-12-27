@@ -545,7 +545,8 @@ async def test_persistent_sse_steer_and_background_turn() -> None:
         await agent.steer("Pivot to tests")
         prompt_bodies = [body for _, p, body in server.calls if p.endswith("/prompt")]
         assert len(prompt_bodies) == 2
-        assert prompt_bodies[1] == {"text": "Pivot to tests", "delivery": "steer"}
+        assert prompt_bodies[1]["text"] == "Pivot to tests"
+        assert prompt_bodies[1]["delivery"] == "steer"
 
         # Complete foreground turn
         server.push_event({

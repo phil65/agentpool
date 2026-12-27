@@ -9,6 +9,8 @@ import asyncio
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from agentpool.agents.opencode_v2_agent.inbox import V2Inbox
+
 
 if TYPE_CHECKING:
     from contextvars import Context
@@ -67,5 +69,6 @@ class V2SessionState:
     """Of our last turn on it: answers the subagents it left running in the background."""
     environment: SessionEnvironment | None = None
     """Session environment of our last turn on it."""
+    inbox: V2Inbox = field(default_factory=V2Inbox)
     idle: IdleTurn | None = None
     """The turn another client drives on it, if one runs."""

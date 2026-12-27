@@ -24,6 +24,7 @@ from agentpool.agents.events import (
     RunStartedEvent,
     SteerInsertedEvent,
     StreamCompleteEvent,
+    UserMessageEvent,
 )
 from agentpool.agents.events.reconstructor import MessageReconstructor
 from agentpool.agents.exceptions import AgentNotInitializedError, UnsupportedOperationError
@@ -50,6 +51,7 @@ from agentpool.messaging import ChatMessage
 from agentpool.messaging.messages import TokenCost
 from agentpool.sessions.environment import current_session_environment, use_session_environment
 from agentpool.tools.decisions import Approve, Deny
+from agentpool.utils import identifiers
 from agentpool.utils.subprocess_utils import resolve_windows_command
 from opencode_v2_sdk.client import InvalidV2Event, OpenCodeV2Client, OpenCodeV2Error
 from opencode_v2_sdk.models import (
@@ -61,7 +63,12 @@ from opencode_v2_sdk.models import (
     SessionCreateBody,
     SessionCreated,
     SessionExecutionStarted,
+    SessionInboxCancelled,
+    SessionInboxDelivered,
+    SessionInboxEnqueued,
+    SessionInboxItemUser,
     SessionInboxUser,
+    SessionMessageUser,
     SessionPromptBody,
     SessionRenamed,
     SessionUpdateBody,
@@ -982,9 +989,53 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                     form.session_id, lambda provider: self._handle_form(client, form, provider)
                 )
                 return
+            case SessionInboxEnqueued() | SessionInboxDelivered() | SessionInboxCancelled():
+                await self._track_inbox(client, event)
         for turn in self._turns.values():  # Each turn's tracker picks its session's events
             turn.queue.put_nowait(event)
         await self._handle_idle_event(event)
+
+    async def _track_inbox(
+        self,
+        client: OpenCodeV2Client,
+        event: SessionInboxEnqueued | SessionInboxDelivered | SessionInboxCancelled,
+    ) -> None:
+        """Keep the prompts other clients send to our sessions until they are delivered.
+
+        The tracker of the turn they reach announces them (see :class:`V2Inbox`).
+        """
+        inbox_id = event.data.inbox_id
+        if (state := self._live_state(event.data.session_id)) is None:
+            return
+        inbox = state.inbox
+        match event:
+            case SessionInboxEnqueued(data=data) if inbox_id not in inbox.ours:
+                if isinstance(data.item, SessionInboxItemUser):
+                    text = data.item.payload.text
+                    inbox.others[inbox_id] = UserMessageEvent(message_id=inbox_id, text=text)
+            case SessionInboxCancelled():
+                inbox.ours.discard(inbox_id)
+                inbox.others.pop(inbox_id, None)
+            case SessionInboxDelivered() if inbox_id in inbox.ours:
+                inbox.ours.discard(inbox_id)
+            case SessionInboxDelivered() if inbox_id not in inbox.others:
+                # Sent before we listened: it is a message of the session by now
+                try:
+                    page = await client.list_messages(state.session_id, limit=20, order="desc")
+                except (OpenCodeV2Error, httpx2.HTTPError) as exc:
+                    self.log.warning("Failed to look up an OpenCode V2 prompt", error=str(exc))
+                    return
+                for message in page.data:
+                    if isinstance(message, SessionMessageUser) and message.id == inbox_id:
+                        found = UserMessageEvent(message_id=inbox_id, text=message.text)
+                        inbox.others[inbox_id] = found
+
+    def _own_prompt(self, v2_session_id: str) -> str:
+        """An ID for a prompt we send, by which its delivery is known as ours."""
+        inbox_id = identifiers.ascending("message")
+        if (state := self._states.get(v2_session_id)) is not None:
+            state.inbox.ours.add(inbox_id)
+        return inbox_id
 
     async def _apply_title(self, v2_session_id: str, title: str) -> None:
         """Give the session of ours on ``v2_session_id`` the title OpenCode gave that one.
@@ -1086,6 +1137,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                     agent_name=self.name,
                     message_id=message_id,
                     directory=self._session_directory,
+                    inbox=state.inbox,
                 ),
                 reconstructor=MessageReconstructor(
                     model_name=self.model_name, provider_name="opencode_v2"
@@ -1104,7 +1156,10 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
     async def _continue_idle_turn(self, state: V2SessionState, idle: IdleTurn, event: Any) -> None:
         with self.use_session(idle.session):
             for native_event in idle.tracker.handle(event):
-                idle.reconstructor.observe(native_event)
+                if isinstance(native_event, UserMessageEvent):
+                    idle.reconstructor.add_user_prompt(native_event.text)
+                else:
+                    idle.reconstructor.observe(native_event)
                 await self.emit_event(native_event)
             if idle.tracker.done:
                 state.idle = None
@@ -1160,7 +1215,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                 self.queue_prompt(message, session_id=session_id)
                 await client.interrupt_session(running, resume=False)
                 return SteerHandle.resolved("not_inserted")
-            body = SessionPromptBody(text=message, delivery="steer")
+            body = SessionPromptBody(id=self._own_prompt(running), text=message, delivery="steer")
             inbox_item = await client.send_prompt(running, body)
             inbox_id = inbox_item.id if isinstance(inbox_item, SessionInboxUser) else str(uuid4())
 
@@ -1225,10 +1280,12 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
             agent_name=self.name,
             message_id=reply_id,
             directory=self._session_directory,
+            inbox=self._states[v2_session_id].inbox,
         )
         provider = input_provider or self._input_provider
         run_context = self.get_context(data=deps, input_provider=provider)
         prompt_body = user_content_to_prompt_body(prompts)
+        prompt_body.id = self._own_prompt(v2_session_id)
 
         turn = V2Turn(
             session_id=v2_session_id,
@@ -1261,7 +1318,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                         # The turn's end can't be read: fail instead of waiting forever
                         raise OpenCodeV2Error(item.describe())
                     for native_event in tracker.handle(item):
-                        if isinstance(native_event, SteerInsertedEvent):
+                        if isinstance(native_event, SteerInsertedEvent | UserMessageEvent):
                             reconstructor.add_user_prompt(native_event.text)
                         else:
                             reconstructor.observe(native_event)

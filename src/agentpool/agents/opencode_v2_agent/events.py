@@ -36,6 +36,7 @@ from agentpool.agents.opencode_v2_agent.converters import (
     to_request_usage,
     to_run_usage,
 )
+from agentpool.agents.opencode_v2_agent.inbox import V2Inbox
 from agentpool.utils.time_utils import now_ms
 from agentpool.utils.todos import PlanEntry, TodoPriority, TodoStatus
 from opencode_v2_sdk.client import InvalidV2Event
@@ -373,6 +374,8 @@ class V2EventTracker:
     message_id: str
     directory: str | None = None
     """Where the session works: what the server's relative paths are relative to."""
+    inbox: V2Inbox = field(default_factory=V2Inbox)
+    """The session's inbox: names the prompts of other clients."""
     done: bool = False
     failed: bool = False
     interrupted: bool = False
@@ -436,6 +439,8 @@ class V2EventTracker:
                     text, handle = entry
                     handle.mark_inserted()
                     yield SteerInsertedEvent(steer_id=handle.steer_id, text=text)
+                elif (message := self.inbox.others.pop(data.inbox_id, None)) is not None:
+                    yield message
             case SessionInboxCancelled(data=data) if data.session_id == self.session_id:
                 if (entry := self._pending_steers.pop(data.inbox_id, None)) is not None:
                     _, handle = entry
