@@ -16,6 +16,8 @@ from opencode_v2_sdk.models import (
     AgentListResponse,
     CredentialListResponse,
     ExperimentalMcpAddBody,
+    ExperimentalSessionContextRawResponse,
+    ExperimentalSessionContextUsageResponse,
     ExperimentalUsageLimitsResponse,
     FormReply,
     McpListResponse,
@@ -58,6 +60,8 @@ if TYPE_CHECKING:
         ModelInfo,
         ModelRef,
         ProviderInfo,
+        SessionContextUsageInfo,
+        SessionContextUsageRawInfo,
         SessionInboxCompaction,
         SessionInboxUser,
         SessionInfo,
@@ -435,6 +439,37 @@ class OpenCodeV2Client:
             f"/api/session/{quote(session_id, safe='')}/model",
             json_body=_dump_body(body),
         )
+
+    async def context_usage(
+        self, session_id: str, *, top_items: int | None = None, include_text: bool = False
+    ) -> SessionContextUsageInfo:
+        """What fills a session's context, by kind.
+
+        ``GET /api/experimental/session/{sessionID}/context/usage``.
+        """
+        resp = await self._request(
+            "GET",
+            f"/api/experimental/session/{quote(session_id, safe='')}/context/usage",
+            params={
+                "topItems": str(top_items) if top_items is not None else None,
+                "includeText": "true" if include_text else None,
+            },
+        )
+        return ExperimentalSessionContextUsageResponse.model_validate_json(resp.content).data
+
+    async def context_raw(
+        self, session_id: str, *, include_prompt: bool = False
+    ) -> SessionContextUsageRawInfo:
+        """The parts of a session's request, in order.
+
+        ``GET /api/experimental/session/{sessionID}/context/raw``.
+        """
+        resp = await self._request(
+            "GET",
+            f"/api/experimental/session/{quote(session_id, safe='')}/context/raw",
+            params={"includePrompt": "true" if include_prompt else None},
+        )
+        return ExperimentalSessionContextRawResponse.model_validate_json(resp.content).data
 
     async def send_prompt(
         self,
