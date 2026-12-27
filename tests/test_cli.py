@@ -1,7 +1,8 @@
+import asyncio
 import atexit
 import gc
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest import mock
 
 import pytest
@@ -12,6 +13,7 @@ from agentpool_cli.agent import agent_cli
 
 
 if TYPE_CHECKING:
+    from collections.abc import Coroutine
     from pathlib import Path
 
 TEST_CONFIG = """\
@@ -107,12 +109,24 @@ if __name__ == "__main__":
     pytest.main([__file__])
 
 
-def test_exit_skips_the_last_garbage_collection(
-    config_file: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("fails", [False, True])
+def test_serve_acp_skips_the_last_garbage_collection(
+    config_file: Path, monkeypatch: pytest.MonkeyPatch, fails: bool
 ) -> None:
-    """With everything imported it took seconds: serve-acp has to end soon after its client."""
+    """With everything imported it took seconds; the process has to end soon after its client.
+
+    Only once the server has closed what it had open.
+    """
     at_exit: list[object] = []
+
+    def run(coro: Coroutine[Any, Any, None]) -> None:
+        coro.close()
+        assert gc.freeze not in at_exit
+        if fails:
+            raise RuntimeError
+
     monkeypatch.setattr(atexit, "register", at_exit.append)
-    result = CliRunner().invoke(cli, ["list-agents", "--config", str(config_file)])
-    assert result.exit_code == 0, result.output
-    assert gc.freeze in at_exit
+    monkeypatch.setattr(asyncio, "run", run)
+    result = CliRunner().invoke(cli, ["serve-acp", str(config_file)])
+    assert result.exit_code == (1 if fails else 0), result.output
+    assert (gc.freeze in at_exit) is not fails

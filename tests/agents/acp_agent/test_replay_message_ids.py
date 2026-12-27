@@ -20,11 +20,12 @@ def test_turns_get_their_own_message_ids_and_a_turn_one_per_kind() -> None:
             ModelResponse(parts=[TextPart("found it")]),
         ],
     )
-    # A turn stored as one message has no ID of its prompt
+    # A turn as storage has it: one message, with its prompt as the parent
     whole_turn = ChatMessage(
         content="again",
         role="assistant",
         message_id="answer-2",
+        parent_id="user-2",
         messages=[
             ModelRequest(parts=[UserPromptPart("turn two")]),
             ModelResponse(parts=[TextPart("again")]),
@@ -33,9 +34,7 @@ def test_turns_get_their_own_message_ids_and_a_turn_one_per_kind() -> None:
     updates = list(history_to_session_updates([first, answer, whole_turn]))
     user_ids = [u.message_id for u in updates if isinstance(u, v2.UserMessage)]
     agent_ids = [u.message_id for u in updates if isinstance(u, v2.AgentMessageChunk)]
-    assert user_ids[0] == "user-1"  # The ID its session/prompt was answered with
-    assert len(set(user_ids)) == len(user_ids) == 2
-    assert "answer-2" not in user_ids
+    assert user_ids == ["user-1", "user-2"]  # What session/prompt was answered with
     assert len(agent_ids) == 3
     assert agent_ids[0] == agent_ids[1]  # One turn's text, around a tool call
     assert agent_ids[1] != agent_ids[2]

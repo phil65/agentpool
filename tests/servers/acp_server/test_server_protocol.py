@@ -99,6 +99,11 @@ def _conn(server: AgentPoolACPAgent) -> _FakeConn:
     return server.conn
 
 
+def _user_message_ids(server: AgentPoolACPAgent) -> list[str]:
+    updates = [n.update for n in _conn(server).notifications]
+    return [update.message_id for update in updates if isinstance(update, v2.UserMessage)]
+
+
 def _user_texts(server: AgentPoolACPAgent) -> list[str]:
     """Texts of the user messages sent to the client."""
     return [
@@ -222,6 +227,7 @@ async def test_loading_restores_into_the_sessions_own_history(server: AgentPoolA
     await _run_prompt(server, _prompt(session_id))
     await server.session_manager.close_session(session_id)
     pool.sessions.remove(session_id)  # E.g. the server restarted
+    sent = _user_message_ids(server)
     _conn(server).notifications.clear()
 
     await server.resume_session(
@@ -235,6 +241,7 @@ async def test_loading_restores_into_the_sessions_own_history(server: AgentPoolA
     assert restored.history.get_history()  # Loaded into the session's own history
     assert not agent.conversation.get_history()  # Not into the agent's default session
     assert _user_texts(server) == ["hi"]  # Replayed from it
+    assert _user_message_ids(server) == sent
 
 
 @pytest.mark.parametrize("action", ["load", "resume", "prompt"])

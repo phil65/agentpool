@@ -1,7 +1,5 @@
 """CLI interface for AgentPool."""
 
-import atexit
-import gc
 from importlib import metadata
 
 import typer as t
@@ -66,10 +64,6 @@ def main(
     load_dotenv()
     # Configure logging globally
     log.configure_logging(level=log_level.upper())
-
-    # The interpreter's last garbage collection takes seconds with all that is imported,
-    # and frees memory the process gives back anyway: leave it out
-    atexit.register(gc.freeze)
 
     # Store log level in context for commands that might need it
     ctx.ensure_object(dict)

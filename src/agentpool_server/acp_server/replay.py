@@ -63,7 +63,9 @@ def history_to_session_updates(messages: Iterable[ChatMessage[Any]]) -> Iterator
     tool_call_inputs: dict[str, dict[str, Any]] = {}
     ids = _TurnMessageIds()
     for chat_message in messages:
-        prompt_id = chat_message.message_id if chat_message.role == "user" else None
+        # Storage keeps a turn as one message: the agent's, with the prompt as its parent
+        is_prompt = chat_message.role == "user"
+        prompt_id = chat_message.message_id if is_prompt else chat_message.parent_id
         for message in chat_message.messages:
             if _starts_turn(message):  # As a live turn does: its own message ids
                 ids = _TurnMessageIds() if prompt_id is None else _TurnMessageIds(user=prompt_id)

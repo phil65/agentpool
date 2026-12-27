@@ -13,6 +13,8 @@ Configuration is resolved from multiple layers (in precedence order):
 """
 
 import asyncio
+import atexit
+import gc
 import os
 from typing import TYPE_CHECKING, Annotated, Literal
 
@@ -308,6 +310,9 @@ def acp_command(  # noqa: PLR0915
             raise t.Exit(1) from e
 
     asyncio.run(run_acp_server())
+    # The client waits for the process to end, and the interpreter's last garbage collection
+    # takes seconds with all that is imported. The server has closed what it had open
+    atexit.register(gc.freeze)
 
 
 if __name__ == "__main__":

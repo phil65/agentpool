@@ -157,6 +157,20 @@ async def test_empty_thinking_content_sends_nothing() -> None:
 
 
 @pytest.mark.anyio
+async def test_thoughts_and_text_are_messages_of_their_own() -> None:
+    """A client (and the v1 adapter) may key messages by ID alone."""
+    converter = ACPEventConverter()
+    events = [
+        PartStartEvent(part=ThinkingPart(content="hm"), index=0),
+        PartStartEvent(part=TextPart(content="hello"), index=1),
+    ]
+    thought, text = [u for event in events for u in await collect_updates(converter, event)]
+    assert isinstance(thought, v2.AgentThoughtChunk)
+    assert isinstance(text, v2.AgentMessageChunk)
+    assert thought.message_id != text.message_id
+
+
+@pytest.mark.anyio
 async def test_progress_with_final_input_sends_it_as_raw_input() -> None:
     """Streamed tool calls start with empty args; the final args come with a progress event."""
     converter = ACPEventConverter()

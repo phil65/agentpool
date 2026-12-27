@@ -17,6 +17,7 @@ import pytest
 
 from agentpool import Agent, AgentContext, AgentPool, AgentsManifest
 from agentpool.agents.events import RunStartedEvent, SubAgentEvent
+from agentpool.agents.prompt_injection import SteerHandle
 from agentpool.agents.staged_content import is_injected
 from agentpool_config.storage import SQLStorageConfig, StorageConfig
 from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
@@ -616,6 +617,86 @@ async def test_cancel_request_during_insertion_does_not_fail_the_prompt(
 
     assert [m.message_id for m in client.of(v2.UserMessage)] == [answer["messageId"]]
     assert idle.stop_reason == "end_turn"
+
+
+async def test_cancel_request_during_a_steers_insertion_does_not_fail_it(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The backend took it at once: only its record is still to be written."""
+    from aclientp.v2.idempotency import PromptClaim
+
+    recording, may_record, may_reply = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    recorded: list[str] = []
+
+    async def record(self: PromptClaim, message_id: str) -> None:
+        if may_reply.is_set() or not client.of(v2.AgentMessageChunk):
+            return  # The first prompt's
+        recording.set()
+        await may_record.wait()
+        recorded.append(message_id)
+
+    async def steer(self: Agent[Any, Any], text: str, **_: Any) -> SteerHandle:
+        return SteerHandle.resolved("inserted")
+
+    monkeypatch.setattr(PromptClaim, "record", record)
+    monkeypatch.setattr(Agent, "steer", steer)
+
+    async def reply(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        yield "started"
+        await may_reply.wait()
+        yield "done"
+
+    async with _serve(FunctionModel(stream_function=reply)) as (conn, client, _):
+        sid = await _new_session(conn, str(tmp_path))
+        await conn.prompt(_prompt(sid, "go"))
+        async with asyncio.timeout(TIMEOUT):
+            while not client.of(v2.AgentMessageChunk):
+                await asyncio.sleep(0.01)
+        steered = {"sessionId": sid, "prompt": [{"type": "text", "text": "and this"}]}
+        request_id, request = await _send_prompt_with_id(conn, steered)
+        await asyncio.wait_for(recording.wait(), TIMEOUT)
+        await conn.connection.cancel_request(request_id)
+        await asyncio.sleep(0.05)
+        may_record.set()
+        answer = await asyncio.wait_for(request, TIMEOUT)
+        may_reply.set()
+        await client.next_idle()
+
+    assert recorded == [answer["messageId"]]
+    assert client.of(v2.UserMessage)[-1].message_id == answer["messageId"]
+
+
+async def test_no_turn_starts_on_a_session_closed_during_the_insertion(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from aclientp.v2.idempotency import PromptClaim
+
+    recording, may_record = asyncio.Event(), asyncio.Event()
+    turns: list[str] = []
+
+    async def record(self: PromptClaim, message_id: str) -> None:
+        recording.set()
+        await may_record.wait()
+
+    monkeypatch.setattr(PromptClaim, "record", record)
+
+    async def reply(messages: list[ModelMessage], info: AgentInfo) -> AsyncIterator[str]:
+        turns.append("ran")
+        yield "ok"
+
+    async with _serve(FunctionModel(stream_function=reply)) as (conn, client, agent):
+        sid = await _new_session(conn, str(tmp_path))
+        request = asyncio.create_task(conn.prompt(_prompt(sid, "go")))
+        await asyncio.wait_for(recording.wait(), TIMEOUT)
+        await asyncio.wait_for(conn.close_session(v2.CloseSessionRequest(session_id=sid)), TIMEOUT)
+        may_record.set()
+        response = await asyncio.wait_for(request, TIMEOUT)
+        await asyncio.sleep(0.05)
+        assert agent.agent_pool is not None
+        assert sid not in agent.agent_pool.sessions  # A turn would add it again
+
+    assert [m.message_id for m in client.of(v2.UserMessage)] == [response.message_id]
+    assert turns == []
 
 
 # --- Connection close drops pending prompts ---------------------------------------

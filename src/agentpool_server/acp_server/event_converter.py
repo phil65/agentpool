@@ -143,6 +143,7 @@ class ACPEventConverter:
     """
 
     _current_message_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    _current_thought_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     """Message ID for the current agent response."""
 
     last_usage: v2.Usage | None = field(default=None, init=False)
@@ -153,6 +154,7 @@ class ACPEventConverter:
         self._tool_states.clear()
         self._current_tool_inputs.clear()
         self._current_message_id = str(uuid.uuid4())
+        self._current_thought_id = str(uuid.uuid4())
         self.last_usage = None
 
     def pending_tool_calls(self) -> list[str]:
@@ -225,7 +227,7 @@ class ACPEventConverter:
                 # Signature-only deltas carry no text; nothing to show
                 if delta:
                     yield v2.AgentThoughtChunk(
-                        message_id=self._current_message_id,
+                        message_id=self._current_thought_id,
                         content=v2.TextContent(text=delta),
                     )
 

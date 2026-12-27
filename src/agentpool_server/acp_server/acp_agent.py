@@ -977,12 +977,18 @@ class AgentPoolACPAgent(V2Agent):
                     idempotency_key=key,
                 )
                 with self._withdrawable(session, waiting):
-                    await queue.enqueue_busy(
-                        session,
-                        waiting,
-                        requires_action=session.requires_action,
-                        send_update=session.send_update,
-                    )
+                    try:
+                        await queue.enqueue_busy(
+                            session,
+                            waiting,
+                            requires_action=session.requires_action,
+                            send_update=session.send_update,
+                        )
+                    except asyncio.CancelledError:
+                        if not waiting.committing or self._connection_gone():
+                            raise
+                        if (request := asyncio.current_task()) is not None:
+                            request.uncancel()  # ``$/cancel_request`` came too late
                 session.start_waiting_turns()  # The turn may have ended meanwhile
             else:
                 session.begin_turn()  # Idle session: claim the turn slot before any await
@@ -995,7 +1001,10 @@ class AgentPoolACPAgent(V2Agent):
                     except BaseException:
                         session.abandon_turn()
                         raise
-                    session.start_turns(contents, user_message_id=message_id)
+                    if session.closed:  # Meanwhile: the message is in, but no turn runs
+                        session.abandon_turn()
+                    else:
+                        session.start_turns(contents, user_message_id=message_id)
 
                 await self._past_cancellation(start())
         if waiting is not None:
