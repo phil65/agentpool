@@ -92,7 +92,7 @@ class BaseACPAgentConfig(BaseAgentConfig):
         title="Working Directory",
         examples=["/path/to/project", ".", "/home/user/myproject"],
     )
-    """Working directory for the session."""
+    """Working directory of the agent's process, and of sessions without one of their own."""
 
     env_vars: EnvVarsField = Field(default_factory=dict)
     """Environment variables to set (on top of the user's environment).

@@ -455,6 +455,7 @@ class ServerState:
         session.deleted = True
         session.close_followers()
         self.sessions.pop(session_id, None)
+        await self.pool.delete_backend_session(session_id)
         self.pool.sessions.remove(session_id)
         self.pool.file_ops.drop_session(session_id)
         await self.store.delete(session_id)

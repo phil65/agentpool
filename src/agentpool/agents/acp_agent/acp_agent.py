@@ -401,11 +401,14 @@ class ACPAgent[TDeps = None](BaseAgent[TDeps, str]):
     # --- Sessions of the ACP server ----------------------------------------------------
 
     def _resolve_cwd(self) -> str:
-        """Return an absolute working directory path for ACP v2 session requests."""
-        if not self._cwd:
-            return str(Path.cwd())
-        path = Path(self._cwd)
-        return self._cwd if path.is_absolute() else str(path.resolve())
+        """Absolute working directory for the ACP session of the session acting.
+
+        That of its own workspace if it has one, else the agent's configured one, else the
+        process's.
+        """
+        environment = current_session_environment()
+        cwd = (environment.env.cwd if environment is not None else None) or self._cwd
+        return str(Path(cwd).absolute()) if cwd else str(Path.cwd())
 
     @property
     def _state(self) -> ACPSessionState | None:

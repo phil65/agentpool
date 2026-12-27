@@ -421,7 +421,7 @@
         },
         "cwd": {
           "default": null,
-          "description": "Working directory for the session.",
+          "description": "Working directory of the agent's process, and of sessions without one of their own.",
           "examples": [
             "/path/to/project",
             ".",
@@ -31828,7 +31828,7 @@
         },
         "cwd": {
           "default": null,
-          "description": "Working directory for the session.",
+          "description": "Working directory of the agent's process, and of sessions without one of their own.",
           "examples": [
             "/path/to/project",
             ".",
@@ -32616,7 +32616,7 @@
         },
         "cwd": {
           "default": null,
-          "description": "Working directory for the session.",
+          "description": "Working directory of the agent's process, and of sessions without one of their own.",
           "examples": [
             "/path/to/project",
             ".",

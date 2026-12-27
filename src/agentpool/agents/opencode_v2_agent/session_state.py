@@ -72,3 +72,5 @@ class V2SessionState:
     inbox: V2Inbox = field(default_factory=V2Inbox)
     idle: IdleTurn | None = None
     """The turn another client drives on it, if one runs."""
+    history_outdated: bool = False
+    """Whether another client may have run turns that our history of it lacks."""

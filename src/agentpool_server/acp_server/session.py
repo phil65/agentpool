@@ -553,6 +553,8 @@ class ACPSession:
             SessionClosedError: The session closed meanwhile
             ConnectionError: ``handler``'s connection is gone
         """
+        if replay:
+            await self._refresh_history()
         history = await self.history() if replay else None
         # Nothing awaits from here on: the turn can't move in between, so the history, the
         # buffer and the state fit together, and every later update follows them
@@ -676,6 +678,13 @@ class ACPSession:
         """The conversation of this session (finished turns only)."""
         pool_session = await self.pool_session()
         return pool_session.history if pool_session is not None else self.agent.conversation
+
+    async def _refresh_history(self) -> None:
+        """Bring the history up to date with turns other clients of the backend ran."""
+        if self.delivery.turn_running:
+            return
+        with self.agent.use_session(await self.pool_session()):
+            await self.agent.refresh_history(is_idle=lambda: not self.delivery.turn_running)
 
     def current_background(self, session_id: str) -> Any:
         """Current background subagents of ``session_id`` (``MISSING`` when none)."""

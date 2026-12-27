@@ -2026,6 +2026,25 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         """
         return False
 
+    async def delete_backend_session(self, session: SessionData) -> None:
+        """Delete the backend's session of ``session``, which is being deleted.
+
+        Only one agentpool made for it: a session of the user's own that it continued
+        stays. Agents whose backend sessions can't be deleted leave them.
+        """
+
+    async def refresh_history(self, *, is_idle: Callable[[], bool]) -> None:
+        """Reload the history of the session acting if others drove its backend session.
+
+        For agents whose backend other clients can use beside agentpool (OpenCode): turns
+        run there are not in the history. Servers call this between turns, before they
+        show the history.
+
+        Args:
+            is_idle: Whether the session still has no turn of ours, asked before the
+                history is replaced: a turn that started meanwhile keeps the old one
+        """
+
     @abstractmethod
     async def load_session(self, session_id: str) -> SessionData | None:
         """Load and restore a session by ID.

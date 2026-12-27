@@ -320,12 +320,15 @@ class ACPSessionManager:
         if (creating := self._creating.get(session_id)) is not None:
             await asyncio.wait({creating})
         session = self._active.pop(session_id, None)
+        tasks = self._pool.sessions.children_of(session_id)  # Forgotten with it
         self._stop_idle_timer(session_id)
         if session:
             await self._close(session)
             logger.info("Closed ACP session", session_id=session_id)
         await self._closed(session_id)  # Closing for its idle timeout, maybe
         if delete:
+            for deleted in (*(task.data for task in tasks), session_id):
+                await self._pool.delete_backend_session(deleted)
             await self.storage.delete_session(session_id)
             self.client_closed.discard(session_id)
             logger.info("Deleted session from store", session_id=session_id)

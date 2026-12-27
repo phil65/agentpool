@@ -460,5 +460,6 @@ class Conversations:
 
     async def _drop(self, session_id: str) -> None:
         """Forget a session made for a turn that stored nothing."""
+        await self.pool.delete_backend_session(session_id)
         self.pool.sessions.remove(session_id)
         await self.pool.storage.delete_session(session_id)
