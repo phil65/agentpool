@@ -9,6 +9,7 @@ import time
 from typing import TYPE_CHECKING
 
 import httpx2
+import pytest
 
 
 if TYPE_CHECKING:
@@ -33,6 +34,7 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
+@pytest.mark.timeout(300)
 def test_serve_api_stores_conversations_in_a_fresh_database(tmp_path: Path) -> None:
     """Regression: serve-api never entered the pool, so a new database got no tables."""
     db = tmp_path / "history.db"  # a path in the config: the data directory differs per OS
@@ -50,7 +52,8 @@ def test_serve_api_stores_conversations_in_a_fresh_database(tmp_path: Path) -> N
     headers = {"Authorization": "Bearer secret"}
     url = f"http://127.0.0.1:{port}/v1"
     try:
-        deadline = time.monotonic() + 60
+        # Only against a hang: the start takes about 15 s of CPU, a busy machine far longer
+        deadline = time.monotonic() + 180
         while True:
             assert process.poll() is None, log.read_text(errors="replace")[-3000:]
             try:
