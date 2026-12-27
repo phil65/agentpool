@@ -24,6 +24,7 @@ from agentpool.agents.events import (
     SteerInsertedEvent,
     StepCompletedEvent,
     StepStartedEvent,
+    SyntheticMessageEvent,
     TextContentItem,
     ToolCallCompleteEvent,
     ToolCallProgressEvent,
@@ -57,6 +58,7 @@ from opencode_v2_sdk.models import (
     SessionStepEnded,
     SessionStepFailed,
     SessionStepStarted,
+    SessionSynthetic,
     SessionTextDelta,
     SessionTextEnded,
     SessionTextStarted,
@@ -375,7 +377,7 @@ class V2EventTracker:
     directory: str | None = None
     """Where the session works: what the server's relative paths are relative to."""
     inbox: V2Inbox = field(default_factory=V2Inbox)
-    """The session's inbox: names the prompts of other clients."""
+    """The session's inbox: knows the prompts of other clients and the server's messages."""
     done: bool = False
     failed: bool = False
     interrupted: bool = False
@@ -441,6 +443,13 @@ class V2EventTracker:
                     yield SteerInsertedEvent(steer_id=handle.steer_id, text=text)
                 elif (message := self.inbox.others.pop(data.inbox_id, None)) is not None:
                     yield message
+            case SessionSynthetic(data=data) if data.session_id == self.session_id:
+                yield SyntheticMessageEvent(  # Written into the session past the inbox
+                    message_id=f"msg_{event.id.removeprefix('evt_')}",
+                    text=data.text,
+                    description=data.description,
+                    metadata=data.metadata,
+                )
             case SessionInboxCancelled(data=data) if data.session_id == self.session_id:
                 if (entry := self._pending_steers.pop(data.inbox_id, None)) is not None:
                     _, handle = entry

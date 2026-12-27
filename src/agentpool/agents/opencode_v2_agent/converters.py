@@ -24,6 +24,7 @@ from pydantic_ai import (
     VideoUrl,
 )
 
+from agentpool.agents.events import SyntheticMessageEvent, UserMessageEvent
 from agentpool.agents.quota import QuotaMeter, QuotaPool, QuotaStatus, from_timestamp, pool_state
 from agentpool.common_types import MCPServerStatus
 from agentpool.messaging import ChatMessage
@@ -48,10 +49,13 @@ from opencode_v2_sdk.models import (
     PromptFileSourceInline,
     PromptFileSourceUri,
     PromptInputFileAttachment,
+    SessionInboxItemSynthetic,
+    SessionInboxItemUser,
     SessionMessageAssistant,
     SessionMessageAssistantReasoning,
     SessionMessageAssistantText,
     SessionMessageAssistantTool,
+    SessionMessageSynthetic,
     SessionMessageToolStateCompleted,
     SessionMessageToolStateError,
     SessionMessageToolStateRunning,
@@ -76,6 +80,7 @@ if TYPE_CHECKING:
         FormInfo1,
         McpServer,
         ModelInfo,
+        SessionInboxItem,
         SessionInfo,
         SessionMessageInfo,
         TokenUsageInfo,
@@ -342,6 +347,26 @@ def to_mcp_server_status(server: McpServer) -> MCPServerStatus:
             )
         case _ as unreachable:
             assert_never(unreachable)
+
+
+def to_message_event(
+    message_id: str, message: SessionInboxItem | SessionMessageInfo
+) -> UserMessageEvent | SyntheticMessageEvent | None:
+    """The event for a message others wrote into a session: waiting in its inbox, or stored."""
+    match message:
+        case SessionInboxItemUser(payload=payload):
+            return UserMessageEvent(message_id=message_id, text=payload.text)
+        case SessionMessageUser(text=text):
+            return UserMessageEvent(message_id=message_id, text=text)
+        case SessionInboxItemSynthetic(payload=content) | (SessionMessageSynthetic() as content):
+            return SyntheticMessageEvent(
+                message_id=message_id,
+                text=content.text,
+                description=content.description,
+                metadata=content.metadata,
+            )
+        case _:
+            return None
 
 
 def to_session_data(info: SessionInfo, *, agent_name: str) -> SessionData:

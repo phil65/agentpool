@@ -16,6 +16,7 @@ import weakref
 from anyenv.processes import hard_kill
 import anyio
 import httpx2
+from pydantic import ValidationError
 
 from agentpool.agents.base_agent import BaseAgent
 from agentpool.agents.capabilities import AgentCapabilities
@@ -38,6 +39,7 @@ from agentpool.agents.opencode_v2_agent.converters import (
     sanitize_mcp_name,
     to_agent_model_info,
     to_mcp_server_status,
+    to_message_event,
     to_session_data,
     user_content_to_prompt_body,
     v2_messages_to_chat_messages,
@@ -66,9 +68,7 @@ from opencode_v2_sdk.models import (
     SessionInboxCancelled,
     SessionInboxDelivered,
     SessionInboxEnqueued,
-    SessionInboxItemUser,
     SessionInboxUser,
-    SessionMessageUser,
     SessionPromptBody,
     SessionRenamed,
     SessionUpdateBody,
@@ -113,6 +113,8 @@ if TYPE_CHECKING:
         McpLocalConfigEncoded,
         ModelInfo,
         PermissionAskedData,
+        SessionContextUsageInfo,
+        SessionContextUsageRawInfo,
         SessionInfo,
     )
 
@@ -1000,7 +1002,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         client: OpenCodeV2Client,
         event: SessionInboxEnqueued | SessionInboxDelivered | SessionInboxCancelled,
     ) -> None:
-        """Keep the prompts other clients send to our sessions until they are delivered.
+        """Keep what others put into the inbox of our sessions until it is delivered.
 
         The tracker of the turn they reach announces them (see :class:`V2Inbox`).
         """
@@ -1010,9 +1012,8 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         inbox = state.inbox
         match event:
             case SessionInboxEnqueued(data=data) if inbox_id not in inbox.silent:
-                if isinstance(data.item, SessionInboxItemUser):
-                    text = data.item.payload.text
-                    inbox.others[inbox_id] = UserMessageEvent(message_id=inbox_id, text=text)
+                if (waiting := to_message_event(inbox_id, data.item)) is not None:
+                    inbox.others[inbox_id] = waiting
                 else:  # A compaction, ...
                     inbox.silent.add(inbox_id)
             case SessionInboxCancelled():
@@ -1025,12 +1026,11 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                 try:
                     page = await client.list_messages(state.session_id, limit=20, order="desc")
                 except (OpenCodeV2Error, httpx2.HTTPError) as exc:
-                    self.log.warning("Failed to look up an OpenCode V2 prompt", error=str(exc))
+                    self.log.warning("Failed to look up an OpenCode V2 message", error=str(exc))
                     return
                 for message in page.data:
-                    if isinstance(message, SessionMessageUser) and message.id == inbox_id:
-                        found = UserMessageEvent(message_id=inbox_id, text=message.text)
-                        inbox.others[inbox_id] = found
+                    if message.id == inbox_id and (sent := to_message_event(inbox_id, message)):
+                        inbox.others[inbox_id] = sent
 
     def _own_prompt(self, v2_session_id: str) -> str:
         """An ID for a prompt we send, by which its delivery is known as ours."""
@@ -1554,6 +1554,30 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         return status
 
     # --- Sessions ---------------------------------------------------------------------
+
+    async def context_usage(
+        self, v2_session_id: str, *, top_items: int | None = None, include_text: bool = False
+    ) -> SessionContextUsageInfo | None:
+        """What fills the context of an OpenCode session (None: the server doesn't say)."""
+        try:
+            return await self._require_client().context_usage(
+                v2_session_id, top_items=top_items, include_text=include_text
+            )
+        except (OpenCodeV2Error, httpx2.HTTPError, ValidationError) as exc:
+            self.log.warning("Failed to get the context usage from OpenCode V2", error=str(exc))
+            return None
+
+    async def context_raw(
+        self, v2_session_id: str, *, include_prompt: bool = False
+    ) -> SessionContextUsageRawInfo | None:
+        """The parts of an OpenCode session's request (None: the server doesn't say)."""
+        try:
+            return await self._require_client().context_raw(
+                v2_session_id, include_prompt=include_prompt
+            )
+        except (OpenCodeV2Error, httpx2.HTTPError, ValidationError) as exc:
+            self.log.warning("Failed to get the raw context from OpenCode V2", error=str(exc))
+            return None
 
     async def list_sessions(
         self,
