@@ -43,7 +43,7 @@ class OpenCodeStorageProvider(TraceStorageProvider):
                 key=session.id,
                 title=session.title,
                 started_at=session.created_at,
-                cwd=session.cwd,
+                folders=(session.cwd,) if session.cwd else (),
             )
             for session in opencode.sessions(self.db_path, since=since)
         ]

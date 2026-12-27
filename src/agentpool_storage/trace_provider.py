@@ -5,7 +5,8 @@ import asyncio
 from collections import defaultdict
 from dataclasses import dataclass
 from itertools import batched
-from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, override
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, NamedTuple, override
 
 from pydantic_ai import RunUsage
 
@@ -44,11 +45,12 @@ class TraceInfo:
 
     title: str | None
     started_at: datetime | None
-    cwd: str | None = None
+    folders: tuple[str, ...] = ()
+    """Where the tool worked, as far as it says."""
 
-    def is_named(self, name: str | None) -> bool:
-        """Whether it has this ID or title (any has without a name)."""
-        return not name or name in (self.id, self.title)
+    def is_in(self, cwd: str) -> bool:
+        """Whether this is one of its folders."""
+        return any(Path(folder) == Path(cwd) for folder in self.folders)
 
 
 class Used(NamedTuple):
@@ -69,7 +71,7 @@ class TraceStorageProvider(StorageProvider):
     can_load_history = True
     owns_data = False
 
-    tool: ClassVar[str]
+    tool: str
     """The name of the tool, as that of the agent in its sessions."""
 
     @abstractmethod
@@ -100,6 +102,10 @@ class TraceStorageProvider(StorageProvider):
         except OSError as e:
             logger.warning("Failed to list sessions", tool=self.tool, error=str(e))
             return []
+
+    def _named(self, name: str) -> list[TraceInfo]:
+        """The sessions with this ID or title, the last active first."""
+        return [info for info in self._infos() if name in (info.id, info.title)]
 
     def _read(self, keys: Sequence[str], **filters: Any) -> list[tracestore.Session]:
         """Load sessions; one that is broken doesn't hide others."""
@@ -134,7 +140,7 @@ class TraceStorageProvider(StorageProvider):
         """Filter messages based on query."""
 
         def read() -> list[ChatMessage[str]]:
-            named = [info for info in self._infos() if info.is_named(query.name)]
+            named = self._named(query.name) if query.name else self._infos()
             ids = {info.key: info.id for info in reversed(named)}  # The newest last
             sessions = self._read(
                 list(ids),
@@ -178,6 +184,8 @@ class TraceStorageProvider(StorageProvider):
     @override
     async def get_sessions(self, filters: QueryFilters) -> list[ConversationData]:
         """Get filtered conversations with their messages."""
+        if filters.agent_name not in (None, self.tool):
+            return []
         return await asyncio.to_thread(self._get_sessions, filters)
 
     def _get_sessions(self, filters: QueryFilters) -> list[ConversationData]:
@@ -187,7 +195,7 @@ class TraceStorageProvider(StorageProvider):
         size = SESSIONS_AT_ONCE if filters.query or filters.model else size
         listed = self._infos(filters.since)
         if filters.cwd is not None:  # Of Zed's threads it isn't known
-            listed = [info for info in listed if info.cwd == filters.cwd]
+            listed = [info for info in listed if info.is_in(filters.cwd)]
         for some in batched(listed, size, strict=False):
             infos = {info.key: info for info in some}
             for session in self._read(list(infos), mentions=filters.query):
@@ -195,15 +203,13 @@ class TraceStorageProvider(StorageProvider):
                 messages = self._chat_messages(session, info.id)
                 if not messages:
                     continue
-                if filters.agent_name and not any(m.name == filters.agent_name for m in messages):
-                    continue
                 if filters.model and not any(
                     filters.model in (m.model_name or "") for m in messages
                 ):
                     continue
                 if filters.query and not any(mentions(m, filters.query) for m in messages):
                     continue
-                started = info.started_at or session.updated_at or get_now()
+                started = info.started_at or session.started_at or session.updated_at or get_now()
                 conversation = ConversationData(
                     id=info.id,
                     agent=self.tool,
@@ -241,7 +247,7 @@ class TraceStorageProvider(StorageProvider):
             stats[key]["usage"] += run_usage(usage)
             stats[key]["models"].add(model)
         # Lists can be serialized to JSON
-        return {key: {**entry, "models": list(entry["models"])} for key, entry in stats.items()}
+        return {key: {**entry, "models": sorted(entry["models"])} for key, entry in stats.items()}
 
     def _usage(self, since: datetime | None = None) -> list[Used]:
         try:

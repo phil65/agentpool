@@ -71,7 +71,7 @@ dependencies = [
   "sqlmodel>=0.0.22",
   "structlog>=25.5.0",
   "sublime-search>=0.5.7",  # diffs with several hunks, changed lines starting with "--"
-  "tracestore>=0.2.0",  # Reads the sessions of Claude Code, Codex, OpenCode and Zed (Rust)
+  "tracestore>=0.3.0",  # Reads the sessions of Antigravity, Claude Code, Codex, OpenCode, Zed (Rust)
   "typer",
   "upathtools[httpx2]>=1.26.2",  # 1.26.2: no brotli (keeps the GIL off on free-threaded Python)
   "uvicorn[standard]",

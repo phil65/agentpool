@@ -62,7 +62,7 @@ class CodexStorageProvider(TraceStorageProvider):
                 key=str(thread.path),
                 title=thread.title,
                 started_at=thread.started_at,
-                cwd=thread.cwd,
+                folders=(thread.cwd,) if thread.cwd else (),
             )
             for thread in codex.thread_infos(self._paths())
             if since is None or thread.updated_at is None or thread.updated_at >= since

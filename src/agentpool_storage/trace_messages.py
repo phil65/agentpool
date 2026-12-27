@@ -1,11 +1,13 @@
 """Messages that ``tracestore`` read from another tool's history, as agentpool's."""
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, assert_never
+from typing import TYPE_CHECKING, assert_never, get_args
 
 from pydantic_ai import (
+    AudioUrl,
     BinaryContent,
     DocumentUrl,
+    FinishReason,
     ImageUrl,
     ModelRequest,
     ModelResponse,
@@ -16,6 +18,7 @@ from pydantic_ai import (
     ToolCallPart,
     ToolReturnPart,
     UserPromptPart,
+    VideoUrl,
 )
 import tracestore
 
@@ -29,7 +32,19 @@ if TYPE_CHECKING:
 
     from pydantic_ai import ModelMessage
 
-    type Content = str | BinaryContent | ImageUrl | DocumentUrl
+    type Content = str | BinaryContent | ImageUrl | AudioUrl | VideoUrl | DocumentUrl
+
+
+_URLS: dict[str, type[ImageUrl | AudioUrl | VideoUrl | DocumentUrl]] = {
+    "image": ImageUrl,
+    "audio": AudioUrl,
+    "video": VideoUrl,
+    "document": DocumentUrl,
+}
+
+
+_FINISH_REASONS: dict[str, FinishReason] = {r: r for r in get_args(FinishReason)}
+"""What tools call as pydantic-ai does; other names are only in the provider details."""
 
 
 def aware(value: datetime) -> datetime:
@@ -51,7 +66,6 @@ def to_chat_message(
     timestamp = message.timestamp or get_now()
     answered = message.role == "assistant"
     messages = _answer(message, model, timestamp) if answered else _prompt(message, timestamp)
-    usage = message.usage
     return ChatMessage[str](
         content=message.text,
         session_id=session_id,
@@ -59,10 +73,11 @@ def to_chat_message(
         message_id=message.id,
         name=name if answered else None,
         model_name=model if answered else None,
-        usage=RunUsage(input_tokens=total_input(usage), output_tokens=usage.output),
+        usage=run_usage(message.usage),
         timestamp=timestamp,
         parent_id=message.parent_id,
         messages=messages,
+        finish_reason=_FINISH_REASONS.get(message.stop_reason or ""),
         provider_details={"finish_reason": message.stop_reason} if message.stop_reason else {},
     )
 
@@ -173,10 +188,8 @@ def _content(item: tracestore.ContentItem) -> Content:
             return item
         case tracestore.Binary(media_type, data):
             return BinaryContent(data, media_type=media_type)
-        case tracestore.Url("image", url):
-            return ImageUrl(url=url)
-        case tracestore.Url(_, url):
-            return DocumentUrl(url=url)
+        case tracestore.Url(kind, url, media_type):
+            return _URLS[kind](url=url, media_type=media_type)
         case tracestore.FileRef(
             file_id, name
         ):  # Only its ID is stored: the model's provider has the file

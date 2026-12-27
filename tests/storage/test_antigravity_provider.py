@@ -10,10 +10,10 @@ from pydantic_ai import (
     ImageUrl,
     ModelRequest,
     ModelResponse,
-    NativeToolCallPart,
-    NativeToolReturnPart,
     TextPart,
     ThinkingPart,
+    ToolCallPart,
+    ToolReturnPart,
     UserPromptPart,
 )
 import pytest
@@ -22,16 +22,7 @@ from agentpool.messaging import ChatMessage
 from agentpool.models.manifest import AgentsManifest
 from agentpool_config.session import SessionQuery
 from agentpool_config.storage import AntigravityStorageConfig
-from agentpool_storage.antigravity_provider import (
-    AntigravityStorageProvider,
-    store as store_module,
-    transcript as transcript_module,
-)
-from agentpool_storage.antigravity_provider.transcript import (
-    steps_to_chat_messages,
-    transcripts_containing,
-    user_request,
-)
+from agentpool_storage.antigravity_provider import AntigravityStorageProvider
 from agentpool_storage.models import QueryFilters, StatsFilters
 
 
@@ -251,11 +242,11 @@ async def test_conversations_are_sessions_newest_first(app: Path) -> None:
     assert main.created_at == datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC)
     assert main.last_active == datetime(2026, 12, 2, 8, 0, 1, 123456, tzinfo=UTC)
     assert main.parent_id is None
-    assert other.title == "explain the parser"  # No title: the first line of the first request
+    assert other.title == "explain the parser in detail"  # No title: the start of the request
     assert (empty.cwd, empty.title, empty.metadata["message_count"]) == (None, None, 0)
     assert empty.created_at == empty.last_active == datetime(2026, 11, 30, tzinfo=UTC)
     assert await provider.list_session_ids() == [OTHER, MAIN, EMPTY]
-    assert await provider.get_session_title(OTHER) == "explain the parser"
+    assert await provider.get_session_title(OTHER) == "explain the parser in detail"
     assert await provider.get_session_title("unknown") is None
 
 
@@ -333,19 +324,15 @@ async def test_messages_come_from_the_full_transcript(app: Path) -> None:
     messages = await provider.get_session_messages(MAIN)
     assert [(m.role, m.content) for m in messages] == [
         ("user", "list the files\nand count them"),
-        ("assistant", "Two files."),
+        ("assistant", "<thinking>\nneeds a listing\n</thinking>\nTwo files."),
         ("user", "<SYSTEM_MESSAGE>\nbackground task done\n</SYSTEM_MESSAGE>"),
         ("assistant", "Noted."),
     ]
-    user, answer, system, last = messages
+    user, answer, _, last = messages
     assert [m.message_id for m in messages] == [f"{MAIN}:{i}" for i in (0, 1, 5, 6)]
     assert [m.parent_id for m in messages] == [None, f"{MAIN}:0", f"{MAIN}:1", f"{MAIN}:5"]
     assert {m.session_id for m in messages} == {MAIN}
-    assert (user.name, user.metadata, system.metadata) == (
-        None,
-        {},
-        {"step_type": "SYSTEM_MESSAGE"},
-    )
+    assert (user.name, last.name) == (None, "antigravity")
     assert user.timestamp == datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC)
     [request] = user.messages
     assert isinstance(request, ModelRequest)
@@ -355,25 +342,26 @@ async def test_messages_come_from_the_full_transcript(app: Path) -> None:
 
     assert (answer.name, answer.model_name) == ("antigravity", "gemini-test-high")
     assert answer.timestamp == datetime(2026, 12, 1, 10, 0, 1, tzinfo=UTC)
-    first, second = answer.messages
+    first, returns, second = answer.messages
     assert isinstance(first, ModelResponse)
+    assert isinstance(returns, ModelRequest)
     assert isinstance(second, ModelResponse)
-    thinking, call_a, result_a, call_b, result_b = first.parts
+    thinking, call_a, call_b = first.parts
     assert isinstance(thinking, ThinkingPart)
     assert thinking.content == "needs a listing"
-    assert isinstance(call_a, NativeToolCallPart)
-    assert isinstance(call_b, NativeToolCallPart)
+    assert isinstance(call_a, ToolCallPart)
+    assert isinstance(call_b, ToolCallPart)
     assert (call_a.tool_name, call_a.args) == ("run_command", {"CommandLine": "ls"})
     assert (call_b.tool_name, call_b.args) == ("read_file", {"Path": "/work/app/a.txt"})
-    assert isinstance(result_a, NativeToolReturnPart)
-    assert isinstance(result_b, NativeToolReturnPart)
+    result_a, result_b = returns.parts
+    assert isinstance(result_a, ToolReturnPart)
+    assert isinstance(result_b, ToolReturnPart)
     assert (result_a.tool_call_id, result_a.content) == (call_a.tool_call_id, "a.txt\nb.txt")
     assert result_b.tool_call_id == call_b.tool_call_id != call_a.tool_call_id
     assert result_b.content == "alpha " * 400  # Not the compact transcript's truncated one
     assert [type(part) for part in second.parts] == [TextPart]
-    # Cached tokens count as input, as pydantic-ai has it
-    assert (first.usage.input_tokens, first.usage.output_tokens) == (100, 20)
-    assert (second.usage.input_tokens, second.usage.cache_read_tokens) == (150, 120)
+    # Cached tokens count as input, as pydantic-ai has it. The last response has all of them
+    assert (second.usage.input_tokens, second.usage.cache_read_tokens) == (250, 120)
     assert (answer.usage.input_tokens, answer.usage.output_tokens) == (250, 28)
     assert last.model_name == "gemini-test-low"
 
@@ -382,7 +370,8 @@ async def test_a_message_and_its_ancestry_by_id(app: Path) -> None:
     provider = _provider(app)
     message = await provider.get_message(f"{MAIN}:5")
     assert message is not None
-    assert message.metadata == {"step_type": "SYSTEM_MESSAGE"}
+    assert (message.role, message.session_id) == ("user", MAIN)
+    assert await provider.get_message(f"{MAIN}:5", session_id=OTHER) is None
     assert await provider.get_message(f"{MAIN}:2") is None  # A tool result is no message
     assert await provider.get_message("no-such-id") is None
     chain = await provider.get_message_ancestry(f"{MAIN}:5", session_id=MAIN)
@@ -390,85 +379,55 @@ async def test_a_message_and_its_ancestry_by_id(app: Path) -> None:
     assert await provider.get_message_ancestry(f"{OTHER}:9") == []
 
 
-def test_results_are_matched_to_calls_by_order() -> None:
+async def test_results_are_matched_to_calls_by_order(tmp_path: Path) -> None:
     """No call ids in a transcript: unanswered calls stay open, extra results stay visible."""
-    steps = [
+    steps: list[dict[str, Any] | str] = [
         _planner(
             0,
             "2026-12-01T10:00:00Z",
-            tool_calls=[{"name": "a", "args": {}}, {"name": "b", "args": "broken"}],
+            tool_calls=[{"name": "a", "args": {}}, {"name": "b", "args": {}}],
         ),
         _result(1, "2026-12-01T10:00:01Z", "result of a"),
         _planner(2, "2026-12-01T10:00:02Z", tool_calls=[{"name": "c", "args": {"x": 1}}]),
         _result(3, "2026-12-01T10:00:03Z", "", status="ERROR", error="file does not exist"),
         _result(4, "2026-12-01T10:00:04Z", "one more"),
-        _step(5, "2026-12-01T10:00:05Z", "ERROR_MESSAGE", "SYSTEM", error="stream idle timeout"),
-        _planner(6, "2026-12-01T10:00:06Z", status="ERROR", error="stream error", thinking="hm"),
+        _planner(5, "2026-12-01T10:00:05Z", status="ERROR", error="stream error", thinking="hm"),
     ]
-    [message] = steps_to_chat_messages(steps, session_id="s", agent_name="agent")
-    assert (message.role, message.content, message.finish_reason) == ("assistant", "", "error")
-    assert message.message_id == "s:0"
-    first, second, third = message.messages
-    assert isinstance(first, ModelResponse)
-    assert isinstance(second, ModelResponse)
-    assert isinstance(third, ModelResponse)
-    assert [
-        (type(p), p.tool_name)
-        for p in first.parts
-        if isinstance(p, NativeToolCallPart | NativeToolReturnPart)
-    ] == [
-        (NativeToolCallPart, "a"),
-        (NativeToolReturnPart, "a"),
-        (NativeToolCallPart, "b"),  # Never answered
+    _transcript(tmp_path, MAIN, steps)
+    [message] = await _provider(tmp_path).get_session_messages(MAIN)
+    assert (message.role, message.message_id) == ("assistant", f"{MAIN}:0")
+    assert message.finish_reason == "error"
+    parts = [part for m in message.messages for part in m.parts]
+    calls = {p.tool_call_id: p.tool_name for p in parts if isinstance(p, ToolCallPart)}
+    assert sorted(calls.values()) == ["a", "b", "c", "unknown"]
+    results = [p for p in parts if isinstance(p, ToolReturnPart)]
+    assert [(calls[r.tool_call_id], r.tool_name, r.content, r.outcome) for r in results] == [
+        ("a", "a", "result of a", "success"),  # Nothing answered b
+        ("c", "c", "file does not exist", "failed"),
+        ("unknown", "unknown", "one more", "success"),
     ]
-    assert len(first.parts) == 3
-    call_b = first.parts[2]
-    assert isinstance(call_b, NativeToolCallPart)
-    assert call_b.args == {}
-    call_c, result_c, extra_call, extra_result = second.parts
-    assert isinstance(result_c, NativeToolReturnPart)
-    assert isinstance(call_c, NativeToolCallPart)
-    assert (result_c.tool_call_id, result_c.content) == (call_c.tool_call_id, "file does not exist")
-    assert isinstance(extra_call, NativeToolCallPart)
-    assert isinstance(extra_result, NativeToolReturnPart)
-    assert (extra_call.tool_name, extra_result.content) == ("unknown", "one more")
-    assert extra_call.tool_call_id == extra_result.tool_call_id
-    assert [type(p) for p in third.parts] == [ThinkingPart]
-    ids = [
-        p.tool_call_id
-        for r in (first, second)
-        for p in r.parts
-        if isinstance(p, NativeToolCallPart)
-    ]
-    assert len(ids) == len(set(ids))
 
 
-def test_the_users_text_is_unwrapped_and_attachments_are_kept() -> None:
-    assert user_request("<USER_REQUEST>\nhi\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nx") == "hi"
-    quoted = (
-        "<USER_REQUEST>\nwhat is\n</USER_REQUEST>\nfor?\n</USER_REQUEST>\n<ADDITIONAL_METADATA>"
+async def test_the_users_text_is_unwrapped_and_attachments_are_kept(tmp_path: Path) -> None:
+    media = [{"mime_type": "image/png", "uri": "file:///work/shot"}, {"uri": 5}]
+    checkpoint = _step(1, "2026-12-01T10:00:01Z", "CHECKPOINT", "SYSTEM", content="# Summary")
+    _transcript(
+        tmp_path, MAIN, [_user(0, "2026-12-01T10:00:00Z", "look at this", media=media), checkpoint]
     )
-    assert user_request(quoted) == "what is\n</USER_REQUEST>\nfor?"
-    assert user_request("<USER_REQUEST>\n\n</USER_REQUEST>") == ""
-    assert user_request("plain text") == "plain text"
-    assert user_request("<USER_REQUEST>\nnever closed") == "<USER_REQUEST>\nnever closed"
-    media = [{"mime_type": "image/png", "uri": "file:///work/shot.png"}, {"uri": 5}]
-    steps = [
-        _user(0, "2026-12-01T10:00:00Z", "look at this", media=media),
-        _step(
-            1, "2026-12-01T10:00:01Z", "CHECKPOINT", "SYSTEM", content="# Summary", input_tokens=5
-        ),
+    user, summary = await _provider(tmp_path).get_session_messages(MAIN)
+    assert user.content == "look at this"
+    items = [
+        item
+        for message in user.messages
+        for part in message.parts
+        if isinstance(part, UserPromptPart)
+        for item in ([part.content] if isinstance(part.content, str) else part.content)
     ]
-    user, checkpoint = steps_to_chat_messages(steps, session_id="s", agent_name="agent")
-    [request] = user.messages
-    assert isinstance(request, ModelRequest)
-    [prompt] = request.parts
-    assert isinstance(prompt, UserPromptPart)
-    text, image = prompt.content
-    assert text == user.content == "look at this"
+    text, image = items
+    assert text == "look at this"
     assert isinstance(image, ImageUrl)
-    assert (image.url, image.media_type) == ("file:///work/shot.png", "image/png")
-    assert (checkpoint.role, checkpoint.metadata) == ("user", {"step_type": "CHECKPOINT"})
+    assert (image.url, image.media_type) == ("file:///work/shot", "image/png")
+    assert (summary.role, summary.content) == ("user", "# Summary")
 
 
 async def test_a_transcript_being_written_is_read_up_to_its_last_whole_line(tmp_path: Path) -> None:
@@ -490,9 +449,7 @@ async def test_a_transcript_being_written_is_read_up_to_its_last_whole_line(tmp_
 # --- Queries, search and statistics ---------------------------------------------------
 
 
-async def test_get_sessions_filters_and_searches(
-    app: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_get_sessions_filters_and_searches(app: Path) -> None:
     provider = _provider(app)
     conversations = await provider.get_sessions(QueryFilters())
     assert [c["id"] for c in conversations] == [OTHER, MAIN]  # The one without steps has none
@@ -502,7 +459,7 @@ async def test_get_sessions_filters_and_searches(
     assert len(main["messages"]) == 4
     assert main["token_usage"] is not None
     assert (main["token_usage"].input_tokens, main["token_usage"].output_tokens) == (257, 30)
-    assert other["title"] == "explain the parser"
+    assert other["title"] == "explain the parser in detail"
 
     async def ids(**filters: Any) -> list[str]:
         return [c["id"] for c in await provider.get_sessions(QueryFilters(**filters))]
@@ -512,37 +469,14 @@ async def test_get_sessions_filters_and_searches(
     assert await ids(limit=1) == [OTHER]
     assert await ids(model="test-low") == [MAIN]
     assert await ids(agent_name="someone-else") == []
+    # Nothing answered yet: a conversation of the agent anyway
+    _transcript(app, SDK, [_user(0, "2026-12-01T09:00:00Z", "hello?")])
+    assert SDK in await ids(agent_name="antigravity")
 
-    loaded: list[str] = []
-    real_load = transcript_module.load_messages
-
-    def load(path: Path, *, session_id: str, agent_name: str) -> list[ChatMessage[str]]:
-        loaded.append(session_id)
-        return real_load(path, session_id=session_id, agent_name=agent_name)
-
-    monkeypatch.setattr(transcript_module, "load_messages", load)
-    assert await ids(query="Two files") == [MAIN]
-    assert loaded == [MAIN]  # The other transcript can't contain it: not parsed
-    loaded.clear()
-    # In a tool's output only: a candidate, but no message has it
-    assert await ids(query="b.txt") == []
-    assert loaded == [MAIN]
-    loaded.clear()
-    # Escaped in the file (a line break): every transcript is parsed
+    assert await ids(query="two FILES") == [MAIN]
     assert await ids(query="files\nand count") == [MAIN]
-    assert sorted(loaded) == sorted([OTHER, MAIN])
-
-
-def test_only_plain_text_is_searched_raw(app: Path) -> None:
-    paths = [
-        app / "brain" / cid / ".system_generated" / "logs" / "transcript_full.jsonl"
-        for cid in (MAIN, OTHER)
-    ]
-    assert transcripts_containing(paths, "the parser") == {paths[1]}
-    assert transcripts_containing(paths, "nothing has this") == set()
-    assert transcripts_containing([], "x") == set()
-    for text in ('say "hi"', "back\\slash", "line\nbreak", "tab\there", ""):
-        assert transcripts_containing(paths, text) is None
+    assert await ids(query="b.txt") == []  # In a tool's output only: no message says it
+    assert await ids(query="nothing has this") == []
 
 
 async def test_filter_messages(app: Path) -> None:
@@ -553,7 +487,7 @@ async def test_filter_messages(app: Path) -> None:
     assert [m.message_id for m in by_title] == [f"{MAIN}:0", f"{MAIN}:5"]
     # Without a title of its own: by the one it is listed with
     listed_as = await provider.get_session_title(OTHER)
-    assert listed_as == "explain the parser"
+    assert listed_as == "explain the parser in detail"
     by_listed_title = await provider.filter_messages(SessionQuery(name=listed_as))
     assert [m.message_id for m in by_listed_title] == [f"{OTHER}:0", f"{OTHER}:1"]
     found = await provider.filter_messages(SessionQuery(contains="parser"))
@@ -565,36 +499,18 @@ async def test_filter_messages(app: Path) -> None:
     assert await provider.filter_messages(SessionQuery(name="no such conversation")) == []
 
 
-async def test_filter_messages_reads_only_transcripts_in_the_time_range(
-    app: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_filter_messages_by_time(app: Path) -> None:
     now = datetime.now(UTC).replace(microsecond=0)
     at = now.isoformat().replace("+00:00", "Z")
     # No index row, so no modification time but the file's: just written
     _transcript(app, SDK, [_user(0, at, "fresh"), _planner(1, at, content="Fresh answer.")])
-    read: list[str] = []
-    load = transcript_module.load_messages
-
-    def recording(path: Path, **kwargs: Any) -> list[ChatMessage[str]]:
-        read.append(path.parts[-4])
-        return load(path, **kwargs)
-
-    monkeypatch.setattr(transcript_module, "load_messages", recording)
     provider = _provider(app)
     recent = await provider.filter_messages(SessionQuery(since="1h"))
     assert [m.content for m in recent] == ["fresh", "Fresh answer."]
-    assert read == [SDK]  # The others were last modified before
-    read.clear()
-    early = await provider.filter_messages(SessionQuery(until="2026-12-01T10:00:01+00:00"))
-    assert [m.message_id for m in early] == [f"{MAIN}:0", f"{MAIN}:1"]
-    assert read == [MAIN]  # The others start later
-    read.clear()
     before = await provider.filter_messages(SessionQuery(until="1h"))
+    assert {m.session_id for m in before} == {MAIN, OTHER}
     assert len(before) == 6
-    assert SDK not in read
-    read.clear()
     assert len(await provider.filter_messages(SessionQuery())) == 8
-    assert read == [SDK, OTHER, MAIN]
 
 
 async def test_usage_statistics(app: Path) -> None:
@@ -658,12 +574,12 @@ async def test_a_compactions_tokens_count_without_a_model(tmp_path: Path) -> Non
     provider = _provider(root)
     filters = StatsFilters(cutoff=datetime(2026, 1, 1, tzinfo=UTC), group_by="model")
     stats = await provider.get_session_stats(filters)
-    assert (stats["unknown"]["messages"], stats["unknown"]["usage"].input_tokens) == (0, 100)
+    assert (stats["unknown"]["messages"], stats["unknown"]["usage"].input_tokens) == (1, 100)
     assert stats["gemini-test-high"]["messages"] == 1
     # The same tokens are on the summary's message: a session's total is the statistics'
     request, summary, answer = await provider.get_session_messages(MAIN)
     assert request.usage.total_tokens == 0
-    assert (summary.role, summary.metadata) == ("user", {"step_type": "CHECKPOINT"})
+    assert summary.role == "user"
     assert (summary.usage.input_tokens, summary.usage.cache_read_tokens) == (100, 90)
     assert (summary.usage.output_tokens, answer.usage.input_tokens) == (30, 1)
     [session] = await provider.get_sessions(QueryFilters())
@@ -701,12 +617,12 @@ async def test_transcripts_without_an_index_are_listed(tmp_path: Path) -> None:
     (root / "brain" / "no-logs" / ".system_generated").mkdir(parents=True)
     provider = _provider(root)
     [session] = await provider.list_sessions()
-    assert (session.session_id, session.cwd, session.title) == (SDK, None, "review the diff")
+    assert (session.session_id, session.cwd, session.title) == (SDK, None, "review the diff please")
     assert session.created_at == datetime(2026, 12, 1, 10, 0, 0, tzinfo=UTC)
     assert session.metadata["message_count"] == 2
     loaded = await provider.load_session(SDK)
     assert loaded is not None
-    assert loaded.title == "review the diff"
+    assert loaded.title == "review the diff please"
     assert [m.content for m in await provider.get_session_messages(SDK)] == [
         "review the diff\nplease",
         "Looks fine.",
@@ -762,22 +678,6 @@ async def test_an_index_row_decides_whether_a_conversation_is_a_subagents(tmp_pa
         ],
     )
     assert await _provider(root).list_session_ids() == [MAIN]
-
-
-async def test_a_transcript_deleted_while_listing_does_not_break_the_listing(
-    app: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    found = store_module.AppDataDir.all_transcripts
-
-    def with_a_deleted_one(self: store_module.AppDataDir) -> dict[str, Any]:
-        gone = self.brain / SDK / ".system_generated" / "logs" / "transcript.jsonl"
-        return found(self) | {SDK: (gone, None)}  # Seen in the directory, gone since
-
-    monkeypatch.setattr(store_module.AppDataDir, "all_transcripts", with_a_deleted_one)
-    provider = _provider(app)
-    assert (await provider.list_session_ids())[:3] == [OTHER, MAIN, EMPTY]
-    assert [s.session_id for s in await provider.list_sessions()][:3] == [OTHER, MAIN, EMPTY]
-    assert await provider.get_session_messages(SDK) == []
 
 
 async def test_missing_directories_and_unreadable_indexes_give_nothing(tmp_path: Path) -> None:
@@ -838,9 +738,7 @@ async def test_ids_that_are_not_plain_names_address_nothing(app: Path, tmp_path:
 # --- Read-only ------------------------------------------------------------------------
 
 
-async def test_nothing_is_written_and_the_index_is_opened_read_only(
-    app: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_nothing_is_written(app: Path) -> None:
     def snapshot() -> dict[str, tuple[int, int]]:
         return {
             str(p.relative_to(app)): (p.stat().st_mtime_ns, p.stat().st_size)
@@ -849,17 +747,6 @@ async def test_nothing_is_written_and_the_index_is_opened_read_only(
         }
 
     before = snapshot()
-    opened: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
-    connections: list[sqlite3.Connection] = []
-    real_connect = sqlite3.connect
-
-    def connect(*args: Any, **kwargs: Any) -> sqlite3.Connection:
-        opened.append((args, kwargs))
-        connection = real_connect(*args, **kwargs)
-        connections.append(connection)
-        return connection
-
-    monkeypatch.setattr(store_module.sqlite3, "connect", connect)
     provider = _provider(app)
     async with provider:
         await provider.list_sessions()
@@ -880,18 +767,6 @@ async def test_nothing_is_written_and_the_index_is_opened_read_only(
     assert provider.can_load_history is True
     assert await provider.get_session_title(MAIN) == "Count the files"
     assert snapshot() == before
-    assert opened
-    for args, kwargs in opened:
-        assert args[0].startswith("file:")
-        assert args[0].endswith("?mode=ro")
-        assert kwargs == {"uri": True}
-    for connection in connections:
-        with pytest.raises(sqlite3.ProgrammingError):  # Closed
-            connection.execute("SELECT 1")
-    uri = f"{(app / 'conversation_summaries.db').as_uri()}?mode=ro"
-    with real_connect(uri, uri=True) as read_only, pytest.raises(sqlite3.OperationalError):
-        read_only.execute("DELETE FROM conversation_summaries")
-    read_only.close()
 
 
 async def test_rows_the_running_app_has_not_checkpointed_are_read(tmp_path: Path) -> None:
@@ -949,7 +824,7 @@ def test_the_manifest_takes_an_antigravity_storage_provider(tmp_path: Path) -> N
     assert isinstance(config, AntigravityStorageConfig)
     provider = config.get_provider()
     assert isinstance(provider, AntigravityStorageProvider)
-    assert [d.root for d in provider.store.dirs] == [tmp_path]
+    assert provider.roots == [tmp_path]
     default = AntigravityStorageConfig()
     assert default.paths == ["~/.gemini/antigravity", "~/.gemini/antigravity-cli"]
     assert (default.agent_name, default.include_subagents) == ("antigravity", False)
