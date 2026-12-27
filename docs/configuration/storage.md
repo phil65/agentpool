@@ -61,4 +61,4 @@ Key features:
 - Provider flags are combined with global flags using AND logic
 - SQL provider is recommended for production use
 - Memory provider is useful for testing
-- File storage writes YAML, JSON, TOML, INI or TOON (format from the file extension)
+- File storage writes YAML or JSON (format from the file extension)
