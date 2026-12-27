@@ -10,6 +10,7 @@ This module provides configurable orchestration for running diagnostic tools
 
 import asyncio
 from dataclasses import dataclass
+import posixpath
 import re
 import shlex
 import subprocess
@@ -93,10 +94,11 @@ class DiagnosticsConfig:
     Attributes:
         preferred_servers: Only run these servers (by ID). If None, run all available.
         excluded_servers: Never run these servers (by ID).
-        rust_only: Shorthand to only run Rust-based tools (ty, oxlint, biome).
+        rust_only: Shorthand to only run the fast Rust-based tools (ty, oxlint, biome).
         max_servers_per_language: Limit servers per file extension (0 = unlimited).
         parallel: Run multiple servers in parallel.
-        timeout: Timeout per server in seconds (0 = no timeout).
+        timeout: Timeout per server in seconds (0 = no timeout). A server that needs
+            longer by nature (cargo) gets its own.
     """
 
     preferred_servers: list[str] | None = None
@@ -131,6 +133,7 @@ class DiagnosticServer:
         cli: CLI configuration for running diagnostics.
         rust_based: Whether this tool is implemented in Rust (fast).
         priority: Lower values run first when limiting servers per language.
+        min_timeout: Seconds this server gets at least, whatever the config says.
     """
 
     id: str
@@ -138,6 +141,7 @@ class DiagnosticServer:
     cli: CLIDiagnosticConfig
     rust_based: bool = False
     priority: int = 50
+    min_timeout: float = 0.0
 
     def can_handle(self, extension: str) -> bool:
         """Check if this server handles the given file extension."""
@@ -451,6 +455,67 @@ class BiomeServer(DiagnosticServer):
         return diagnostics
 
 
+# -----------------------------------------------------------------------------
+# Rust
+# -----------------------------------------------------------------------------
+
+
+@dataclass
+class CargoServer(DiagnosticServer):
+    """``cargo check``: the crate or workspace the files are in, not single files.
+
+    Not one of the fast tools (``rust_based``) that run by themselves after an edit:
+    it compiles the dependencies first and runs the project's build scripts and
+    macros, so whoever may write files could run code that way.
+    """
+
+    def build_command(self, files: list[str], *, windows: bool = False) -> str:
+        """Run cargo in the files' common folder: it finds the Cargo.toml above it."""
+        command = super().build_command([], windows=windows)
+        folders = [posixpath.dirname(f.replace("\\", "/") if windows else f) for f in files]
+        absolute = {posixpath.isabs(f) or f[1:2] == ":" for f in folders}
+        folder = posixpath.commonpath(folders) if len(absolute) == 1 else ""
+        if not folder:
+            return command
+        if windows:
+            return f"cd /d {subprocess.list2cmdline([folder])} && {command}"
+        return f"cd -- {shlex.quote(folder)} && {command}"
+
+    def parse_output(self, stdout: str, stderr: str) -> list[Diagnostic]:
+        """Parse cargo's messages, one JSON object per line, for the code's own files."""
+        diagnostics: list[Diagnostic] = []
+        for line in stdout.splitlines():
+            if not line.startswith("{"):
+                continue
+            try:
+                data = anyenv.load_json(line, return_type=dict)
+            except anyenv.JsonLoadError:
+                continue
+            message = data.get("message")
+            if data.get("reason") != "compiler-message" or not isinstance(message, dict):
+                continue
+            span = next((s for s in message["spans"] if s["is_primary"]), None)
+            if span is None:  # a summary such as "aborting due to 1 previous error"
+                continue
+            # The message says what is wrong ("mismatched types"), the label with what
+            label = span.get("label")
+            diagnostic = Diagnostic(
+                file=span["file_name"],
+                line=span["line_start"],
+                column=span["column_start"],
+                end_line=span["line_end"],
+                end_column=span["column_end"],
+                severity=_severity_from_string(message["level"]),
+                message=f"{message['message']}: {label}" if label else message["message"],
+                code=(message.get("code") or {}).get("code"),
+                source=self.id,
+            )
+            # A library is checked twice, once with its tests
+            if diagnostic not in diagnostics:
+                diagnostics.append(diagnostic)
+        return diagnostics
+
+
 # =============================================================================
 # Server Registry
 # =============================================================================
@@ -553,6 +618,17 @@ BIOME = BiomeServer(
     priority=15,
 )
 
+# Rust
+CARGO = CargoServer(
+    id="cargo",
+    extensions=[".rs"],
+    cli=CLIDiagnosticConfig(
+        command="cargo",
+        args=["check", "--all-targets", "--message-format=json"],
+    ),
+    min_timeout=300.0,
+)
+
 # All available servers, ordered by priority within each language
 ALL_SERVERS: list[DiagnosticServer] = [
     # Python (Rust-based first)
@@ -565,6 +641,8 @@ ALL_SERVERS: list[DiagnosticServer] = [
     # JavaScript/TypeScript (Rust-based)
     OXLINT,
     BIOME,
+    # Rust
+    CARGO,
 ]
 
 # Quick lookup by ID
@@ -667,8 +745,6 @@ class DiagnosticsManager:
 
     def get_servers_for_file(self, path: str) -> list[DiagnosticServer]:
         """Get servers for a file path."""
-        import posixpath
-
         ext = posixpath.splitext(path)[1]
         return self.get_servers_for_extension(ext)
 
@@ -704,7 +780,11 @@ class DiagnosticsManager:
         progress: ProgressCallback | None = None,
     ) -> DiagnosticRunResult:
         """Run a single diagnostic server."""
-        command = server.build_command(files, windows=self._is_windows())
+        command = server.build_command(
+            [f for f in files if server.can_handle(posixpath.splitext(f)[1])],
+            windows=self._is_windows(),
+        )
+        limit = max(self._config.timeout, server.min_timeout) if self._config.timeout > 0 else None
 
         if progress:
             await progress(
@@ -718,7 +798,7 @@ class DiagnosticsManager:
         try:
             result = await asyncio.wait_for(
                 self._env.execute_command(command),
-                timeout=self._config.timeout if self._config.timeout > 0 else None,
+                timeout=limit,
             )
             duration = time.perf_counter() - start
 
@@ -765,7 +845,7 @@ class DiagnosticsManager:
 
         except TimeoutError:
             duration = time.perf_counter() - start
-            error_msg = f"Timeout after {self._config.timeout}s"
+            error_msg = f"Timeout after {limit}s"
             if progress:
                 await progress(
                     f"{server.id}: {error_msg}",
@@ -837,8 +917,6 @@ class DiagnosticsManager:
         start = time.perf_counter()
 
         # Collect all applicable servers across all files
-        import posixpath
-
         extensions = {posixpath.splitext(f)[1] for f in files}
         servers_to_run: list[DiagnosticServer] = []
         seen_ids: set[str] = set()

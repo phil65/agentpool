@@ -47,10 +47,25 @@ there:
 Safe fixes of the linter are saved too (e.g. removed unused imports), the issues it can't fix are
 part of the answer. If a tool fails, the file stays as it was.
 
+## Diagnostics
+
+`run_diagnostics` runs the checkers that are installed in the agent's execution environment:
+
+| Files | Tool |
+|-------|------|
+| Python | `ty`, `pyrefly` |
+| JavaScript, TypeScript | `oxlint`, `biome` |
+| JSON | `biome` |
+| Rust | `cargo check`, for the whole crate or workspace the files are in |
+
+`cargo check` compiles the dependencies the first time and gets up to 5 minutes, the others 30
+seconds. It never runs by itself after an edit (`enable_diagnostics` of the file tools), since it
+also runs the project's build scripts.
+
 ## Security notes
 
-- `format_code` and `run_diagnostics` run external programs (ruff, biome, prettier, ty, mypy,
-  oxlint, ...) in the agent's execution environment. These programs read project configuration
+- `format_code` and `run_diagnostics` run external programs (ruff, biome, prettier, ty,
+  oxlint, cargo, ...) in the agent's execution environment. These programs read project configuration
   and may load plugins, so both are `execute` tools that require confirmation when the agent uses
   `requires_tool_confirmation: per_tool` (the default). Use `requires_tool_confirmation: never`
   only for trusted workspaces.

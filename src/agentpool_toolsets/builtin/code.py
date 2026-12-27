@@ -158,8 +158,9 @@ class CodeTools(ResourceProvider):
     async def run_diagnostics(self, agent_ctx: AgentContext, path: str) -> str:  # noqa: D417
         """Run LSP diagnostics (type checking, linting) on files.
 
-        Uses available CLI diagnostic tools (pyright, mypy, ty, oxlint, biome, etc.)
-        to check code for errors, warnings, and style issues.
+        Uses available CLI diagnostic tools (ty, pyrefly, oxlint, biome, cargo check)
+        to check code for errors, warnings, and style issues. For Rust files the whole
+        crate or workspace is checked.
 
         Args:
             path: Path to file or directory to check. For directories, checks all
