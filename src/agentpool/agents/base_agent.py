@@ -1270,7 +1270,7 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         task finishing after its turn) it is emitted as :attr:`background_event`, instead
         of waiting for the next run.
         """
-        if self._active_runs:
+        if self._active_runs or self._runtime.draining:
             await self._event_queue.put(event)
             return
         runtime = self._runtime  # Of the session whose turn started the work (else default)

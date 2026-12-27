@@ -12,6 +12,7 @@ from agentpool.agents.events import (
     SubAgentEvent,
     TaskFinishedEvent,
     TaskStartedEvent,
+    UserMessageEvent,
 )
 from agentpool_server.opencode_v2_server.event_store import EventStore
 from agentpool_server.opencode_v2_server.server import create_app
@@ -236,6 +237,99 @@ async def test_result_ends_a_subagent_whose_end_we_missed() -> None:
 
     turn, _ = await _run(script)
     assert "finish ses_child completed: None" in turn
+
+
+async def _paused_run(
+    script: Callable[[_Server], None], *, stop: bool = False, until: str
+) -> list[str]:
+    """Outline after a turn whose consumer is busy while ``script`` happens.
+
+    Args:
+        script: What the server does, from the end of the turn on
+        stop: Leave the turn then, before its end was read
+        until: The last line to wait for
+    """
+    server = _Server()
+    background: list[Any] = []
+
+    async def watch(event: BaseAgent.BackgroundEvent) -> None:
+        background.append(event.event)
+        await asyncio.sleep(0)  # A slow one: what comes meanwhile must not overtake
+
+    async def drive() -> None:
+        while not any(p.endswith("/prompt") for _, p, _ in server.calls):
+            await asyncio.sleep(0.01)
+        server.begin("ses_1")
+        server.call_subagent("ses_1", "call_1", "ses_child", "look")
+        server.begin("ses_child", "msg_call_1")
+        server.text("ses_1", "waiting")
+
+    async with _agent(server) as agent, asyncio.timeout(10):
+        agent.background_event.connect(watch)
+        driver = asyncio.create_task(drive())
+        stream = agent.run_stream("go")
+        async for event in stream:
+            if isinstance(event, PartStartEvent | PartDeltaEvent):
+                script(server)
+                await asyncio.sleep(0.1)  # Until the agent has got it all
+                if stop:
+                    break
+        await stream.aclose()
+        await driver
+        while until not in _outline(background):
+            await asyncio.sleep(0.01)
+    return _outline(background)
+
+
+async def test_a_turn_starting_right_after_ours_is_shown() -> None:
+    """E.g. as the server passes on a background job's result."""
+
+    def script(server: _Server) -> None:
+        server.end("ses_1")
+        server.text("ses_child", "found it")
+        server.begin("ses_1")
+        server.text("ses_1", "woken")
+        server.end("ses_1")
+
+    background = await _paused_run(script, until="complete: woken")
+    assert background == ["1 call_1 found it", "woken", "complete: woken"]
+
+
+async def test_a_subagents_end_is_not_lost_with_the_turn() -> None:
+    def script(server: _Server) -> None:
+        server.text("ses_child", "found it")
+        server.end("ses_child")
+
+    end = "finish ses_child completed: found it"
+    background = await _paused_run(script, stop=True, until=end)
+    assert background == ["1 call_1 found it", "1 call_1 complete: found it", end]
+
+
+async def test_messages_to_a_subagent_of_another_clients_turn() -> None:
+    server = _Server()
+    background: list[Any] = []
+
+    async def watch(event: BaseAgent.BackgroundEvent) -> None:
+        background.append(event.event)
+
+    async with _agent(server) as agent, asyncio.timeout(10):
+        assert await agent.load_session("ses_1") is not None
+        agent.background_event.connect(watch)
+        server.begin("ses_1")
+        server.call_subagent("ses_1", "call_1", "ses_child", "look")
+        server.begin("ses_child", "msg_call_1")
+        item = {"type": "user", "payload": {"text": "also there"}, "delivery": "steer"}
+        server.push("ses_child", "inbox.enqueued", inboxID="msg_more", item=item)
+        server.push("ses_child", "inbox.delivered", inboxID="msg_more")
+        server.end("ses_child")
+        while "finish ses_child completed: None" not in _outline(background):
+            await asyncio.sleep(0.01)
+    sent = [
+        event.event.text
+        for event in background
+        if isinstance(event, SubAgentEvent) and isinstance(event.event, UserMessageEvent)
+    ]
+    assert sent[-1] == "also there"
 
 
 async def test_served_session_has_the_subagents_session(

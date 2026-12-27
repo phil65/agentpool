@@ -138,9 +138,9 @@ class SubagentSessions:
     """Child session ID of the latest run of each (parent session, key).
 
     Tool call IDs are only unique per agent (a subagent may reuse its parent's)."""
-    _opening: asyncio.Lock = field(default_factory=asyncio.Lock)
-    """Held while a child is looked up or opened: its events can come through the turn's
-    stream and as background events at once."""
+    _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    """Held while an event is handled: opening a child takes time, and its events can come
+    through the turn's stream and as background events at once."""
     _tool_calls: dict[tuple[str, int], str] = field(default_factory=dict)
     """Child session of tool calls made inside children, by (tool call ID, child depth)."""
 
@@ -166,14 +166,19 @@ class SubagentSessions:
             case _ if self.open_child is None:
                 return False
             case SubAgentEvent():
-                await self._on_subagent_event(event, converter)
+                async with self._lock:
+                    await self._on_subagent_event(event, converter)
                 return True
             case _:
-                await self._on_task_event(event, converter)
+                async with self._lock:
+                    await self._on_task_event(event, converter)
                 return False
 
     async def end_turn(self, *, cancelled: bool = False, error: str | None = None) -> None:
-        """The root's turn ended: its foreground children end with it."""
+        """The root's turn ended: its foreground children end with it.
+
+        Without the lock: an interrupted turn doesn't wait for a child that is opening.
+        """
         outcome: Outcome = "interrupted" if cancelled else "failed" if error else "succeeded"
         for child in list(self.children.values()):
             if child.active and not child.background:
@@ -265,21 +270,6 @@ class SubagentSessions:
         source: str | None = None,
     ) -> _Child:
         """The active child of ``key``, opened (and its execution started) if there is none."""
-        async with self._opening:
-            return await self._find_or_open(
-                key, owner, call_id=call_id, depth=depth, start=start, source=source
-            )
-
-    async def _find_or_open(
-        self,
-        key: str,
-        owner: RunEventConverter | None,
-        *,
-        call_id: str | None,
-        depth: int,
-        start: TaskStartedEvent | None,
-        source: str | None,
-    ) -> _Child:
         parent = self._session(owner)
         if (child_id := self._by_key.get((parent.id, key))) is not None:
             child = self.children[child_id]

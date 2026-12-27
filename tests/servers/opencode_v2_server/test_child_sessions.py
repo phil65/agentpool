@@ -530,3 +530,32 @@ async def test_a_background_task_child_ends_with_its_task(
     (task,) = _tool_parts(await messages(client, sid), "subagent")
     assert task["state"]["metadata"]["sessionID"] == child["id"]
     assert task["state"]["metadata"]["status"] == "running"
+
+
+async def test_a_task_that_ends_while_its_child_opens(
+    client: AsyncClient, state: ServerState
+) -> None:
+    """Its events come through the turn and as background events at once."""
+    from agentpool.agents.events import TaskFinishedEvent, TaskStartedEvent
+    from agentpool_server.opencode_v2_server.children import SubagentSessions
+
+    opening = asyncio.Event()
+
+    async def slow_open(*args: Any, **kwargs: Any) -> Any:
+        opening.set()
+        await asyncio.sleep(0.05)
+        return await state.open_child_session(*args, **kwargs)
+
+    sid = await create_session(client, agent="lead")
+    root = await state.get_session(sid)
+    children = SubagentSessions(root=root, catalog=state.catalog, open_child=slow_open)
+    started = TaskStartedEvent(
+        task_id="k1", kind="agent", description="Scan", tool_call_id="t1", background=True
+    )
+    start = asyncio.create_task(children.observe(started, None))
+    await opening.wait()
+    await children.observe(TaskFinishedEvent(task_id="k1", status="completed"), None)
+    await start
+    [child] = children.children.values()
+    assert child.background
+    assert children.active_ids() == []

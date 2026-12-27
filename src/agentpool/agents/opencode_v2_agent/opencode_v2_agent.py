@@ -1009,8 +1009,8 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
         inbox_id, v2_session_id = event.data.inbox_id, event.data.session_id
         if (state := self._live_state(v2_session_id)) is not None:
             inbox = state.inbox
-        elif (parent := self._known_parent(v2_session_id)) and (state := self._live_state(parent)):
-            inbox = state.subagents.inboxes[v2_session_id]  # A subagent's
+        elif (state := self._state_of_subagent(v2_session_id)) is not None:
+            inbox = state.subagents.inboxes[v2_session_id]
         else:
             return
         match event:
@@ -1034,6 +1034,15 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                 for message in page.data:
                     if message.id == inbox_id and (sent := to_message_event(inbox_id, message)):
                         inbox.others[inbox_id] = sent
+
+    def _state_of_subagent(self, v2_session_id: str) -> V2SessionState | None:
+        """The session of ours whose subagent works in ``v2_session_id``, if one does."""
+        if (parent := self._known_parent(v2_session_id)) is not None:
+            return self._live_state(parent)
+        for state in self._states.values():  # One another client's turn started
+            if v2_session_id in state.subagents.children:
+                return self._live_state(state.session_id)
+        return None
 
     def _own_prompt(self, v2_session_id: str) -> str:
         """An ID for a prompt we send, by which its delivery is known as ours."""
@@ -1119,6 +1128,22 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                     if self._live_state(state.session_id) is None:  # Closed meanwhile
                         state.idle = None
                         continue
+                    await self._continue_idle_turn(state, event)
+
+    async def _handle_late_events(self, state: V2SessionState, turn: V2Turn) -> None:
+        """Forward what happened since the end of ``turn`` (it comes after this run).
+
+        Its subagents work on, and the next turn of the session may have started: another
+        client's, or one the server runs as a background job finished.
+        """
+        while not turn.queue.empty():
+            match event := turn.queue.get_nowait():
+                case SessionExecutionStarted(data=data) if data.session_id == turn.session_id:
+                    if turn.tracker.done:  # Else it is the start of ours, cut short
+                        await self._start_idle_turn(turn.session_id)
+                case _ if event is not _STREAM_CLOSED and (
+                    state.idle is not None or state.subagents.owns(event)
+                ):
                     await self._continue_idle_turn(state, event)
 
     def _last_used_session(self) -> Session | None:
@@ -1344,9 +1369,7 @@ class OpenCodeV2Agent[TDeps = None](BaseAgent[TDeps, str]):
                 self._turns[v2_session_id] = outer
             else:
                 self._turns.pop(v2_session_id, None)
-            while not turn.queue.empty():  # What subagents, who work on, did since its end
-                for late in subagents.handle(turn.queue.get_nowait(), None):
-                    await self.emit_event(late)  # Comes after this run
+                await self._handle_late_events(state, turn)
             await self._cleanup_turn_steers(client, v2_session_id, tracker)
 
         for event in tracker.flush_open_tools():

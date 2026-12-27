@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic_ai import RunUsage
 
-from agentpool.agents.agent_tasks import RunningTask, track_task
+from agentpool.agents.agent_tasks import RunningTask, of_foreground_task, track_task
 from agentpool.agents.events import (
     DiffContentItem,
     NoticeEvent,
@@ -119,6 +119,8 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
         """Task of the running ``run_stream`` (agents cancel it on interrupt)."""
         self.active_runs = 0
         """Runs currently streaming (events of tools and subagents go to their stream)."""
+        self.draining = False
+        """Whether the events a run left are being emitted."""
         self.injections = PromptInjectionManager()
         self.events: asyncio.Queue[RichAgentStreamEvent[Any]] = asyncio.Queue()
         self.staged = StagedContent()
@@ -574,6 +576,7 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
         final_message: ChatMessage[TResult] | None = None
         turn: Turn[TResult] | None = None
         announced = False  # turn_completed emitted (with the answer, before it is yielded)
+        completed = False  # Its stream was read to the end
         started_at, started = get_now(), time.perf_counter()
 
         parent = current_turn()  # The turn this one runs within (a subagent call, routing)
@@ -675,6 +678,7 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
                 if _cancel_requested():
                     # Cancelled from outside, and the agent ended its turn with what it had
                     await self._stop_backend()
+                completed = True
             except asyncio.CancelledError as e:
                 await self._stop_backend()
                 if turn is None:  # Cancelled before it answered
@@ -693,20 +697,34 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
                 raise
             finally:
                 self.active_runs -= 1
+                await self._emit_late_events(effective_session_id, completed=completed)
 
-            if not self.active_runs:
-                # Events queued after the stream stopped draining (e.g. a background task
-                # finishing as the run ends) are not held back for the next run
-                while not self.events.empty():
-                    queued = self.events.get_nowait()
-                    self.track_task(queued)
-                    late = BaseAgent.BackgroundEvent(
-                        agent_name=agent.name, session_id=effective_session_id, event=queued
-                    )
-                    await agent.background_event.emit(late)
             if not announced:  # The stream ended without an answer
                 turn = end_turn(TurnCancelled() if self.cancelled else TurnCompleted(), None)
                 await self._announce_turn(turn)
+
+    async def _emit_late_events(self, session_id: str | None, *, completed: bool) -> None:
+        """Emit what was queued after the run's stream stopped draining, however it ended.
+
+        E.g. a background task finishing as the run ends: not held back for the next run.
+        What comes meanwhile queues up behind it. Of a run cut short (not ``completed``),
+        what its foreground subagents did is dropped: they ended with it.
+        """
+        if self.active_runs or self.draining:
+            return
+        self.draining = True
+        try:
+            while not self.active_runs and not self.events.empty():
+                queued = self.events.get_nowait()
+                if not completed and of_foreground_task(self.tasks, queued):
+                    continue
+                self.track_task(queued)
+                late = self.agent.BackgroundEvent(
+                    agent_name=self.agent.name, session_id=session_id, event=queued
+                )
+                await self.agent.background_event.emit(late)
+        finally:
+            self.draining = False
 
     def track_task(self, event: RichAgentStreamEvent[Any]) -> None:
         """Record a task event; drop this runtime once its last task ends between turns."""
