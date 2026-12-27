@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from agentpool.agents.opencode_v2_agent.inbox import V2Inbox
+from agentpool.agents.opencode_v2_agent.subagents import V2Subagents
 
 
 if TYPE_CHECKING:
@@ -70,5 +71,7 @@ class V2SessionState:
     environment: SessionEnvironment | None = None
     """Session environment of our last turn on it."""
     inbox: V2Inbox = field(default_factory=V2Inbox)
+    subagents: V2Subagents = field(default_factory=V2Subagents)
+    """OpenCode's own subagents working for it."""
     idle: IdleTurn | None = None
     """The turn another client drives on it, if one runs."""

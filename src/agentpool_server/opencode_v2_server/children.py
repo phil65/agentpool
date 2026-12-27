@@ -12,12 +12,14 @@ started it in its immediate parent), the run's task as ``TaskStartedEvent`` /
 for runs without a task), and its execution ends when the run completes, its task
 finishes, the delegating call completes, or the parent's turn ends (interrupted when the
 turn is cancelled). A background task's child goes on after the turn and ends with its
-``TaskFinishedEvent`` (its activity is not streamed).
+``TaskFinishedEvent``; what it does until then is shown as far as the agent streams it
+(OpenCode's own subagents do).
 
 A subagent of an agent that runs several sessions (native agents and most external ones)
 runs in a pool child session; its child session has that session's ID
 (``TaskStartedEvent.session_id``), so continuing the task (``session_id``) continues the
-same child session, and its history is the pool session's. Other runs get a new ID.
+same child session, and its history is the pool session's. So it is with OpenCode's own
+subagents, by the ID of their session on the agent's server. Other runs get a new ID.
 """
 
 from dataclasses import dataclass, field
@@ -115,6 +117,8 @@ class _Child:
     task_id: str | None = None
     background: bool = False
     active: bool = True
+    joined: list[tuple[RunEventConverter, str]] = field(default_factory=list)
+    """Later tool calls that gave it more to do while it ran (and their converters)."""
 
 
 @dataclass
@@ -148,6 +152,8 @@ class SubagentSessions:
         self, event: StreamWithCommandsEvent[Any], converter: RunEventConverter | None
     ) -> bool:
         """Route an event of the root session's turn (``converter``: its converter).
+
+        One after the other: opening a child takes time.
 
         Returns:
             True if the event was a subagent's own (it belongs to the child, not the turn).
@@ -262,6 +268,14 @@ class SubagentSessions:
             child = self.children[child_id]
             if child.active:
                 return child
+        again = child_id is not None  # Goes on without a new prompt
+        running = self.children.get(start.session_id) if start and start.session_id else None
+        if running is not None and running.active and call_id is not None:
+            self._by_key[parent.id, key] = running.session.id
+            if owner is not None:
+                running.joined.append((owner, call_id))
+                owner.link_child(call_id, running.session.id, "running")
+            return running
         args = owner.tool_args(call_id) if owner is not None and call_id else {}
         agent = (start.agent_type if start else None) or source
         title = (
@@ -298,7 +312,7 @@ class SubagentSessions:
         )
         self.children[session.id] = child
         self._by_key[parent.id, key] = session.id
-        _begin(session, _text(args.get("prompt")))
+        _begin(session, _text(args.get("prompt")) if not again else None)
         if owner is not None and call_id is not None:
             owner.link_child(call_id, session.id, "running")
         return child
@@ -344,6 +358,8 @@ class SubagentSessions:
         _status(session, busy=False)
         if child.owner is not None and child.tool_call_id is not None:
             child.owner.link_child(child.tool_call_id, session.id, _LINK_STATUS[outcome])
+        for owner, call_id in child.joined:
+            owner.link_child(call_id, session.id, _LINK_STATUS[outcome])
         if self.on_finished is not None:
             try:
                 await self.on_finished(session)

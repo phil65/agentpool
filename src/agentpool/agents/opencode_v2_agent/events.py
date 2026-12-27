@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from pydantic_ai import RunUsage
 
@@ -359,7 +360,9 @@ def _tool_title(
 
 
 @dataclass
-class _ToolTrackerState:
+class ToolCallState:
+    """What the events of a tool call said so far."""
+
     call_id: str
     name: str
     tool_input: dict[str, Any] = field(default_factory=dict)
@@ -388,9 +391,23 @@ class V2EventTracker:
     _next_part: int = 0
     _text_parts: dict[tuple[str, int], int] = field(default_factory=dict)
     _reasoning_parts: dict[tuple[str, int], int] = field(default_factory=dict)
-    _tools: dict[str, _ToolTrackerState] = field(default_factory=dict)
+    _tools: dict[str, ToolCallState] = field(default_factory=dict)
     _pending_steers: dict[str, tuple[str, SteerHandle]] = field(default_factory=dict)
     _delivered_inbox_ids: set[str] = field(default_factory=set)
+
+    def for_session(self, session_id: str, inbox: V2Inbox) -> V2EventTracker:
+        """A tracker for a run of a subagent, whose session is ``session_id``."""
+        return V2EventTracker(
+            session_id=session_id,
+            agent_name=self.agent_name,
+            message_id=str(uuid4()),
+            directory=self.directory,
+            inbox=inbox,
+        )
+
+    def tool_call(self, call_id: str) -> ToolCallState | None:
+        """What is known of a tool call of this execution."""
+        return self._tools.get(call_id)
 
     @property
     def pending_steer_ids(self) -> list[str]:
@@ -562,6 +579,10 @@ class V2EventTracker:
                     error=data.error.message,
                 )
 
+    def forget_tools(self) -> None:
+        """Free the tool calls (with their inputs) of an execution that is over."""
+        self._tools.clear()
+
     def flush_open_tools(self) -> Iterator[RichAgentStreamEvent[Any]]:
         """Close any tool calls started during the turn that never reached completion."""
         for state in list(self._tools.values()):
@@ -644,13 +665,11 @@ class V2EventTracker:
     ) -> Iterator[RichAgentStreamEvent[Any]]:
         match event:
             case SessionToolInputStarted(data=data):
-                self._tools.setdefault(data.id, _ToolTrackerState(call_id=data.id, name=data.name))
+                self._tools.setdefault(data.id, ToolCallState(call_id=data.id, name=data.name))
             case SessionToolInputDelta() | SessionToolInputEnded():
                 return
             case SessionToolCalled(data=data):
-                state = self._tools.setdefault(
-                    data.id, _ToolTrackerState(call_id=data.id, name="tool")
-                )
+                state = self._tools.setdefault(data.id, ToolCallState(call_id=data.id, name="tool"))
                 state.tool_input = dict(data.input)
                 state.started = True
                 yield ToolCallStartEvent(
@@ -662,9 +681,7 @@ class V2EventTracker:
                     raw_input=state.tool_input,
                 )
             case SessionToolProgress(data=data):
-                state = self._tools.setdefault(
-                    data.id, _ToolTrackerState(call_id=data.id, name="tool")
-                )
+                state = self._tools.setdefault(data.id, ToolCallState(call_id=data.id, name="tool"))
                 title = _tool_title(state.name, state.tool_input, data.metadata)
                 output = data.metadata.get("output")
                 calls = _program_calls(data.metadata) if state.name == _CODE_TOOL else []
@@ -677,9 +694,7 @@ class V2EventTracker:
                     tool_input=state.tool_input,
                 )
             case SessionToolSuccess(data=data):
-                state = self._tools.setdefault(
-                    data.id, _ToolTrackerState(call_id=data.id, name="tool")
-                )
+                state = self._tools.setdefault(data.id, ToolCallState(call_id=data.id, name="tool"))
                 if not state.started:
                     state.started = True
                     yield ToolCallStartEvent(
@@ -709,9 +724,7 @@ class V2EventTracker:
                         message_id=self.message_id,
                     )
             case SessionToolFailed(data=data):
-                state = self._tools.setdefault(
-                    data.id, _ToolTrackerState(call_id=data.id, name="tool")
-                )
+                state = self._tools.setdefault(data.id, ToolCallState(call_id=data.id, name="tool"))
                 if not state.started:
                     state.started = True
                     yield ToolCallStartEvent(

@@ -9,7 +9,12 @@ keeps the running ones (:class:`RunningTask`), so users can list, stop and read 
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from agentpool.agents.events import TaskFinishedEvent, TaskStartedEvent, TaskUpdatedEvent
+from agentpool.agents.events import (
+    SubAgentEvent,
+    TaskFinishedEvent,
+    TaskStartedEvent,
+    TaskUpdatedEvent,
+)
 from agentpool.utils.time_utils import get_now
 
 
@@ -84,3 +89,19 @@ def track_task(
             tasks.pop(task_id, None)
         case _:
             pass
+
+
+def of_foreground_task(tasks: dict[str, RunningTask], event: RichAgentStreamEvent[Any]) -> bool:
+    """Whether an event is the start or the work of a subagent its turn waits for.
+
+    The tasks of nested subagents are not in ``tasks``: theirs count as such only if no
+    background task runs that could have started them.
+    """
+    match event:
+        case TaskStartedEvent(background=background):
+            return not background
+        case SubAgentEvent(parent_tool_call_id=call_id, depth=depth):
+            background = [task for task in tasks.values() if task.background]
+            return not any(depth > 1 or task.tool_call_id == call_id for task in background)
+        case _:
+            return False

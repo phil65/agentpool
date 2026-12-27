@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Literal
 
 from fastapi import APIRouter, Query
 from fastapi.responses import Response, StreamingResponse
+import httpx2
 
 from agentpool_server.opencode_v2_server.backend import backend_session
 from agentpool_server.opencode_v2_server.bus import sse_frame
@@ -28,6 +29,7 @@ from agentpool_server.opencode_v2_server.errors import (
     invalid_request,
     message_not_found,
     session_not_found,
+    unavailable,
     unsupported_model,
 )
 from agentpool_server.opencode_v2_server.events import new_message_id
@@ -35,6 +37,7 @@ from agentpool_server.opencode_v2_server.location import normalize_directory
 from agentpool_server.opencode_v2_server.pagination import paginate
 from agentpool_server.opencode_v2_server.prompt_input import AttachmentError, admit_prompt
 from agentpool_server.opencode_v2_server.state import SessionNotFoundError
+from opencode_v2_sdk.client import OpenCodeV2Error
 from opencode_v2_sdk.models import (
     EventLogSynced,
     ExperimentalSessionContextRawResponse,
@@ -395,8 +398,17 @@ async def session_interrupt(
 
 
 @router.post("/api/session/{session_id}/background", status_code=204)
-async def session_background(session: SessionDep) -> Response:
-    """Background blocking tools (AgentPool tools don't block the turn; nothing to do)."""
+async def session_background(session: SessionDep, state: StateDep) -> Response:
+    """Move the tools the session waits for to the background.
+
+    An OpenCode node's server does that. AgentPool's tools can't move: nothing to do.
+    """
+    if (backend := await backend_session(state, session)) is not None:
+        agent, backend_id = backend
+        try:
+            await agent.background_tools(backend_id)
+        except (OpenCodeV2Error, httpx2.HTTPError) as e:
+            raise unavailable("session.background", str(e)) from e
     return _no_content()
 
 
