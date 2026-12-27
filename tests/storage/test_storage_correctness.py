@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import timedelta
+import json
 import os
 from pathlib import Path
 import sqlite3
@@ -207,7 +208,10 @@ async def test_file_from_before_metadata_still_loads(tmp_path: Path) -> None:
     config = FileStorageConfig(path=str(tmp_path / "store.json"))
     async with FileProvider(config) as provider:
         await provider.log_message(message=_msg("one", "s1", "m1", None, 0))
-        provider._data["messages"][0].pop("metadata", None)
+        with provider._changing():
+            del provider._data["messages"][0]["metadata"]
+            provider._save()
+    assert "metadata" not in json.loads((tmp_path / "store.json").read_text())["messages"][0]
     async with FileProvider(config) as reopened:
         [stored] = await reopened.get_session_messages("s1")
     assert (stored.content, stored.metadata) == ("one", {})

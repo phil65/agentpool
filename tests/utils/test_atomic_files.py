@@ -1,18 +1,18 @@
 """Locking a state file while it is changed."""
 
 import os
+import sys
 import threading
 from typing import TYPE_CHECKING
 
+import pytest
 from upathtools import to_upath
 
-from agentpool.utils.atomic_files import file_lock
+from agentpool.utils.atomic_files import atomic_write_text, file_lock
 
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    import pytest
 
 
 def test_file_lock_keeps_others_waiting(tmp_path: Path) -> None:
@@ -68,3 +68,19 @@ def test_file_lock_without_a_local_file() -> None:
     path = to_upath("memory://agentpool-lock-test/state.json")
     with file_lock(path), file_lock(path):
         assert not path.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions and links")
+@pytest.mark.parametrize("protocol", ["", "file://"])
+@pytest.mark.parametrize("mode", [0o600, 0o444])
+def test_atomic_write_keeps_permissions_and_links(tmp_path: Path, protocol: str, mode: int) -> None:
+    path = tmp_path / "state.json"
+    path.touch()
+    path.chmod(mode)
+    link = tmp_path / "link.json"
+    link.symlink_to(path)
+    atomic_write_text(to_upath(f"{protocol}{link}"), "new")
+    assert link.is_symlink()
+    assert path.read_text() == "new"
+    assert path.stat().st_mode & 0o777 == mode
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["link.json", "state.json"]
