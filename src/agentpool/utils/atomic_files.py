@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 import os
+import stat
 import sys
 from typing import TYPE_CHECKING
 import uuid
@@ -17,6 +18,8 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+LOCAL_PROTOCOLS = frozenset({"", "file", "local"})
+
 
 @contextmanager
 def file_lock(path: UPath) -> Generator[None]:
@@ -28,9 +31,10 @@ def file_lock(path: UPath) -> Generator[None]:
     local are not locked, nor (with a warning) those where it isn't possible: the lock file
     can't be opened, or the file system has no locks.
     """
-    if path.protocol not in {"", "file", "local"}:
+    if path.protocol not in LOCAL_PROTOCOLS:
         yield
         return
+    path = path.resolve()  # The same lock for a link to the file
     fd = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -68,11 +72,18 @@ def atomic_write_text(path: UPath, text: str) -> None:
     """Write ``text`` to ``path`` through a temporary file that replaces it.
 
     Readers see the old content or the new one, never a truncated file (local file
-    systems; other file systems replace as atomically as they can).
+    systems; other file systems replace as atomically as they can). A local file keeps its
+    permissions, and a link to it stays one.
     """
+    is_local = path.protocol in LOCAL_PROTOCOLS
+    if is_local:
+        path = path.resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
     try:
+        if is_local and path.exists():
+            temp.touch()
+            temp.chmod(stat.S_IMODE(path.stat().st_mode))
         temp.write_text(text, encoding="utf-8")
         temp.replace(path)
     except BaseException:

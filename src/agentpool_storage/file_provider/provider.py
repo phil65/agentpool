@@ -1,5 +1,6 @@
 """File provider implementation."""
 
+from contextlib import contextmanager
 from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
@@ -12,12 +13,15 @@ from agentpool.common_types import JsonValue, MessageRole
 from agentpool.log import get_logger
 from agentpool.messaging import ChatMessage, TokenCost
 from agentpool.storage import deserialize_messages
+from agentpool.utils.atomic_files import LOCAL_PROTOCOLS, atomic_write_text, file_lock
 from agentpool.utils.time_utils import get_now
 from agentpool_config.storage import FileStorageConfig
 from agentpool_storage.base import StorageProvider
 
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+
     from yamling import FormatType
 
     from agentpool.sessions.models import ProjectData, SessionData
@@ -107,11 +111,18 @@ class StorageData(TypedDict):
     projects: list[ProjectDataDict]
 
 
+def _empty() -> StorageData:
+    return {"messages": [], "conversations": [], "commands": [], "projects": []}
+
+
 class FileProvider(StorageProvider):
     """File-based storage using various formats.
 
     Automatically detects format from file extension or uses specified format.
     Supported formats: YAML (.yml, .yaml), JSON (.json)
+
+    Several processes can use the same file: it is read again when another one has changed
+    it, and changed under a lock (local files only), always starting from what is stored.
     """
 
     can_load_history = True
@@ -127,32 +138,64 @@ class FileProvider(StorageProvider):
         self.path = to_upath(config.path)
         self.format: FormatType = config.format
         self.encoding = config.encoding
-        self._data: StorageData = {
-            "messages": [],
-            "conversations": [],
-            "commands": [],
-            "projects": [],
-        }
-        self._load()
+        self._data: StorageData = _empty()
+        self._version: tuple[int, ...] | None = None
+        """The version of the file `_data` was read from or written to (None: no file)."""
+        self._refresh()
+
+    def _file_version(self) -> tuple[int, ...] | None:
+        """What tells one version of the file from another (None: there is no file)."""
+        try:
+            stat = self.path.stat()
+        except FileNotFoundError:
+            return None
+        return (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+
+    def _is_current(self) -> bool:
+        """Whether `_data` is what is stored. Only local files tell reliably."""
+        is_local = self.path.protocol in LOCAL_PROTOCOLS
+        return is_local and self._file_version() == self._version
 
     def _load(self) -> None:
-        """Load data from file if it exists."""
+        """Read the file (under the lock) if another process has changed it."""
         import yamling
 
-        if self.path.exists():
-            self._data = yamling.load_file(self.path, self.format, verify_type=StorageData)
-        self._save()
+        if self._is_current():
+            return
+        version = self._file_version()
+        self._data = (
+            yamling.load_file(self.path, self.format, verify_type=StorageData)
+            if version is not None
+            else _empty()
+        )
+        self._version = version
+
+    def _refresh(self) -> None:
+        """Bring `_data` up to date for reading it."""
+        if not self._is_current():
+            with file_lock(self.path):
+                self._load()
+
+    @contextmanager
+    def _changing(self) -> Generator[None]:
+        """Change what is stored: `_data` is up to date, and stays so until the end.
+
+        Not reentrant, and nothing may be awaited in it: waiting for the lock blocks.
+        """
+        with file_lock(self.path):
+            self._load()
+            yield
 
     def _save(self) -> None:
-        """Save current data to file."""
+        """Save current data to file (in `_changing`)."""
         import yamling
+        from yamling.consts import FORMAT_MAPPING
 
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        yamling.dump_file(self._data, self.path, mode=self.format, overwrite=True)
-
-    def cleanup(self) -> None:
-        """Save final state."""
-        self._save()
+        mode = self.format
+        if mode == "auto":
+            mode = FORMAT_MAPPING[self.path.suffix.lower()]
+        atomic_write_text(self.path, yamling.dump(self._data, mode))
+        self._version = self._file_version()
 
     def _conversation(self, session_id: str) -> ConversationData | None:
         """The entry of a session (the first one: older files can have several)."""
@@ -160,6 +203,7 @@ class FileProvider(StorageProvider):
 
     async def filter_messages(self, query: SessionQuery) -> list[ChatMessage[str]]:
         """Filter messages based on query."""
+        self._refresh()
         messages = []
         for msg in self._data["messages"]:
             # Apply filters
@@ -184,27 +228,28 @@ class FileProvider(StorageProvider):
 
     async def log_message(self, *, message: ChatMessage[Any]) -> None:
         """Log a new message."""
-        from agentpool.storage.serialization import serialize_messages
+        with self._changing():
+            from agentpool.storage.serialization import serialize_messages
 
-        self._data["messages"].append({
-            "session_id": message.session_id or "",
-            "message_id": message.message_id,
-            "content": str(message.content),
-            "role": message.role,
-            "timestamp": get_now().isoformat(),
-            "name": message.name,
-            "model": message.model_name,
-            "cost": Decimal(info.total_cost) if (info := message.cost_info) else None,
-            "token_usage": message.usage,
-            "response_time": message.response_time,
-            "provider_name": message.provider_name,
-            "provider_response_id": message.provider_response_id,
-            "messages": serialize_messages(message.messages),
-            "finish_reason": message.finish_reason,
-            "parent_id": message.parent_id,
-            "metadata": dict(message.metadata),
-        })
-        self._save()
+            self._data["messages"].append({
+                "session_id": message.session_id or "",
+                "message_id": message.message_id,
+                "content": str(message.content),
+                "role": message.role,
+                "timestamp": get_now().isoformat(),
+                "name": message.name,
+                "model": message.model_name,
+                "cost": Decimal(info.total_cost) if (info := message.cost_info) else None,
+                "token_usage": message.usage,
+                "response_time": message.response_time,
+                "provider_name": message.provider_name,
+                "provider_response_id": message.provider_response_id,
+                "messages": serialize_messages(message.messages),
+                "finish_reason": message.finish_reason,
+                "parent_id": message.parent_id,
+                "metadata": dict(message.metadata),
+            })
+            self._save()
 
     async def log_session(
         self,
@@ -218,28 +263,31 @@ class FileProvider(StorageProvider):
         parent_id: str | None = None,
     ) -> None:
         """Log a new conversation (idempotent)."""
-        if self._conversation(session_id) is not None:
-            return
-        conversation = ConversationData(
-            id=session_id,
-            agent_name=node_name,
-            title=None,
-            start_time=(start_time or get_now()).isoformat(),
-            agent_type=agent_type,
-            definition_version=definition_version,
-            parent_id=parent_id,
-        )
-        self._data["conversations"].append(conversation)
-        self._save()
+        with self._changing():
+            if self._conversation(session_id) is not None:
+                return
+            conversation = ConversationData(
+                id=session_id,
+                agent_name=node_name,
+                title=None,
+                start_time=(start_time or get_now()).isoformat(),
+                agent_type=agent_type,
+                definition_version=definition_version,
+                parent_id=parent_id,
+            )
+            self._data["conversations"].append(conversation)
+            self._save()
 
     async def update_session_title(self, session_id: str, title: str) -> None:
         """Update the title of a conversation."""
-        if (conv := self._conversation(session_id)) is not None:
-            conv["title"] = title
-            self._save()
+        with self._changing():
+            if (conv := self._conversation(session_id)) is not None:
+                conv["title"] = title
+                self._save()
 
     async def get_session_title(self, session_id: str) -> str | None:
         """Get the title of a conversation."""
+        self._refresh()
         conv = self._conversation(session_id)
         return conv.get("title") if conv else None
 
@@ -250,6 +298,7 @@ class FileProvider(StorageProvider):
         include_ancestors: bool = False,
     ) -> list[ChatMessage[str]]:
         """Get all messages for a session."""
+        self._refresh()
         messages = [
             _to_chat_message(msg)
             for msg in self._data["messages"]
@@ -274,6 +323,7 @@ class FileProvider(StorageProvider):
         session_id: str | None = None,
     ) -> ChatMessage[str] | None:
         """Get a single message by ID."""
+        self._refresh()
         return next(
             (
                 _to_chat_message(m)
@@ -314,52 +364,56 @@ class FileProvider(StorageProvider):
         new_agent_name: str | None = None,
     ) -> str | None:
         """Fork a conversation at a specific point."""
-        # Find source conversation
-        source_conv = self._conversation(source_session_id)
-        if not source_conv:
-            raise ValueError(f"Source conversation not found: {source_session_id}")
+        with self._changing():
+            # Find source conversation
+            source_conv = self._conversation(source_session_id)
+            if not source_conv:
+                raise ValueError(f"Source conversation not found: {source_session_id}")
 
-        # Determine fork point
-        fork_point_id: str | None = None
-        if fork_from_message_id:
-            # Verify message exists in source conversation
-            msg_exists = any(
-                m.get("message_id") == fork_from_message_id and m["session_id"] == source_session_id
-                for m in self._data["messages"]
-            )
-            if not msg_exists:
-                err = f"Message {fork_from_message_id} not found in conversation"
-                raise ValueError(err)
-            fork_point_id = fork_from_message_id
-        else:
-            # Find last message in source conversation
-            conv_messages = [
-                m for m in self._data["messages"] if m["session_id"] == source_session_id
-            ]
-            if conv_messages:
-                conv_messages.sort(
-                    key=lambda m: (
-                        datetime.fromisoformat(m["timestamp"]) if m.get("timestamp") else get_now()
-                    )
+            # Determine fork point
+            fork_point_id: str | None = None
+            if fork_from_message_id:
+                # Verify message exists in source conversation
+                msg_exists = any(
+                    m.get("message_id") == fork_from_message_id
+                    and m["session_id"] == source_session_id
+                    for m in self._data["messages"]
                 )
-                fork_point_id = conv_messages[-1].get("message_id")
+                if not msg_exists:
+                    err = f"Message {fork_from_message_id} not found in conversation"
+                    raise ValueError(err)
+                fork_point_id = fork_from_message_id
+            else:
+                # Find last message in source conversation
+                conv_messages = [
+                    m for m in self._data["messages"] if m["session_id"] == source_session_id
+                ]
+                if conv_messages:
+                    conv_messages.sort(
+                        key=lambda m: (
+                            datetime.fromisoformat(m["timestamp"])
+                            if m.get("timestamp")
+                            else get_now()
+                        )
+                    )
+                    fork_point_id = conv_messages[-1].get("message_id")
 
-        # Create new conversation
-        agent_name = new_agent_name or source_conv["agent_name"]
-        title = (
-            f"{source_conv.get('title') or 'Conversation'} (fork)"
-            if source_conv.get("title")
-            else None
-        )
-        new_conv = ConversationData(
-            id=new_session_id,
-            agent_name=agent_name,
-            title=title,
-            start_time=get_now().isoformat(),
-        )
-        self._data["conversations"].append(new_conv)
-        self._save()
-        return fork_point_id
+            # Create new conversation
+            agent_name = new_agent_name or source_conv["agent_name"]
+            title = (
+                f"{source_conv.get('title') or 'Conversation'} (fork)"
+                if source_conv.get("title")
+                else None
+            )
+            new_conv = ConversationData(
+                id=new_session_id,
+                agent_name=agent_name,
+                title=title,
+                start_time=get_now().isoformat(),
+            )
+            self._data["conversations"].append(new_conv)
+            self._save()
+            return fork_point_id
 
     async def log_command(
         self,
@@ -371,16 +425,17 @@ class FileProvider(StorageProvider):
         metadata: dict[str, JsonValue] | None = None,
     ) -> None:
         """Log a command execution."""
-        cmd = CommandData(
-            agent_name=agent_name,
-            session_id=session_id,
-            command=command,
-            context_type=context_type.__name__ if context_type else None,
-            metadata=metadata or {},
-            timestamp=get_now().isoformat(),
-        )
-        self._data["commands"].append(cmd)
-        self._save()
+        with self._changing():
+            cmd = CommandData(
+                agent_name=agent_name,
+                session_id=session_id,
+                command=command,
+                context_type=context_type.__name__ if context_type else None,
+                metadata=metadata or {},
+                timestamp=get_now().isoformat(),
+            )
+            self._data["commands"].append(cmd)
+            self._save()
 
     async def get_commands(
         self,
@@ -391,6 +446,7 @@ class FileProvider(StorageProvider):
         current_session_only: bool = False,
     ) -> list[str]:
         """Get command history."""
+        self._refresh()
         commands = []
         for cmd in reversed(self._data["commands"]):  # newest first
             if current_session_only and cmd["session_id"] != session_id:
@@ -404,44 +460,43 @@ class FileProvider(StorageProvider):
 
     async def reset(self, *, agent_name: str | None = None, hard: bool = False) -> tuple[int, int]:
         """Reset stored data."""
-        # Get counts first
-        conv_count, msg_count = await self.get_session_counts(agent_name=agent_name)
+        with self._changing():
+            # Get counts first
+            conv_count, msg_count = self._counts(agent_name)
 
-        if hard:
+            if hard:
+                if agent_name:
+                    raise ValueError("Hard reset cannot be used with agent_name")
+                # Clear everything
+                self._data = _empty()
+                self._save()
+                return conv_count, msg_count
+
             if agent_name:
-                raise ValueError("Hard reset cannot be used with agent_name")
-            # Clear everything
-            self._data = {
-                "messages": [],
-                "conversations": [],
-                "commands": [],
-                "projects": [],
-            }
+                # Filter out data for specific agent (collect its session ids first)
+                ids = {
+                    c["id"] for c in self._data["conversations"] if c["agent_name"] == agent_name
+                }
+                self._data["conversations"] = [
+                    c for c in self._data["conversations"] if c["agent_name"] != agent_name
+                ]
+                self._data["messages"] = [
+                    m for m in self._data["messages"] if m["session_id"] not in ids
+                ]
+            else:
+                # Clear all
+                self._data["messages"].clear()
+                self._data["conversations"].clear()
+                self._data["commands"].clear()
+
             self._save()
             return conv_count, msg_count
-
-        if agent_name:
-            # Filter out data for specific agent (collect its session ids first)
-            ids = {c["id"] for c in self._data["conversations"] if c["agent_name"] == agent_name}
-            self._data["conversations"] = [
-                c for c in self._data["conversations"] if c["agent_name"] != agent_name
-            ]
-            self._data["messages"] = [
-                m for m in self._data["messages"] if m["session_id"] not in ids
-            ]
-        else:
-            # Clear all
-            self._data["messages"].clear()
-            self._data["conversations"].clear()
-            self._data["commands"].clear()
-
-        self._save()
-        return conv_count, msg_count
 
     def _in_memory(self) -> MemoryStorageProvider:
         """The stored conversations in the provider that queries them."""
         from agentpool_storage.memory_provider import MemoryStorageProvider
 
+        self._refresh()
         memory = MemoryStorageProvider()
         memory.messages = [_to_chat_message(msg) for msg in self._data["messages"]]
         memory.conversations = [
@@ -460,6 +515,10 @@ class FileProvider(StorageProvider):
 
     async def get_session_counts(self, *, agent_name: str | None = None) -> tuple[int, int]:
         """Get conversation and message counts."""
+        self._refresh()
+        return self._counts(agent_name)
+
+    def _counts(self, agent_name: str | None) -> tuple[int, int]:
         if agent_name:
             conv_count = sum(
                 1 for c in self._data["conversations"] if c["agent_name"] == agent_name
@@ -478,14 +537,15 @@ class FileProvider(StorageProvider):
 
     async def delete_session_messages(self, session_id: str) -> int:
         """Delete all messages for a session."""
-        original_count = len(self._data["messages"])
-        self._data["messages"] = [
-            m for m in self._data["messages"] if m["session_id"] != session_id
-        ]
-        deleted = original_count - len(self._data["messages"])
-        if deleted > 0:
-            self._save()
-        return deleted
+        with self._changing():
+            original_count = len(self._data["messages"])
+            self._data["messages"] = [
+                m for m in self._data["messages"] if m["session_id"] != session_id
+            ]
+            deleted = original_count - len(self._data["messages"])
+            if deleted > 0:
+                self._save()
+            return deleted
 
     # Project methods
 
@@ -519,17 +579,19 @@ class FileProvider(StorageProvider):
 
     async def save_project(self, project: ProjectData) -> None:
         """Save or update a project."""
-        # Remove existing if present
-        self._data["projects"] = [
-            p for p in self._data.get("projects", []) if p["project_id"] != project.project_id
-        ]
-        # Add new/updated
-        self._data["projects"].append(self._to_project_dict(project))
-        self._save()
-        logger.debug("Saved project", project_id=project.project_id)
+        with self._changing():
+            # Remove existing if present
+            self._data["projects"] = [
+                p for p in self._data.get("projects", []) if p["project_id"] != project.project_id
+            ]
+            # Add new/updated
+            self._data["projects"].append(self._to_project_dict(project))
+            self._save()
+            logger.debug("Saved project", project_id=project.project_id)
 
     async def get_project(self, project_id: str) -> ProjectData | None:
         """Get a project by ID."""
+        self._refresh()
         for p in self._data.get("projects", []):
             if p["project_id"] == project_id:
                 return self._to_project_data(p)
@@ -537,6 +599,7 @@ class FileProvider(StorageProvider):
 
     async def get_project_by_worktree(self, worktree: str) -> ProjectData | None:
         """Get a project by worktree path."""
+        self._refresh()
         for p in self._data.get("projects", []):
             if p["worktree"] == worktree:
                 return self._to_project_data(p)
@@ -544,6 +607,7 @@ class FileProvider(StorageProvider):
 
     async def get_project_by_name(self, name: str) -> ProjectData | None:
         """Get a project by friendly name."""
+        self._refresh()
         for p in self._data.get("projects", []):
             if p["name"] == name:
                 return self._to_project_data(p)
@@ -551,6 +615,7 @@ class FileProvider(StorageProvider):
 
     async def list_projects(self, limit: int | None = None) -> list[ProjectData]:
         """List all projects, ordered by last_active descending."""
+        self._refresh()
         projects = sorted(
             self._data.get("projects", []),
             key=lambda p: p["last_active"],
@@ -562,23 +627,25 @@ class FileProvider(StorageProvider):
 
     async def delete_project(self, project_id: str) -> bool:
         """Delete a project."""
-        original_count = len(self._data.get("projects", []))
-        self._data["projects"] = [
-            p for p in self._data.get("projects", []) if p["project_id"] != project_id
-        ]
-        deleted = original_count > len(self._data["projects"])
-        if deleted:
-            self._save()
-            logger.debug("Deleted project", project_id=project_id)
-        return deleted
+        with self._changing():
+            original_count = len(self._data.get("projects", []))
+            self._data["projects"] = [
+                p for p in self._data.get("projects", []) if p["project_id"] != project_id
+            ]
+            deleted = original_count > len(self._data["projects"])
+            if deleted:
+                self._save()
+                logger.debug("Deleted project", project_id=project_id)
+            return deleted
 
     async def touch_project(self, project_id: str) -> None:
         """Update project's last_active timestamp."""
-        for p in self._data.get("projects", []):
-            if p["project_id"] == project_id:
-                p["last_active"] = get_now().isoformat()
-                self._save()
-                return
+        with self._changing():
+            for p in self._data.get("projects", []):
+                if p["project_id"] == project_id:
+                    p["last_active"] = get_now().isoformat()
+                    self._save()
+                    return
 
     # Session data methods
 
@@ -588,25 +655,27 @@ class FileProvider(StorageProvider):
         Updating an existing session keeps its creation time, and a missing title never
         clears a stored one.
         """
-        conv = self._conversation(data.session_id)
-        if conv is None:
-            conv = ConversationData(
-                id=data.session_id,
-                agent_name=data.agent_name,
-                title=None,
-                start_time=data.created_at.isoformat(),
-            )
-            self._data["conversations"].append(conv)
-        stored = data.model_dump(mode="json", exclude={"session_id", "created_at"})
-        # The conversation's title is canonical; `load_session` re-adds it to the metadata
-        stored["metadata"].pop("title", None)
-        conv.update(cast("ConversationData", stored))
-        if data.title is not None:
-            conv["title"] = data.title
-        self._save()
+        with self._changing():
+            conv = self._conversation(data.session_id)
+            if conv is None:
+                conv = ConversationData(
+                    id=data.session_id,
+                    agent_name=data.agent_name,
+                    title=None,
+                    start_time=data.created_at.isoformat(),
+                )
+                self._data["conversations"].append(conv)
+            stored = data.model_dump(mode="json", exclude={"session_id", "created_at"})
+            # The conversation's title is canonical; `load_session` re-adds it to the metadata
+            stored["metadata"].pop("title", None)
+            conv.update(cast("ConversationData", stored))
+            if data.title is not None:
+                conv["title"] = data.title
+            self._save()
 
     async def load_session(self, session_id: str) -> SessionData | None:
         """Load session data by ID."""
+        self._refresh()
         if (conv := self._conversation(session_id)) is None:
             return None
         times = [m["timestamp"] for m in self._data["messages"] if m["session_id"] == session_id]
@@ -614,14 +683,15 @@ class FileProvider(StorageProvider):
 
     async def delete_session(self, session_id: str) -> bool:
         """Delete a session and its messages."""
-        conversations = [c for c in self._data["conversations"] if c["id"] != session_id]
-        messages = [m for m in self._data["messages"] if m["session_id"] != session_id]
-        deleted = len(conversations) < len(self._data["conversations"])
-        if deleted or len(messages) < len(self._data["messages"]):
-            self._data["conversations"] = conversations
-            self._data["messages"] = messages
-            self._save()
-        return deleted
+        with self._changing():
+            conversations = [c for c in self._data["conversations"] if c["id"] != session_id]
+            messages = [m for m in self._data["messages"] if m["session_id"] != session_id]
+            deleted = len(conversations) < len(self._data["conversations"])
+            if deleted or len(messages) < len(self._data["messages"]):
+                self._data["conversations"] = conversations
+                self._data["messages"] = messages
+                self._save()
+            return deleted
 
     async def list_session_ids(
         self,
@@ -643,6 +713,7 @@ class FileProvider(StorageProvider):
         limit: int | None = None,
     ) -> list[SessionData]:
         """Sessions, most recently active first, with their titles."""
+        self._refresh()
         last_messages = {m["session_id"]: m["timestamp"] for m in self._data["messages"]}
         conversations: dict[str, ConversationData] = {}
         for conv in self._data["conversations"]:
@@ -658,9 +729,10 @@ class FileProvider(StorageProvider):
 
     async def update_sdk_session_id(self, session_id: str, sdk_session_id: str | None) -> None:
         """Update the external SDK session ID for a session."""
-        if (conv := self._conversation(session_id)) is not None:
-            conv["sdk_session_id"] = sdk_session_id
-            self._save()
+        with self._changing():
+            if (conv := self._conversation(session_id)) is not None:
+                conv["sdk_session_id"] = sdk_session_id
+                self._save()
 
 
 def _to_session_data(conv: ConversationData, *, last_message: str | None) -> SessionData:
