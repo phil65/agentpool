@@ -84,6 +84,7 @@ class SessionDeliveryQueue:
         """Steers handed to the backend's ``steer()``, keyed by ``SteerHandle.steer_id``."""
         self._keyed: dict[str, PendingPrompt] = {}
         """Pending prompts with an ``idempotencyKey``, until inserted or dropped."""
+        self._inserting: set[asyncio.Task[None]] = set()
         self.turns_ended = 0
         """Turns ended so far: a steer handed over meanwhile missed the one it was for."""
 
@@ -216,19 +217,27 @@ class SessionDeliveryQueue:
     async def commit_insert(self, pending: PendingPrompt, send_update: SendUpdate) -> bool:
         """Commit insertion of ``pending``: emit ``user_message``, record claim, wake waiter.
 
+        Finished also if the caller is cancelled meanwhile: the message is in.
+
         Returns False if ``pending`` was already cancelled or dropped before commit.
         """
         if pending.cancelled or pending.dropped:
             return False
         pending.committing = True
-        try:
-            await send_update(
-                v2.UserMessage(message_id=pending.message_id, content=pending.raw_blocks)
-            )
-            await pending.record_claim(pending.message_id)
-        finally:
-            pending.inserted.set()
-            self._forget_key(pending)
+
+        async def insert() -> None:
+            message = v2.UserMessage(message_id=pending.message_id, content=pending.raw_blocks)
+            try:
+                await send_update(message)
+                await pending.record_claim(pending.message_id)
+            finally:
+                pending.inserted.set()
+                self._forget_key(pending)
+
+        task = asyncio.create_task(insert())
+        self._inserting.add(task)
+        task.add_done_callback(self._inserting.discard)
+        await asyncio.shield(task)
         return True
 
     def _forget_key(self, pending: PendingPrompt) -> None:

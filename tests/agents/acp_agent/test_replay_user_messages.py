@@ -4,14 +4,22 @@ from aclientp.schema import v2
 from pydantic_ai import ModelRequest, ToolReturnPart, UserPromptPart
 
 from agentpool.agents.staged_content import injected_context, is_injected
-from agentpool_server.acp_server.replay import model_messages_to_session_updates
+from agentpool.messaging import ChatMessage
+from agentpool_server.acp_server.replay import history_to_session_updates
+
+
+def _updates(request: ModelRequest) -> list[v2.SessionUpdate]:
+    message = ChatMessage(content="", role="user", messages=[request])
+    return list(history_to_session_updates([message]))
 
 
 def _user_texts(request: ModelRequest) -> list[str]:
     return [
-        u.content.text
-        for u in model_messages_to_session_updates([request])
-        if isinstance(u, v2.UserMessageChunk) and isinstance(u.content, v2.TextContent)
+        block.text
+        for u in _updates(request)
+        if isinstance(u, v2.UserMessage) and v2.is_set(u.content)
+        for block in u.content or ()
+        if isinstance(block, v2.TextContent)
     ]
 
 
@@ -39,7 +47,7 @@ def test_tool_content_is_not_a_user_message_but_steered_messages_are() -> None:
             UserPromptPart(content=[tool_content]),
         ]
     )
-    updates = list(model_messages_to_session_updates([request]))
+    updates = _updates(request)
 
     assert any(isinstance(u, v2.ToolCallSessionUpdate) for u in updates)
     assert _user_texts(request) == ["Also check the tests"]

@@ -147,6 +147,15 @@ class TestACPMessageAccumulator:
         assert isinstance(response, ModelResponse)
         assert any(isinstance(p, ThinkingPart) and p.content == "Hmm" for p in response.parts)
 
+    def test_whole_message_replaces_only_its_own_text(self) -> None:
+        accumulator = ACPMessageAccumulator()
+        accumulator.process(_agent_chunk("Draft", "a1"))
+        accumulator.process(AgentMessage(message_id="a1", content=[TextContent(text="First. ")]))
+        accumulator.process(AgentMessage(message_id="a2", content=[TextContent(text="Sec")]))
+        accumulator.process(_agent_chunk("ond.", "a2"))
+        [message] = accumulator.finalize()
+        assert message.content == "First. Second."
+
     def test_user_then_agent_message(self) -> None:
         accumulator = ACPMessageAccumulator()
         accumulator.process(_user_chunk("Hello"))

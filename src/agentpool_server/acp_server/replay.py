@@ -1,6 +1,7 @@
 """ACP v2 history replay converter for ``session/resume`` with ``replayFrom``."""
 
 import base64
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 import re
 from typing import TYPE_CHECKING, Any, assert_never
@@ -38,32 +39,89 @@ from agentpool.utils.pydantic_ai_helpers import safe_args_as_dict
 
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Iterable, Iterator
 
     from pydantic_ai import ModelMessage, UserContent
 
+    from agentpool.messaging import ChatMessage
 
-def model_messages_to_session_updates(
-    messages: Sequence[ModelMessage],
-) -> Iterator[v2.SessionUpdate]:
-    """Convert pydantic-ai ModelMessages to ACP v2 SessionUpdate objects.
 
-    This is a pure conversion function with no I/O. It yields one or more
-    v2 ``SessionUpdate`` instances for each message part, assigning each turn
-    its own message IDs per chunk kind.
+def history_to_session_updates(messages: Iterable[ChatMessage[Any]]) -> Iterator[v2.SessionUpdate]:
+    """Convert the messages of a conversation to ACP v2 ``SessionUpdate`` objects.
+
+    This is a pure conversion function with no I/O. A user's prompt keeps the ID that its
+    ``session/prompt`` was answered with. The agent's text and thoughts of a turn get a new
+    ID each.
 
     Args:
-        messages: Sequence of pydantic-ai model messages to convert.
+        messages: The conversation's messages
 
     Yields:
-        ACP v2 ``SessionUpdate`` instances ready to send on ``session/resume``.
+        ACP v2 ``SessionUpdate`` instances ready to send on ``session/resume``
+            (with ``whole_first``).
     """
     tool_call_inputs: dict[str, dict[str, Any]] = {}
     ids = _TurnMessageIds()
-    for message in messages:
-        if _starts_turn(message):  # As a live turn does: its own message ids
-            ids = _TurnMessageIds()
-        yield from _message_updates(message, tool_call_inputs, ids)
+    for chat_message in messages:
+        # Storage keeps a turn as one message: the agent's, with the prompt as its parent
+        is_prompt = chat_message.role == "user"
+        prompt_id = chat_message.message_id if is_prompt else chat_message.parent_id
+        for message in chat_message.messages:
+            if _starts_turn(message):  # As a live turn does: its own message ids
+                ids = _TurnMessageIds() if prompt_id is None else _TurnMessageIds(user=prompt_id)
+                prompt_id = None
+            yield from _message_updates(message, tool_call_inputs, ids)
+
+
+def whole_first(
+    notifications: Iterable[v2.UpdateSessionNotification],
+) -> Iterator[v2.UpdateSessionNotification]:
+    """Replayed updates with each entity set as a whole before chunks append to it.
+
+    A client may have the entity already, from before it reconnected: chunks alone would
+    append to that a second time.
+    """
+    known: set[tuple[str, str, str]] = set()
+    for notification in notifications:
+        session_id, update = notification.session_id, notification.update
+        whole: v2.SessionUpdate | None = None
+        match update:
+            case v2.UserMessage(message_id=id_, content=content):
+                key, is_whole = ("user", id_), isinstance(content, Sequence)
+            case v2.AgentMessage(message_id=id_, content=content):
+                key, is_whole = ("agent", id_), isinstance(content, Sequence)
+            case v2.AgentThought(message_id=id_, content=content):
+                key, is_whole = ("thought", id_), isinstance(content, Sequence)
+            case v2.ToolCallSessionUpdate(tool_call_id=id_, content=content):
+                key, is_whole = ("tool", id_), isinstance(content, Sequence)
+            case v2.TerminalUpdate(terminal_id=id_, output=output):
+                key, is_whole = ("terminal", id_), isinstance(output, v2.TerminalOutput)
+            case v2.UserMessageChunk(message_id=id_, content=block):
+                key, is_whole = ("user", id_), False
+                whole = v2.UserMessage(message_id=id_, content=[block])
+            case v2.AgentMessageChunk(message_id=id_, content=block):
+                key, is_whole = ("agent", id_), False
+                whole = v2.AgentMessage(message_id=id_, content=[block])
+            case v2.AgentThoughtChunk(message_id=id_, content=block):
+                key, is_whole = ("thought", id_), False
+                whole = v2.AgentThought(message_id=id_, content=[block])
+            case v2.ToolCallContentChunk(tool_call_id=id_, content=item):
+                key, is_whole = ("tool", id_), False
+                whole = v2.ToolCallSessionUpdate(tool_call_id=id_, content=[item])
+            case v2.TerminalOutputChunk(terminal_id=id_, data=data):
+                key, is_whole = ("terminal", id_), False
+                whole = v2.TerminalUpdate(terminal_id=id_, output=v2.TerminalOutput(data=data))
+            case _:
+                yield notification
+                continue
+        entity = (session_id, *key)
+        if whole is not None and entity not in known:
+            known.add(entity)
+            yield v2.UpdateSessionNotification(session_id=session_id, update=whole)
+            continue
+        if is_whole:
+            known.add(entity)
+        yield notification
 
 
 @dataclass
@@ -98,16 +156,17 @@ def _message_updates(
     # A user prompt next to tool returns is the tools' content (pydantic-ai's
     # ``ToolReturn.content``), with the messages the user sent mid-turn in it
     returns_tools = _returns_tools(message)
+    if not returns_tools and (prompt := _prompt_blocks(message)):
+        yield v2.UserMessage(message_id=ids.user, content=prompt)
     for part in message.parts:
         match part:
             case UserPromptPart(content=content) if returns_tools:
                 items = [content] if isinstance(content, str) else content
-                for text in _steered_messages(items):
-                    yield v2.UserMessageChunk(
-                        message_id=ids.user, content=v2.TextContent(text=text)
-                    )
+                for text in _steered_messages(items):  # Each was a message of its own
+                    content_blocks = [v2.TextContent(text=text)]
+                    yield v2.UserMessage(message_id=str(uuid4()), content=content_blocks)
 
-            case UserPromptPart(content=str(content)) if is_injected(content):
+            case UserPromptPart():  # Above
                 pass
 
             case TextPart(content=content):
@@ -153,15 +212,6 @@ def _message_updates(
             case FilePart():
                 pass
 
-            case UserPromptPart(content=str(content)):
-                yield v2.UserMessageChunk(message_id=ids.user, content=v2.TextContent(text=content))
-
-            case UserPromptPart(content=content):
-                # Without the context agentpool added (rules, staged content)
-                user_items = [c for c in content if not is_injected(c)]
-                for block in to_acp_content_blocks(user_items):
-                    yield v2.UserMessageChunk(message_id=ids.user, content=block)
-
             case (
                 ToolReturnPart(content=content, tool_name=tool_name, tool_call_id=tool_call_id)
                 | NativeToolReturnPart(
@@ -203,6 +253,15 @@ def _message_updates(
                 pass
             case _ as unreachable:
                 assert_never(unreachable)
+
+
+def _prompt_blocks(message: ModelMessage) -> list[v2.ContentBlock]:
+    """What the user wrote, without the context agentpool added (rules, staged content)."""
+    items: list[UserContent] = []
+    for part in message.parts:
+        if isinstance(part, UserPromptPart):
+            items += [part.content] if isinstance(part.content, str) else part.content
+    return to_acp_content_blocks([item for item in items if not is_injected(item)])
 
 
 _STEERED = re.compile(r"<injected-context>\n(.*?)\n</injected-context>", re.DOTALL)
