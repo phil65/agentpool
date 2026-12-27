@@ -5,9 +5,11 @@ from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
+from aclientp.exceptions import RequestError
 from aclientp.schema import v2
 import anyio
 import httpx2
+import pytest
 
 from agentpool import AgentPool
 from agentpool.agents.events import StreamCompleteEvent
@@ -23,8 +25,6 @@ from tests.agents.opencode_v2_agent.test_opencode_v2_agent import _FakeV2Server
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
     from pathlib import Path
-
-    import pytest
 
     from agentpool.agents.base_agent import BaseAgent
     from agentpool.sessions import SessionData
@@ -170,13 +170,6 @@ async def test_replay_has_the_turns_other_clients_ran() -> None:
         texts = ("asked first", "answered first", "asked elsewhere", "answered elsewhere")
         assert [text for text in texts if text in replayed] == list(texts)
 
-        def fetched() -> int:
-            return [path for _, path, _ in server.calls].count("/api/session/ses_user/message")
-
-        before = fetched()
-        await acp.resume_session(resume)  # Up to date: not fetched again
-        assert fetched() == before
-
 
 async def test_history_stays_when_our_turn_starts_meanwhile() -> None:
     server = _SharedServer()
@@ -192,39 +185,38 @@ async def test_history_stays_when_our_turn_starts_meanwhile() -> None:
 
 
 async def test_turns_missed_while_disconnected_are_loaded() -> None:
-    """Also those run after the history was reloaded, before the event stream is back."""
+    """The history is reloaded each time: no event tells of what ran meanwhile."""
     server = _SharedServer()
     server.add_turn(1, "asked first", "answered first")
     async with _serving(server) as agent:
         assert await agent.load_session("ses_user") is not None
-        state = agent._states["ses_user"]
-        server.event_queue.put_nowait(None)  # The stream ends
-        async with asyncio.timeout(5):
-            while state.turns_elsewhere == 0:
-                await asyncio.sleep(0)
-            await agent.refresh_history(is_idle=lambda: True)
-            assert state.history_as_of == state.turns_elsewhere == 1
-            server.add_turn(2, "asked elsewhere", "answered elsewhere")
-            while state.turns_elsewhere == 1:
-                await asyncio.sleep(0.01)
+        server.add_turn(2, "asked elsewhere", "answered elsewhere")
         await agent.refresh_history(is_idle=lambda: True)
         assert agent.conversation.get_history()[-1].content == "answered elsewhere"
 
 
-async def test_a_cancelled_reload_is_made_up_for(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_slow_reload_does_not_undo_a_later_one(monkeypatch: pytest.MonkeyPatch) -> None:
     server = _SharedServer()
     server.add_turn(1, "asked first", "answered first")
     async with _serving(server) as agent:
         assert await agent.load_session("ses_user") is not None
-        await _external_turn(server, agent, "ses_user")
         client = agent._require_client()
+        load, may_answer = client.list_all_messages, asyncio.Event()
+
+        async def slow(session_id: str) -> list[Any]:
+            messages = await load(session_id)
+            await may_answer.wait()
+            return messages
+
         with monkeypatch.context() as patched:
-            patched.setattr(client, "list_all_messages", lambda _: asyncio.sleep(60))
-            loading = asyncio.create_task(agent.refresh_history(is_idle=lambda: True))
-            await asyncio.sleep(0)
-            loading.cancel()
-            await asyncio.wait([loading])
-        await agent.refresh_history(is_idle=lambda: True)
+            patched.setattr(client, "list_all_messages", slow)
+            first = asyncio.create_task(agent.refresh_history(is_idle=lambda: True))
+            await asyncio.sleep(0.05)
+        server.add_turn(2, "asked elsewhere", "answered elsewhere")
+        second = asyncio.create_task(agent.refresh_history(is_idle=lambda: True))
+        await asyncio.sleep(0.05)
+        may_answer.set()
+        await asyncio.gather(first, second)
         assert agent.conversation.get_history()[-1].content == "answered elsewhere"
 
 
@@ -251,24 +243,71 @@ async def test_deleting_an_acp_session_deletes_the_made_one() -> None:
 
 
 async def test_deleting_an_acp_session_keeps_its_fork() -> None:
-    """A fork is a session of its own, a subagent's session goes with its parent."""
+    """A fork is a session of its own, the subagents' sessions go with their parent."""
+    server = _SharedServer()
+    async with _serving(server) as agent:
+        assert agent.agent_pool is not None
+        sessions = agent.agent_pool.sessions
+        acp, _ = await _acp(agent)
+        created = await acp.new_session(v2.NewSessionRequest(cwd="/work"))
+        assert await _server_session(agent, created.session_id) == "ses_made"
+        parent = sessions.get(created.session_id)
+        assert parent is not None
+        task = sessions.register(parent.child("oc"))
+        assert await _server_session(agent, task.session_id) == "ses_made1"
+        nested = sessions.register(task.child("oc", fork_history=True))
+        assert await _server_session(agent, nested.session_id) == "ses_made2"
+        fork = await agent.fork_session(session=parent)  # Not open on the ACP server yet
+        await acp.delete_session(v2.DeleteSessionRequest(session_id=created.session_id))
+        assert list(server.sessions) == ["ses_user", "ses_fork"]
+        assert sessions.list_sessions() == [fork]
+        stored = await agent.agent_pool.storage.list_session_ids()
+        assert not {parent.session_id, task.session_id, nested.session_id} & set(stored)
+
+
+async def test_closing_an_acp_session_keeps_its_fork_open() -> None:
     server = _SharedServer()
     async with _serving(server) as agent:
         assert agent.agent_pool is not None
         acp, _ = await _acp(agent)
         created = await acp.new_session(v2.NewSessionRequest(cwd="/work"))
-        assert await _server_session(agent, created.session_id) == "ses_made"
-        parent = agent.agent_pool.sessions.get(created.session_id)
-        assert parent is not None
-        task = agent.agent_pool.sessions.register(parent.child("oc"))
-        assert await _server_session(agent, task.session_id) == "ses_made1"
+        await _server_session(agent, created.session_id)
         fork = v2.ForkSessionRequest(session_id=created.session_id, cwd="/work")
         forked = await acp.fork_session(fork)
-        assert "ses_fork" in server.sessions
-        await acp.delete_session(v2.DeleteSessionRequest(session_id=created.session_id))
-        assert list(server.sessions) == ["ses_user", "ses_fork"]
+        await acp.close_session(v2.CloseSessionRequest(session_id=created.session_id))
+        assert forked.session_id in agent.agent_pool.sessions
+        assert agent._live_state("ses_fork") is not None
         await acp.delete_session(v2.DeleteSessionRequest(session_id=forked.session_id))
-        assert list(server.sessions) == ["ses_user"]
+        assert list(server.sessions) == ["ses_user", "ses_made"]
+
+
+async def test_a_session_being_deleted_is_not_opened(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _serving(_SharedServer()) as agent:
+        assert agent.agent_pool is not None
+        storage = agent.agent_pool.storage
+        acp, _ = await _acp(agent)
+        created = await acp.new_session(v2.NewSessionRequest(cwd="/work"))
+        await _server_session(agent, created.session_id)
+        deleting, may_delete = asyncio.Event(), asyncio.Event()
+        delete = storage.delete_session
+
+        async def slow(session_id: str) -> bool:
+            deleting.set()
+            await may_delete.wait()
+            return await delete(session_id)
+
+        monkeypatch.setattr(storage, "delete_session", slow)
+        request = v2.DeleteSessionRequest(session_id=created.session_id)
+        deleted = asyncio.create_task(acp.delete_session(request))
+        await deleting.wait()
+        resume = v2.ResumeSessionRequest(session_id=created.session_id, cwd="/work")
+        resumed = asyncio.create_task(acp.resume_session(resume))
+        await asyncio.wait([resumed], timeout=0.2)
+        may_delete.set()
+        await deleted
+        with pytest.raises(RequestError):
+            await resumed
+        assert acp.session_manager.get_session(created.session_id) is None
 
 
 async def test_a_deleted_session_cannot_be_reopened_while_the_server_deletes_its_own(

@@ -72,7 +72,5 @@ class V2SessionState:
     inbox: V2Inbox = field(default_factory=V2Inbox)
     idle: IdleTurn | None = None
     """The turn another client drives on it, if one runs."""
-    turns_elsewhere: int = 0
-    """Counts up whenever another client may have run a turn our history of it lacks."""
-    history_as_of: int = 0
-    """``turns_elsewhere`` when the history was last loaded from the server."""
+    reloading: asyncio.Lock = field(default_factory=asyncio.Lock)
+    """Held while its history is reloaded: the reload that started last wins."""

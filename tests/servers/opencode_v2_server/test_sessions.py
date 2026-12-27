@@ -1,5 +1,6 @@
 """End-to-end tests of the OpenCode V2 session API against TestModel agents."""
 
+import asyncio
 from datetime import UTC, datetime
 import json
 from typing import TYPE_CHECKING, Any
@@ -538,6 +539,29 @@ async def test_machines_are_forbidden(client: AsyncClient) -> None:
         response = await client.request(method, path)
         assert response.status_code == 403
         assert response.json()["_tag"] == "ForbiddenError"
+
+
+async def test_a_session_being_deleted_is_not_loaded_again(
+    client: AsyncClient, state: ServerState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sid = await create_session(client)
+    deleting, may_delete = asyncio.Event(), asyncio.Event()
+    delete = state.store.delete
+
+    async def slow(session_id: str) -> None:
+        deleting.set()
+        await may_delete.wait()
+        await delete(session_id)
+
+    monkeypatch.setattr(state.store, "delete", slow)
+    deleted = asyncio.create_task(state.delete_session(sid))
+    await deleting.wait()
+    found = asyncio.create_task(state.find_session(sid))
+    await asyncio.wait([found], timeout=0.1)
+    may_delete.set()
+    await deleted
+    assert await found is None
+    assert sid not in state.sessions
 
 
 async def test_delete_session_with_a_parent_cycle(client: AsyncClient, state: ServerState) -> None:

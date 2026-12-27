@@ -80,6 +80,11 @@ class Session:
         self.overrides = overrides if overrides is not None else SessionOverrides()
         self.cost = Decimal(0)
         """Cost of the session's turns in this process so far (USD), across agent runtimes."""
+        self.is_task = False
+        """Whether it was made for a task of its parent, and goes with it.
+
+        A fork has a parent, too, but is a session of its own. So is a restored session:
+        what is stored doesn't tell the two apart."""
 
     @classmethod
     def create(
@@ -105,7 +110,9 @@ class Session:
             metadata=dict(metadata or {}),
         )
         history = MessageHistory(storage=storage, messages=list(messages) if messages else None)
-        return cls(data, history=history, overrides=overrides, storage=storage)
+        session = cls(data, history=history, overrides=overrides, storage=storage)
+        session.is_task = parent_id is not None
+        return session
 
     @classmethod
     def from_session_data(
@@ -213,7 +220,7 @@ class Session:
             )
             for m in copied
         ]
-        return Session.create(
+        forked = Session.create(
             agent_name=agent_name or self.agent_name,
             session_id=new_sid,
             parent_id=self.session_id,
@@ -224,6 +231,8 @@ class Session:
             overrides=self.overrides.model_copy(deep=True),
             metadata={k: v for k, v in self.data.metadata.items() if k != "overrides"},
         )
+        forked.is_task = False
+        return forked
 
     def child(
         self,
@@ -245,6 +254,7 @@ class Session:
         """
         if fork_history:
             forked = self.fork(agent_name=agent_name, session_id=session_id)
+            forked.is_task = True
             updates: dict[str, Any] = {}
             if cwd is not None:
                 updates["cwd"] = cwd
@@ -449,20 +459,25 @@ class SessionRegistry:
         return self.register(child)
 
     def children_of(self, parent_id: str) -> list[Session]:
-        """Return all registered sessions whose ``parent_id`` matches ``parent_id``."""
+        """Return all registered sessions whose ``parent_id`` matches (tasks and forks)."""
         return [s for s in self._sessions.values() if s.parent_id == parent_id]
+
+    def tasks_of(self, session_id: str) -> list[Session]:
+        """The sessions of the tasks (subagents) ``session_id`` started, and of theirs."""
+        tasks = [child for child in self.children_of(session_id) if child.is_task]
+        return tasks + [nested for task in tasks for nested in self.tasks_of(task.session_id)]
 
     def list_sessions(self) -> list[Session]:
         """Return all registered sessions."""
         return list(self._sessions.values())
 
     def remove(self, session_id: str) -> Session | None:
-        """Remove and return a session, with its child sessions, if present.
+        """Remove and return a session, with its tasks' sessions, if present.
 
-        Child sessions (subagent tasks) can only be continued from their parent.
+        These can only be continued from their parent. Forks of it stay.
         """
-        for child in self.children_of(session_id):
-            self.remove(child.session_id)
+        for task in self.tasks_of(session_id):
+            self._sessions.pop(task.session_id, None)
         return self._sessions.pop(session_id, None)
 
     def __contains__(self, session_id: object) -> bool:

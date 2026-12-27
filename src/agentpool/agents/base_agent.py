@@ -2034,7 +2034,7 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         """
 
     async def refresh_history(self, *, is_idle: Callable[[], bool]) -> None:
-        """Reload the history of the session acting if others drove its backend session.
+        """Reload the history of the session acting from its backend session.
 
         For agents whose backend other clients can use beside agentpool (OpenCode): turns
         run there are not in the history. Servers call this between turns, before they
