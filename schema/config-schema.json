@@ -16110,29 +16110,19 @@
           "type": "string"
         },
         "format": {
-          "anyOf": [
-            {
-              "enum": [
-                "yaml",
-                "toml",
-                "json",
-                "ini",
-                "toon"
-              ],
-              "type": "string"
-            },
-            {
-              "const": "auto",
-              "type": "string"
-            }
-          ],
           "default": "auto",
-          "description": "Storage format (auto=detect from extension)",
+          "description": "Storage format: YAML or JSON (auto=detect from extension)",
+          "enum": [
+            "auto",
+            "yaml",
+            "json"
+          ],
           "examples": [
             "auto",
             "yaml"
           ],
-          "title": "Storage format"
+          "title": "Storage format",
+          "type": "string"
         },
         "encoding": {
           "default": "utf-8",

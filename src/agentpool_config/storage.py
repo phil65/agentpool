@@ -152,8 +152,11 @@ class FileStorageConfig(BaseStorageProviderConfig):
     @model_validator(mode="after")
     def validate_extension(self) -> Self:
         """Reject a path whose extension selects a format which cannot hold the data."""
+        from yamling.consts import FORMAT_MAPPING
+
         suffix = PurePath(self.path).suffix.lower()
-        if self.format == "auto" and suffix in {".toml", ".ini", ".toon"}:
+        detected = "toon" if suffix == ".toon" else FORMAT_MAPPING.get(suffix)
+        if self.format == "auto" and detected in {"toml", "ini", "toon"}:
             msg = f"File storage supports only YAML and JSON, not {suffix!r} files"
             raise ValueError(msg)
         return self
