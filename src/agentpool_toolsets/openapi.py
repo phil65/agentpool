@@ -1,6 +1,9 @@
 """OpenAPI toolset provider."""
 
+from collections import Counter
+import hashlib
 import inspect
+import re
 from typing import TYPE_CHECKING, Any
 
 from schemez.openapi.callable_factory import OpenAPICallableFactory
@@ -12,7 +15,7 @@ from agentpool.resource_providers import ResourceProvider
 
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Sequence
     from types import TracebackType
 
     import httpx2
@@ -22,6 +25,26 @@ if TYPE_CHECKING:
     from agentpool.tools.base import Tool
 
 logger = get_logger(__name__)
+
+# What OpenAI's API accepts as the name of a function
+_NOT_IN_TOOL_NAMES = re.compile(r"[^a-zA-Z0-9_-]")
+_MAX_TOOL_NAME_LENGTH = 64
+
+
+def _tool_names(operation_ids: Iterable[str]) -> dict[str, str]:
+    """Names for the operations that model APIs accept, by operation id.
+
+    An id that is allowed stays as it is. A name that was shortened, or that several ids
+    lead to, ends in a hash of the id, so it doesn't depend on the order in the spec.
+    """
+    names = {op_id: _NOT_IN_TOOL_NAMES.sub("_", op_id) for op_id in operation_ids}
+    uses = Counter(names.values())
+    for op_id, name in names.items():
+        too_long = len(name) > _MAX_TOOL_NAME_LENGTH
+        if too_long or (name != op_id and uses[name] > 1):
+            suffix = "_" + hashlib.sha256(op_id.encode()).hexdigest()[:8]
+            names[op_id] = name[: _MAX_TOOL_NAME_LENGTH - len(suffix)] + suffix
+    return names
 
 
 def _without_refs(schema: Any) -> Any:
@@ -92,14 +115,16 @@ class OpenAPITools(ResourceProvider):
             return []
 
         tools = []
+        names = _tool_names(self._operations)
         for op_id, config in self._operations.items():
             method = self._factory.create_callable(op_id, config)
             # The callable only takes **kwargs, so its signature can't describe them
             tool = self.create_tool(
                 method,
                 metadata={"operation": op_id},
+                name_override=names[op_id],
                 schema_override={
-                    "name": op_id,
+                    "name": names[op_id],
                     "description": inspect.getdoc(method) or "",
                     "parameters": _parameters_schema(config["parameters"]),
                 },
