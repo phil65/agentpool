@@ -83,6 +83,32 @@ async def test_changes_start_from_what_is_stored(config: FileStorageConfig) -> N
         assert await a.get_session_counts() == (0, 0)
 
 
+async def test_a_change_that_could_not_be_stored_is_forgotten(
+    config: FileStorageConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The next one starts from the file again, not from half of the failed one."""
+
+    def full(*args: object) -> None:
+        raise OSError("No space left on device")
+
+    async with FileProvider(config) as provider:
+        await _log(provider, "one")
+        with monkeypatch.context() as patch:
+            patch.setattr("agentpool_storage.file_provider.provider.atomic_write_text", full)
+            with pytest.raises(OSError, match="No space"):
+                await provider.reset()
+        await _log(provider, "two")
+        assert await _contents(FileProvider(config)) == ["one", "two"]
+
+
+@pytest.mark.parametrize("protocol", ["file", "local", "memory"])
+async def test_paths_with_a_protocol(tmp_path: Path, protocol: str) -> None:
+    config = FileStorageConfig(path=f"{protocol}://{tmp_path.as_posix()}/history.json")
+    await _log(FileProvider(config), "one")
+    await _log(FileProvider(config), "two")
+    assert await _contents(FileProvider(config)) == ["one", "two"]
+
+
 async def test_processes_writing_at_once_lose_nothing(tmp_path: Path) -> None:
     path = str(tmp_path / "history.json")
     processes = [

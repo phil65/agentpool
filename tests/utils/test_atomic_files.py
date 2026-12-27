@@ -71,12 +71,16 @@ def test_file_lock_without_a_local_file() -> None:
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions and links")
-def test_atomic_write_keeps_permissions_and_links(tmp_path: Path) -> None:
+@pytest.mark.parametrize("protocol", ["", "file://"])
+@pytest.mark.parametrize("mode", [0o600, 0o444])
+def test_atomic_write_keeps_permissions_and_links(tmp_path: Path, protocol: str, mode: int) -> None:
     path = tmp_path / "state.json"
-    path.touch(mode=0o600)
+    path.touch()
+    path.chmod(mode)
     link = tmp_path / "link.json"
     link.symlink_to(path)
-    atomic_write_text(to_upath(link), "new")
+    atomic_write_text(to_upath(f"{protocol}{link}"), "new")
     assert link.is_symlink()
     assert path.read_text() == "new"
-    assert path.stat().st_mode & 0o777 == 0o600
+    assert path.stat().st_mode & 0o777 == mode
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["link.json", "state.json"]

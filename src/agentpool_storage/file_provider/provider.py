@@ -140,7 +140,8 @@ class FileProvider(StorageProvider):
         self.encoding = config.encoding
         self._data: StorageData = _empty()
         self._version: tuple[int, ...] | None = None
-        """The version of the file `_data` was read from or written to (None: no file)."""
+        """The version of the file `_data` was read from or written to (None: no file, `()`:
+        `_data` is not what is stored)."""
         self._refresh()
 
     def _file_version(self) -> tuple[int, ...] | None:
@@ -184,16 +185,22 @@ class FileProvider(StorageProvider):
         """
         with file_lock(self.path):
             self._load()
-            yield
+            try:
+                yield
+            except BaseException:  # The change was not stored: read the file again
+                self._version = ()
+                raise
 
     def _save(self) -> None:
         """Save current data to file (in `_changing`)."""
         import yamling
         from yamling.consts import FORMAT_MAPPING
 
-        mode = self.format
-        if mode == "auto":
-            mode = FORMAT_MAPPING[self.path.suffix.lower()]
+        mode = (
+            FORMAT_MAPPING.get(self.path.suffix.lower()) if self.format == "auto" else self.format
+        )
+        if mode is None:
+            raise ValueError(f"Could not determine format from file extension: {self.path}")
         atomic_write_text(self.path, yamling.dump(self._data, mode))
         self._version = self._file_version()
 
