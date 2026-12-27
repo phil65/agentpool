@@ -34,7 +34,7 @@ dependencies = [
   "alembic>=1.16.5",
   "anyenv[httpx2]>=3.0.0",
   "bashkit>=0.1.11",
-  "clawd-code-sdk>=1.13.0",  # 1.13.0: CLI 2.1.357 (usage limit waits, forks keep all messages, a cancelled close stops the CLI)
+  "clawd-code-sdk>=1.16.1",  # 1.16.1: CLI 2.1.358, settings over stdin (needs CLI 2.1.327 or newer)
   # "clawd-code-sdk@git+https://github.com/phil65/claude-agent-sdk-python.git@efbaa798",
   "codexed>=1.15.0",  # 1.15.0: Codex 0.180, models named by oxmodel
   "croniter>=8.0.0",  # schedules; before 7 wrong around daylight saving changes
