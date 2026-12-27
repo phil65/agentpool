@@ -523,7 +523,7 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
                     if status in RUN_FINAL_STATUSES and not tracker.pending:
                         break
                     live_approvals = feed is not None and not feed.lost and provider is not None
-                    if read.thread.pending_request_count > 0:
+                    if read.thread.pending_request_count:
                         asked = await self._answer_questions(client, thread_id, provider, answered)
                         if not asked and not live_approvals and not told_approval:
                             told_approval = True

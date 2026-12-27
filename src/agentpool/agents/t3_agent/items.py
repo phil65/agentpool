@@ -65,7 +65,7 @@ class Item(Protocol):
     @property
     def type(self) -> str: ...
     @property
-    def status(self) -> str: ...
+    def status(self) -> str | None: ...
     @property
     def title(self) -> str | None: ...
     @property
@@ -81,7 +81,7 @@ class DatedItem(Item, Protocol):
     @property
     def updated_at(self) -> str: ...
     @property
-    def text_truncated(self) -> bool: ...
+    def text_truncated(self) -> bool | None: ...
     @property
     def next_text_offset(self) -> int | None: ...
 
@@ -90,7 +90,7 @@ class DatedItem(Item, Protocol):
 class _Seen:
     """What was reported for an item so far."""
 
-    status: str
+    status: str | None
     text: str
     part_index: int | None = None
     """Index of the text or thinking part, for message and reasoning items."""
