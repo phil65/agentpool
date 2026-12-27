@@ -828,7 +828,12 @@ def _find_original(msg: ModelMessage, originals: Sequence[ModelMessage], start: 
     for index in range(start, len(originals)):
         if originals[index] is msg:
             return index
-    match msg:
+    # Steps copy a message to change some of its parts, and keep the others
+    ids = {id(part) for part in msg.parts}
+    for index in range(start, len(originals)):
+        if any(id(part) in ids for part in originals[index].parts):
+            return index
+    match msg:  # All of its parts are changed
         case ModelResponse(timestamp=timestamp, provider_response_id=response_id):
             for index in range(start, len(originals)):
                 match originals[index]:
@@ -836,12 +841,6 @@ def _find_original(msg: ModelMessage, originals: Sequence[ModelMessage], start: 
                         response.timestamp == timestamp
                         and response.provider_response_id == response_id
                     ):
-                        return index
-        case ModelRequest(parts=parts):
-            ids = {id(part) for part in parts}
-            for index in range(start, len(originals)):
-                match originals[index]:
-                    case ModelRequest() as request if any(id(p) in ids for p in request.parts):
                         return index
     return None
 

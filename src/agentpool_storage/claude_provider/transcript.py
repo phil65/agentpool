@@ -125,7 +125,9 @@ def append_message(
     """
     with _append_lock:
         last = last_message_entry(path)
-        if last is not None and not is_ours(last) and message.metadata.get("sdk_session_id"):
+        # (other backends, e.g. Codex, name their own session there)
+        by_cli = message.metadata.get("sdk_session_id") == session_id
+        if by_cli and last is not None and not is_ours(last):
             return
         entries = message_entries(message, session_id, cwd, after=last)
         if last is not None:

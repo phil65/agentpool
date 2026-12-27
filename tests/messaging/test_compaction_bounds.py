@@ -179,6 +179,19 @@ async def test_compaction_keeps_what_the_session_used(
     assert before[-1].usage.details == {"x": 1}
 
 
+async def test_compaction_tells_answers_of_the_same_time_apart() -> None:
+    history = MessageHistory(messages=[m for i in range(3) for m in _exchange(i)])
+    when = datetime(2026, 1, 1, tzinfo=UTC)
+    for message in history.get_history():
+        message.messages = [replace(m, timestamp=when) for m in message.messages]
+    steps: list[CompactionStep] = [
+        TruncateTextParts(),
+        KeepLastMessages(count=1, count_pairs=False),
+    ]
+    await compact_conversation(CompactionPipeline(steps=steps), history)
+    assert [m.content for m in history.get_history()] == ["the answer 2"]
+
+
 async def test_compaction_keeps_the_answers_of_a_tool_loop_together() -> None:
     history = MessageHistory()
     messages = [replace(m) for m in _messages(4)]

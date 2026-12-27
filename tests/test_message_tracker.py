@@ -158,5 +158,27 @@ async def test_message_flow_tracker_nested():
             assert sorted(connections) == ["agent1-->team"]
 
 
+async def test_direct_run_of_a_target_is_a_conversation_of_its_own():
+    """A chain is followed from any of its answers, apart from the nodes' other runs."""
+    async with AgentPool() as pool:
+        agent1 = Agent("agent1", model="test")
+        await pool.add_agent(agent1)
+        agent2 = Agent("agent2", model="test")
+        await pool.add_agent(agent2)
+        agent3 = Agent("agent3", model="test")
+        await pool.add_agent(agent3)
+        agent1 >> agent2 >> agent3
+        async with pool.track_message_flow() as tracker:
+            chained = await agent1.run("test")
+            answer = agent3.conversation.chat_messages[-1]
+            direct = await agent2.run("not from agent1")
+
+            for message in (chained, answer):
+                connections = tracker.visualize(message).replace(" ", "").split("\n")[1:]
+                assert sorted(connections) == ["agent1-->agent2", "agent2-->agent3"]
+            connections = tracker.visualize(direct).replace(" ", "").split("\n")[1:]
+            assert connections == ["agent2-->agent3"]
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-vv"])

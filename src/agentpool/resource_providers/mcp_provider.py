@@ -192,7 +192,10 @@ class MCPResourceProvider(ResourceProvider):
             first = not self._attempted.is_set()
             self._attempted.set()
             if first or self.client.connected:  # What it offers is gone, or back
-                await self._announce_changes()
+                try:
+                    await self._announce_changes()
+                except Exception:  # Of a subscriber: must not end the attempts
+                    logger.exception("Failed to announce MCP changes", server=self.name)
 
     async def _stop_recovery(self) -> None:
         task, self._recovery = self._recovery, None
@@ -318,12 +321,16 @@ class MCPResourceProvider(ResourceProvider):
             logger.exception(msg, exc_info=e)
             raise RuntimeError(msg) from e
 
+    def _drop_tools_cache(self) -> None:
+        """Forget the tools, but not which of them are disabled."""
+        if self._tools_cache is not None:
+            self._saved_enabled_states |= {t.name: t.enabled for t in self._tools_cache}
+        self._tools_cache = None
+
     async def _on_tools_changed(self, _meta: dict[str, Any]) -> None:
         """Callback when tools change on the MCP server."""
         logger.info("MCP tool list changed, refreshing provider cache")
-        if self._tools_cache is not None:
-            self._saved_enabled_states = {t.name: t.enabled for t in self._tools_cache}
-        self._tools_cache = None
+        self._drop_tools_cache()
         # Notify subscribers via signal
         await self.tools_changed.emit(self.create_change_event("tools"))
 
@@ -351,7 +358,7 @@ class MCPResourceProvider(ResourceProvider):
         if not self.enabled:
             self._tools_cache = []
             return
-        self._tools_cache = None
+        self._drop_tools_cache()
         tools = await self._ask("tools", lambda client: client.list_tools())
         if tools is None:
             return
