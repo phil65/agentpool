@@ -451,15 +451,6 @@ wheels = [
 ]
 
 [[package]]
-name = "aioitertools"
-version = "0.13.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/fd/3c/53c4a17a05fb9ea2313ee1777ff53f5e001aefd5cc85aa2f4c2d982e1e38/aioitertools-0.13.0.tar.gz", hash = "sha256:620bd241acc0bbb9ec819f1ab215866871b4bbd1f73836a55f799200ee86950c", size = 19322, upload-time = "2025-11-06T22:17:07.609Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/10/a1/510b0a7fadc6f43a6ce50152e69dbd86415240835868bb0bd9b5b88b1e06/aioitertools-0.13.0-py3-none-any.whl", hash = "sha256:0be0292b856f08dfac90e31f4739432f4cb6d7520ab9eb73e143f4f2fa5259be", size = 24182, upload-time = "2025-11-06T22:17:06.502Z" },
-]
-
-[[package]]
 name = "aiosignal"
 version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
@@ -555,18 +546,17 @@ wheels = [
 
 [[package]]
 name = "anyenv"
-version = "4.2.2"
+version = "5.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "aioitertools" },
     { name = "anyio" },
     { name = "appdirs" },
     { name = "tomli-w" },
     { name = "universal-pathlib" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ef/8e/3232abea4955b669208e981ca8927bd22396f1476e250c84cc58c6312092/anyenv-4.2.2.tar.gz", hash = "sha256:d04c99f476cf16e12083e269e36d5fdf33504e0d722c060778acee37e1bbf39e", size = 121973, upload-time = "2026-12-17T03:51:37.079Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/61/f8/3349c10d255e91fe06134544dae0c433620fddc61a91a42985e9ac4abe0c/anyenv-5.0.0.tar.gz", hash = "sha256:988f69fb24cc105a2d518f3c60998c941ccdf11a8a449c4d129cb74453efcd78", size = 122099, upload-time = "2026-12-27T05:53:42.29Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/bd/d1/9a54dcec75d827304c8414972256eb149c2172ab70ddd18ca32d492c8988/anyenv-4.2.2-py3-none-any.whl", hash = "sha256:92434c3ffe675d5a102c3d76617d20b9a6f6628c6ecc917a5213a736dcebfc8d", size = 170975, upload-time = "2026-12-17T03:51:35.667Z" },
+    { url = "https://files.pythonhosted.org/packages/89/7c/311be7cd71686403f5a53a70e0599b1dc54c570b7d3dfafb3ba3c80c2a5e/anyenv-5.0.0-py3-none-any.whl", hash = "sha256:6766650c9c8cf5a25a865db1f4ec2ef85249acd9bbf0dec3195c7b7233764d5e", size = 164626, upload-time = "2026-12-27T05:53:41.002Z" },
 ]
 
 [package.optional-dependencies]
