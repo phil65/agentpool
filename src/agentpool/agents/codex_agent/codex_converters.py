@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, assert_never, overload
 
+from codexed.helpers import kebab_to_camel
 from codexed.models import (
     ThreadItemAgentMessage,
     ThreadItemCollabAgentToolCall,
@@ -22,6 +23,8 @@ from codexed.models import (
     ThreadItemUserMessage,
     ThreadItemWebSearch,
 )
+from codexed.models.v2_protocol import SandboxPolicy
+from pydantic import TypeAdapter
 from pydantic_ai import (
     AudioUrl,
     BinaryContent,
@@ -43,6 +46,7 @@ from pydantic_ai import (
 )
 
 from agentpool.agents.backend_position import BackendPosition
+from agentpool.agents.codex_agent.own_turns import is_spoken, user_text
 from agentpool.messaging import ChatMessage
 from agentpool.sessions import SessionData
 from agentpool.utils.pydantic_ai_helpers import get_builtin_tool_parts
@@ -51,6 +55,7 @@ from agentpool.utils.pydantic_ai_helpers import get_builtin_tool_parts
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
 
+    from codexed import SandboxMode
     from codexed.models import (
         ApprovalDecision,
         CollabAgentTool,
@@ -229,6 +234,14 @@ def to_finish_reason(status: TurnStatus) -> FinishReason:
             return "error"
         case "inProgress":
             return "stop"
+
+
+def to_sandbox_policy(mode: SandboxMode) -> SandboxPolicy:
+    """The sandbox policy ``mode`` stands for (with Codex's defaults)."""
+    policy: SandboxPolicy = TypeAdapter(SandboxPolicy).validate_python({
+        "type": kebab_to_camel(mode)
+    })
+    return policy
 
 
 def to_run_usage(usage: TokenUsageBreakdown) -> RunUsage:
@@ -693,6 +706,9 @@ def _turn_to_chat_messages(  # noqa: PLR0915
 
     for item in turn.items:
         match item:
+            case ThreadItemUserMessage() if is_spoken(item):
+                if text := user_text(item):
+                    user_content.append(text)
             case ThreadItemUserMessage(content=msg_content):
                 user_content.extend(_user_input_to_content(i) for i in msg_content)
             case ThreadItemFunctionCallOutput(
@@ -826,17 +842,15 @@ def _turn_to_chat_messages(  # noqa: PLR0915
             case _ as unreachable:
                 assert_never(unreachable)
 
-    # Validate user content exists
-    if not user_content:
-        return []  # Skip turns with no user content
     result: list[ChatMessage[Any]] = []
-    user_msg = ChatMessage[list[UserContent]](
-        content=user_content,
-        role="user",
-        message_id=f"{turn.id}-user",
-        messages=[ModelRequest(parts=[UserPromptPart(content=user_content)])],
-    )
-    result.append(user_msg)
+    if user_content:  # Codex goes on with a goal without any
+        user_msg = ChatMessage[list[UserContent]](
+            content=user_content,
+            role="user",
+            message_id=f"{turn.id}-user",
+            messages=[ModelRequest(parts=[UserPromptPart(content=user_content)])],
+        )
+        result.append(user_msg)
 
     # Create assistant message only if there are assistant responses
     if assistant_responses:
@@ -857,8 +871,9 @@ def turns_to_chat_messages(
 ) -> list[ChatMessage[list[UserContent]]]:
     """Convert Codex turns to ChatMessage list for session loading.
 
-    Each turn produces one or two ChatMessages:
-    - User message with content as list[UserContent] (proper types for images etc.)
+    Each turn that shows something produces one or two ChatMessages:
+    - User message (if present: a turn Codex started itself may have none) with content as
+      list[UserContent] (proper types for images etc.)
     - Assistant message (if present) with content as display text, plus messages field
       containing the full ModelMessage structure. Each ThreadItem becomes one
       "conversational beat" (one ModelResponse in the messages list).

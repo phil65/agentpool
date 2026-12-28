@@ -114,6 +114,9 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
   with per-turn message IDs (a user's prompt keeps its own), followed by `ReplayComplete` on
   `session/resume` with `replayFrom`. `whole_first` sets each replayed message, tool call and
   terminal as a whole before chunks append to it.
+- `realtime.py`: `SessionRealtime` — a session's voice call, as the extension
+  `_agentpool/realtime/*` (methods and events: the module's docstring). WebRTC signaling
+  only; the audio never passes the server.
 - `input_provider.py`: `ACPInputProvider` — v2 `session/request_permission` and
   `elicitation/create` / `elicitation/complete` (with permission-option fallbacks when a
   client does not advertise elicitation capabilities or the schema uses unsupported nested
@@ -182,6 +185,11 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
     non-empty, `codex-rs` (`on_task_finished`) still records the steer as a
     `ThreadItemUserMessage` in its rollout without answering it; the server counts that as
     inserted so the ACP transcript matches Codex's own.
+- **Turns the backend starts itself:** an agent runs them through the session's runtime and
+  reports them as `BackgroundEvent(own_turn=True)` (Codex: a goal, what the user says in a
+  call). The session gives them its turn slot (`_on_own_turn_event`): `running` → `idle`,
+  prompts steer or queue, `session/cancel` interrupts, a client that attaches gets what it
+  missed.
 - **Disconnects (detached sessions, `DETACHED_SESSIONS.md`):** a connection that ends
   detaches from its sessions; nothing is cancelled. A running turn finishes and is
   stored, queued prompts run after it, its updates are buffered. A permission request or

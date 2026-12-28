@@ -29,6 +29,7 @@ from agentpool.agents.exceptions import UnknownCategoryError, UnknownModeError
 from agentpool.log import get_logger
 from agentpool.sessions.environment import use_session_environment
 from agentpool.utils.tasks import TaskManager
+from agentpool_server.acp_server import realtime
 from agentpool_server.acp_server.converters import (
     given,
     system_prompt_text,
@@ -358,6 +359,7 @@ class AgentPoolACPAgent(V2Agent):
                 auth=v2.AgentAuthCapabilities(status=v2.AuthStatusCapabilities()),
                 # The default agent's account (Claude Code, Codex, a nested ACP agent, ...)
                 quota=v2.QuotaCapabilities() if reports_quota else MISSING,
+                field_meta=given(realtime.realtime_meta(capabilities)),
             ),
         )
 
@@ -404,8 +406,20 @@ class AgentPoolACPAgent(V2Agent):
         await self.mcp_caller.handle_notification(self.conn, params)
 
     async def ext_method(self, method: str, params: Any) -> Any:
-        """No extension methods are implemented."""
-        raise RequestError.method_not_found(method)
+        """Voice calls (see ``realtime``); no other extension methods are implemented."""
+        self._require_initialized()
+        match method:
+            case realtime.START:
+                start = realtime.parse_params(realtime.StartRealtimeParams, params)
+                session = self._require_session(start.session_id)
+                answer = await session.realtime.start(self, start.sdp)
+                return {"sdp": answer}
+            case realtime.STOP:
+                stop = realtime.parse_params(realtime.StopRealtimeParams, params)
+                await self._require_session(stop.session_id).realtime.stop()
+                return {}
+            case _:
+                raise RequestError.method_not_found(method)
 
     async def ext_notification(self, method: str, params: Any) -> None:
         """Unknown extension notifications are ignored, as the protocol requires."""

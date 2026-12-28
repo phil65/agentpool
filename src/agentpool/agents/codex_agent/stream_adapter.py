@@ -45,6 +45,7 @@ from agentpool.agents.codex_agent.codex_converters import (
     tool_start,
 )
 from agentpool.agents.codex_agent.notices import event_notice
+from agentpool.agents.codex_agent.own_turns import is_spoken, user_text
 from agentpool.agents.codex_agent.patches import applied_changes
 from agentpool.agents.events import (
     CompactionEvent,
@@ -56,6 +57,7 @@ from agentpool.agents.events import (
     TextContentItem,
     ToolCallCompleteEvent,
     ToolCallProgressEvent,
+    UserMessageEvent,
 )
 from agentpool.agents.prompt_injection import SteerHandle
 from agentpool.utils.streams.helpers import closing
@@ -94,8 +96,9 @@ class CodexStreamedResponse(StreamedResponse):
     _current_turn_id: str | None = None
     _pending_steers: deque[tuple[str, SteerHandle]] = field(default_factory=deque)
     """Steered messages submitted via ``turn/steer`` awaiting ``ThreadItemUserMessage``."""
-    _initial_user_seen: bool = False
-    """Whether the turn's initial prompt ``ThreadItemUserMessage`` has been observed."""
+    initial_user_seen: bool = False
+    """Whether the turn's initial prompt ``ThreadItemUserMessage`` has been observed, or
+    it has none (then the first one is a steer)."""
     interrupt: Callable[[str], Awaitable[Any]] | None = None
     """Sends ``turn/interrupt`` for a turn ID (the thread's ``turn_interrupt``)."""
     cwd: str | None = None
@@ -262,10 +265,16 @@ class CodexStreamedResponse(StreamedResponse):
                 for e in self._thinking(data.item_id, source, data.delta):
                     yield e
 
-            # User messages: skip the initial prompt; subsequent ones are steers
+            # User messages: skip the initial prompt; subsequent ones are steers. What the
+            # user says in a voice session comes from Codex, at any time
             case ItemStartedEvent(params=data) if isinstance(data.item, ThreadItemUserMessage):
-                if not self._initial_user_seen:
-                    self._initial_user_seen = True
+                if is_spoken(data.item):
+                    if text := user_text(data.item):
+                        for e in self.close_part():
+                            yield e
+                        yield UserMessageEvent(message_id=data.item.id, text=text)
+                elif not self.initial_user_seen:
+                    self.initial_user_seen = True
                 elif self._pending_steers:
                     text, handle = self._pending_steers.popleft()
                     handle.mark_inserted()

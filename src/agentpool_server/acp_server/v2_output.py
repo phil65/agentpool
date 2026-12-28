@@ -94,10 +94,15 @@ class V2SessionOutput:
         turn as an event end their stream normally (Claude Code API errors, Codex,
         T3, OpenCode V2, AG-UI, a nested ACP agent)."""
 
-    def new_turn(self) -> None:
-        """Start a new turn: direct text output gets a fresh message ID."""
+    def new_turn(self, *, keep_background: bool = False) -> None:
+        """Start a new turn: direct text output gets a fresh message ID.
+
+        Args:
+            keep_background: A background run goes on, the turn waits for it
+        """
         self._text_message_id = str(uuid.uuid4())
-        self._background = None
+        if not keep_background:
+            self._background = None
         self.run_error = None
 
     def _converter(self, **kwargs: Any) -> ACPEventConverter:

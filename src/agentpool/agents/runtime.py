@@ -141,6 +141,8 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
         """Held by the running (outermost) ``run_stream``: other runs of the session queue."""
         self.waiting = 0
         """Runs waiting for the running one (queued; they keep the runtime alive)."""
+        self._backend_turn: Any = None
+        """The turn of the backend's own the run is to follow (see ``take_backend_turn``)."""
         self._run_done: asyncio.Future[Turn[TResult] | None] | None = None
         """Resolved with the last turn when the running ``run_stream`` ends (for steering)."""
 
@@ -171,6 +173,7 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
         *prompts: PromptCompatible,
         mode: RunMode = "queue",
         record: RunRecord[TResult] | None = None,
+        backend_turn: Any = None,
         **kwargs: Any,
     ) -> AsyncIterator[RichAgentStreamEvent[TResult]]:
         """Run the prompts as this session's turn, then any queued during it.
@@ -184,6 +187,10 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
         running turn's final event once it ends (the answer that took the message in).
         Runs from inside the running turn (same context) run nested at once.
         ``record`` gets the turn this call ran (not another caller's), once it ended.
+
+        ``backend_turn`` is a turn the agent's backend started itself: ``prompts`` are what
+        it answers, and the agent follows it instead of starting one (see
+        :meth:`take_backend_turn`).
         """
         record = record if record is not None else RunRecord()
         # A nested self-call: don't wait for itself (``use_session`` alone is no turn)
@@ -203,6 +210,7 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
             await self._turn_lock.acquire()
         finally:
             self.waiting -= 1
+        self._backend_turn = backend_turn
         loop = asyncio.get_running_loop()
         done: asyncio.Future[Turn[TResult] | None] = loop.create_future()
         self._run_done = done
@@ -214,7 +222,13 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
             if not done.done():
                 done.set_result(self.last_turn)
             self._run_done = None
+            self._backend_turn = None
             self._turn_lock.release()
+
+    def take_backend_turn(self) -> Any:
+        """The turn of the backend's own to follow now, for the agent (once; else None)."""
+        turn, self._backend_turn = self._backend_turn, None
+        return turn
 
     @asynccontextmanager
     async def no_turn(self) -> AsyncGenerator[None]:
@@ -544,8 +558,10 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
         session = self._explicit_session
         # Convert prompts to standard UserContent format
         converted_prompts = await convert_prompts(prompts)
+        # Runs already, with its own prompt: what waits for the next prompt goes on waiting
+        follows = self._backend_turn is not None
         # Append any staged content
-        if staged := await self.staged.consume_as_context():
+        if not follows and (staged := await self.staged.consume_as_context()):
             converted_prompts = [*converted_prompts, staged]
         # Get message history (explicit > session > agent default)
         conversation = (
@@ -557,7 +573,7 @@ class SessionRuntime[TDeps = Any, TResult = Any]:
             session.session_id if session is not None else (session_id or agent.session_id)
         )
         # Determine effective parent_id (from param or last message in history)
-        pending_parts = conversation.get_pending_parts()
+        pending_parts = [] if follows else conversation.get_pending_parts()
         effective_parent_id = parent_id if parent_id else conversation.get_last_message_id()
         user_msg = ChatMessage.user_prompt(
             message=converted_prompts,

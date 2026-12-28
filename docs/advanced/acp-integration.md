@@ -187,6 +187,29 @@ Each agent's modes and config options (permission / tool confirmation mode, mode
 effort, ...) are offered to the client as ACP session modes and config options, so the IDE's
 selectors switch them for the running session.
 
+## Voice Calls
+
+ACP has no voice. For agents that can talk (Codex), the ACP server offers it as an extension:
+`initialize` answers with `_meta.agentpool.realtime.transports: ["webrtc"]` in the agent's
+capabilities. Only the signaling goes through ACP, the audio flows directly between the client
+and the agent's backend.
+
+| Method | Direction | Parameters | Result |
+|---|---|---|---|
+| `_agentpool/realtime/start` | request to the agent | `sessionId`, `sdp` (the WebRTC offer) | `sdp` (the answer) |
+| `_agentpool/realtime/stop` | request to the agent | `sessionId` | `{}` |
+| `_agentpool/realtime/event` | notification to the client | `sessionId`, `event` | |
+
+The offer has an audio track and a data channel `oai-events`. An `event` is one of:
+
+- `{"type": "transcript", "role": "user" | "assistant", "text": ..., "final": ...}`: pieces of what
+  is said, then the whole text with `final`
+- `{"type": "error", "message": ...}`
+- `{"type": "closed", "reason": ...}`: the last one
+
+What the user asks for in the call runs as turns of the session, with the usual updates and
+permission requests. A session has one call at a time; it ends with the connection that started it.
+
 ## External ACP Agents
 
 AgentPool integrates external ACP agents (Claude Code, Codex, Goose, Gemini CLI, ...) into the

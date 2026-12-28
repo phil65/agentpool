@@ -51,6 +51,9 @@ class AgentCapabilities:
     background_events: bool = False
     """Backend streams between-turn / unsolicited events via ``BaseAgent.emit_event``."""
 
+    realtime: bool = False
+    """Holds voice calls beside its turns (``BaseAgent.start_realtime``)."""
+
     quota: bool = False
     """Reports the account's quota: ``get_quota_status()`` answers with a snapshot (empty
     for accounts without quota data, e.g. API keys) and ``quota_changed`` fires when it

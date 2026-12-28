@@ -152,6 +152,20 @@ Subagents Codex starts by itself show up in the turn that started them: their me
 calls, and as running tasks (`/tasks`, `/tasks stop <id>`). Their approval requests reach the
 user like the agent's own.
 
+### Turns Codex Starts Itself
+
+Codex can go on without a prompt: it works on a thread's goal turn after turn, and does what the
+user asks for in a voice call. Such a turn runs like any other. It shows up in the session,
+can be steered and interrupted, asks for approval, and is part of the history. A prompt sent
+meanwhile steers it or waits for its end.
+
+### Voice
+
+With a ChatGPT login, the user can talk with Codex: `CodexAgent.start_realtime(offer)` answers
+a WebRTC offer (SDP), and the audio then flows between the client and OpenAI. What Codex has to
+work for runs as turns of the session. Over ACP, see
+[Voice Calls](../../advanced/acp-integration.md#voice-calls).
+
 ### Toolset Integration
 
 Expose AgentPool's tools and toolsets to Codex via an MCP bridge:

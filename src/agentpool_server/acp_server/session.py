@@ -24,7 +24,7 @@ from pydantic import MISSING
 from slashed import CommandStore
 
 from agentpool.agents.acp_agent import ACPAgent
-from agentpool.agents.events import StreamCompleteEvent
+from agentpool.agents.events import RunStartedEvent, StreamCompleteEvent
 from agentpool.agents.modes import ConfigOptionChanged
 from agentpool.agents.staged_content import StagedContent
 from agentpool.log import get_logger
@@ -63,6 +63,7 @@ from agentpool_server.acp_server.converters import (
 from agentpool_server.acp_server.delivery import PendingPrompt, SessionDeliveryQueue
 from agentpool_server.acp_server.input_provider import ACPInputProvider
 from agentpool_server.acp_server.mcp_over_acp import AcpMcpTransport
+from agentpool_server.acp_server.realtime import SessionRealtime
 from agentpool_server.acp_server.replay import history_to_session_updates, whole_first
 from agentpool_server.acp_server.v2_output import V2SessionOutput
 from agentpool_server.acp_server.v2_subagents import SubagentSessions
@@ -77,6 +78,7 @@ if TYPE_CHECKING:
 
     from agentpool import AgentPool
     from agentpool.agents.base_agent import BaseAgent
+    from agentpool.agents.events import RichAgentStreamEvent
     from agentpool.common_types import PathReference
     from agentpool.messaging import MessageHistory
     from agentpool.resource_providers.mcp_provider import MCPResourceProvider
@@ -87,6 +89,7 @@ if TYPE_CHECKING:
     from agentpool_server.acp_server.output import AgentStateChange
     from agentpool_server.acp_server.session_manager import ACPSessionManager
     from agentpool_server.acp_server.turns import TurnOutput
+    from agentpool_server.acp_server.v2_output import V2TurnOutput
 
 logger = get_logger(__name__)
 
@@ -388,7 +391,7 @@ class ACPSession:
 
     _suppress_state_updates: bool = field(default=False, init=False, repr=False)
 
-    def __post_init__(self, acp_agent: AgentPoolACPAgent | None) -> None:
+    def __post_init__(self, acp_agent: AgentPoolACPAgent | None) -> None:  # noqa: PLR0915
         """Initialize session state and set up providers."""
         self.mcp_servers = self.mcp_servers or []
         self.log = logger.bind(session_id=self.session_id)
@@ -434,6 +437,17 @@ class ACPSession:
             # The others get it with the session's instructions (see `environment`)
             self.staged.add_text(self.system_prompt)
         self.output = V2SessionOutput(self)
+        self.realtime = SessionRealtime(self)
+        """The voice call in progress, if one is."""
+        self._agent_turn: V2TurnOutput | None = None
+        """Output of the running turn if the agent's backend started it (None: a prompt's)."""
+        self._agent_turn_name = self.agent.name
+        """The agent whose turn that is (the session may have switched to another)."""
+        self._own_turn_beside = False
+        """Whether such a turn is shown beside a prompt's, which waits for its end."""
+        self._turn_over = asyncio.Event()
+        """Not set from the start of a prompt's agent run until the turn has ended here."""
+        self._turn_over.set()
         self.input_provider = ACPInputProvider(self)
         self.env: ExecutionEnvironment = LocalExecutionEnvironment(cwd=self.cwd)
         self.fs = self.env.get_fs()
@@ -664,6 +678,10 @@ class ACPSession:
         """
         del self._viewers[viewer.handler]
         withdrawals = self.requests.detached(viewer.handler)
+        if self.realtime.active and not self.closed:
+            self.tasks.create_task(
+                self.realtime.caller_left(viewer.handler), name="acp-realtime-caller-left"
+            )
         self._route_acp_mcp_servers()
         self.log.info("Detached a connection", connections=len(self._viewers))
         return withdrawals
@@ -912,7 +930,7 @@ class ACPSession:
                         background=self.current_background(self.session_id)
                     ),
                 )
-                self.output.new_turn()
+                self.output.new_turn(keep_background=self._own_turn_beside)
                 try:
                     # The turn's messages join the history before it ends
                     self.turn_buffer.history_mark = len((await self.history()).chat_messages)
@@ -924,15 +942,7 @@ class ACPSession:
                 except Exception as exc:  # Ends foreground work: clients wait for idle
                     self.log.exception("Turn failed outside the agent run")
                     outcome = TurnFailed(error=exc)
-                self._cancelled = False  # A cancel from now on is for the next turn
-                self.turn_buffer.stop()  # Stored: a replay finds the turn in the history
-                queue.reclaim_uninserted_steers()
-                await self.send_state(
-                    self.session_id,
-                    idle_state(outcome, self, background=self.current_background(self.session_id)),
-                )
-                # Pick next turn synchronously: all waiting steers together, else one queued
-                batch = queue.pop_next_turn_batch()
+                batch = await self._end_turn(outcome)
                 if not batch:
                     break
                 self.turn_buffer.start()
@@ -942,8 +952,83 @@ class ACPSession:
             self.turn_buffer.stop()
             queue.agent_streaming = False
             queue.turn_running = False
+            self._turn_over.set()
             if self.manager is not None:
                 self.manager.session_idle(self)
+
+    async def _end_turn(self, outcome: TurnOutcome) -> list[PendingPrompt]:
+        """Report the end of the running turn; returns the prompts of the next one.
+
+        Without any, the session has no turn running from then on.
+        """
+        self._cancelled = False  # A cancel from now on is for the next turn
+        self.turn_buffer.stop()  # Stored: a replay finds the turn in the history
+        self.delivery.reclaim_uninserted_steers()
+        await self.send_state(
+            self.session_id,
+            idle_state(outcome, self, background=self.current_background(self.session_id)),
+        )
+        # Pick next turn synchronously: all waiting steers together, else one queued
+        batch = self.delivery.pop_next_turn_batch()
+        self._turn_over.set()
+        return batch
+
+    async def _on_own_turn_event(self, event: RichAgentStreamEvent[Any]) -> None:
+        """Show a turn the agent's backend started itself, as the session's turn.
+
+        It takes the turn slot like a prompt's: prompts steer it or wait for its end, a
+        cancel interrupts it, a client that attaches gets what it missed. If a prompt's turn
+        has the slot already (it waits for this one to end), its events go beside that.
+        """
+        if isinstance(event, RunStartedEvent) and self._agent_turn is None:
+            await self._turn_over.wait()  # The last turn's end is reported first
+            if not self.delivery.turn_running and not self.closed:
+                await self._begin_own_turn()
+        if (turn := self._agent_turn) is None:
+            if isinstance(event, RunStartedEvent):
+                self._own_turn_beside = True
+            elif isinstance(event, StreamCompleteEvent):
+                self._own_turn_beside = False
+            await self.output.background_event(event)
+            return
+        try:
+            await turn.event(event)
+        finally:
+            if isinstance(event, StreamCompleteEvent):  # The slot is given back in any case
+                await self._finish_own_turn(turn, event)
+
+    async def _begin_own_turn(self) -> None:
+        self.begin_turn()
+        self._agent_turn = turn = self.output.turn()
+        self._agent_turn_name = self.agent.name
+        try:
+            await self.send_state(
+                self.session_id,
+                v2.RunningStateSessionUpdate(background=self.current_background(self.session_id)),
+            )
+            self.output.new_turn()
+            self.turn_buffer.history_mark = len((await self.history()).chat_messages)
+            await turn.start()
+        except Exception as exc:  # It goes on, shown beside the session's turns
+            self.log.exception("Failed to show a turn the agent's backend started")
+            await self._release_own_turn(TurnFailed(error=exc))
+
+    async def _finish_own_turn(self, turn: V2TurnOutput, event: StreamCompleteEvent[Any]) -> None:
+        # Without a turn it was cut off
+        outcome = event.turn.outcome if event.turn is not None else TurnCancelled()
+        try:
+            await turn.finish(outcome)
+        finally:
+            await self._release_own_turn(outcome)
+
+    async def _release_own_turn(self, outcome: TurnOutcome) -> None:
+        """End the turn slot of a turn the backend started; prompts that wait go on."""
+        self._agent_turn = None
+        if batch := await self._end_turn(outcome):
+            self.turn_buffer.start()
+            self.tasks.create_task(self._run_turns(batch=batch), name="acp-turn-queued")
+        elif self.manager is not None:
+            self.manager.session_idle(self)
 
     async def _insert(self, batch: Sequence[PendingPrompt]) -> tuple[list[Any], str | None]:
         """Insert the prompts of the next turn: its content and user message ID.
@@ -963,6 +1048,7 @@ class ACPSession:
 
     async def on_agent_streaming(self) -> None:
         """Mark the agent stream live and dispatch any steers waiting for it."""
+        self._turn_over.clear()
         self.delivery.agent_streaming = True
         await self.delivery.dispatch_waiting_steers(
             self, self.send_update, requires_action=self.requires_action
@@ -1031,6 +1117,11 @@ class ACPSession:
         if background.session_id != self.session_id:
             return
         try:
+            running = self._agent_turn is not None
+            agent_name = self._agent_turn_name if running else self.agent.name
+            if background.own_turn and background.agent_name == agent_name:
+                await self._on_own_turn_event(background.event)
+                return
             await self.output.background_event(background.event)
         except Exception:
             self.log.exception("Failed to forward background event")
@@ -1299,6 +1390,7 @@ class ACPSession:
             raise ValueError(f"Agent {agent_name!r} not found. Available: {available}")
         self.agent_pool.check_node(agent_name)  # One that failed to start can't be used
         old_agent_name = self.agent.name
+        await self.realtime.stop()  # The user talks with the old one
         self._watch_agent_commands(self.agent, watch=False)
         self.agent = agents[agent_name]
         self._watch_agent_commands(self.agent, watch=True)
@@ -1349,7 +1441,7 @@ class ACPSession:
     @property
     def is_running(self) -> bool:
         """Whether a foreground prompt turn is currently executing on this session."""
-        return self._task_lock.locked()
+        return self._task_lock.locked() or self._agent_turn is not None
 
     async def run_turn(
         self,
@@ -1551,6 +1643,7 @@ class ACPSession:
             await self.delivery.drop_all()
             if self.delivery.turn_running:
                 await self.cancel()
+            await self.realtime.stop()
             # Not only the turn waits for them: an external agent's callback does too
             self.requests.close()
             await self.tasks.cancel_tasks()

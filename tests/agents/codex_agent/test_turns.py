@@ -205,6 +205,12 @@ class _PolicyClient:
         self.modes: list[str | None] = []
         self.threads: list[_Thread] = []
         self.unsubscribed = 0
+        self.settings: list[Any] = []
+        self.dispatch = SimpleNamespace(send_request=self._send_request)
+
+    async def _send_request(self, method: str, params: Any) -> None:
+        assert method == "thread/settings/update"
+        self.settings.append(params)
 
     def _open(self, mcp_servers: dict[str, Any]) -> _Thread:
         thread = _Thread(*_message("a"))
@@ -250,6 +256,7 @@ async def test_mcp_servers_follow_a_changed_approval_policy(
     await agent.run("go")  # Unchanged: same thread
     assert (client.modes, client.unsubscribed) == (["approve"], 0)
     await agent.set_approval_policy("on-request")
+    assert client.settings[-1].approval_policy == "on-request"  # For turns Codex starts
     await agent.run("go")
     assert (client.modes, client.unsubscribed) == (["approve", None], 1)
     assert client.threads[-1].options["approval_policy"] == "on-request"

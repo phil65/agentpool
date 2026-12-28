@@ -75,6 +75,7 @@ if TYPE_CHECKING:
     )
     from agentpool.agents.prompt_injection import PromptInjectionManager, SteerHandle
     from agentpool.agents.quota import QuotaStatus
+    from agentpool.agents.realtime import RealtimeCall
     from agentpool.agents.staged_content import StagedContent
     from agentpool.common_types import (
         AgentName,
@@ -255,6 +256,10 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         """The session whose turn started the work (consumers route the event by it): an
         explicit session's id, else the agent's own ``session_id``."""
         event: RichAgentStreamEvent[Any]
+        own_turn: bool = False
+        """Part of a turn the backend started itself that runs as the session's turn: steers
+        and interrupts reach it, its approvals are asked, it joins the history. Starts with a
+        ``RunStartedEvent``, always ends with a ``StreamCompleteEvent``."""
         timestamp: datetime = field(default_factory=get_now)
 
     # Signal emitted for events produced outside a run (see emit_event)
@@ -1282,6 +1287,21 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         if (pool := self.agent_pool) is not None and session_id is not None:
             pool.activity.observe(session_id, self.name, event)
         await self.background_event.emit(background)
+
+    async def start_realtime(self, offer: str, **kwargs: Any) -> RealtimeCall:
+        """Start a voice call for the session acting (see :mod:`agentpool.agents.realtime`).
+
+        Args:
+            offer: The client's WebRTC offer (SDP), with an audio track
+            **kwargs: ``input_provider`` and ``deps`` for the turns the user asks for in the
+                call (like those of ``run_stream``)
+
+        Raises:
+            UnsupportedOperationError: The agent has no voice (``capabilities.realtime``)
+        """
+        from agentpool.agents.exceptions import UnsupportedOperationError
+
+        raise UnsupportedOperationError(self.name, "talk", "it has no realtime voice")
 
     async def wait(self) -> ChatMessage[TResult]:
         """Wait for background execution to complete."""
