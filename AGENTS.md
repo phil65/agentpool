@@ -407,6 +407,9 @@ The project uses entry points for extensibility:
 
 ## Specs
 
+`.repodeck.toml` has the upstreams with their pins (`[[watch]]`) and the recurring jobs with their steps
+(`[[tasks]]`, e.g. `sync-opencode`): look there before a sync.
+
 | Spec | URL | Targets | Code | Update check |
 |---|---|---|---|---|
 | Agent Client Protocol (ACP) v1 + v2 | https://agentclientprotocol.com/protocol/overview | via aclientp 0.21.0 (locked), which pins `schema-v1.39.1` and `schema-v2.0.0-beta.9` (token usage since `schema-v1.39.0` / `beta.8`) (upstream #3129: `token_usage` per model call, `cumulativeUsage`; the idle `usage` is still sent for older clients) (aclientp `schema/v1/VERSION`, `schema/v2/VERSION`); both server (`AgentPoolACPAgent`) and client (`ACPAgent`) speak v2 natively, with v1 clients served via `aclientp.v1_adapter` (`RoutedAgentConnection`) and v1 agents driven via `aclientp.v1_compat.wrap_v1_compat`; MCP-over-ACP RFD (`"type": "acp"` MCP servers from the client, aclientp `mcp_over_acp`, MCP 2026-07-28); quota RFD (unstable: `quota/status`, `quota/status_update`, `-32003`, pool `url`; `agents/quota.py`); session rewind (`session/rewind`, v2 only since `schema-v1.39.0`) not implemented | `src/agentpool_server/acp_server/` (MCP-over-ACP: `mcp_over_acp.py`), `src/agentpool/agents/acp_agent/`; design: `src/agentpool_server/acp_server/README.md`, `src/agentpool_server/acp_server/DETACHED_SESSIONS.md`, `src/agentpool_server/acp_server/MULTI_CLIENT.md`, `src/agentpool/agents/acp_agent/META_REFERENCE.md`, `docs/mcp_architecture.md` (session-level MCP) | `python -m aclientp.schema_reference latest` (in aclientp), https://github.com/agentclientprotocol/agent-client-protocol/releases |
