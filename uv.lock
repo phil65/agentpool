@@ -231,7 +231,7 @@ requires-dist = [
     { name = "bashkit", specifier = ">=0.1.11" },
     { name = "braintrust", marker = "extra == 'braintrust'" },
     { name = "clawd-code-sdk", specifier = ">=1.16.1" },
-    { name = "codexed", specifier = ">=1.15.0" },
+    { name = "codexed", specifier = ">=1.17.1" },
     { name = "copykitten", marker = "extra == 'clipboard'" },
     { name = "croniter", specifier = ">=8.0.0" },
     { name = "docler-rs", specifier = ">=0.7.0" },
@@ -1067,7 +1067,7 @@ wheels = [
 
 [[package]]
 name = "codexed"
-version = "1.16.0"
+version = "1.17.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyenv" },
@@ -1075,9 +1075,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "stdiorpc" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a9/38/29fc34ff094e1dd5403c5a3c7abc6a73d7de8a0fa101a645820eca79cf51/codexed-1.16.0.tar.gz", hash = "sha256:01a4eef080ca13b87f3a156bf888fdfd42afa47fa97c534e0cd95fbcbc9b92d9", size = 161345, upload-time = "2026-12-23T11:51:30.665Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/31/b1/d72129a5d72420863b1cd4243720ee88fe3cc28d0a108a363abf0cd377c3/codexed-1.17.1.tar.gz", hash = "sha256:92ef610d245f4bed8938bec651fe832ac4da1d933ef0b06e42722d916a22c761", size = 170742, upload-time = "2026-12-26T09:07:18.845Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2c/80/1a00dff47c3e5552328f5d2510db82323fda722e32001edf433dad663cd9/codexed-1.16.0-py3-none-any.whl", hash = "sha256:97b897755485deeaa1beb7ffa249e34d339e0d95e34299951de26030711b460b", size = 167798, upload-time = "2026-12-23T11:51:29.053Z" },
+    { url = "https://files.pythonhosted.org/packages/d1/95/be02145a55dc4951417d6ce18310823f77d26ea8687e5f17ef55d41b326c/codexed-1.17.1-py3-none-any.whl", hash = "sha256:ac50346b3c4f9989ccec3888ec54e10e0dd31843105bb3e9017f338679c7635a", size = 177313, upload-time = "2026-12-26T09:07:17.715Z" },
 ]
 
 [[package]]

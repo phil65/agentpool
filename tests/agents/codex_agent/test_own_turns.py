@@ -412,7 +412,10 @@ async def test_hanging_up() -> None:
         await asyncio.sleep(0)
         async with asyncio.timeout(5):  # Less than codexed waits for the confirmation
             await call.stop()
-            assert await reader == [RealtimeClosed(reason="requested")]
+            assert await reader == [
+                RealtimeTranscript(role="assistant", text="Bye", final=True),
+                RealtimeClosed(reason="requested"),
+            ]
         assert codex.realtime_queues == {}
 
 

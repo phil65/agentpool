@@ -36,7 +36,7 @@ dependencies = [
   "bashkit>=0.1.11",
   "clawd-code-sdk>=1.16.1",  # 1.16.1: CLI 2.1.358, settings over stdin (needs CLI 2.1.327 or newer)
   # "clawd-code-sdk@git+https://github.com/phil65/claude-agent-sdk-python.git@efbaa798",
-  "codexed>=1.15.0",  # 1.15.0: Codex 0.180, models named by oxmodel
+  "codexed>=1.17.1",  # 1.17.1: hanging up a voice call while another task reads its events
   "croniter>=8.0.0",  # schedules; before 7 wrong around daylight saving changes
   "docler-rs>=0.7.0",  # 0.6.0: pdf_layout converter; 0.7.0: page images
   "docstring-parser>=0.17.0",

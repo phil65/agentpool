@@ -1,6 +1,5 @@
 """Codex's realtime voice as :class:`~agentpool.agents.realtime.RealtimeCall`."""
 
-import asyncio
 from typing import TYPE_CHECKING
 
 from codexed.models import (
@@ -54,8 +53,6 @@ class CodexRealtimeCall:
 
     def __init__(self, session: RealtimeSession) -> None:
         self._session = session
-        self._next: asyncio.Future[CodexEvent | None] | None = None
-        """The event ``events`` waits for."""
         self._stopping = False
 
     @classmethod
@@ -75,20 +72,14 @@ class CodexRealtimeCall:
         return self._session.sdp_answer or ""
 
     async def events(self) -> AsyncIterator[RealtimeEvent]:
-        while not self._stopping:
-            self._next = asyncio.ensure_future(anext(self._session, None))
-            await asyncio.wait([self._next])
-            if self._next.cancelled() or (event := self._next.result()) is None:
-                break  # We hung up, or the app-server is gone
+        async for event in self._session:
             if (converted := to_realtime_event(event)) is not None:
                 yield converted
                 if isinstance(converted, RealtimeClosed):
                     return
+        # Codex didn't confirm the end, or the app-server is gone
         yield RealtimeClosed(reason="requested" if self._stopping else None)
 
     async def stop(self) -> None:
-        # Codex's confirmation goes to one reader only, and the session waits for it
         self._stopping = True
-        if self._next is not None:
-            self._next.cancel()
         await self._session.__aexit__(None, None, None)
