@@ -6,15 +6,13 @@ in call order, with repeated identical thread reads left out.
 """
 
 import copy
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import json
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
-import httpx2
 from mcp import types
-from pyt3client import T3Client
 import pytest
 
 from agentpool.agents.events import (
@@ -26,54 +24,26 @@ from agentpool.agents.events import (
 from agentpool.agents.t3_agent import T3Agent
 from agentpool.ui.mock_provider import MockInputProvider
 
+from .conftest import ReplayServer
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from pyt3client import T3Client
+
 
 DATA = Path(__file__).parent / "data" / "two_turns.json"
-BASE_URL = "http://t3.test"
 
 
-@dataclass
-class ReplayServer:
-    """Answers T3's ``/mcp`` endpoint with recorded tool results, in order."""
-
-    script: list[dict[str, Any]]
-    calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
-
-    def handle(self, request: httpx2.Request) -> httpx2.Response:
-        if request.method == "DELETE":
-            return httpx2.Response(200)
-        body = json.loads(request.content)
-        headers = {"mcp-session-id": "s"}
-        match body["method"]:
-            case "initialize":
-                result: dict[str, Any] = {
-                    "protocolVersion": "2025-06-18",
-                    "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "T3 Code", "version": "replay"},
-                }
-            case "notifications/initialized":
-                return httpx2.Response(202, headers=headers)
-            case "tools/call":
-                name, arguments = body["params"]["name"], body["params"]["arguments"]
-                self.calls.append((name, arguments))
-                expected = self.script.pop(0)
-                assert expected["tool"] == name, f"called {name}, expected {expected['tool']}"
-                payload = expected["result"]
-                result = {"content": [{"type": "text", "text": json.dumps(payload)}]}
-                if expected.get("structured", True):
-                    result["structuredContent"] = payload
-            case other:
-                raise AssertionError(f"unexpected MCP method {other}")
-        response = {"jsonrpc": "2.0", "id": body["id"], "result": result}
-        return httpx2.Response(200, json=response, headers=headers)
+type Serve = Callable[[ReplayServer], T3Client]
 
 
 def _script() -> list[dict[str, Any]]:
     return json.loads(DATA.read_text())
 
 
-def _agent(server: ReplayServer, **kwargs: Any) -> tuple[T3Client, T3Agent[None]]:
-    http = httpx2.AsyncClient(transport=httpx2.MockTransport(server.handle))
-    client = T3Client(BASE_URL, "token", http_client=http)
+def _agent(client: T3Client, **kwargs: Any) -> tuple[T3Client, T3Agent[None]]:
     return client, T3Agent(
         project="/work/proj",
         provider="claudeAgent",
@@ -90,9 +60,9 @@ async def _run(agent: T3Agent[None], prompt: str) -> list[Any]:
     return [event async for event in agent.run_stream(prompt)]
 
 
-async def test_two_turns_launch_then_send() -> None:
+async def test_two_turns_launch_then_send(serve: Serve) -> None:
     server = ReplayServer(_script())
-    client, agent = _agent(server)
+    client, agent = _agent(serve(server))
     async with client, agent:
         first = await _run(agent, "Run the shell command `echo hello-from-t3`, then reply.")
         second = await _run(agent, "What did the command print? One word.")
@@ -129,20 +99,18 @@ class _FailingReads(ReplayServer):
     failing: range = range(0)
     reads: int = 0
 
-    def handle(self, request: httpx2.Request) -> httpx2.Response:
-        if b"t3_thread_read" in request.content:
+    def handle(self, body: dict[str, Any]) -> tuple[int, dict[str, Any] | None] | None:
+        if body["method"] == "tools/call" and body["params"]["name"] == "t3_thread_read":
             self.reads += 1
             if self.reads - 1 in self.failing:
-                if self.reads % 2:
-                    raise httpx2.ConnectError("dropped", request=request)
-                return httpx2.Response(502)
-        return super().handle(request)
+                return None if self.reads % 2 else (502, None)
+        return super().handle(body)
 
 
-async def test_a_turn_goes_on_after_failed_reads() -> None:
+async def test_a_turn_goes_on_after_failed_reads(serve: Serve) -> None:
     """T3 Code restarts, say: the run there goes on, so its turn here does as well."""
     server = _FailingReads(_first_turn(), failing=range(1, 4))
-    client, agent = _agent(server)
+    client, agent = _agent(serve(server))
     async with client, agent:
         events = await _run(agent, "Run the shell command `echo hello-from-t3`, then reply.")
     assert not server.script
@@ -151,17 +119,17 @@ async def test_a_turn_goes_on_after_failed_reads() -> None:
 
 
 async def test_a_turn_that_cant_be_read_says_that_the_run_may_go_on(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, serve: Serve
 ) -> None:
     monkeypatch.setattr("agentpool.agents.t3_agent.t3_agent.READ_RETRY_SECONDS", 0)
     server = _FailingReads(_first_turn(), failing=range(1, 1000))
-    client, agent = _agent(server)
+    client, agent = _agent(serve(server))
     async with client, agent:
         with pytest.raises(RuntimeError, match="The run may go on there, in thread"):
             await _run(agent, "hi")
 
 
-async def test_a_long_answer_is_read_to_its_end() -> None:
+async def test_a_long_answer_is_read_to_its_end(serve: Serve) -> None:
     script: list[dict[str, Any]] = []
     for call in _first_turn():
         script.append(call)
@@ -177,7 +145,7 @@ async def test_a_long_answer_is_read_to_its_end() -> None:
                     result = call["result"] | {"items": [part]}
                     script.append({"tool": "t3_thread_read", "result": result})
     server = ReplayServer(script)
-    client, agent = _agent(server)
+    client, agent = _agent(serve(server))
     async with client, agent:
         events = await _run(agent, "Write a long report")
     [complete] = [e for e in events if isinstance(e, StreamCompleteEvent)]
@@ -223,9 +191,9 @@ def _with_question(script: list[dict[str, Any]], *, listed: list[str]) -> list[d
     return [*first_turn[: reads[2]], *extra, *first_turn[reads[2] :]]
 
 
-async def test_questions_are_answered_through_the_input_provider() -> None:
+async def test_questions_are_answered_through_the_input_provider(serve: Serve) -> None:
     server = ReplayServer(_with_question(_script(), listed=["req-1"]))
-    client, agent = _agent(server, input_provider=_ChooseBlue())
+    client, agent = _agent(serve(server), input_provider=_ChooseBlue())
     async with client, agent:
         events = await _run(agent, "Run the shell command `echo hello-from-t3`, then reply.")
     assert not server.script
@@ -241,18 +209,18 @@ async def test_questions_are_answered_through_the_input_provider() -> None:
     assert not [e for e in events if isinstance(e, NoticeEvent)]
 
 
-async def test_waiting_for_an_approval_is_reported_once() -> None:
+async def test_waiting_for_an_approval_is_reported_once(serve: Serve) -> None:
     server = ReplayServer(_with_question(_script(), listed=[]))
-    client, agent = _agent(server)
+    client, agent = _agent(serve(server))
     async with client, agent:
         events = await _run(agent, "Run the shell command `echo hello-from-t3`, then reply.")
     notices = [e for e in events if isinstance(e, NoticeEvent)]
     assert [n.title for n in notices] == ["The T3 thread waits for approval in T3 Code"]
 
 
-async def test_project_folder_must_exist() -> None:
+async def test_project_folder_must_exist(serve: Serve) -> None:
     server = ReplayServer(_script())
-    client, agent = _agent(server)
+    client, agent = _agent(serve(server))
     agent._project = "/elsewhere"
     with pytest.raises(RuntimeError, match="No T3 project"):
         async with client, agent:
@@ -265,13 +233,13 @@ async def test_interrupt_while_the_run_starts_interrupts_it() -> None:
     ``_interrupt`` needs the run ID, which the launch answers with: an interrupt that came
     meanwhile did nothing, and the run went on to its end for nobody.
     """
-    from pyt3client.models.tools import THREAD_INTERRUPT
+    from pyt3client.tools import THREAD_INTERRUPT
 
     interrupted: list[str] = []
 
     async def call(tool: Any, arguments: Any) -> None:
         if tool is THREAD_INTERRUPT:
-            interrupted.append(arguments.run_id)
+            interrupted.append(arguments["runId"])
 
     client = MagicMock()
     client.call = call

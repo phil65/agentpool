@@ -10,7 +10,7 @@ icon: material/server-network
 
 T3 agents hand their prompts to a thread in a [T3 Code](https://github.com/pingdotgg/t3code) environment. T3 Code drives coding agents (Claude Code, Codex, Cursor, Grok, OpenCode, Kiro, ACP agents, ...) on the machine it runs on, with projects, worktrees and checkpoints. The thread runs there, in T3's own provider sessions, so a flat-rate Claude or ChatGPT subscription set up in T3 Code is what pays for it.
 
-The agent talks to the environment's MCP endpoint through [`pyt3client`](https://github.com/phil65/pyt3client).
+The agent talks to the environment's MCP endpoint through [`pyt3client`](https://github.com/phil65/t3client-rs).
 
 ## How it works
 

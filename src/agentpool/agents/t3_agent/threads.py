@@ -10,11 +10,14 @@ from pathlib import PurePath, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Literal
 
 from agentpool.messaging import ChatMessage
+from agentpool.utils.time_utils import get_now
 
 
 if TYPE_CHECKING:
     from pyt3client import T3Client
-    from pyt3client.models.tools import (
+    from pyt3client.tools import (
+        ProjectListInput,
+        ThreadListInput,
         ThreadListOutputThreadsItem,
         ThreadReadInput,
         ThreadReadOutput,
@@ -56,16 +59,16 @@ def connect(*, url: str | None, token: str | None, login: str | None, client_nam
     Raises:
         RuntimeError: Without a usable saved sign-in (missing or expired)
     """
-    from pyt3client import T3Client, credentials
+    from pyt3client import CredentialStore, StoreError, T3Client, select_sign_in
 
     if url is not None and token is not None:
         return T3Client(url, token, client_name=client_name)
     try:
-        _, saved = credentials.select(credentials.load(), login)
-    except credentials.StoreError as exc:
+        _, saved = select_sign_in(CredentialStore().load(), login)
+    except StoreError as exc:
         msg = f"T3 sign-in {login!r}: {exc} (sign in with `pyt3 login`)"
         raise RuntimeError(msg) from exc
-    if credentials.is_expired(saved):
+    if saved.is_expired:
         msg = f"T3 sign-in {login!r} expired; sign in again with `pyt3 login`"
         raise RuntimeError(msg)
     return T3Client.from_credentials(saved, client_name=client_name)
@@ -77,71 +80,78 @@ async def resolve_project(client: T3Client, project: str) -> str:
     Raises:
         RuntimeError: If no project has that folder
     """
-    from pyt3client.models.tools import PROJECT_LIST, ProjectListInput
+    from pyt3client.tools import PROJECT_LIST
 
     if (folder := server_path(project)) is None:
         return project
     cursor: int | None = None
     while True:
-        params = ProjectListInput(limit=100)
+        params: ProjectListInput = {"limit": 100}
         if cursor is not None:
-            params.cursor = cursor
+            params["cursor"] = cursor
         page = await client.call(PROJECT_LIST, params)
-        for listed in page.projects:
-            if server_path(listed.workspace_root) == folder:
-                return listed.id
-        if page.next_cursor is None:
+        for listed in page["projects"]:
+            if server_path(listed["workspaceRoot"]) == folder:
+                return listed["id"]
+        if page["nextCursor"] is None:
             break
-        cursor = page.next_cursor
+        cursor = page["nextCursor"]
     msg = f"No T3 project in {project!r} (add it in T3 Code first)"
     raise RuntimeError(msg)
 
 
 async def project_folders(client: T3Client) -> dict[str, str]:
     """Each project's folder on the T3 host, by project id."""
-    from pyt3client.models.tools import PROJECT_LIST, ProjectListInput
+    from pyt3client.tools import PROJECT_LIST
 
     folders: dict[str, str] = {}
     cursor: int | None = None
     while True:
-        params = ProjectListInput(limit=100)
+        params: ProjectListInput = {"limit": 100}
         if cursor is not None:
-            params.cursor = cursor
+            params["cursor"] = cursor
         page = await client.call(PROJECT_LIST, params)
-        folders.update({project.id: project.workspace_root for project in page.projects})
-        if page.next_cursor is None:
+        folders.update({project["id"]: project["workspaceRoot"] for project in page["projects"]})
+        if page["nextCursor"] is None:
             return folders
-        cursor = page.next_cursor
+        cursor = page["nextCursor"]
 
 
 async def read_thread(client: T3Client, thread_id: str) -> ThreadReadOutputThread:
     """A thread's details (title, project, times), without its items."""
-    from pyt3client.models.tools import THREAD_READ, ThreadReadInput
+    from pyt3client.tools import THREAD_READ
 
-    params = ThreadReadInput(thread_id=thread_id, view="messages", after_position=-1, limit=1)
-    return (await client.call(THREAD_READ, params)).thread
+    params: ThreadReadInput = {
+        "threadId": thread_id,
+        "view": "messages",
+        "afterPosition": -1,
+        "limit": 1,
+    }
+    return (await client.call(THREAD_READ, params))["thread"]
 
 
 async def list_threads(
     client: T3Client, *, project_id: str | None, limit: int | None = None
 ) -> list[ThreadListOutputThreadsItem]:
     """The threads of ``project_id`` (None: of every project), newest first, all pages."""
-    from pyt3client.models.tools import THREAD_LIST, ThreadListInput
+    from pyt3client.tools import THREAD_LIST
 
     threads: list[ThreadListOutputThreadsItem] = []
     cursor: int | None = None
     while limit is None or len(threads) < limit:
         page_size = LIST_PAGE_SIZE if limit is None else min(LIST_PAGE_SIZE, limit - len(threads))
-        params = ThreadListInput(project_id=project_id, limit=page_size)
+        params: ThreadListInput = {"limit": page_size}
         if project_id is None:
-            params.all_projects = True
+            params["allProjects"] = True
+        else:
+            params["projectId"] = project_id
         if cursor is not None:
-            params.cursor = cursor
+            params["cursor"] = cursor
         page = await client.call(THREAD_LIST, params)
-        threads.extend(page.threads)
-        if page.next_cursor is None or not page.threads:
+        threads.extend(page["threads"])
+        if page["nextCursor"] is None or not page["threads"]:
             break
-        cursor = page.next_cursor
+        cursor = page["nextCursor"]
     return threads
 
 
@@ -149,15 +159,13 @@ def read_input(
     thread_id: str, after: int, view: Literal["activity", "messages"]
 ) -> ThreadReadInput:
     """One page of ``thread_id``'s items after position ``after``."""
-    from pyt3client.models.tools import ThreadReadInput
-
-    return ThreadReadInput(
-        thread_id=thread_id,
-        view=view,
-        after_position=after,
-        limit=READ_PAGE_SIZE,
-        max_chars_per_item=MAX_ITEM_CHARS,
-    )
+    return {
+        "threadId": thread_id,
+        "view": view,
+        "afterPosition": after,
+        "limit": READ_PAGE_SIZE,
+        "maxCharsPerItem": MAX_ITEM_CHARS,
+    }
 
 
 async def read_items(
@@ -169,43 +177,42 @@ async def read_items(
     """The thread's items after position ``after``, oldest first, all pages in one result.
 
     ``activity`` has every item, ``messages`` only the user's and the agent's messages.
-    Messages are whole, other items can be cut off (``text_truncated``).
+    Messages are whole, other items can be cut off (``textTruncated``).
     ``nextPosition`` is the position of a page's last item: the next page starts after it.
     """
-    from pyt3client.models.tools import THREAD_READ
+    from pyt3client.tools import THREAD_READ
 
     read = await client.call(THREAD_READ, read_input(thread_id, after, view))
-    while read.has_more and read.next_position is not None:
-        page = await client.call(THREAD_READ, read_input(thread_id, read.next_position, view))
-        read = page.model_copy(update={"items": [*read.items, *page.items]})
-    items = [
-        item.model_copy(update={"text": await _whole_text(client, thread_id, item)})
-        if item.type in MESSAGE_ITEM_TYPES and item.text_truncated
-        else item
-        for item in read.items
-    ]
-    return read.model_copy(update={"items": items})
+    items = read["items"]
+    while read["hasMore"] and read["nextPosition"] is not None:
+        read = await client.call(THREAD_READ, read_input(thread_id, read["nextPosition"], view))
+        items += read["items"]
+    for item in items:
+        if item["type"] in MESSAGE_ITEM_TYPES and item.get("textTruncated"):
+            item["text"] = await _whole_text(client, thread_id, item)
+    read["items"] = items
+    return read
 
 
 async def _whole_text(client: T3Client, thread_id: str, item: DatedItem) -> str:
     """The text of an item that a read has cut off."""
-    from pyt3client.models.tools import THREAD_READ, ThreadReadInput
+    from pyt3client.tools import THREAD_READ
 
-    text = item.text or ""
-    offset = item.next_text_offset
+    text = item.get("text") or ""
+    offset = item.get("nextTextOffset")
     while offset is not None:
-        params = ThreadReadInput(
-            thread_id=thread_id,
-            item_id=item.item_id,
-            text_offset=offset,
-            max_chars_per_item=MAX_ITEM_CHARS,
-        )
+        params: ThreadReadInput = {
+            "threadId": thread_id,
+            "itemId": item["itemId"],
+            "textOffset": offset,
+            "maxCharsPerItem": MAX_ITEM_CHARS,
+        }
         read = await client.call(THREAD_READ, params)
-        part = next((part for part in read.items if part.item_id == item.item_id), None)
-        if part is None or not part.text:
+        part = next((part for part in read["items"] if part["itemId"] == item["itemId"]), None)
+        if part is None or not (more := part.get("text")):
             break
-        text += part.text
-        offset = part.next_text_offset if part.text_truncated else None
+        text += more
+        offset = part.get("nextTextOffset") if part.get("textTruncated") else None
     return text
 
 
@@ -216,8 +223,8 @@ async def read_messages(
     read = await read_items(client, thread_id, -1, view="messages")
     return [
         history_message(item, session_id, agent_name)
-        for item in read.items
-        if item.type in MESSAGE_ITEM_TYPES
+        for item in read["items"]
+        if item["type"] in MESSAGE_ITEM_TYPES
     ]
 
 
@@ -228,9 +235,9 @@ def history_message(item: DatedItem, session_id: str, agent_name: str) -> ChatMe
     """
     from pydantic_ai import ModelRequest, ModelResponse, TextPart, UserPromptPart
 
-    text = item.text or ""
-    when = timestamp(item.updated_at)
-    if item.type == "user_message":
+    text = item.get("text") or ""
+    when = timestamp(item["updatedAt"])
+    if item["type"] == "user_message":
         request = ModelRequest(parts=[UserPromptPart(content=text, timestamp=when)])
         return ChatMessage[str](
             content=text, role="user", session_id=session_id, messages=[request], timestamp=when
@@ -246,7 +253,9 @@ def history_message(item: DatedItem, session_id: str, agent_name: str) -> ChatMe
     )
 
 
-def timestamp(value: str) -> datetime:
-    """An ISO timestamp of T3 (UTC when it names no zone)."""
+def timestamp(value: str | None) -> datetime:
+    """An ISO timestamp of T3 (UTC when it names no zone), now when T3 sent none."""
+    if value is None:
+        return get_now()
     parsed = datetime.fromisoformat(value)
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)

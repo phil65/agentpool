@@ -34,7 +34,7 @@ def test_manifest_loads_a_t3_agent(monkeypatch: pytest.MonkeyPatch) -> None:
     assert agent.model_name == "codex/gpt-6.2-sol"
     selection = agent._model_selection()
     assert selection is not None
-    assert selection.model_dump(mode="json", by_alias=True, exclude_unset=True) == {
+    assert selection == {
         "instanceId": "codex",
         "model": "gpt-6.2-sol",
         "options": [{"id": "effort", "value": "high"}],

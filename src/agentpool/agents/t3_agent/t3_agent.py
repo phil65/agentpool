@@ -26,7 +26,7 @@ from agentpool.agents.events.reconstructor import MessageReconstructor
 from agentpool.agents.exceptions import AgentNotInitializedError
 from agentpool.agents.t3_agent import threads
 from agentpool.agents.t3_agent.items import FINAL_STATUSES, ItemTracker
-from agentpool.agents.t3_agent.live import ThreadFeed
+from agentpool.agents.t3_agent.live import ThreadFeed, thread_item
 from agentpool.log import get_logger
 from agentpool.messaging import ChatMessage
 from agentpool.tools.decisions import Approve, Deny
@@ -39,13 +39,15 @@ if TYPE_CHECKING:
     from exxec import ExecutionEnvironment
     from pydantic import JsonValue
     from pydantic_ai import UserContent
-    from pyt3client import T3Client
-    from pyt3client.models.tools import (
+    from pyt3client import T3Client, T3NativeClient
+    from pyt3client.models import ApprovalDecision, TurnItem
+    from pyt3client.tools import (
         ModelSelection,
         OrchestratorCapabilitiesOutput,
+        PendingRequestInput,
+        ThreadLaunchInput,
         ThreadReadOutput,
     )
-    from pyt3client.native import ApprovalDecision, T3NativeClient, TurnItem
     from slashed import BaseCommand
 
     from agentpool.agents.auth import AuthStatus
@@ -333,26 +335,25 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
 
     def _native_credentials(self) -> T3NativeClient | None:
         """A client for the native sign-in, if there is one (not connected yet)."""
-        from pyt3client import credentials
-        from pyt3client.native import T3NativeClient
+        from pyt3client import CredentialStore, StoreError, T3NativeClient, select_sign_in
 
         if self._url is not None:
             if self._native_token is None:
                 return None
             return T3NativeClient(self._url, self._native_token)
         try:
-            alias, _ = credentials.select(credentials.load(), self._login)
-            saved = credentials.load_native().get(alias)
-        except credentials.StoreError:
+            store = CredentialStore()
+            alias, _ = select_sign_in(store.load(), self._login)
+            saved = store.load_native().get(alias)
+        except StoreError:
             return None
-        if saved is None or credentials.is_expired(saved):
+        if saved is None or saved.is_expired:
             return None
         return T3NativeClient.from_credentials(saved)
 
     async def _connect_native(self) -> T3NativeClient | None:
         """Connect the native socket, or None to poll (unless ``native=True`` requires it)."""
         from pyt3client import T3Error
-        from websockets.exceptions import WebSocketException
 
         if (native := self._native_credentials()) is None:
             if self._native_mode:
@@ -364,7 +365,7 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
             return None
         try:
             await native.__aenter__()
-        except (T3Error, OSError, WebSocketException) as error:
+        except T3Error as error:
             if self._native_mode:
                 raise
             self.log.warning("No T3 live updates; polling instead", error=str(error))
@@ -387,13 +388,13 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
             )
         if self._url is not None and self._token is not None:
             return AuthStatus(state="unknown")
-        from pyt3client import credentials
+        from pyt3client import CredentialStore, StoreError, select_sign_in
 
         try:
-            _, saved = credentials.select(credentials.load(), self._login)
-        except credentials.StoreError:
+            _, saved = select_sign_in(CredentialStore().load(), self._login)
+        except StoreError:
             return AuthStatus(state="unauthenticated")
-        if credentials.is_expired(saved):
+        if saved.is_expired:
             return AuthStatus(state="unauthenticated")
         return AuthStatus(
             state="authenticated",
@@ -408,56 +409,45 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
     # --- Turns ------------------------------------------------------------------------
 
     def _model_selection(self) -> ModelSelection | None:
-        from pyt3client.models.tools import ModelSelection, ProviderOptionSelection
-
         provider, model = self._provider_model
         if provider is None or model is None:
             return None  # The project's default
-        selection = ModelSelection(instance_id=provider, model=model)
-        if self._options:  # Left out otherwise: arguments are sent as set
-            selection.options = [
-                ProviderOptionSelection(id=key, value=value) for key, value in self._options.items()
-            ]
+        selection: ModelSelection = {"instanceId": provider, "model": model}
+        if self._options:
+            selection["options"] = [{"id": key, "value": val} for key, val in self._options.items()]
         return selection
 
     async def _start_run(self, client: T3Client, text: str) -> str:
         """Launch the session's thread, or send to it; returns the run id."""
-        from pyt3client.models.tools import (
-            THREAD_LAUNCH,
-            THREAD_SEND,
-            ThreadLaunchInput,
-            ThreadLaunchInputWorkspaceStrategy,
-            ThreadSendInput,
-        )
+        from pyt3client.tools import THREAD_LAUNCH, THREAD_SEND
 
         if self._sdk_session_id is not None:
             sent = await client.call(
-                THREAD_SEND, ThreadSendInput(thread_id=self._sdk_session_id, message=text)
+                THREAD_SEND, {"threadId": self._sdk_session_id, "message": text}
             )
-            return sent.run_id
-        launch = ThreadLaunchInput(
-            project_id=self._project_id,
-            title=text.strip().split("\n", 1)[0][:80] or "agentpool",
-            message=text,
-            runtime_mode=self._runtime_mode,
-            interaction_mode=self._interaction_mode,
-        )
+            return sent["runId"]
+        assert self._project_id is not None  # Known since the agent connected
+        launch: ThreadLaunchInput = {
+            "projectId": self._project_id,
+            "title": text.strip().split("\n", 1)[0][:80] or "agentpool",
+            "message": text,
+            "runtimeMode": self._runtime_mode,
+            "interactionMode": self._interaction_mode,
+        }
         if (selection := self._model_selection()) is not None:
-            launch.model_selection = selection
+            launch["modelSelection"] = selection
         if self._worktree is not None:
-            launch.workspace_strategy = ThreadLaunchInputWorkspaceStrategy(
-                type="worktree", base_ref=self._worktree
-            )
+            launch["workspaceStrategy"] = {"type": "worktree", "baseRef": self._worktree}
         launched = await client.call(THREAD_LAUNCH, launch)
-        self._sdk_session_id = launched.thread_id
-        self._positions[launched.thread_id] = -1
+        self._sdk_session_id = thread_id = launched["threadId"]
+        self._positions[thread_id] = -1
         if self.storage is not None and (session_id := self.active_session.session_id):
             # Loading this session later resumes the thread (see load_session)
-            await self.storage.update_sdk_session_id(session_id, launched.thread_id)
-        if launched.run_id is None:
+            await self.storage.update_sdk_session_id(session_id, thread_id)
+        if launched["runId"] is None:
             msg = "T3 launched the thread without a run"
             raise RuntimeError(msg)
-        return launched.run_id
+        return launched["runId"]
 
     async def _stream_events(  # noqa: PLR0915
         self,
@@ -507,23 +497,25 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
                     )
                     if read is None:
                         break  # Interrupted while T3 Code can't be reached
-                    items = [item for item in read.items if item.run_id == run_id]
+                    items = [item for item in read["items"] if item["runId"] == run_id]
                     for event in tracker.update(items):
                         reconstructor.observe(event)
                         yield event
-                    if read.items:
-                        newest = max(item.position for item in read.items)
+                    if read["items"]:
+                        newest = max(item["position"] for item in read["items"])
                         last = max(self._positions.get(thread_id, -1), newest)
                         self._positions[thread_id] = last
                         # Later reads start before the first item that may still change
-                        open_items = [i.position for i in items if i.status not in FINAL_STATUSES]
+                        open_items = [
+                            i["position"] for i in items if i.get("status") not in FINAL_STATUSES
+                        ]
                         read_after = min(open_items) - 1 if open_items else last
-                    run = next((r for r in read.recent_runs if r.run_id == run_id), None)
-                    status = run.status if run is not None else status
+                    run = next((r for r in read["recentRuns"] if r["runId"] == run_id), None)
+                    status = run["status"] if run is not None else status
                     if status in RUN_FINAL_STATUSES and not tracker.pending:
                         break
                     live_approvals = feed is not None and not feed.lost and provider is not None
-                    if read.thread.pending_request_count:
+                    if read["thread"].get("pendingRequestCount"):
                         asked = await self._answer_questions(client, thread_id, provider, answered)
                         if not asked and not live_approvals and not told_approval:
                             told_approval = True
@@ -549,18 +541,20 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
                     read_now = True
                     continue
                 read_now = update.changed
-                texts = [item for item in update.texts if item.run_id == run_id]
+                texts = [thread_item(i) for i in update.texts if i.get("runId") == run_id]
                 for event in tracker.update(texts):
                     reconstructor.observe(event)
                     yield event
                 for approval in update.approvals:
-                    if approval.run_id == run_id and approval.request_id not in answered:
-                        answered.add(approval.request_id or "")
+                    request_id = approval.get("requestId")
+                    if approval.get("runId") == run_id and request_id not in answered:
+                        answered.add(request_id or "")
                         await self._decide(feed, approval, provider)
                 for asked in update.questions:
                     # Same request IDs as /mcp's, so a question is asked once either way
-                    if asked.run_id == run_id and asked.request_id not in answered:
-                        answered.add(asked.request_id or "")
+                    request_id = asked.get("requestId")
+                    if asked.get("runId") == run_id and request_id not in answered:
+                        answered.add(request_id or "")
                         await self._answer_live(feed, asked, provider)
         failed = status == "failed"
         if failed:
@@ -586,10 +580,12 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
 
         Without a provider the request stays open for T3 Code's own clients.
         """
-        if provider is None or self._native is None or approval.request_id is None:
+        request_id = approval.get("requestId")
+        if provider is None or self._native is None or request_id is None:
             return
-        kind = approval.request_kind or "permission"
-        what = approval.prompt or approval.reason or approval.title or kind
+        kind = approval.get("requestKind") or "permission"
+        reason = approval.get("reason") or ""
+        what = approval.get("prompt") or reason or approval.get("title") or kind
         tool_input: dict[str, Any] = {"command": what} if kind == "command" else {"request": what}
         context = self.get_context(
             input_provider=provider,
@@ -598,7 +594,7 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
             tool_name=kind,
         )
         decision: ApprovalDecision
-        match await context.decide_tool(approval.reason or ""):
+        match await context.decide_tool(reason):
             case Approve():
                 decision = "accept"
             case Deny(stop=True):
@@ -606,9 +602,7 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
             case Deny():
                 decision = "decline"
         self.log.info("Answering a T3 approval", kind=kind, decision=decision)
-        await self._native.respond_to_request(
-            feed.thread_id, approval.request_id, decision=decision
-        )
+        await self._native.respond_to_request(feed.thread_id, request_id, decision=decision)
 
     async def _read_items(
         self,
@@ -665,15 +659,15 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
         Returns:
             Whether the thread has open questions (if not, it waits for an approval).
         """
-        from pyt3client.models.tools import PENDING_REQUEST, PendingRequestInput
+        from pyt3client.tools import PENDING_REQUEST
 
         from agentpool.agents.t3_agent.questions import PendingQuestions, PendingRequestIds
 
-        params = PendingRequestInput(action="list", thread_id=thread_id)
+        params: PendingRequestInput = {"action": "list", "threadId": thread_id}
         listed = await self._reach(thread_id, partial(client.call, PENDING_REQUEST, params))
         if listed is None:
             return True  # Interrupted
-        request_ids = PendingRequestIds.model_validate(listed.root).request_ids
+        request_ids = PendingRequestIds.model_validate(listed).request_ids
         for request_id in request_ids:
             if request_id in answered:
                 continue  # Answered; T3 has not closed it yet
@@ -681,18 +675,21 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
             if provider is None:
                 self.log.warning("T3 asks a question, but there is no input provider")
                 continue
-            params = PendingRequestInput(action="read", thread_id=thread_id, request_id=request_id)
+            params = {"action": "read", "threadId": thread_id, "requestId": request_id}
             read = await self._reach(thread_id, partial(client.call, PENDING_REQUEST, params))
             if read is None:
                 break  # Interrupted
-            pending = PendingQuestions.model_validate(read.root)
+            pending = PendingQuestions.model_validate(read)
             with self.awaiting_user():
                 answers = await _ask(pending.questions, provider, request_id)
             await client.call(
                 PENDING_REQUEST,
-                PendingRequestInput(
-                    action="respond", thread_id=thread_id, request_id=request_id, answers=answers
-                ),
+                {
+                    "action": "respond",
+                    "threadId": thread_id,
+                    "requestId": request_id,
+                    "answers": answers,
+                },
             )
         return bool(request_ids)
 
@@ -707,16 +704,17 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
 
         from agentpool.agents.t3_agent.questions import Question
 
-        if provider is None or self._native is None or item.request_id is None:
+        request_id = item.get("requestId")
+        if provider is None or self._native is None or request_id is None:
             return
-        raw = (item.model_extra or {}).get("questions", [])
+        raw = cast("dict[str, Any]", item).get("questions", [])  # Not in pyt3client's type
         questions = TypeAdapter(list[Question]).validate_python(raw)
         with self.awaiting_user():
-            answers = await _ask(questions, provider, item.request_id)
-        await self._native.respond_to_request(feed.thread_id, item.request_id, answers=answers)
+            answers = await _ask(questions, provider, request_id)
+        await self._native.respond_to_request(feed.thread_id, request_id, answers=answers)
 
     async def _interrupt(self) -> None:
-        from pyt3client.models.tools import THREAD_INTERRUPT, ThreadInterruptInput
+        from pyt3client.tools import THREAD_INTERRUPT
 
         thread_id = self._sdk_session_id  # Of the session being interrupted
         if self._client is None or thread_id is None:
@@ -724,9 +722,7 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
         if (run_id := self._runs.get(thread_id)) is None:
             return
         try:
-            await self._client.call(
-                THREAD_INTERRUPT, ThreadInterruptInput(thread_id=thread_id, run_id=run_id)
-            )
+            await self._client.call(THREAD_INTERRUPT, {"threadId": thread_id, "runId": run_id})
         except Exception:
             self.log.exception("Failed to interrupt the T3 run")
 
@@ -750,7 +746,7 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
         await self._set_mode(model, "model")
 
     async def _capabilities(self) -> OrchestratorCapabilitiesOutput | None:
-        from pyt3client.models.tools import ORCHESTRATOR_CAPABILITIES
+        from pyt3client.tools import ORCHESTRATOR_CAPABILITIES
 
         if self._client is None:
             return None
@@ -768,16 +764,16 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
             return None
         return [
             ModelInfo(
-                id=f"{provider.provider_instance_id}/{model.id}",
-                name=f"{provider.display_name or provider.provider_instance_id}: "
-                f"{model.label or model.id}",
-                provider=provider.provider_instance_id,
+                id=f"{provider['providerInstanceId']}/{model['id']}",
+                name=f"{provider['displayName'] or provider['providerInstanceId']}: "
+                f"{model.get('label') or model['id']}",
+                provider=provider["providerInstanceId"],
                 input_modalities={"text"},
                 output_modalities={"text"},
             )
-            for provider in capabilities.providers
-            if provider.can_run_child_task
-            for model in provider.models
+            for provider in capabilities["providers"]
+            if provider["canRunChildTask"]
+            for model in provider["models"]
         ]
 
     @property
@@ -805,13 +801,13 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
         )
         return [
             SessionData(
-                session_id=thread.thread_id,
+                session_id=thread["threadId"],
                 agent_name=self.name,
                 cwd=cwd,
-                sdk_session_id=thread.thread_id,
-                created_at=threads.timestamp(thread.created_at),
-                last_active=threads.timestamp(thread.updated_at),
-                metadata={"title": thread.title},
+                sdk_session_id=thread["threadId"],
+                created_at=threads.timestamp(thread["createdAt"]),
+                last_active=threads.timestamp(thread["updatedAt"]),
+                metadata={"title": thread["title"]},
             )
             for thread in listed
         ]
@@ -834,11 +830,11 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
         )
         read = await self._read_items(self._client, thread_id, -1, view="messages")
         self._sdk_session_id = thread_id
-        self._positions[thread_id] = max((item.position for item in read.items), default=-1)
+        self._positions[thread_id] = max((item["position"] for item in read["items"]), default=-1)
         messages = [
             threads.history_message(item, session_id, self.name)
-            for item in read.items
-            if item.type in threads.MESSAGE_ITEM_TYPES
+            for item in read["items"]
+            if item["type"] in threads.MESSAGE_ITEM_TYPES
         ]
         self._history.chat_messages.clear()  # The session acting's
         self._history.chat_messages.extend(messages)
@@ -848,7 +844,7 @@ class T3Agent[TDeps = None](BaseAgent[TDeps, str]):
             session_id=session_id,
             agent_name=self.name,
             sdk_session_id=thread_id,
-            metadata={"title": read.thread.title},
+            metadata={"title": read["thread"]["title"]},
         )
 
 

@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from types import TracebackType
 
     from pyt3client import T3Client
-    from pyt3client.models.tools import ThreadListOutputThreadsItem, ThreadReadOutputThread
+    from pyt3client.tools import ThreadListOutputThreadsItem, ThreadReadOutputThread
 
     from agentpool.messaging import ChatMessage
     from agentpool.sessions import SessionData
@@ -107,15 +107,15 @@ class T3StorageProvider(StorageProvider):
         for thread in listed:
             if not self._matches(thread, filters):
                 continue
-            messages = await self.get_session_messages(thread.thread_id)
+            messages = await self.get_session_messages(thread["threadId"])
             if filters.query and not any(mentions(m, filters.query) for m in messages):
                 continue
             result.append(
                 ConversationData(
-                    id=thread.thread_id,
+                    id=thread["threadId"],
                     agent=self.config.agent_name,
-                    title=thread.title or None,
-                    start_time=threads.timestamp(thread.created_at).isoformat(),
+                    title=thread["title"] or None,
+                    start_time=threads.timestamp(thread["createdAt"]).isoformat(),
                     messages=list(messages),
                     token_usage=None,
                 )
@@ -125,11 +125,11 @@ class T3StorageProvider(StorageProvider):
         return result
 
     def _matches(self, thread: ThreadListOutputThreadsItem, filters: QueryFilters) -> bool:
-        if filters.since and threads.timestamp(thread.updated_at) < filters.since:
+        if filters.since and threads.timestamp(thread["updatedAt"]) < filters.since:
             return False
-        if filters.model and filters.model not in thread.model:
+        if filters.model and filters.model not in thread["model"]:
             return False
-        return not (filters.cwd and self._folders.get(thread.project_id) != filters.cwd)
+        return not (filters.cwd and self._folders.get(thread.get("projectId") or "") != filters.cwd)
 
     async def get_session_messages(
         self,
@@ -169,7 +169,7 @@ class T3StorageProvider(StorageProvider):
     async def get_session_title(self, session_id: str) -> str | None:
         """The thread's title."""
         thread = await self._thread(session_id)
-        return thread.title or None if thread is not None else None
+        return thread["title"] or None if thread is not None else None
 
     async def load_session(self, session_id: str) -> SessionData | None:
         """The thread as session data (its project's folder as ``cwd``)."""
@@ -178,13 +178,13 @@ class T3StorageProvider(StorageProvider):
         if (thread := await self._thread(session_id)) is None:
             return None
         return SessionData(
-            session_id=thread.thread_id,
+            session_id=thread["threadId"],
             agent_name=self.config.agent_name,
-            cwd=self._folders.get(thread.project_id),
-            sdk_session_id=thread.thread_id,
-            created_at=threads.timestamp(thread.created_at),
-            last_active=threads.timestamp(thread.updated_at),
-            metadata={"title": thread.title},
+            cwd=self._folders.get(thread.get("projectId") or ""),
+            sdk_session_id=thread["threadId"],
+            created_at=threads.timestamp(thread.get("createdAt")),
+            last_active=threads.timestamp(thread.get("updatedAt")),
+            metadata={"title": thread["title"]},
         )
 
     async def list_session_ids(
@@ -196,4 +196,4 @@ class T3StorageProvider(StorageProvider):
         if self._client is None or not self._lists(agent_name):
             return []
         listed = await threads.list_threads(self._client, project_id=self._project_id)
-        return [thread.thread_id for thread in listed]
+        return [thread["threadId"] for thread in listed]

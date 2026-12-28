@@ -2,7 +2,7 @@
 
 `/mcp` has to be polled, and it shows an agent message only once complete. With a
 native sign-in (`pyt3 login-native`), the agent also subscribes to the thread
-(`orchestration.subscribeThread`, see `pyt3client.native`): growing message and
+(`orchestration.subscribeThread`, see `pyt3client.T3NativeClient`): growing message and
 reasoning texts come in as they are written, other changes say when to read the
 thread over `/mcp` again, and approval requests can be answered
 (`runtime-request.respond`), which `/mcp` cannot do.
@@ -19,13 +19,27 @@ from agentpool.log import get_logger
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    from pyt3client.native import T3NativeClient, TurnItem
+    from pyt3client import T3NativeClient
+    from pyt3client.models import TurnItem
+
+    from agentpool.agents.t3_agent.items import Item
 
 
 logger = get_logger(__name__)
 
 TEXT_TYPES = frozenset({"assistant_message", "reasoning"})
 """Items whose growing text the feed passes on as it comes."""
+
+
+def thread_item(item: TurnItem) -> Item:
+    """The item as `/mcp` names its fields, for the `ItemTracker`."""
+    return {
+        "itemId": item["id"],
+        "type": item["type"],
+        "status": item["status"],
+        "title": item.get("title"),
+        "text": item.get("text"),
+    }
 
 
 @dataclass
@@ -69,10 +83,10 @@ class ThreadFeed:
 
     def tool_call_id(self, approval: TurnItem) -> str:
         """The tool call an approval request is about, or the request's own item."""
-        ref = approval.native_item_ref
-        if ref is None or ref.native_id is None:
-            return approval.item_id
-        return self._tool_items.get(ref.native_id, approval.item_id)
+        native_id = (approval.get("nativeItemRef") or {}).get("nativeId")
+        if native_id is None:
+            return approval["id"]
+        return self._tool_items.get(native_id, approval["id"])
 
     async def wait(self, timeout: float) -> FeedUpdate | None:
         """The updates since the last call, once there are any; None after `timeout`."""
@@ -86,21 +100,21 @@ class ThreadFeed:
 
     def add(self, item: TurnItem) -> None:
         """Take in an updated item (public for tests; the subscription calls it)."""
-        if item.type in TEXT_TYPES:
-            texts = [t for t in self._update.texts if t.item_id != item.item_id]
+        if item["type"] in TEXT_TYPES:
+            texts = [t for t in self._update.texts if t["id"] != item["id"]]
             self._update.texts = [*texts, item]
-        elif item.type in ("approval_request", "user_input_request"):
-            if item.status == "waiting" and item.request_id:
+        elif item["type"] in ("approval_request", "user_input_request"):
+            if item["status"] == "waiting" and item.get("requestId"):
                 waiting = (
                     self._update.approvals
-                    if item.type == "approval_request"
+                    if item["type"] == "approval_request"
                     else self._update.questions
                 )
                 waiting.append(item)
             self._update.changed = True
         else:
-            if (ref := item.native_item_ref) is not None and ref.native_id is not None:
-                self._tool_items[ref.native_id] = item.item_id
+            if (native_id := (item.get("nativeItemRef") or {}).get("nativeId")) is not None:
+                self._tool_items[native_id] = item["id"]
             self._update.changed = True
         self._signal.set()
 
@@ -110,14 +124,13 @@ class ThreadFeed:
         self._signal.set()
 
     async def _run(self, client: T3NativeClient) -> None:
-        from pyt3client import T3Error
-        from pyt3client.native import ThreadEvent
+        from pyt3client import T3Error, turn_item_of
 
         try:
             async for value in client.subscribe_thread(self.thread_id):
-                if not isinstance(value, ThreadEvent):
+                if value["kind"] != "event":
                     continue
-                if (item := value.event.turn_item()) is not None:
+                if (item := turn_item_of(value["event"])) is not None:
                     self.add(item)
                 else:
                     self.changed()

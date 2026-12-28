@@ -14,7 +14,7 @@ Upstream (https://github.com/pingdotgg/t3code): item kinds in
 """
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, NotRequired, ReadOnly, TypedDict
 
 from pydantic import BaseModel, Field, ValidationError
 from pydantic_ai import PartDeltaEvent, PartStartEvent, TextPart, TextPartDelta, ThinkingPart
@@ -57,33 +57,25 @@ _TOOL_KINDS: dict[str, ToolKind] = {
 """ACP tool kinds of T3's tool-like items; other items are ``other``."""
 
 
-class Item(Protocol):
-    """A thread item: ``/mcp``'s ``Item`` or the native socket's ``TurnItem``."""
+class Item(TypedDict):
+    """A thread item, as far as events need it: ``/mcp``'s, or ``live.thread_item``."""
 
-    @property
-    def item_id(self) -> str: ...
-    @property
-    def type(self) -> str: ...
-    @property
-    def status(self) -> str | None: ...
-    @property
-    def title(self) -> str | None: ...
-    @property
-    def text(self) -> str | None: ...
+    itemId: ReadOnly[str]
+    type: ReadOnly[str]
+    status: ReadOnly[NotRequired[str | None]]
+    title: ReadOnly[NotRequired[str | None]]
+    text: ReadOnly[NotRequired[str | None]]
 
 
-class DatedItem(Item, Protocol):
+class DatedItem(Item):
     """An item of ``/mcp``: those say when they last changed, and whether text is left out.
 
     Named here because pyt3client's generated name for it changes between releases.
     """
 
-    @property
-    def updated_at(self) -> str: ...
-    @property
-    def text_truncated(self) -> bool | None: ...
-    @property
-    def next_text_offset(self) -> int | None: ...
+    updatedAt: ReadOnly[str]
+    textTruncated: ReadOnly[NotRequired[bool | None]]
+    nextTextOffset: ReadOnly[NotRequired[int | None]]
 
 
 @dataclass
@@ -125,9 +117,9 @@ class ItemTracker:
     def update(self, items: Sequence[Item]) -> Iterator[RichAgentStreamEvent[Any]]:
         """Yield the events for what changed since the last read."""
         for item in items:
-            if item.type in _IGNORED_TYPES:
+            if item["type"] in _IGNORED_TYPES:
                 continue
-            match item.type:
+            match item["type"]:
                 case "assistant_message":
                     yield from self._text(item, thinking=False)
                 case "reasoning":
@@ -138,23 +130,25 @@ class ItemTracker:
                     yield from self._tool(item)
 
     def _text(self, item: Item, *, thinking: bool) -> Iterator[RichAgentStreamEvent[Any]]:
-        text = item.text or ""
-        seen = self._seen.get(item.item_id)
+        text = item.get("text") or ""
+        seen = self._seen.get(item["itemId"])
         if seen is None:
             if not thinking:
-                self._replies[item.item_id] = text
+                self._replies[item["itemId"]] = text
             index = self._next_part
             self._next_part += 1
-            self._seen[item.item_id] = _Seen(status=item.status, text=text, part_index=index)
+            self._seen[item["itemId"]] = _Seen(
+                status=item.get("status"), text=text, part_index=index
+            )
             if text:
                 part = ThinkingPart(content=text) if thinking else TextPart(content=text)
                 yield PartStartEvent(index=index, part=part)
             return
-        seen.status = item.status
+        seen.status = item.get("status")
         if seen.text.startswith(text):
             return  # Nothing new: the same text, or an older or cut-off copy of it
         if not thinking:
-            self._replies[item.item_id] = text
+            self._replies[item["itemId"]] = text
         if text.startswith(seen.text):
             delta = text[len(seen.text) :]
             assert seen.part_index is not None
@@ -172,46 +166,48 @@ class ItemTracker:
         seen.text = text
 
     def _notice(self, item: Item) -> Iterator[RichAgentStreamEvent[Any]]:
-        if item.item_id in self._seen:
+        if item["itemId"] in self._seen:
             return
-        self._seen[item.item_id] = _Seen(status=item.status, text=item.text or "")
-        severity = "error" if item.status == "failed" else "info"
-        yield NoticeEvent(title=item.text or item.title or "Notice", severity=severity)
+        self._seen[item["itemId"]] = _Seen(status=item.get("status"), text=item.get("text") or "")
+        severity = "error" if item.get("status") == "failed" else "info"
+        yield NoticeEvent(
+            title=item.get("text") or item.get("title") or "Notice", severity=severity
+        )
 
     def _tool(self, item: Item) -> Iterator[RichAgentStreamEvent[Any]]:
-        text = item.text or ""
-        seen = self._seen.get(item.item_id)
+        text = item.get("text") or ""
+        seen = self._seen.get(item["itemId"])
         tool_input = _tool_input(item)
         if seen is None:
             # Recorded as running: a still-running item needs no progress on top of its start
-            self._seen[item.item_id] = seen = _Seen(status="running", text=text)
+            self._seen[item["itemId"]] = seen = _Seen(status="running", text=text)
             yield ToolCallStartEvent(
-                tool_call_id=item.item_id,
-                tool_name=item.type,
+                tool_call_id=item["itemId"],
+                tool_name=item["type"],
                 title=_tool_title(item),
-                kind=_TOOL_KINDS.get(item.type, "other"),
+                kind=_TOOL_KINDS.get(item["type"], "other"),
                 raw_input=tool_input,
             )
-        if item.status in FINAL_STATUSES:
+        if item.get("status") in FINAL_STATUSES:
             if seen.status in FINAL_STATUSES:
                 return
-            seen.status, seen.text = item.status, text
-            failed = item.status != "completed"
+            seen.status, seen.text = item.get("status"), text
+            failed = item.get("status") != "completed"
             yield ToolCallCompleteEvent(
-                tool_name=item.type,
-                tool_call_id=item.item_id,
+                tool_name=item["type"],
+                tool_call_id=item["itemId"],
                 tool_input=tool_input,
                 tool_result=text,
                 agent_name=self.agent_name,
                 message_id=self.message_id,
-                error=f"{item.type} {item.status}" if failed else None,
+                error=f"{item['type']} {item.get('status')}" if failed else None,
             )
             return
-        if text != seen.text or item.status != seen.status:
-            seen.status, seen.text = item.status, text
+        if text != seen.text or item.get("status") != seen.status:
+            seen.status, seen.text = item.get("status"), text
             yield ToolCallProgressEvent(
-                tool_call_id=item.item_id,
-                tool_name=item.type,
+                tool_call_id=item["itemId"],
+                tool_name=item["type"],
                 title=_tool_title(item),
                 tool_input=tool_input,
             )
@@ -219,7 +215,7 @@ class ItemTracker:
 
 def _command(item: Item) -> str | None:
     """The command of a ``command_execution`` item: T3 writes it as ``$ <command>``."""
-    first = (item.text or "").split("\n", 1)[0]
+    first = (item.get("text") or "").split("\n", 1)[0]
     return first.removeprefix("$ ") if first.startswith("$ ") else None
 
 
@@ -232,16 +228,16 @@ class _DynamicCall(BaseModel):
 
 def _dynamic_call(item: Item) -> _DynamicCall | None:
     """The tool call of a ``dynamic_tool`` item; None until its text is complete JSON."""
-    if item.type != "dynamic_tool" or not (item.text or "").startswith("{"):
+    if item["type"] != "dynamic_tool" or not (item.get("text") or "").startswith("{"):
         return None
     try:
-        return _DynamicCall.model_validate_json(item.text or "")
+        return _DynamicCall.model_validate_json(item.get("text") or "")
     except ValidationError:
         return None
 
 
 def _tool_input(item: Item) -> dict[str, Any]:
-    if item.type == "command_execution" and (command := _command(item)):
+    if item["type"] == "command_execution" and (command := _command(item)):
         return {"command": command}
     if call := _dynamic_call(item):
         return call.input
@@ -249,10 +245,10 @@ def _tool_input(item: Item) -> dict[str, Any]:
 
 
 def _tool_title(item: Item) -> str:
-    if item.title:
-        return item.title
-    if item.type == "command_execution" and (command := _command(item)):
+    if title := item.get("title"):
+        return title
+    if item["type"] == "command_execution" and (command := _command(item)):
         return f"`{command}`"
     if call := _dynamic_call(item):
         return call.tool_name
-    return item.type.replace("_", " ").capitalize()
+    return item["type"].replace("_", " ").capitalize()

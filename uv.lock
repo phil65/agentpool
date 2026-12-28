@@ -103,7 +103,7 @@ dependencies = [
     { name = "pydantic-ai-slim", extra = ["anthropic", "google", "mistral", "openai", "retries"] },
     { name = "pydantic-monty" },
     { name = "pydocket" },
-    { name = "pyt3client", extra = ["native"] },
+    { name = "pyt3client" },
     { name = "python-dotenv" },
     { name = "rich" },
     { name = "ripgrep-rs" },
@@ -260,7 +260,7 @@ requires-dist = [
     { name = "pydantic-ai-slim", extras = ["openai", "google", "anthropic", "mistral", "retries"], specifier = ">=2.81.0" },
     { name = "pydantic-monty", specifier = ">=0.0.11" },
     { name = "pydocket", specifier = ">=0.16.1" },
-    { name = "pyt3client", extras = ["native"], specifier = ">=0.10.0" },
+    { name = "pyt3client", specifier = ">=1.0.0" },
     { name = "python-dotenv", specifier = ">=1.0.1" },
     { name = "python-telegram-bot", extras = ["socks"], marker = "extra == 'bot'", specifier = ">=22.0" },
     { name = "rich" },
@@ -4449,20 +4449,15 @@ wheels = [
 
 [[package]]
 name = "pyt3client"
-version = "0.10.1"
+version = "1.0.0"
 source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "httpx2" },
-    { name = "pydantic" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/fe/79/19661d9a2ac94593581656dd7b7493c2ebf96d7fecb2d62c772dce8e5190/pyt3client-0.10.1.tar.gz", hash = "sha256:9c4632f8565846fd64116b91929c66a04d5472e06a036e8fdeda73762ac6cf54", size = 87436, upload-time = "2026-12-23T13:07:15.861Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/55/ee/8a8f32b33db22a0bb699505df97774ef13ba83f093ae2ef5e6dc446c90a3/pyt3client-1.0.0.tar.gz", hash = "sha256:f45d1d81f0dbe19b68c38327c0fe51c2d6bb34c550f3482392559677c9717888", size = 289682, upload-time = "2026-12-28T05:19:53.959Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4b/db/a9dd8241e3486f63ced753fea080dd96ed9cacd7da6d789d03fc998e0532/pyt3client-0.10.1-py3-none-any.whl", hash = "sha256:0985da114f6ff706ebf322db446e6b264e500bd8a632679dd766fd6d41b6121a", size = 94078, upload-time = "2026-12-23T13:07:14.63Z" },
-]
-
-[package.optional-dependencies]
-native = [
-    { name = "websockets" },
+    { url = "https://files.pythonhosted.org/packages/8c/5e/d6f626c95d024a63bf9d1e440265127326fd071d5cc71bda1fe3567d6c96/pyt3client-1.0.0-cp314-abi3-macosx_10_12_x86_64.whl", hash = "sha256:3ccd09590c0a4dd5f8ea80b86e4b0fee5400b58244c11902c6aca02c20531020", size = 7162164, upload-time = "2026-12-28T05:19:44.296Z" },
+    { url = "https://files.pythonhosted.org/packages/53/35/907e754b2b49af274b1e65a0f853465d76ca49ef2db08d0cbd2991abdc60/pyt3client-1.0.0-cp314-abi3-macosx_11_0_arm64.whl", hash = "sha256:eaf82acef9f8e799f5b91948be08beb30a08f4019450a5e15955d3c07009bf60", size = 7034735, upload-time = "2026-12-28T05:19:46.1Z" },
+    { url = "https://files.pythonhosted.org/packages/62/c8/9e41b60f7729ce59d2b1e301e0a1f1a8a8e22f05fd8d5794af49720c7d11/pyt3client-1.0.0-cp314-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:601d1b20240af2c737e8c0124a9f46bafd65fa6ee49bde91d94af10c65414267", size = 7784136, upload-time = "2026-12-28T05:19:48.004Z" },
+    { url = "https://files.pythonhosted.org/packages/b2/64/230e6c14e628593a9ac07addfcb019b762f0f70d4aba3cbbeb994894de56/pyt3client-1.0.0-cp314-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:1130867d9e68ce73ff42815f2cab5dccabbe8b8e53de402c5b3cb47920c365c7", size = 7513941, upload-time = "2026-12-28T05:19:50.001Z" },
+    { url = "https://files.pythonhosted.org/packages/80/fa/6ac2a09574ba8bf102fbd506a6c14aa586d8edebeec0464bb2193227e194/pyt3client-1.0.0-cp314-abi3-win_amd64.whl", hash = "sha256:51e5de2e662b06174020dfc09dc0287d03181a8366e86a86a9b9d90737d5ce57", size = 7003216, upload-time = "2026-12-28T05:19:51.989Z" },
 ]
 
 [[package]]

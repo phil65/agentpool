@@ -37,7 +37,11 @@ GROUPS: dict[str, list[str]] = {
 }
 OWN = {name for names in GROUPS.values() for name in names} | {"agentpool"}
 # GitHub repo names that differ from the package name
-REPOS = {"ripgrep-rs": "python-ripgrep", "clawd-code-sdk": "claude-agent-sdk-python"}
+REPOS = {
+    "ripgrep-rs": "python-ripgrep",
+    "clawd-code-sdk": "claude-agent-sdk-python",
+    "pyt3client": "t3client-rs",
+}
 
 
 def _node(name: str) -> str:

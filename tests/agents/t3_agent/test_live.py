@@ -1,31 +1,34 @@
 """Live updates over T3's native socket: text streaming and approvals."""
 
 import asyncio
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from mcp import types
 from pydantic_ai import PartDeltaEvent, PartStartEvent, TextPart, TextPartDelta
-from pyt3client.native import T3NativeClient, ThreadEvent, TurnItem
 import pytest
 
 from agentpool.agents.events import NoticeEvent, StreamCompleteEvent
 from agentpool.agents.t3_agent import t3_agent
 from agentpool.agents.t3_agent.items import ItemTracker
-from agentpool.agents.t3_agent.live import ThreadFeed
+from agentpool.agents.t3_agent.live import ThreadFeed, thread_item
 from agentpool.tools.decisions import Approve, Deny
 from agentpool.ui.mock_provider import MockInputProvider
 
-from .test_t3_agent import ReplayServer, _agent, _run, _script
+from .conftest import ReplayServer
+from .test_t3_agent import _agent, _run, _script
 
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Mapping
 
     from pydantic import JsonValue
-    from pyt3client.native import ApprovalDecision, ThreadStreamItem
+    from pyt3client import T3NativeClient
+    from pyt3client.models import ApprovalDecision, DomainEvent, ThreadStreamItem, TurnItem
 
     from agentpool.agents.context import AgentContext
     from agentpool.tools.decisions import ToolDecision
+
+    from .test_t3_agent import Serve
 
 
 def _turn_item(
@@ -54,15 +57,19 @@ def _turn_item(
         data["requestId"], data["requestKind"], data["prompt"] = request
     if questions is not None:
         data["questions"] = list(questions)
-    return TurnItem.model_validate(data)
+    return cast("TurnItem", data)
 
 
 def test_a_stale_or_cut_off_copy_does_not_shrink_text() -> None:
     tracker = ItemTracker(agent_name="t3", message_id="m")
-    first = list(tracker.update([_turn_item("a", "assistant_message", "running", "Hello wor")]))
-    assert len(first) == 1
-    assert list(tracker.update([_turn_item("a", "assistant_message", "running", "Hello")])) == []
-    [delta] = tracker.update([_turn_item("a", "assistant_message", "completed", "Hello world")])
+
+    def update(status: str, text: str) -> list[Any]:
+        item = thread_item(_turn_item("a", "assistant_message", status, text))
+        return list(tracker.update([item]))
+
+    assert len(update("running", "Hello wor")) == 1
+    assert update("running", "Hello") == []
+    [delta] = update("completed", "Hello world")
     assert isinstance(delta, PartDeltaEvent)
     assert tracker.reply == "Hello world"
 
@@ -83,7 +90,7 @@ async def test_feed_collects_texts_approvals_and_tool_links() -> None:
     feed.add(approval)
     update = await feed.wait(0.01)
     assert update is not None
-    assert [t.text for t in update.texts] == ["ab"]
+    assert [t.get("text") for t in update.texts] == ["ab"]
     assert update.approvals == [approval]
     assert update.changed
     assert feed.tool_call_id(approval) == "turn-item:cmd"
@@ -98,30 +105,26 @@ def test_items_without_a_native_id_are_not_linked() -> None:
         _turn_item("turn-item:req", "approval_request", "waiting", native_id="x"),
     ]
     for item in items:
-        assert item.native_item_ref is not None
-        item.native_item_ref = item.native_item_ref.model_copy(update={"native_id": None})
+        item["nativeItemRef"] = {"driver": "claudeAgent", "nativeId": None}
     feed.add(items[0])
     assert feed.tool_call_id(items[1]) == "turn-item:req"
 
 
-class FakeNative(T3NativeClient):
+class FakeNative:
     """A native client without a socket: streams `events` once the thread is subscribed."""
 
     def __init__(self, events: list[TurnItem]) -> None:
-        super().__init__("http://t3.test", "native-token")
         self.events = events
         self.responses: list[tuple[str, ApprovalDecision | None]] = []
         self.answers: list[tuple[str, dict[str, JsonValue]]] = []
         self.subscribed = asyncio.Event()
 
-    async def subscribe_thread(
-        self, thread_id: str, *, after_sequence: int | None = None
-    ) -> AsyncIterator[ThreadStreamItem]:
+    async def subscribe_thread(self, thread_id: str) -> AsyncIterator[ThreadStreamItem]:
         self.subscribed.set()
         for item in self.events:
-            payload = item.model_dump(mode="json", by_alias=True)
-            event = {"type": "turn-item.updated", "payload": payload}
-            yield ThreadEvent.model_validate({"kind": "event", "sequence": 1, "event": event})
+            payload = cast("dict[str, Any]", item)
+            event: DomainEvent = {"type": "turn-item.updated", "payload": payload}
+            yield {"kind": "event", "sequence": 1, "event": event}
             await asyncio.sleep(0)
         await asyncio.Event().wait()  # Stays open, like a real subscription
 
@@ -132,7 +135,6 @@ class FakeNative(T3NativeClient):
         *,
         decision: ApprovalDecision | None = None,
         answers: Mapping[str, JsonValue] | None = None,
-        feedback: str | None = None,
     ) -> int:
         if answers is not None:
             self.answers.append((request_id, dict(answers)))
@@ -169,7 +171,7 @@ def _first_turn() -> tuple[list[dict[str, Any]], str, str, str]:
     [(Approve(), "accept"), (Deny(), "decline"), (Deny(stop=True), "cancel")],
 )
 async def test_live_text_streams_and_approvals_are_answered(
-    monkeypatch: pytest.MonkeyPatch, result: ToolDecision, decision: ApprovalDecision
+    monkeypatch: pytest.MonkeyPatch, serve: Serve, result: ToolDecision, decision: ApprovalDecision
 ) -> None:
     monkeypatch.setattr(t3_agent, "LIVE_READ_INTERVAL", 0.01)
     script, run_id, reply_id, reply = _first_turn()
@@ -188,16 +190,23 @@ async def test_live_text_streams_and_approvals_are_answered(
     ]
     native = FakeNative(events)
     provider = _Approve(result)
-    client, agent = _agent(ReplayServer(script), input_provider=provider, native_client=native)
+    server = ReplayServer(script)
+    client, agent = _agent(
+        serve(server), input_provider=provider, native_client=cast("T3NativeClient", native)
+    )
     async with client, agent:
         streamed = await _run(agent, "Run the shell command `echo hello-from-t3`, then reply.")
     assert native.subscribed.is_set()
     assert provider.asked == [("command", "turn-item:cmd", {"command": "echo hello-from-t3"})]
     assert native.responses == [("q1", decision)]
     starts = [e.part for e in streamed if isinstance(e, PartStartEvent)]
-    assert [p.content for p in starts if isinstance(p, TextPart)] == [reply[:11]]
+    [start] = [p.content for p in starts if isinstance(p, TextPart)]
+    assert start in (reply[:11], reply[:19])  # Two updates between two looks count as one
     deltas = [e.delta for e in streamed if isinstance(e, PartDeltaEvent)]
-    assert "".join(d.content_delta for d in deltas if isinstance(d, TextPartDelta)) == reply[11:]
+    assert (
+        "".join(d.content_delta for d in deltas if isinstance(d, TextPartDelta))
+        == reply[len(start) :]
+    )
     assert not [e for e in streamed if isinstance(e, NoticeEvent)]
     assert isinstance(streamed[-1], StreamCompleteEvent)
     assert streamed[-1].message.content == reply
@@ -210,7 +219,9 @@ class _ChooseBlue(MockInputProvider):
         return types.ElicitResult(action="accept", content={"color": "Blue"})
 
 
-async def test_live_questions_are_answered_over_the_socket(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_live_questions_are_answered_over_the_socket(
+    monkeypatch: pytest.MonkeyPatch, serve: Serve
+) -> None:
     monkeypatch.setattr(t3_agent, "LIVE_READ_INTERVAL", 0.01)
     script, run_id, _, _ = _first_turn()
     question = {
@@ -221,9 +232,13 @@ async def test_live_questions_are_answered_over_the_socket(monkeypatch: pytest.M
     }
     item = _turn_item(
         "turn-item:q", "user_input_request", "waiting", run_id=run_id, questions=[question]
-    ).model_copy(update={"request_id": "q7"})
+    )
+    item["requestId"] = "q7"
     native = FakeNative([item, item])  # Reported twice: asked once
-    client, agent = _agent(ReplayServer(script), input_provider=_ChooseBlue(), native_client=native)
+    server = ReplayServer(script)
+    client, agent = _agent(
+        serve(server), input_provider=_ChooseBlue(), native_client=cast("T3NativeClient", native)
+    )
     async with client, agent:
         await _run(agent, "Run the shell command `echo hello-from-t3`, then reply.")
     assert native.answers == [("q7", {"color": "Blue"})]

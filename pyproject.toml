@@ -59,7 +59,7 @@ dependencies = [
   # Only add below (Copier)
   "pydantic-monty>=0.0.11",
   "pydocket>=0.16.1",
-  "pyt3client[native]>=0.10.0",  # type: t3 agents (native: live updates, approvals)
+  "pyt3client>=1.0.0",  # type: t3 agents (native: live updates, approvals)
   "python-dotenv>=1.0.1",
   "rich",
   "ripgrep-rs>=0.5.2",  # lists files given as paths, keeps the sort order

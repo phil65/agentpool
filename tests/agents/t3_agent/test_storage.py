@@ -3,15 +3,13 @@
 from datetime import UTC, datetime
 from typing import Any
 
-import httpx2
-from pyt3client import T3Client
-
 from agentpool.models.manifest import AgentsManifest
 from agentpool_config.storage import T3StorageConfig
 from agentpool_storage.models import QueryFilters
 from agentpool_storage.t3_provider import T3StorageProvider
 
-from .test_t3_agent import BASE_URL, ReplayServer, _script
+from .conftest import ReplayServer
+from .test_t3_agent import Serve, _script
 
 
 THREAD_ID = "mcp:f96a3a28-6468-4846-abad-9cfe3751148b"
@@ -30,17 +28,15 @@ def _thread_list() -> dict[str, Any]:
 
 
 def _provider(
-    script: list[dict[str, Any]], **settings: Any
+    serve: Serve, script: list[dict[str, Any]], **settings: Any
 ) -> tuple[T3StorageProvider, ReplayServer]:
     server = ReplayServer(script)
-    http = httpx2.AsyncClient(transport=httpx2.MockTransport(server.handle))
-    client = T3Client(BASE_URL, "token", http_client=http)
-    return T3StorageProvider(T3StorageConfig(**settings), client=client), server
+    return T3StorageProvider(T3StorageConfig(**settings), client=serve(server)), server
 
 
-async def test_threads_are_sessions_with_their_messages() -> None:
+async def test_threads_are_sessions_with_their_messages(serve: Serve) -> None:
     script = [_recorded("t3_project_list"), _thread_list(), _recorded("t3_thread_read")]
-    provider, server = _provider(script)
+    provider, server = _provider(serve, script)
     async with provider:
         [conversation] = await provider.get_sessions(QueryFilters(limit=5))
     assert conversation["id"] == THREAD_ID
@@ -62,18 +58,18 @@ async def test_threads_are_sessions_with_their_messages() -> None:
     assert server.calls[1][1]["allProjects"] is True  # No project: every project's threads
 
 
-async def test_filters_apply_without_reading_threads_they_exclude() -> None:
+async def test_filters_apply_without_reading_threads_they_exclude(serve: Serve) -> None:
     script = [_recorded("t3_project_list"), _thread_list()]
-    provider, server = _provider(script)
+    provider, server = _provider(serve, script)
     async with provider:
         assert await provider.get_sessions(QueryFilters(cwd="/elsewhere")) == []
         assert await provider.get_sessions(QueryFilters(agent_name="other")) == []
     assert [name for name, _ in server.calls] == ["t3_project_list", "t3_thread_list"]
 
 
-async def test_a_thread_loads_as_session_data_in_its_projects_folder() -> None:
+async def test_a_thread_loads_as_session_data_in_its_projects_folder(serve: Serve) -> None:
     script = [_recorded("t3_project_list"), _recorded("t3_thread_read")]
-    provider, _ = _provider(script)
+    provider, _ = _provider(serve, script)
     async with provider:
         data = await provider.load_session(THREAD_ID)
     assert data is not None
@@ -81,9 +77,9 @@ async def test_a_thread_loads_as_session_data_in_its_projects_folder() -> None:
     assert data.cwd == "/work/proj"
 
 
-async def test_a_project_folder_limits_the_threads_to_that_project() -> None:
+async def test_a_project_folder_limits_the_threads_to_that_project(serve: Serve) -> None:
     projects = _recorded("t3_project_list")
-    provider, server = _provider([projects, projects, _thread_list()], project="/work/proj")
+    provider, server = _provider(serve, [projects, projects, _thread_list()], project="/work/proj")
     async with provider:
         assert await provider.list_session_ids() == [THREAD_ID]
         assert await provider.list_session_ids(agent_name="other") == []

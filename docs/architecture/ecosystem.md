@@ -71,7 +71,7 @@ graph LR
 | [aclientp](https://github.com/phil65/aclientp) | Protocols & agent backends | Agent Client Protocol (ACP) for Python: typed v1 and draft v2, checked against the upstream schema | agentpool |
 | [clawd-code-sdk](https://github.com/phil65/claude-agent-sdk-python) | Protocols & agent backends | Python SDK for Claude Code | agentpool |
 | [codexed](https://github.com/phil65/codexed) | Protocols & agent backends | Async, typed Python client for the OpenAI Codex app-server JSON-RPC protocol | agentpool |
-| [pyt3client](https://github.com/phil65/pyt3client) | Protocols & agent backends | Thin, typed Python client for T3 Code environments (via their MCP endpoint) | agentpool |
+| [pyt3client](https://github.com/phil65/t3client-rs) | Protocols & agent backends | Typed async client for T3 Code environments (MCP and native RPC), with the `pyt3` command | agentpool |
 | [exxec](https://github.com/phil65/exxec) | Tools & execution | Unified async API to run code and commands locally, in Docker, over SSH, or in cloud sandboxes | agentpool |
 | [docler-rs](https://github.com/phil65/docler-rs) | Tools & execution | Async Python bindings for docler document conversion with real page, slide, and sheet boundaries | agentpool |
 | [searchly](https://github.com/phil65/searchly) | Tools & execution | Unified async clients for web and news search APIs, built for AI agents | agentpool |

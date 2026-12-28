@@ -4,7 +4,6 @@ from typing import Any
 
 from pydantic_ai import PartDeltaEvent, PartStartEvent, TextPart, ThinkingPart
 from pydantic_ai.messages import ThinkingPartDelta
-from pyt3client.models.tools import ThreadReadOutputItemsItem as Item
 
 from agentpool.agents.events import (
     NoticeEvent,
@@ -12,26 +11,17 @@ from agentpool.agents.events import (
     ToolCallProgressEvent,
     ToolCallStartEvent,
 )
-from agentpool.agents.t3_agent.items import ItemTracker
+from agentpool.agents.t3_agent.items import Item, ItemTracker
 
 
 def _item(item_id: str, type_: str, status: str, text: str = "", title: str = "") -> Item:
-    return Item.model_validate({
-        "position": 0,
-        "visibility": "local",
-        "sourceThreadId": "th",
+    return {
         "itemId": item_id,
-        "runId": "run",
-        "messageId": None,
-        "createdBy": "agent",
-        "creationSource": "provider",
         "type": type_,
         "status": status,
         "title": title or None,
         "text": text,
-        "textTruncated": False,
-        "updatedAt": "2026-11-22T00:00:00Z",
-    })
+    }
 
 
 def _events(tracker: ItemTracker, *items: Item) -> list[Any]:
