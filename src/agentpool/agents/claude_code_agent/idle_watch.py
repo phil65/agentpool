@@ -26,6 +26,8 @@ import uuid
 
 from clawd_code_sdk.models import (
     AssistantMessage,
+    ResultErrorMessage,
+    ResultSuccessMessage,
     SessionStateChangedMessage,
     StreamEvent,
     TaskNotificationSystemMessage,
@@ -101,20 +103,24 @@ class IdleWatcher:
         """The last one of the CLI's own turns that was given to a run."""
         self._context = copy_context()
         """Of the session (see ``cli_process``): the reading tasks act for it."""
+        self._cut_off = False
+        """Whether the CLI is still in the turn of a run that ended before it."""
         self._begun: Message | None = None
         """The message of a turn that ended the reading."""
 
-    def start(self, client: ClaudeSDKClient) -> None:
+    def start(self, client: ClaudeSDKClient, *, cut_off: bool = False) -> None:
         """Start reading (after a run, or once connected).
 
         A run ends at the result that answers it, so the CLI may not have reported
         ``idle`` yet: its tail (and any background work) is still to be read, and a
-        run started meanwhile waits for it.
+        run started meanwhile waits for it. ``cut_off``: the run ended before that result
+        (it was cancelled), and what the CLI says up to it is dropped.
         """
         self._context = copy_context()
         if client.session_state != "idle":
             self._set_busy()
         if self._task is None or self._task.done():
+            self._cut_off = cut_off and client.session_state != "idle"
             self._read(client)
 
     def _read(self, client: ClaudeSDKClient, shown: Message | None = None) -> None:
@@ -136,11 +142,21 @@ class IdleWatcher:
             self._own_turn = None
             self._read(turn.client, turn.first)
 
-    async def cancel_own_turn(self) -> None:
-        """Cancel the run of a turn the CLI started itself, if there is one."""
-        if (turn := self._own_turn) is not None and turn.task is not None:
-            turn.task.cancel()
-            await asyncio.wait([turn.task])
+    async def cancel_own_turn(self, *, drop: bool = False) -> None:
+        """Cancel the run that follows a turn the CLI started itself, if there is one.
+
+        One that waits for its run stays (``stop`` shows it), unless it is to be dropped.
+        """
+        turn = self._own_turn
+        if turn is None or turn.task is None or turn.task is asyncio.current_task():
+            return
+        if not turn.followed:
+            if not drop:
+                return
+            self._own_turn = None  # Nobody takes it back
+            self._set_idle()
+        turn.task.cancel()
+        await asyncio.wait([turn.task])
 
     async def stop(self) -> None:
         """Stop reading, after a turn the CLI started on its own has finished."""
@@ -204,6 +220,13 @@ class IdleWatcher:
     ) -> AsyncIterator[Message]:
         """The client's messages, up to one that begins a turn for a run (``_begun``)."""
         async for message in _with_first(shown, client.receive_messages()):
+            if self._cut_off:
+                if client.session_state == "idle" or isinstance(
+                    message, ResultSuccessMessage | ResultErrorMessage
+                ):
+                    self._cut_off = False
+                elif _of_a_turn(message):
+                    continue
             if client.session_state != "idle":
                 self._set_busy()
                 if self._turn is None and _of_a_turn(message):

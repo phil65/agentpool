@@ -54,6 +54,7 @@ from agentpool.sessions.environment import (
     current_instructions,
     current_session_environment,
     instructions_update,
+    use_session_environment,
 )
 from agentpool.sessions.models import SessionData
 from agentpool.tools.decisions import Approve
@@ -541,6 +542,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
         process.title_task = process.connection_task = None
+        await process.idle_watch.cancel_own_turn()
         await process.idle_watch.stop()
         if (client := process.client) is not None:
             process.client = None
@@ -1131,7 +1133,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
             with contextlib.suppress(asyncio.CancelledError):
                 await task
         for process in list(self._processes.values()):
-            await process.idle_watch.cancel_own_turn()
+            await process.idle_watch.cancel_own_turn(drop=True)
             await self._close_process(process)
         if self._tool_bridge._mcp is not None:  # Only if it was started
             await self._tool_bridge.stop()
@@ -1261,9 +1263,10 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
             await self.reconnect(resume_session=True)
             process = self._proc()
         process.last_used = time.monotonic()
-        process.owner = TurnOwner(
-            self._explicit_session, current_session_environment(), input_provider, deps
-        )
+        if store_history or process.owner is None:  # Not for a compaction or a side question
+            process.owner = TurnOwner(
+                self._explicit_session, current_session_environment(), input_provider, deps
+            )
         await self.ensure_initialized()
         # Resolve input provider: explicit parameter overrides agent default
         effective_input_provider = input_provider or self._input_provider
@@ -1271,12 +1274,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         if not self._client:
             raise AgentNotInitializedError
         # Take over the CLI's message stream
-        if own_turn is not None:
-            if not self._idle_watch.hand_over(own_turn):
-                return  # The process was closed or taken over meanwhile
-            self._client.query_usage.reset()  # Else they go on from the last query's
-            self._client.query_cost = 0.0
-        else:
+        if own_turn is None:
             # A turn it is still in with itself ends first: its approvals are asked here
             route = self._route
             async with self._tool_bridge.set_run_context(run_context, prompt=prompts, route=route):
@@ -1314,6 +1312,11 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         adapter: ClaudeCodeStreamedResponse | None = None  # Once the CLI answered
         turn_sdk_session_id = self._sdk_session_id
         try:
+            if own_turn is not None:
+                if not self._idle_watch.hand_over(own_turn):
+                    return  # Taken back meanwhile
+                client.query_usage.reset()  # Else they go on from the last query's
+                client.query_cost = 0.0
             if fork:
                 fork_client = self._get_client(fork_session=True)
                 await fork_client.connect()
@@ -1393,6 +1396,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
             raise
 
         finally:
+            cut_off = not steering.closed  # What it still says belongs to this turn
             steering.finish()
             self._steering = None
             if fork_client:
@@ -1401,7 +1405,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
                 except Exception as e:  # noqa: BLE001
                     self.log.warning("Error disconnecting fork client", error=e)
             if self._client is not None:
-                self._idle_watch.start(self._client)
+                self._idle_watch.start(self._client, cut_off=cut_off)
                 if self._client.session_state == "idle":  # Else the idle watcher reports it
                     self._on_cli_idle()
 
@@ -1673,8 +1677,16 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         async def cleanup() -> None:
             process.idle_watch.take_back(turn)  # If the run ended before it followed it
 
+        # The CLI may ask for something before the run gets to it: this context answers then
+        with (
+            use_session_environment(owner.environment),
+            activate(self, self.runtime(owner.session)),
+        ):
+            context = self.get_context(data=owner.deps, input_provider=owner.input_provider)
         try:
-            await run_backend_turn(self, owner, turn, cleanup=cleanup)
+            with use_session_environment(owner.environment):
+                async with self._tool_bridge.set_run_context(context, route=process.key):
+                    await run_backend_turn(self, owner, turn, cleanup=cleanup)
         except Exception:
             self.log.exception("Running a turn Claude Code started failed")
 
@@ -1793,6 +1805,8 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
 
     async def start_new_session(self) -> None:
         """Start a fresh Claude Code session instead of resuming the current one."""
+        if self._process is not None:  # Its answer belongs to the history that goes
+            await self._idle_watch.cancel_own_turn()
         await super().start_new_session()
         if self._client is None:
             self._sdk_session_id = None
@@ -1827,6 +1841,8 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
                 sdk_session_id=cli_session_id,
             )
             return None
+        if self._process is not None:  # Its answer belongs to the history that goes
+            await self._idle_watch.cancel_own_turn()
         # Restore to the session acting's history
         self._history.chat_messages.clear()
         self._history.chat_messages.extend(messages)

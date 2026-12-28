@@ -187,7 +187,7 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
     inserted so the ACP transcript matches Codex's own.
 - **Turns the backend starts itself:** an agent runs them through the session's runtime and
   reports them as `BackgroundEvent(own_turn=True)` (Codex: a goal, what the user says in a
-  call). The session gives them its turn slot (`_on_own_turn_event`): `running` → `idle`,
+  call; Claude Code: after a background task). The session gives them its turn slot (`_on_own_turn_event`): `running` → `idle`,
   prompts steer or queue, `session/cancel` interrupts, a client that attaches gets what it
   missed.
 - **Disconnects (detached sessions, `DETACHED_SESSIONS.md`):** a connection that ends

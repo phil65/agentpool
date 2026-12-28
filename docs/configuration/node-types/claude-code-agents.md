@@ -205,6 +205,13 @@ agents:
     system_prompt: "Analyze the codebase and create an implementation plan."
 ```
 
+## Turns Claude Code Starts Itself
+
+When a background command or subagent finishes after the turn that started it, Claude Code goes
+on by itself to react to it. Such a turn runs like any other: it shows up in the session, can be
+steered and interrupted, asks for approval, and is part of the history. A prompt sent meanwhile
+steers it or waits for its end.
+
 ## Toolset Integration
 
 One of the key features of Claude Code agents is the ability to expose AgentPool's internal toolsets via MCP. When you configure toolsets, they are:
