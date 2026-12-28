@@ -81,3 +81,19 @@ async def test_the_user_is_told_once_that_a_conversation_is_not_saved():
         assert await notices(agent) == []
         broken.fail = True
         assert await notices(agent) == told
+
+
+async def test_a_cancelled_caller_does_not_cut_off_the_write():
+    """A session closed right after its turn keeps the answer; leaving waits for it."""
+    gate = asyncio.Event()
+    provider = _Recorder(gate=gate)
+    async with StorageManager(providers=[provider]) as manager:
+        message = ChatMessage[str](content="hi", role="assistant", session_id="s1")
+        turn = asyncio.create_task(manager.log_message(message))
+        await asyncio.sleep(0)
+        turn.cancel()
+        await asyncio.wait([turn], timeout=5)
+        assert turn.cancelled()
+        assert not provider.logged
+        gate.set()
+    assert provider.logged == ["hi"]

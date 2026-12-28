@@ -242,6 +242,9 @@ class StorageManager:
         Writes come after the work they record (a finished turn): one broken provider
         (disk full, a locked database) neither fails it nor keeps the others from writing.
         The session's user is told (``untold_failures``).
+
+        Cancelling the caller (a session closed right after its turn) doesn't cut the writes
+        off: what they record would be lost. Leaving the manager waits for them.
         """
 
         async def write_one(provider: StorageProvider) -> None:
@@ -263,7 +266,10 @@ class StorageManager:
                 if session_id is not None:
                     self._told_failures.discard((session_id, provider))
 
-        await asyncio.gather(*(write_one(provider) for provider in providers))
+        async def write_all() -> None:
+            await asyncio.gather(*(write_one(provider) for provider in providers))
+
+        await asyncio.shield(self.task_manager.create_task(write_all(), name=f"storage_{what}"))
 
     def untold_failures(self, session_id: str) -> list[str]:
         """Providers that failed to store something of a session, for a notice to its user.
