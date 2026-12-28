@@ -41,7 +41,7 @@ code = ["src/agentpool_server/a2a_server/"]
 name = "AG-UI"
 type = "pypi"
 package = "ag-ui-protocol"
-pin = "1.0.0"
+pin_regex = { file = "uv.lock", pattern = 'name = "ag-ui-protocol"\nversion = "([^"]+)"' }
 url = "https://docs.ag-ui.com/introduction"
 code = ["src/agentpool_server/agui_server/", "src/agentpool/agents/agui_agent/"]
 
