@@ -54,6 +54,20 @@ last_checked = "2026-12-12"
 cadence = "30d"
 code = ["src/agentpool_server/openai_api_server/"]
 
+[[watch]]
+name = "MCP Tasks extension (fastmcp-tasks)"
+type = "pypi"
+package = "fastmcp-tasks"
+pin_regex = { file = "uv.lock", pattern = 'name = "fastmcp-tasks"\nversion = "([^"]+)"' }
+code = ["src/agentpool_server/mcp_server/", "src/agentpool/mcp_server/client.py"]
+
+[[watch]]
+name = "OpenAI Chat Completions / Responses API"
+type = "manual"
+url = "https://platform.openai.com/docs/changelog"
+cadence = "90d"
+code = ["src/agentpool_server/openai_api_server/"]
+
 [[tasks]]
 id = "open-responses-compliance"
 name = "Run Open Responses compliance suite"
