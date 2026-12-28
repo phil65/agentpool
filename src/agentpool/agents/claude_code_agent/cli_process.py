@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from clawd_code_sdk import ClaudeSDKClient
     from clawd_code_sdk.models import PermissionMode
 
+    from agentpool.agents.backend_turns import TurnOwner
     from agentpool.agents.claude_code_agent.idle_compaction import IdleCompaction
     from agentpool.agents.claude_code_agent.idle_watch import IdleWatcher
     from agentpool.agents.claude_code_agent.steering import RunSteering
@@ -49,6 +50,9 @@ class CliProcess:
 
     open_user_inputs: int = 0
     """Permission requests and questions waiting for the user."""
+
+    owner: TurnOwner | None = None
+    """Who used it last: turns the CLI starts itself are run for them."""
 
     titled_session: str | None = None
     """The session a title was asked for (once per session)."""

@@ -4,8 +4,9 @@ The prompt and every steered message are sent with a ``uuid``, and the CLI names
 messages each result answers in ``user_message_uuids``. A run ends at the result that
 answers the last of them: background work can keep the CLI busy past that point (a
 background subagent, and the cycle the CLI starts on its own once it finishes, whose
-result names none of the run's messages). That belongs to no run; the idle watcher reports
-it. A CLI that does not name messages in results ends the run at ``idle`` as before.
+result names none of the run's messages). That is a turn of its own, for which the idle
+watcher starts a run: it ends at its result, unless a message steered into it is still open.
+A CLI that does not name messages in results ends the run at ``idle`` as before.
 
 A steered message goes in at the next step boundary (``priority`` next: after the running
 tool call, folded into the same cycle) or at once (``now``: it ends the generation in
@@ -55,6 +56,9 @@ class RunSteering:
 
     handles: dict[str, SteerHandle] = field(default_factory=dict)
     """Handles of the steered messages awaiting lifecycle resolution, by uuid."""
+
+    by_itself: bool = False
+    """The CLI started the turn itself: it answers no message, only those steered into it."""
 
     closed: bool = False
     """Whether the run got its last answer: later messages are not part of it."""
@@ -107,7 +111,8 @@ class RunSteering:
         """Whether ``result`` answers the last unanswered message of the run."""
         named = set(result.user_message_uuids or [])
         if not named & (self.unanswered | self.taken_in):  # Not about the run's messages
-            return False
+            self.closed = self.by_itself and not self.unanswered
+            return self.closed
         # Fallback for CLIs without command_lifecycle frames: a result naming a pending
         # steer confirms it was taken in.
         for message_uuid in named:
@@ -129,8 +134,15 @@ class RunSteering:
         self.pending.clear()
 
 
-async def run_messages(client: ClaudeSDKClient, steering: RunSteering) -> AsyncIterator[Message]:
-    """The CLI's messages of a run: up to the result that answers it, else up to ``idle``."""
+async def run_messages(
+    client: ClaudeSDKClient, steering: RunSteering, *, first: Message | None = None
+) -> AsyncIterator[Message]:
+    """The CLI's messages of a run: up to the result that answers it, else up to ``idle``.
+
+    ``first`` is the message that began it, if that was read already.
+    """
+    if first is not None:
+        yield first
     async for message in client.receive_response():
         yield message
         match message:

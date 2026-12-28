@@ -3,7 +3,7 @@
 import asyncio
 import contextlib
 from contextlib import nullcontext
-from contextvars import ContextVar
+from contextvars import Context, ContextVar
 from dataclasses import replace
 from decimal import Decimal
 import os
@@ -17,6 +17,7 @@ from pydantic import TypeAdapter, ValidationError
 from pydantic_ai import RunUsage, TextContent
 
 from agentpool.agents.backend_position import BackendPosition
+from agentpool.agents.backend_turns import TurnOwner, run_backend_turn
 from agentpool.agents.base_agent import BaseAgent
 from agentpool.agents.capabilities import AgentCapabilities
 from agentpool.agents.claude_code_agent.cli_process import CliProcess
@@ -35,7 +36,7 @@ from agentpool.agents.claude_code_agent.converters import (
     to_turn_error,
 )
 from agentpool.agents.claude_code_agent.idle_compaction import IdleCompaction
-from agentpool.agents.claude_code_agent.idle_watch import IdleWatcher
+from agentpool.agents.claude_code_agent.idle_watch import IdleWatcher, OwnTurn
 from agentpool.agents.claude_code_agent.notices import RateLimitNotices
 from agentpool.agents.claude_code_agent.permission_rules import EDIT_TOOLS, proposed_rules
 from agentpool.agents.claude_code_agent.slash_commands import create_claude_code_command
@@ -1130,6 +1131,7 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
             with contextlib.suppress(asyncio.CancelledError):
                 await task
         for process in list(self._processes.values()):
+            await process.idle_watch.cancel_own_turn()
             await self._close_process(process)
         if self._tool_bridge._mcp is not None:  # Only if it was started
             await self._tool_bridge.stop()
@@ -1248,23 +1250,37 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
 
         from agentpool.agents.claude_code_agent.stream_adapter import ClaudeCodeStreamedResponse
 
+        # A turn the CLI started itself: this run follows it (see idle_watch)
+        own_turn: OwnTurn | None = self._runtime.take_backend_turn()
         # The session's CLI process: started (resuming its Claude session) on first use
         has_session_tools = await self._prepare_session_bridge()
         process = self._process
         if process is None or process.client is None:
             process = await self._open_process()
-        elif has_session_tools and not process.has_bridge:
+        elif has_session_tools and not process.has_bridge and own_turn is None:
             await self.reconnect(resume_session=True)
             process = self._proc()
         process.last_used = time.monotonic()
+        process.owner = TurnOwner(
+            self._explicit_session, current_session_environment(), input_provider, deps
+        )
         await self.ensure_initialized()
         # Resolve input provider: explicit parameter overrides agent default
         effective_input_provider = input_provider or self._input_provider
         run_context = self.get_context(data=deps, input_provider=effective_input_provider)
         if not self._client:
             raise AgentNotInitializedError
-        # Take over the CLI's message stream (after a turn it started on its own)
-        await self._idle_watch.stop()
+        # Take over the CLI's message stream
+        if own_turn is not None:
+            if not self._idle_watch.hand_over(own_turn):
+                return  # The process was closed or taken over meanwhile
+            self._client.query_usage.reset()  # Else they go on from the last query's
+            self._client.query_cost = 0.0
+        else:
+            # A turn it is still in with itself ends first: its approvals are asked here
+            route = self._route
+            async with self._tool_bridge.set_run_context(run_context, prompt=prompts, route=route):
+                await self._idle_watch.stop()
         if self._idle_compaction is not None:
             self._idle_compaction.disarm()
         run_id = str(uuid.uuid4())
@@ -1279,18 +1295,21 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         client = self._client
         fork = not store_history and self._sdk_session_id is not None and not _IN_PLACE.get()
 
-        reconstructor = MessageReconstructor(initial_prompts=prompts)
+        reconstructor = MessageReconstructor(initial_prompts=prompts if own_turn is None else None)
         current = current_instructions()
-        if (update := instructions_update(process.instructions, current)) is not None:
+        update = instructions_update(process.instructions, current) if own_turn is None else None
+        if update is not None:
             prompts = [update, *prompts]  # Changed since the process started
             process.instructions = current
         claude_prompts = [*to_prompt_input(prompts)]
         prompt_uuid = str(uuid.uuid4())
+        sent = {prompt_uuid} if own_turn is None else set[str]()
         steering = RunSteering(
             client=client,
             reconstructor=reconstructor,
-            unanswered={prompt_uuid},
-            taken_in={prompt_uuid},
+            unanswered=set(sent),
+            taken_in=set(sent),
+            by_itself=own_turn is not None,
         )
         adapter: ClaudeCodeStreamedResponse | None = None  # Once the CLI answered
         turn_sdk_session_id = self._sdk_session_id
@@ -1299,24 +1318,28 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
                 fork_client = self._get_client(fork_session=True)
                 await fork_client.connect()
                 client = steering.client = fork_client
-            await client.query(*claude_prompts, uuid=prompt_uuid)
+            if own_turn is None:
+                await client.query(*claude_prompts, uuid=prompt_uuid)
             if self._cancelled:
                 # Interrupted before the prompt went out (the CLI ignores an interrupt
                 # while it runs no query): stop the query it starts now
                 await client.interrupt(cancel_queued=True)
             self._steering = steering
             # Up to the result that answers the prompt (background work may run on)
-            stream = run_messages(client, steering)
-            # Capture SDK session ID from init message
-            first_msg = await anext(stream)
-            assert not isinstance(first_msg, AssistantMessage | UserMessage), (
-                f"invalid message type {type(first_msg)}"
-            )
-            turn_sdk_session_id = first_msg.session_id
-            if fork_client is None:  # A fork's ID is not the session's
-                self._sdk_session_id = first_msg.session_id
-                await self._record_sdk_session_id()
-            if self.storage and store_history and process.titled_session != run_session_id:
+            first = own_turn.first if own_turn is not None else None
+            stream = run_messages(client, steering, first=first)
+            if own_turn is None:
+                # Capture SDK session ID from init message
+                first_msg = await anext(stream)
+                assert not isinstance(first_msg, AssistantMessage | UserMessage), (
+                    f"invalid message type {type(first_msg)}"
+                )
+                turn_sdk_session_id = first_msg.session_id
+                if fork_client is None:  # A fork's ID is not the session's
+                    self._sdk_session_id = first_msg.session_id
+                    await self._record_sdk_session_id()
+            untitled = own_turn is None and process.titled_session != run_session_id
+            if self.storage and store_history and untitled:
                 process.titled_session = run_session_id
                 process.title_task = asyncio.create_task(
                     self._title_session(client, run_session_id, prompts),
@@ -1635,6 +1658,25 @@ class ClaudeCodeAgent[TDeps = None, TResult = str](BaseAgent[TDeps, TResult]):
         if (process := self._process) is not None and process.key != DEFAULT_ROUTE:
             # Sessions beyond the limit may now be idle; this one stays (it's its watcher)
             self._schedule_closing(keep=process)
+
+    def _start_own_turn(self, turn: OwnTurn) -> asyncio.Task[None]:
+        """Run a turn the CLI started itself as the session's (part of no running one)."""
+        process = self._proc()
+        owner = process.owner or TurnOwner(self._explicit_session, current_session_environment())
+        return asyncio.create_task(
+            self._run_own_turn(process, owner, turn),
+            name="claude-code-own-turn",
+            context=Context(),
+        )
+
+    async def _run_own_turn(self, process: CliProcess, owner: TurnOwner, turn: OwnTurn) -> None:
+        async def cleanup() -> None:
+            process.idle_watch.take_back(turn)  # If the run ended before it followed it
+
+        try:
+            await run_backend_turn(self, owner, turn, cleanup=cleanup)
+        except Exception:
+            self.log.exception("Running a turn Claude Code started failed")
 
     def _is_cli_busy(self) -> bool:
         return self._steering is not None or self._idle_watch.busy

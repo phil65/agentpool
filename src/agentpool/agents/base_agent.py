@@ -1278,6 +1278,13 @@ class BaseAgent[TDeps = None, TResult = str](MessageNode[TDeps, TResult]):
         if self._active_runs or self._runtime.draining:
             await self._event_queue.put(event)
             return
+        await self.emit_beside_turns(event)
+
+    async def emit_beside_turns(self, event: RichAgentStreamEvent[Any]) -> None:
+        """Emit an event as :attr:`background_event`, also if a run is in progress.
+
+        For what must not get into its stream: the events of another turn.
+        """
         runtime = self._runtime  # Of the session whose turn started the work (else default)
         runtime.track_task(event)  # E.g. a background task finishing
         session_id = self.session_id if runtime.is_default else runtime.session.session_id

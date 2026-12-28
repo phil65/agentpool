@@ -3,7 +3,7 @@
 import asyncio
 from contextlib import nullcontext, suppress
 from contextvars import Context
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 import time
@@ -29,6 +29,7 @@ from pydantic import TypeAdapter
 from pydantic_ai import RunUsage
 
 from agentpool.agents.backend_position import BackendPosition
+from agentpool.agents.backend_turns import TurnOwner, run_backend_turn
 from agentpool.agents.base_agent import BaseAgent
 from agentpool.agents.capabilities import AgentCapabilities
 from agentpool.agents.codex_agent.codex_converters import (
@@ -72,7 +73,7 @@ from agentpool.agents.events import (
 from agentpool.agents.events.reconstructor import MessageReconstructor
 from agentpool.agents.exceptions import AgentNotInitializedError, UnsupportedOperationError
 from agentpool.agents.prompt_injection import SteerHandle
-from agentpool.agents.runtime import RunRecord, activate, active_runtime
+from agentpool.agents.runtime import activate, active_runtime
 from agentpool.log import get_logger
 from agentpool.mcp_server.tool_bridge import DEFAULT_ROUTE
 from agentpool.messaging import ChatMessage
@@ -125,7 +126,6 @@ if TYPE_CHECKING:
     from agentpool.models.codex_agents import ApprovalPolicy, CodexAgentConfig
     from agentpool.resource_providers import ResourceProvider
     from agentpool.sessions import Session as PoolSession
-    from agentpool.sessions.environment import SessionEnvironment
     from agentpool.sessions.models import SessionData
     from agentpool.ui.base import InputProvider
     from agentpool_config.events import EventConfig
@@ -145,17 +145,6 @@ CONTEXT_POLL_SECONDS = 0.05
 
 QUOTA_TTL = 300.0
 """Seconds a rate limits read is reused (notifications update it meanwhile)."""
-
-
-@dataclass(frozen=True, kw_only=True)
-class ThreadOwner:
-    """Whose turns run on a thread, for those Codex starts there itself."""
-
-    session: PoolSession | None
-    """None: the agent's default session."""
-    environment: SessionEnvironment | None
-    input_provider: InputProvider | None = None
-    deps: Any = None
 
 
 async def _interrupt_any(session: Session, turn_id: str) -> None:
@@ -294,7 +283,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         """Codex's own subagents: threads started by the sessions' threads."""
         self._own_turns = OwnTurns(start=self._start_own_turn)
         """Turns Codex started on the sessions' threads itself."""
-        self._thread_owners: dict[str, ThreadOwner] = {}
+        self._thread_owners: dict[str, TurnOwner] = {}
         """Who used each open thread last."""
         self._thread_events: asyncio.Queue[CodexEvent | str | asyncio.Event] = asyncio.Queue()
         """Events outside the sessions' turns (a thread ID: that subagent became known; an
@@ -449,7 +438,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         # Codex may go on by itself at once (a resumed thread with a goal)
         owner = self._thread_owners.get(session.thread_id)
         if owner is None or owner.session is not self._explicit_session:  # Else reopened
-            self._thread_owners[session.thread_id] = ThreadOwner(
+            self._thread_owners[session.thread_id] = TurnOwner(
                 session=self._explicit_session, environment=current_session_environment()
             )
         self._release_notices(session.thread_id)
@@ -1063,7 +1052,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
             own_turn = runtime.take_backend_turn()
         # A turn that runs already leaves its thread as it is
         thread_id = await self._ensure_thread() if own_turn is None else own_turn.thread_id
-        self._thread_owners[thread_id] = ThreadOwner(
+        self._thread_owners[thread_id] = TurnOwner(
             session=self._explicit_session,
             environment=current_session_environment(),
             input_provider=input_provider,
@@ -1682,49 +1671,24 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         """Run a turn Codex started, passing its events on as :attr:`background_event`."""
         if (owner := self._thread_owners.get(turn.thread_id)) is None:
             return  # Closed meanwhile
-        runtime = self.runtime(owner.session)
         request = turn.request
         text = user_text(request) if request is not None else ""
-        record: RunRecord[Any] = RunRecord()
-        started = completed = False
 
-        async def emit(event: RichAgentStreamEvent[Any]) -> None:
-            session_id = self.session_id if owner.session is None else owner.session.session_id
-            background = BaseAgent.BackgroundEvent(
-                agent_name=self.name, session_id=session_id, event=event, own_turn=True
-            )
-            await self.background_event.emit(background)
-
-        async def end() -> None:
-            """Every start gets its end, also if the turn failed or was cancelled."""
-            message = ChatMessage[Any](content="", role="assistant", name=self.name)
-            await emit(StreamCompleteEvent(message=message, turn=record.turn))
+        async def cleanup() -> None:
+            if self._own_turns.get(turn.thread_id) is turn:  # Not followed to its end
+                await self._interrupt_own_turn(turn)
 
         try:
-            with use_session_environment(owner.environment):
-                stream = runtime.run_stream(
-                    *([text] if text else []),
-                    backend_turn=turn,
-                    record=record,
-                    user_message_id=request.id if request is not None else None,
-                    input_provider=owner.input_provider,
-                    deps=owner.deps,
-                )
-                async with closing(stream) as events:
-                    async for event in events:
-                        if isinstance(event, RunStartedEvent):
-                            started, completed = True, False
-                        await emit(event)
-                        completed = completed or isinstance(event, StreamCompleteEvent)
+            await run_backend_turn(
+                self,
+                owner,
+                turn,
+                *([text] if text else []),
+                user_message_id=request.id if request is not None else None,
+                cleanup=cleanup,
+            )
         except Exception:
             self.log.exception("Running a turn Codex started failed", turn_id=turn.turn_id)
-        finally:
-            try:
-                if self._own_turns.get(turn.thread_id) is turn:  # Not followed to its end
-                    await self._interrupt_own_turn(turn)
-            finally:
-                if started and not completed:
-                    await end()
 
     async def start_realtime(
         self,
@@ -1746,7 +1710,7 @@ class CodexAgent[TDeps = None, OutputDataT = str](BaseAgent[TDeps, OutputDataT])
         if thread_id is None or thread_id not in self._sessions or not runtime.running:
             async with runtime.no_turn():  # Else a turn may be opening it too
                 thread_id = await self._ensure_thread()
-        self._thread_owners[thread_id] = ThreadOwner(
+        self._thread_owners[thread_id] = TurnOwner(
             session=self._explicit_session,
             environment=current_session_environment(),
             input_provider=input_provider,

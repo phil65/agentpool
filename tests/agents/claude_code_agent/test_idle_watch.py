@@ -77,7 +77,7 @@ class FakeClient:
             yield message
 
 
-async def test_turn_of_its_own_is_read_and_reported() -> None:
+async def test_turn_of_its_own_is_only_shown_while_a_run_waits() -> None:
     agent = ClaudeCodeAgent(name="cc")
     received: list[Any] = []
 
@@ -88,11 +88,13 @@ async def test_turn_of_its_own_is_read_and_reported() -> None:
     watcher = IdleWatcher(agent)
     client = FakeClient()
     watcher.start(client)  # type: ignore[arg-type]  # ty:ignore[invalid-argument-type]
-    for message in [NOTIFICATION, _state("running"), *_text("Done, exit code 0.")]:
-        client.queue.put_nowait(message)
+    client.queue.put_nowait(NOTIFICATION)
     await asyncio.sleep(0.05)
-    # A run waits for the CLI's own turn to end
+    # A run waits for the CLI, whose own turn begins only now
     stopping = asyncio.create_task(watcher.stop())
+    await asyncio.sleep(0.05)
+    for message in [_state("running"), *_text("Done, exit code 0.")]:
+        client.queue.put_nowait(message)
     await asyncio.sleep(0.05)
     assert not stopping.done()
     client.queue.put_nowait(_state("idle"))
