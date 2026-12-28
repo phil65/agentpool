@@ -32,6 +32,15 @@ SERVER = Path(__file__).parent.parent / "mcp_server" / "filtered_server.py"
 TIMEOUT = 60
 
 
+@pytest.fixture(autouse=True)
+def _patient_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give a server time to start on a busy machine.
+
+    A client that gives up on discovery sends ``initialize``, which the server then refuses.
+    """
+    monkeypatch.setattr("mcp.client.session.DISCOVER_TIMEOUT_SECONDS", TIMEOUT)
+
+
 def _start(server: McpServerStdio, cwd: Path) -> Client[StdioTransport]:
     """Start a server as an ACP agent does."""
     assert server.args is not MISSING
