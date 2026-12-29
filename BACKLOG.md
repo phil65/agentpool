@@ -122,6 +122,11 @@ agentpool 2.42.0 (2026-12-23).
   one process and pool, on `AggregatingServer`; one secret for all; then the Docker image's
   default command. Check first whether ACP's network transport (aclientp) fits its
   start/stop.
+- **Agent Host Protocol (AHP) server** (idea). Microsoft's protocol for several clients on one
+  session server: state sync with snapshots and ordered actions, where ACP has an event
+  stream. Would bring VS Code's Agent Sessions UI and phone clients to every agent in a pool.
+  First step without code: an existing AHP-to-ACP bridge in front of `serve-acp`. Note:
+  `docs/proposals/agent-host-protocol.md`.
 - **Native agents' session instructions with `on_change='append'`.** They rewrite their
   instructions when they change between turns (a prompt cache miss for the rest of the
   conversation); pydantic-ai's `system_prompt(on_change='append')` keeps the cached prefix.
