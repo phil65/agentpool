@@ -6,7 +6,7 @@ import inspect
 from pydantic_ai.tools import DeferredToolRequests, DeferredToolResults
 
 from agentpool import Agent
-from agentpool.agents.native_agent.tool_wrapping import approval_handler
+from agentpool.agents.native_agent.tool_wrapping import ToolGate, approval_handler
 
 
 async def test_approval_handler_annotations_resolve_at_runtime() -> None:
@@ -17,7 +17,7 @@ async def test_approval_handler_annotations_resolve_at_runtime() -> None:
     ``inspect.signature`` on the handler.
     """
     async with Agent(name="approver", model="test") as agent:
-        handler = approval_handler(agent.get_context(), {}).handler
+        handler = approval_handler(ToolGate(agent.get_context(), {})).handler
 
     hints = annotationlib.get_annotations(handler, format=annotationlib.Format.VALUE)
     assert hints["requests"] is DeferredToolRequests

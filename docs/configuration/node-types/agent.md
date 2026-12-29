@@ -84,10 +84,21 @@ by name, such as `- FileSystem`, `- Shell` and `- Permissions: auto` next to a
 `- LocalWorkspace: .`. An unknown name fails when the config is loaded; wrong arguments, or a
 class that fails to import, fail when the agent is created.
 
-Tool calls a capability holds for approval (such as those `Permissions` asks about) go to the
-agent's input provider like the calls of agentpool's own tools. Tools that capabilities add
-(`FileSystem`, `Shell`, ...) are not agentpool tools: they work in the capability's workspace
-(`LocalWorkspace`), not the agent's execution environment, and tool hooks don't run for them.
+Tools that capabilities add (`FileSystem`, `Shell`, ...) go through the agent's tool hooks and
+its tool confirmation mode like agentpool's own. The pre-tool hooks come first: a capability
+judges a call as they changed it. The confirmation mode comes last, so you are asked once about
+a call that both a capability and the mode want confirmed.
+
+Tool calls a capability holds for approval (such as those `Permissions` asks about, or all calls
+of a tool with `requires_approval`) go to the agent's input provider. The capability decides each
+time whether to ask, so allowing a whole tool for the session doesn't answer it, while denying
+one for the session holds for all its calls. For calls `Permissions` asks about, "for this session"
+covers the same command, path or call, which it remembers itself; protected files and commands
+are asked about every time.
+
+These tools work in the capability's workspace (`LocalWorkspace`), which is separate from the
+agent's execution environment and working directory. `FileSystem` and `ToolOutputLimits` need
+one: without it, runs fail at their start.
 
 These are not the agent's `AgentCapabilities`, which describe what an agent type supports.
 
