@@ -32,6 +32,21 @@ Open work, roughly in order. Design documents are linked where one exists.
   - `concurrent_sessions` for Antigravity (the last serialized agent), then retire
     `AgentBinder` / `BaseAgent.start_new_session()` and remaining `pending_context`
     stopgaps in `opencode_v2_server/runner.py`.
+- **Questions that don't wait** (idea, 2026-12-30): `wait: false` for the `question` tool. The agent
+  asks, goes on with a stated assumption, and gets the answer later. The owner thinks about a
+  deeper integration first; contexter has the same idea for `ask_user`
+  (`planning:ideas/2026-12-30-ask-user-without-waiting.md`).
+  - The call returns "pending" with the assumption, which is required: a new `default` on
+    `Question`, sent as the form property's `default` (standard MCP). Only for choices that are
+    cheap to undo.
+  - `ctx.handle_elicitation()` runs as a background task; the answer goes in through
+    `agent.steer()` with the question and the assumption. If it equals the assumption, it is only
+    recorded.
+  - `handle_elicitation` marks the session as `awaiting_user`: not for these.
+  - To check: an answer after the turn ended has to start a new one (`steer()` needs a runtime of
+    the session), and whether ACP clients keep a form open after the turn.
+  - MCP servers' own questions could go the same way when the server returns a task (tasks
+    extension: `input_required`, answered with `tasks/update`).
 
 ## Claude Code and Codex agents
 
