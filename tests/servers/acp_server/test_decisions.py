@@ -17,7 +17,7 @@ from pydantic_ai.models.decision import (
 from pydantic_ai.usage import RequestUsage
 import pytest
 
-from agentpool import Agent
+from agentpool import Agent, AgentPool, AgentsManifest
 from agentpool_server.acp_server import decisions
 from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
 
@@ -185,7 +185,9 @@ async def test_offered_only_with_a_model(openrouter: Any) -> None:
     request = v2.InitializeRequest(
         protocol_version=2, info=v2.Implementation(name="t", version="1")
     )
-    async with Agent(name="a", model="test") as agent:
+    async with AgentPool(AgentsManifest()) as pool:
+        agent = Agent(name="a", model="test", agent_pool=pool)
+        pool.register("a", agent)
         without = AgentPoolACPAgent(conn=AsyncMock(), default_agent=agent)
         response = await without.initialize(request)
         assert decisions.CAPABILITY not in str(v2.to_wire(response))
