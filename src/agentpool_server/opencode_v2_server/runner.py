@@ -36,11 +36,9 @@ from agentpool_server.opencode_v2_server.run_converter import (
     structured_error,
     usage_to_tokens,
 )
-from agentpool_server.opencode_v2_server.session_environment import (
-    SessionEnvironments,
-    session_instructions,
-)
+from agentpool_server.opencode_v2_server.session_environment import session_instructions
 from agentpool_server.opencode_v2_server.tasks import TaskTracker
+from agentpool_server.session_environments import SessionEnvironments
 from opencode_v2_sdk.models import (
     ExperimentalJobUpdated,
     ExperimentalJobUpdatedData,

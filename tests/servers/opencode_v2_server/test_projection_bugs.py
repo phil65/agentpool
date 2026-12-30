@@ -5,7 +5,7 @@ import json
 import re
 from typing import TYPE_CHECKING
 
-from agentpool_server.opencode_v2_server.events import integral_numbers
+from agentpool.utils.json_numbers import integral_numbers
 from agentpool_server.opencode_v2_server.routes.sessions import _log_stream
 from opencode_v2_sdk.models import (
     LocationRef,

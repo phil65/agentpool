@@ -1,8 +1,8 @@
-# Idea: an Agent Host Protocol (AHP) server
+# Agent Host Protocol (AHP) server
 
-Status: idea, 2026-12-29. Nothing built. Read at spec 1.1.0 (repo commit `47e5e83`,
-2026-12-14; 1.2.0 in progress). The third-party bridges named below are from AHP's README and
-were not tried.
+Status: first slice built on 2026-12-30 (`agentpool serve-ahp`, spec 1.1.0). How it works:
+`src/agentpool_server/ahp_server/README.md`; what is left: `BACKLOG.md`. Below is why, and what
+the plan got wrong.
 
 ## What AHP is
 
@@ -53,30 +53,29 @@ Those are the cases AHP has in shared state.
 Against: the spec is large (about 460 KB of docs), shaped by VS Code and moving; a host has
 to hold the state trees and run the reducers, and there is no Python implementation.
 
-## Steps, cheapest first
+## What was built
 
-1. **Bridge test, no code.** Put an existing AHP host for ACP agents
-   ([ahp-acp-gateway](https://github.com/formulahendry/ahp-acp-gateway), or
-   [hydra-ahp](https://github.com/smagnuso/hydra-ahp)) in front of `agentpool serve-acp` and
-   open it in VS Code. Answers: is the client side good enough to care, and what gets lost on
-   the way (tool call display, permissions, modes, subagents).
-2. **Decide** after that. If the bridge is good enough, a page in the docs is all it takes.
-3. **Native `ahp_server`** next to `acp_server`, on the same sessions (`served_turns`,
-   attach / detach). Minimal host per AHP's doctrine: root, session and chat channels,
-   session creation, turns. Types generated from the published JSON Schemas
-   (`schema/*.schema.json`, as `scripts/generate_open_responses_models.py` does for Open
-   Responses). The reducers have to be ported; the repo's fixtures (`types/test-cases/`,
-   about 500 reducer and round-trip cases, used by every official client) are the test suite
-   for that.
+The plan was to try a bridge first (an existing AHP host in front of `serve-acp`), then to
+decide. We went straight to a server: the known bridges speak ACP v1 with one process and one
+chat per session, so they would have shown nothing of several clients or steering.
 
-When something is built: a row in the Specs table of `AGENTS.md` and a `[[watch]]` in
-`.repodeck.toml`.
+The server has the root, session and chat channels: list agents, create a session, stream a
+turn, approve tools, answer questions, queue and steer, reconnect. Models are generated from the
+spec's JSON Schemas, the reducers are ported and pass the spec's cases for these channels.
 
-## Open
+It is not built on `served_turns`, as this note first said: that is for clients that continue
+a conversation with a new request. Its design is closer to the OpenCode server's, with
+numbered events that a client can catch up on.
 
-- Which agentpool concepts have no place in AHP's state (modes, quota, subagent trees), and
-  whether `_meta` is enough for them.
-- AHP has several chats per session; agentpool has one conversation per session.
-- agentpool-rs is an ACP v2 client. Speaking AHP there as a client (official Rust crates
-  `ahp`, `ahp-types`, `ahp-ws`) is a separate idea: it would reach VS Code's agent host and
-  other AHP hosts.
+## Open questions, answered
+
+- **Modes** are settings of the session (`SessionState.config`), reasoning effort an option of
+  the model. Quota has no place in the state.
+- **Subagents** fit chats of their own whose `origin` is the tool call that started them. Not
+  built yet; it is also the use for several chats per session.
+- **VS Code** needs more than AHP's minimal host: see the server's README. It hasn't been tried.
+
+## Still an idea
+
+agentpool-rs is an ACP v2 client. Speaking AHP there as a client (official Rust crates `ahp`,
+`ahp-types`, `ahp-ws`) would reach VS Code's agent host and other AHP hosts.

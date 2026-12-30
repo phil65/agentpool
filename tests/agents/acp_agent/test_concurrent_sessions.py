@@ -32,7 +32,7 @@ from agentpool.sessions import Session
 from agentpool.sessions.environment import SessionEnvironment, use_session_environment
 from agentpool.tools.decisions import Approve, Deny
 from agentpool.ui.mock_provider import MockInputProvider
-from agentpool_server.opencode_v2_server.session_environment import SessionEnvironments
+from agentpool_server.session_environments import SessionEnvironments
 
 
 if TYPE_CHECKING:

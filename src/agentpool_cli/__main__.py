@@ -13,6 +13,7 @@ from agentpool_cli.run import run_command
 from agentpool_cli.serve_a2a import a2a_command
 from agentpool_cli.serve_acp import acp_command
 from agentpool_cli.serve_agui import agui_command
+from agentpool_cli.serve_ahp import ahp_command
 from agentpool_cli.serve_api import api_command
 from agentpool_cli.serve_chat import chat_command
 from agentpool_cli.serve_mcp import serve_command
@@ -83,6 +84,7 @@ cli.command(name="watch")(watch_command)
 cli.command(name="serve-a2a")(a2a_command)
 cli.command(name="serve-acp")(acp_command)
 cli.command(name="serve-agui")(agui_command)
+cli.command(name="serve-ahp")(ahp_command)
 cli.command(name="serve-mcp")(serve_command)
 cli.command(name="serve-api")(api_command)
 cli.command(name="serve-chat")(chat_command)

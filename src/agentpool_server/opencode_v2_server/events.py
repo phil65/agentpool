@@ -3,6 +3,7 @@
 from typing import TYPE_CHECKING, Any, TypeIs, get_args
 
 from agentpool.utils import identifiers
+from agentpool.utils.json_numbers import integral_numbers
 from agentpool.utils.time_utils import now_ms
 from opencode_v2_sdk.models import (
     SessionAgentSelected,
@@ -117,9 +118,6 @@ type DurableSessionEvent = (
 DURABLE_EVENT_TYPES: tuple[type[BaseModel], ...] = get_args(DurableSessionEvent.__value__)
 """Runtime tuple of the durable event classes (for isinstance checks)."""
 
-MAX_SAFE_INTEGER = 2**53 - 1
-"""The largest integer up to which floats (JavaScript's numbers) hold every integer."""
-
 
 def is_durable_event(event: object) -> TypeIs[DurableSessionEvent]:
     """Whether an event model is a durable session event."""
@@ -196,20 +194,3 @@ def dump_model(model: BaseModel) -> dict[str, Any]:
         model.model_dump(mode="json", by_alias=True, exclude_none=True)
     )
     return dumped
-
-
-def integral_numbers(value: Any) -> Any:
-    """JSON data with whole floats as integers (``9472``, not ``9472.0``), as JavaScript has it.
-
-    The spec types token counts and times as ``number``, so the models hold floats. OpenCode
-    Desktop reads those fields as integers only: ``9472.0`` counts as 0 there.
-    """
-    match value:
-        case dict():
-            return {key: integral_numbers(item) for key, item in value.items()}
-        case list():
-            return [integral_numbers(item) for item in value]
-        case float() if value.is_integer() and abs(value) <= MAX_SAFE_INTEGER:
-            return int(value)
-        case _:
-            return value

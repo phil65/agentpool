@@ -100,6 +100,9 @@ agentpool serve-acp config.yml
 # OpenCode server for OpenCode TUI/Desktop
 agentpool serve-opencode config.yml --port 4096
 
+# AHP server, for several clients on the same sessions
+agentpool serve-ahp config.yml --port 8770
+
 # MCP server (stdio transport)
 agentpool serve-mcp config.yml
 
