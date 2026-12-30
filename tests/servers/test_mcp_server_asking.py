@@ -113,7 +113,9 @@ async def test_allowing_for_the_session_is_kept_by_the_session() -> None:
     assert kept == {"delete_files": "approve"}
 
 
+@pytest.mark.parametrize("mode", ["legacy", "auto"], ids=["handshake-era", "2026-07-28"])
 async def test_a_client_that_cannot_answer_denies_the_tool(
+    mode: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def no_stdin(*args: object) -> str:
@@ -123,7 +125,7 @@ async def test_a_client_that_cannot_answer_denies_the_tool(
     calls: list[str] = []
     pool, server = await _served(calls)
     try:
-        async with Client(server.fastmcp, mode="legacy") as client:  # No elicitation support
+        async with Client(server.fastmcp, mode=mode) as client:  # No elicitation support
             result = await client.call_tool("ask_cleaner", {"prompt": "clean up"})
     finally:
         await pool.__aexit__(None, None, None)
@@ -141,7 +143,10 @@ async def test_an_unanswered_question_expires(monkeypatch: pytest.MonkeyPatch) -
     pool, server = await _served(calls)
     try:
         # A client that never answers: the run waits on its question, then is cancelled
-        async with Client(server.fastmcp, input_required_max_rounds=0) as client:
+        handler = _answering("allow", [])  # Declares that it can answer, but no round is left
+        async with Client(
+            server.fastmcp, input_required_max_rounds=0, elicitation_handler=handler
+        ) as client:
             with pytest.raises(InputRequiredRoundsExceededError):
                 await client.call_tool("ask_cleaner", {"prompt": "clean up"})
             assert len(server.runs._waiting) == 1
@@ -191,7 +196,10 @@ async def test_shutdown_cancels_the_runs_waiting_for_an_answer() -> None:
     calls: list[str] = []
     pool, server = await _served(calls)
     try:
-        async with Client(server.fastmcp, input_required_max_rounds=0) as client:
+        handler = _answering("allow", [])  # Declares that it can answer, but no round is left
+        async with Client(
+            server.fastmcp, input_required_max_rounds=0, elicitation_handler=handler
+        ) as client:
             with pytest.raises(InputRequiredRoundsExceededError):
                 await client.call_tool("ask_cleaner", {"prompt": "clean up"})
         [run] = server.runs._waiting.values()
