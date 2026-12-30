@@ -1,6 +1,7 @@
 """Connecting: versions, tokens, origins, errors of the protocol."""
 
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 import httpx2
 import pytest
@@ -101,21 +102,22 @@ def test_a_network_host_needs_a_token() -> None:
 
 
 async def test_the_token(serve: Serve, capsys: pytest.CaptureFixture[str]) -> None:
-    served = await serve(token="s3cret")
+    token, wrong = uuid4().hex, uuid4().hex  # Not in this code, which a traceback would show
+    served = await serve(token=token)
     url = served.url
-    for query in ("", "?tkn=wrong", "?tkn="):
+    for query in ("", f"?tkn={wrong}", "?tkn="):
         served.url = f"{url}/{query}"
         with pytest.raises(InvalidStatus):
             await served.open()
-    for query in ("?tkn=s3cret", "?token=s3cret"):
+    for query in (f"?tkn={token}", f"?token={token}"):
         served.url = f"{url}/{query}"
         await served.connect()
     served.url = url
-    await served.open(additional_headers={"Authorization": "Bearer s3cret"})
+    await served.open(additional_headers={"Authorization": f"Bearer {token}"})
     log = capsys.readouterr().err  # Of the web server
     assert '"WebSocket /" [accepted]' in log
-    assert "s3cret" not in log
-    assert "wrong" not in log
+    assert token not in log
+    assert wrong not in log
 
 
 async def test_pages_of_other_sites_are_refused(serve: Serve) -> None:
