@@ -62,6 +62,13 @@ def _network_transport(
     )
 
 
+def _decision_model(named: str | None) -> str | None:
+    """The decision model that clients can ask: the named one, or OpenRouter's with its key."""
+    from agentpool_server.acp_server.decisions import DEFAULT_MODEL
+
+    return named or (DEFAULT_MODEL if os.getenv("OPENROUTER_API_KEY") else None)
+
+
 def acp_command(  # noqa: PLR0915
     # Too many statements - complex CLI command with many options
     config: Annotated[str | None, t.Argument(help="Path to agent configuration (optional)")] = None,
@@ -188,10 +195,15 @@ def acp_command(  # noqa: PLR0915
             "--decision-model",
             help=(
                 "Decision model that clients can ask typed questions (acp-web's client.decide), "
-                'e.g. "openrouter-decisions:liquid/d1.2"; bills that provider\'s API key'
+                'e.g. "openrouter-decisions:liquid/d1.2"; bills that provider\'s API key. '
+                "Default: one of OpenRouter, if OPENROUTER_API_KEY is set"
             ),
         ),
     ] = None,
+    decisions: Annotated[
+        bool,
+        t.Option("--decisions/--no-decisions", help="Let clients ask a decision model"),
+    ] = True,
 ) -> None:
     r"""Run agents as an ACP (Agent Client Protocol) server.
 
@@ -280,7 +292,7 @@ def acp_command(  # noqa: PLR0915
             transport=transport_config,
             detached_session_timeout=detached_session_timeout,
             detached_request_timeout=detached_request_timeout,
-            decision_model=decision_model,
+            decision_model=_decision_model(decision_model) if decisions else None,
         )
     except (UserError, ImportError, ValueError) as e:  # E.g. no key for the decision model
         raise t.BadParameter(str(e)) from e

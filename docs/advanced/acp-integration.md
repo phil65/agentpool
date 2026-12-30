@@ -213,8 +213,9 @@ permission requests. A session has one call at a time; it ends with the connecti
 ## Decision Models
 
 A [decision model](https://openrouter.ai/docs/guides/features/decisions) answers typed questions about a text or data with
-probabilities and values instead of prose, in about half a second. With `--decision-model` the ACP server lets clients
-ask one, over an extension, outside of any session:
+probabilities and values instead of prose, in about half a second. If `OPENROUTER_API_KEY` is set, the ACP
+server lets clients ask one, over an extension, outside of any session. `--decision-model` names another one,
+`--no-decisions` turns it off:
 
 ```bash
 agentpool serve-acp agents.yml --decision-model openrouter-decisions:liquid/d1.2

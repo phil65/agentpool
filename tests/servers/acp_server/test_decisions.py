@@ -19,6 +19,7 @@ from pydantic_ai.usage import RequestUsage
 import pytest
 
 from agentpool import Agent, AgentPool, AgentsManifest
+from agentpool_cli.serve_acp import _decision_model
 from agentpool_server.acp_server import decisions
 from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
 
@@ -213,6 +214,27 @@ def test_only_decision_models(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("agentpool.llm.infer_model", lambda _: infer_model("test"))
     with pytest.raises(ValueError, match="not a decision model"):
         decisions.create_decider("openai:gpt-6-luna")
+
+
+def test_the_command_has_one_with_a_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    assert _decision_model(None) == decisions.DEFAULT_MODEL
+    assert _decision_model("google-decisions:x") == "google-decisions:x"
+    monkeypatch.delenv("OPENROUTER_API_KEY")
+    assert _decision_model(None) is None
+    with pytest.raises(ValueError, match="OPENROUTER_API_KEY"):
+        decisions.create_decider(decisions.DEFAULT_MODEL)
+
+
+async def test_the_provider_is_made_when_needed_and_closed(openrouter: Any) -> None:
+    openrouter(lambda _: httpx2.Response(200, json=ANSWER))
+    decider = decisions.create_decider(decisions.DEFAULT_MODEL)
+    assert isinstance(decider, decisions.OpenRouterDecider)
+    async with decider:
+        assert decider._provider is None
+        await decider.create({"state": "x", "questions": QUESTIONS})
+        assert decider._provider is not None
+    assert decider._provider is None
 
 
 async def test_offered_only_with_a_model(openrouter: Any) -> None:

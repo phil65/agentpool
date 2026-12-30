@@ -1,7 +1,7 @@
 """Decision models over ACP, as an extension: ``_io.github.phil65/decisions/*``.
 
 A decision model answers typed questions about a state with probabilities and values instead
-of prose. ACP has nothing for them. A server with one (``--decision-model``) tells so in
+of prose. ACP has nothing for them. A server with one tells so in
 ``initialize``: ``agentCapabilities._meta`` has ``io.github.phil65/decisions``. The requests
 belong to no session, and nothing of them is in a conversation.
 
@@ -15,11 +15,15 @@ With an OpenRouter model all of this is passed on as it is, so every type of que
 that the model takes. Other backends go through pydantic-ai, which has ``noul``, ``choice``
 and ``score``.
 
+``serve-acp`` has one if ``OPENROUTER_API_KEY`` is set (``DEFAULT_MODEL``) or another one is
+named (``--decision-model``), unless told not to (``--no-decisions``).
+
 acp-web's ``client.decide()`` is the other side; its README describes the extension.
 """
 
 from dataclasses import asdict
 import math
+import os
 import re
 from typing import TYPE_CHECKING, Annotated, Any, Self
 
@@ -29,7 +33,11 @@ from pydantic import Field, TypeAdapter, ValidationError
 
 if TYPE_CHECKING:
     from pydantic_ai.models.decision import DecisionModel
+    from pydantic_ai.providers import Provider
 
+
+DEFAULT_MODEL = "openrouter-decisions:~typesafe/jev-latest"
+"""Asked by ``serve-acp`` if there is an OpenRouter key and no other model is named."""
 
 CAPABILITY = "io.github.phil65/decisions"
 CREATE = "_io.github.phil65/decisions/create"
@@ -99,22 +107,29 @@ class OpenRouterDecider(Decider):
     capability = {"models": {}}  # noqa: RUF012
 
     def __init__(self, model: str) -> None:
-        from agentpool.llm.inference import openrouter_provider
-
+        if not os.getenv("OPENROUTER_API_KEY"):
+            raise ValueError("Decision models of OpenRouter need OPENROUTER_API_KEY")
         self._model = model
-        self._provider = openrouter_provider()
-
-    async def __aenter__(self) -> Self:
-        await self._provider.__aenter__()
-        return self
+        self._provider: Provider[Any] | None = None
+        """Made for the first request: most servers are never asked."""
 
     async def __aexit__(self, *exc: object) -> None:
-        await self._provider.__aexit__(None, None, None)
+        provider, self._provider = self._provider, None
+        if provider is not None:
+            await provider.__aexit__(None, None, None)
+
+    async def _client(self) -> Any:
+        from agentpool.llm.inference import openrouter_provider
+
+        if self._provider is None:
+            self._provider = provider = openrouter_provider()
+            await provider.__aenter__()
+        return self._provider.client
 
     async def _ask(self, method: str, path: str, **options: Any) -> dict[str, Any]:
         from openai import APIError, APIStatusError
 
-        client = self._provider.client
+        client = await self._client()
         send = client.post if method == "POST" else client.get
         try:
             result = await send(path, cast_to=object, **options)
