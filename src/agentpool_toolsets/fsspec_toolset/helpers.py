@@ -371,10 +371,11 @@ def format_size(size: int) -> str:
     if size < 1024:  # noqa: PLR2004
         return f"{size} B"
     if size < 1024 * 1024:
-        return f"{size / 1024:.1f} KB"
+        size_str = f"{size / 1024:.1f}"
+        if size_str == "1024.0":
+            return f"{size / (1024 * 1024):.1f} MB"
+        return f"{size_str} KB"
     return f"{size / (1024 * 1024):.1f} MB"
-
-
 def format_directory_listing(
     path: str,
     directories: list[dict[str, Any]],
