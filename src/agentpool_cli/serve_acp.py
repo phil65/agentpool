@@ -182,6 +182,16 @@ def acp_command(  # noqa: PLR0915
             ),
         ),
     ] = 86400,
+    decision_model: Annotated[
+        str | None,
+        t.Option(
+            "--decision-model",
+            help=(
+                "Decision model that clients can ask typed questions (acp-web's client.decide), "
+                'e.g. "openrouter-decisions:liquid/d1.2"; bills that provider\'s API key'
+            ),
+        ),
+    ] = None,
 ) -> None:
     r"""Run agents as an ACP (Agent Client Protocol) server.
 
@@ -203,6 +213,7 @@ def acp_command(  # noqa: PLR0915
     or falls back to the first agent).
     """
     from aclientp import StdioTransport
+    from pydantic_ai.exceptions import UserError
 
     from agentpool import log
     from agentpool.config_resources import ACP_ASSISTANT
@@ -258,17 +269,21 @@ def acp_command(  # noqa: PLR0915
     except Exception as e:
         raise t.BadParameter(f"Invalid merged configuration: {e}") from e
 
-    acp_server = ACPServer.from_config(
-        manifest,
-        debug_messages=debug_messages,
-        debug_file=debug_file or "acp-debug.jsonl" if debug_messages else None,
-        debug_commands=debug_commands,
-        agent=agent,
-        load_skills=load_skills,
-        transport=transport_config,
-        detached_session_timeout=detached_session_timeout,
-        detached_request_timeout=detached_request_timeout,
-    )
+    try:
+        acp_server = ACPServer.from_config(
+            manifest,
+            debug_messages=debug_messages,
+            debug_file=debug_file or "acp-debug.jsonl" if debug_messages else None,
+            debug_commands=debug_commands,
+            agent=agent,
+            load_skills=load_skills,
+            transport=transport_config,
+            detached_session_timeout=detached_session_timeout,
+            detached_request_timeout=detached_request_timeout,
+            decision_model=decision_model,
+        )
+    except (UserError, ImportError) as e:  # The decision model lacks its API key or package
+        raise t.BadParameter(str(e)) from e
 
     # Inject MCP servers from --mcp-config if provided
     # TODO: Consider adding to specific agent's MCP manager instead of pool-level

@@ -29,7 +29,7 @@ from agentpool.agents.exceptions import UnknownCategoryError, UnknownModeError
 from agentpool.log import get_logger
 from agentpool.sessions.environment import use_session_environment
 from agentpool.utils.tasks import TaskManager
-from agentpool_server.acp_server import realtime
+from agentpool_server.acp_server import decisions, realtime
 from agentpool_server.acp_server.converters import (
     given,
     system_prompt_text,
@@ -55,6 +55,7 @@ if TYPE_CHECKING:
 
     from agentpool import AgentPool
     from agentpool.agents.base_agent import BaseAgent
+    from agentpool.agents.capabilities import AgentCapabilities
     from agentpool.agents.quota import QuotaStatus
     from agentpool.messaging import MessageHistory
     from agentpool_server.acp_server.server import ACPServer
@@ -186,6 +187,9 @@ class AgentPoolACPAgent(V2Agent):
 
     server: ACPServer | None = field(default=None)
     """Reference to the ACPServer for pool hot-switching."""
+
+    decider: decisions.Decider | None = None
+    """Answers questions to decision models (see ``decisions``)."""
 
     sessions: ACPSessionManager | None = None
     """The sessions this connection attaches to: the server's (default), these, or (with
@@ -359,9 +363,16 @@ class AgentPoolACPAgent(V2Agent):
                 auth=v2.AgentAuthCapabilities(status=v2.AuthStatusCapabilities()),
                 # The default agent's account (Claude Code, Codex, a nested ACP agent, ...)
                 quota=v2.QuotaCapabilities() if reports_quota else MISSING,
-                field_meta=given(realtime.realtime_meta(capabilities)),
+                field_meta=given(self._extensions(capabilities)),
             ),
         )
+
+    def _extensions(self, capabilities: AgentCapabilities) -> dict[str, Any] | None:
+        """What the capabilities' ``_meta`` tells: voice calls, decision models."""
+        meta = realtime.realtime_meta(capabilities) or {}
+        if self.decider:
+            meta[decisions.CAPABILITY] = self.decider.capability
+        return meta or None
 
     async def login(self, params: v2.LoginAuthRequest) -> v2.LoginAuthResponse:
         """Authenticate with the agent."""
@@ -406,7 +417,7 @@ class AgentPoolACPAgent(V2Agent):
         await self.mcp_caller.handle_notification(self.conn, params)
 
     async def ext_method(self, method: str, params: Any) -> Any:
-        """Voice calls (see ``realtime``); no other extension methods are implemented."""
+        """Voice calls (see ``realtime``) and decision models (see ``decisions``)."""
         self._require_initialized()
         match method:
             case realtime.START:
@@ -418,6 +429,10 @@ class AgentPoolACPAgent(V2Agent):
                 stop = realtime.parse_params(realtime.StopRealtimeParams, params)
                 await self._require_session(stop.session_id).realtime.stop()
                 return {}
+            case decisions.CREATE if self.decider:
+                return await self.decider.create(params)
+            case decisions.MODELS if self.decider:
+                return await self.decider.models()
             case _:
                 raise RequestError.method_not_found(method)
 

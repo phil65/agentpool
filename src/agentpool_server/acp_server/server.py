@@ -17,6 +17,7 @@ from agentpool.models.manifest import AgentsManifest
 from agentpool_server import BaseServer
 from agentpool_server.acp_server.acp_agent import AgentPoolACPAgent
 from agentpool_server.acp_server.client_link import DEFAULT_REQUEST_TIMEOUT
+from agentpool_server.acp_server.decisions import create_decider
 from agentpool_server.acp_server.session_manager import DEFAULT_IDLE_TIMEOUT, ACPSessionManager
 
 
@@ -56,6 +57,7 @@ class ACPServer(BaseServer):
         transport: Transport = "stdio",
         detached_session_timeout: float = DEFAULT_IDLE_TIMEOUT,
         detached_request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
+        decision_model: str | None = None,
     ) -> None:
         """Initialize ACP server with configuration.
 
@@ -73,6 +75,8 @@ class ACPServer(BaseServer):
                 open (0: closed as soon as it is idle); it stays resumable from storage
             detached_request_timeout: Seconds a permission request or elicitation waits
                 while no connection is attached, before it is refused
+            decision_model: Decision model that clients can ask (pydantic-ai's name for it,
+                e.g. "openrouter-decisions:liquid/d1.2"); they can name others of its provider
         """
         super().__init__(pool, name=name, raise_exceptions=True)
         self.session_manager = ACPSessionManager(
@@ -88,6 +92,7 @@ class ACPServer(BaseServer):
         self.load_skills = load_skills
         self.config_path = config_path
         self.transport: Transport = transport
+        self.decider = create_decider(decision_model) if decision_model else None
 
     @classmethod
     def from_config(
@@ -102,6 +107,7 @@ class ACPServer(BaseServer):
         transport: Transport = "stdio",
         detached_session_timeout: float = DEFAULT_IDLE_TIMEOUT,
         detached_request_timeout: float = DEFAULT_REQUEST_TIMEOUT,
+        decision_model: str | None = None,
     ) -> Self:
         """Create ACP server from configuration path or manifest.
 
@@ -115,6 +121,7 @@ class ACPServer(BaseServer):
             transport: Transport configuration ("stdio", "websocket", "http", or transport object)
             detached_session_timeout: Seconds an idle session without a connection stays open
             detached_request_timeout: Seconds a request for the user waits without a connection
+            decision_model: Decision model that clients can ask
 
         Returns:
             Configured ACP server instance with agent pool
@@ -133,6 +140,7 @@ class ACPServer(BaseServer):
             transport=transport,
             detached_session_timeout=detached_session_timeout,
             detached_request_timeout=detached_request_timeout,
+            decision_model=decision_model,
         )
         agent_names = list(server.pool.all_agents.keys())
 
@@ -178,6 +186,7 @@ class ACPServer(BaseServer):
                 debug_commands=self.debug_commands,
                 load_skills=self.load_skills,
                 server=self,
+                decider=self.decider,
             )
 
         debug_file = self.debug_file if self.debug_messages else None

@@ -117,6 +117,8 @@ There is no separate v1 handler, v1 output path, or v1↔v2 translation layer in
 - `realtime.py`: `SessionRealtime` — a session's voice call, as the extension
   `_agentpool/realtime/*` (methods and events: the module's docstring). WebRTC signaling
   only; the audio never passes the server.
+- `decisions.py`: `Decider` — typed questions to a decision model (`--decision-model`), as the
+  extension `_io.github.phil65/decisions/*`; belongs to no session.
 - `input_provider.py`: `ACPInputProvider` — v2 `session/request_permission` and
   `elicitation/create` / `elicitation/complete` (with permission-option fallbacks when a
   client does not advertise elicitation capabilities or the schema uses unsupported nested

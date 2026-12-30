@@ -210,6 +210,30 @@ The offer has an audio track and a data channel `oai-events`. An `event` is one 
 What the user asks for in the call runs as turns of the session, with the usual updates and
 permission requests. A session has one call at a time; it ends with the connection that started it.
 
+## Decision Models
+
+A [decision model](https://openrouter.ai/docs/guides/features/decisions) answers typed questions about a text or data with
+probabilities and values instead of prose, in about half a second. With `--decision-model` the ACP server lets clients
+ask one, over an extension, outside of any session:
+
+```bash
+agentpool serve-acp agents.yml --decision-model openrouter-decisions:liquid/d1.2
+```
+
+`initialize` answers with `_meta["io.github.phil65/decisions"]` in the agent's capabilities.
+
+| Method | Parameters | Result |
+|---|---|---|
+| `_io.github.phil65/decisions/create` | `state`, `questions`, `model` (optional), ... | `model`, `answers`, `usage`, ... |
+| `_io.github.phil65/decisions/models` | | `models` (only with OpenRouter; the capability then has `models`) |
+
+Parameters and result are those of OpenRouter's `POST /decisions`. With an `openrouter-decisions:` model they are passed on
+as they are, with every type of question that the model takes. The other decision models of pydantic-ai
+(`openai-decisions:`, `google-decisions:`, `typesafe:`, ...) answer `noul`, `choice` and `score`. A client can name another
+model of the same provider. Everyone who may connect can spend from the provider's API key.
+
+[acp-web](https://github.com/phil65/acp-web) has the client's side: `client.decide({ state, questions })`.
+
 ## External ACP Agents
 
 AgentPool integrates external ACP agents (Claude Code, Codex, Goose, Gemini CLI, ...) into the
