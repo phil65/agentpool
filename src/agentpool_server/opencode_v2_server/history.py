@@ -8,28 +8,9 @@ render identically.
 
 from typing import TYPE_CHECKING, Any
 
-from pydantic_ai.messages import (
-    BaseToolCallPart,
-    BaseToolReturnPart,
-    ModelRequest,
-    ModelResponse,
-    PartEndEvent,
-    PartStartEvent,
-    TextPart,
-    ThinkingPart,
-    ToolCallPart,
-    ToolReturnPart,
-    UserPromptPart,
-)
-
-from agentpool.agents.events import (
-    StreamCompleteEvent,
-    ToolCallCompleteEvent,
-    ToolCallStartEvent,
-)
-from agentpool.utils.pydantic_ai_helpers import safe_args_as_dict
 from agentpool_server.opencode_v2_server.events import new_message_id
 from agentpool_server.opencode_v2_server.run_converter import RunEventConverter
+from agentpool_server.stored_messages import answer_events, prompt_text, user_text
 from opencode_v2_sdk.models import (
     SessionExecutionStarted,
     SessionExecutionStartedData,
@@ -52,35 +33,6 @@ if TYPE_CHECKING:
     from opencode_v2_sdk.models import ModelRef
 
 
-def user_text(message: ChatMessage[Any]) -> str:
-    """Extract the user-visible text of a stored user message."""
-    match message.content:
-        case str() as text:
-            return text
-        case list() | tuple() as items:
-            return "\n".join(item for item in items if isinstance(item, str))
-        case _:
-            return str(message.content)
-
-
-def prompt_text(message: ChatMessage[Any]) -> str | None:
-    """User prompt text of the first model request of an assistant message, if any."""
-    for model_message in message.messages:
-        if isinstance(model_message, ModelRequest):
-            texts = [
-                part.content if isinstance(part.content, str) else user_prompt_text(part.content)
-                for part in model_message.parts
-                if isinstance(part, UserPromptPart)
-            ]
-            return "\n".join(texts) if texts else None
-    return None
-
-
-def user_prompt_text(content: Sequence[Any]) -> str:
-    """Text items of a multi-part user prompt."""
-    return "\n".join(item for item in content if isinstance(item, str))
-
-
 def _message_time(message: ChatMessage[Any]) -> int:
     return int(message.timestamp.timestamp() * 1000)
 
@@ -89,60 +41,11 @@ def _v2_message_id(message_id: str) -> str:
     return message_id if message_id.startswith("msg_") else new_message_id()
 
 
-def _return_error(part: ToolReturnPart | BaseToolReturnPart) -> str | None:
-    if isinstance(part, ToolReturnPart) and part.outcome != "success":
-        return f"{part.outcome}: {part.model_response_str()}"
-    return None
-
-
 def _replay_assistant(
-    converter: RunEventConverter,
-    message: ChatMessage[Any],
-    *,
-    agent_name: str,
+    converter: RunEventConverter, message: ChatMessage[Any], *, agent_name: str
 ) -> None:
-    responses = [m for m in message.messages if isinstance(m, ModelResponse | ModelRequest)]
-    tool_calls: dict[str, BaseToolCallPart] = {}
-    for model_message in responses:
-        match model_message:
-            case ModelResponse(parts=parts):
-                for index, part in enumerate(parts):
-                    match part:
-                        case TextPart() | ThinkingPart():
-                            converter.handle(PartStartEvent(index=index, part=part))
-                            converter.handle(PartEndEvent(index=index, part=part))
-                        case ToolCallPart():
-                            tool_calls[part.tool_call_id] = part
-                            converter.handle(PartStartEvent(index=index, part=part))
-                            converter.handle(PartEndEvent(index=index, part=part))
-                            converter.handle(
-                                ToolCallStartEvent(
-                                    tool_call_id=part.tool_call_id,
-                                    tool_name=part.tool_name,
-                                    title=part.tool_name,
-                                    raw_input=safe_args_as_dict(part),
-                                )
-                            )
-                        case _:
-                            pass
-            case ModelRequest(parts=parts):
-                for request_part in parts:
-                    if not isinstance(request_part, ToolReturnPart | BaseToolReturnPart):
-                        continue
-                    call = tool_calls.get(request_part.tool_call_id)
-                    tool_input = safe_args_as_dict(call) if call else {}
-                    converter.handle(
-                        ToolCallCompleteEvent(
-                            tool_name=request_part.tool_name,
-                            tool_call_id=request_part.tool_call_id,
-                            tool_input=tool_input,
-                            tool_result=request_part.content,
-                            agent_name=agent_name,
-                            message_id=message.message_id,
-                            error=_return_error(request_part),
-                        )
-                    )
-    converter.handle(StreamCompleteEvent(message=message))
+    for event in answer_events(message, agent_name=agent_name):
+        converter.handle(event)
 
 
 def replay_history(

@@ -14,6 +14,7 @@ AgentPool can expose agents through multiple server protocols, enabling integrat
 |--------|----------|----------|-------------|
 | [ACP Server](acp-server.md) | Agent Client Protocol | IDE integration (Zed, etc.) | `agentpool serve-acp` |
 | [OpenCode Server](opencode-server.md) | OpenCode REST + SSE | OpenCode TUI/Desktop | `agentpool serve-opencode` |
+| [AHP Server](ahp-server.md) | Agent Host Protocol | Several clients on the same sessions | `agentpool serve-ahp` |
 | [MCP Server](mcp-server.md) | Model Context Protocol | Expose tools to other agents | `agentpool serve-mcp` |
 | [AG-UI Server](agui-server.md) | AG-UI Protocol | AG-UI compatible clients | `agentpool serve-agui` |
 | [A2A Server](a2a-server.md) | Agent2Agent Protocol | Agents of other frameworks | `agentpool serve-a2a` |
@@ -36,6 +37,7 @@ graph TB
         IDE["IDE (Zed, etc.)"]
         OpenCodeTUI["OpenCode TUI"]
         OpenCodeDesktop["OpenCode Desktop"]
+        AHPClient["AHP Clients"]
         MCPClient["MCP Clients"]
         AGUIClient["AG-UI Clients"]
         OpenAIClient["OpenAI SDK / LangChain"]
@@ -44,6 +46,7 @@ graph TB
     subgraph Servers["AgentPool Servers"]
         ACP["ACP Server<br/>JSON-RPC 2.0"]
         OpenCode["OpenCode Server<br/>REST + SSE"]
+        AHP["AHP Server<br/>WebSocket"]
         MCP["MCP Server<br/>JSON-RPC 2.0"]
         AGUI["AG-UI Server<br/>AG-UI Protocol"]
         OpenAI["OpenAI API Server<br/>REST"]
@@ -58,12 +61,14 @@ graph TB
     IDE <-->|ACP| ACP
     OpenCodeTUI <-->|HTTP/SSE| OpenCode
     OpenCodeDesktop <-->|HTTP/SSE| OpenCode
+    AHPClient <-->|AHP| AHP
     MCPClient <-->|MCP| MCP
     AGUIClient <-->|AG-UI| AGUI
     OpenAIClient <-->|HTTP| OpenAI
     
     ACP --> Pool
     OpenCode --> Pool
+    AHP --> Pool
     MCP --> Tools
     AGUI --> Pool
     OpenAI --> Pool
@@ -90,6 +95,13 @@ Best for:
 - **OpenCode Desktop** - Electron desktop app
 - **Remote agents** - Agents operating on remote filesystems (Docker, SSH, cloud)
 - **REST API access** - Programmatic access via standard HTTP
+
+### AHP Server
+
+Best for:
+
+- **Several clients at once** - Follow and steer the same session from more than one place
+- **Leaving and coming back** - Turns go on without a client, which catches up when it returns
 
 ### MCP Server
 

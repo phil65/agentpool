@@ -11,6 +11,14 @@ code = ["src/opencode_v2_sdk/", "src/agentpool_server/opencode_v2_server/", "src
 playbook = "AGENTS.md"
 
 [[watch]]
+name = "Agent Host Protocol (AHP)"
+type = "github-release"
+repo = "microsoft/agent-host-protocol"
+prefix = "spec/v"
+pin_regex = { file = "src/agentpool_server/ahp_server/_spec.py", pattern = 'AHP_SPEC = "([^"]+)"' }
+code = ["src/agentpool_server/ahp_server/"]
+
+[[watch]]
 name = "Model Context Protocol (MCP)"
 type = "github-release"
 repo = "modelcontextprotocol/modelcontextprotocol"

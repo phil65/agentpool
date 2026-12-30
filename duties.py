@@ -306,6 +306,18 @@ def agui_compliance(ctx):
 
 
 @duty(capture=False)
+def bump_ahp(ctx, version: str):
+    """Pin another Agent Host Protocol version: regenerate the models and fixtures, run the tests.
+
+    Example:
+        duty bump-ahp 1.2.0
+    """
+    ctx.run(f"uv run python scripts/generate_ahp_models.py --version {version}")
+    ctx.run("git diff --stat -- schema/ahp src/agentpool_server/ahp_server tests/fixtures/ahp")
+    ctx.run("uv run pytest -q tests/servers/ahp_server")
+
+
+@duty(capture=False)
 def bump_open_responses(ctx, version: str):
     """Pin another Open Responses spec release: download its spec, regenerate models, run tests.
 

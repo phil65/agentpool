@@ -180,6 +180,7 @@ AgentPool can expose your agents through multiple server protocols:
 |--------|---------|----------|
 | **ACP** | `agentpool serve-acp` | IDE integration (Zed, Toad) - bidirectional communication with tool confirmations |
 | **OpenCode** | `agentpool serve-opencode` | OpenCode TUI/Desktop - supports remote filesystems via fsspec |
+| **AHP** | `agentpool serve-ahp` | Agent Host Protocol - several clients follow and steer the same sessions |
 | **MCP** | `agentpool serve-mcp` | Expose tools to other agents |
 | AG-UI | `agentpool serve-agui` | AG-UI compatible frontends |
 | A2A | `agentpool serve-a2a` | Agents of other frameworks |
