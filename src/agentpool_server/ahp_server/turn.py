@@ -73,7 +73,7 @@ from agentpool_server.ahp_server.models import (
     ToolResultTextContent,
     UsageInfo,
 )
-from agentpool_server.ahp_server.wire import file_uri, timestamp
+from agentpool_server.ahp_server.wire import timestamp, tool_file_uri
 
 
 if TYPE_CHECKING:
@@ -170,6 +170,7 @@ class TurnConverter:
         emit: Callable[[BaseModel], None],
         contents: ContentStore,
         *,
+        directory: str = "/",
         clock: Callable[[], int] = now_ms,
     ) -> None:
         """Start with a turn that is in the chat already (``chat/turnStarted``).
@@ -178,12 +179,14 @@ class TurnConverter:
             turn_id: The turn
             emit: Takes the actions
             contents: Where the content of edited files goes, for clients to read
+            directory: Where the agent works: relative paths of its tools start there
             clock: Current time in milliseconds (another one when restoring history)
         """
         self.turn_id = turn_id
         self.errors: list[str] = []
         self._emit = emit
         self._contents = contents
+        self._directory = directory
         self._clock = clock
         self._started = clock()
         self._part: _OpenPart | None = None
@@ -558,7 +561,7 @@ class TurnConverter:
         """The files a call changed: links to their content before and after, or patches."""
         content: list[ToolResultContent] = []
         for index, (path, (before, after)) in enumerate(tool.diffs.items()):
-            uri = file_uri(path) if path.startswith("/") else f"file:///{path}"
+            uri = tool_file_uri(path, self._directory)
 
             def side(name: str, text: str, uri: str = uri, path: str = path) -> FileEditSide:
                 key = f"{self.turn_id}/{call_id}/{index}/{name}"  # noqa: B023  # Called below

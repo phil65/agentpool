@@ -3,6 +3,7 @@
 import base64
 from datetime import UTC
 from pathlib import Path
+import posixpath
 import re
 from typing import TYPE_CHECKING, Any, TypeAliasType, get_args
 from urllib.parse import quote, unquote, urlsplit
@@ -244,6 +245,21 @@ def default_chat_uri(session: str) -> str:
 def file_uri(path: str | Path) -> str:
     """The ``file:`` URI of an absolute path."""
     return Path(path).as_uri()
+
+
+def tool_file_uri(path: str, directory: str) -> str:
+    """The ``file:`` URI of a path a tool names, which may be relative to its directory.
+
+    By the path's own form, not this system's: tools can run on another machine.
+    """
+    if not re.match(r"[/\\]|[A-Za-z]:[/\\]", path):
+        path = f"{directory}/{path}"
+    if re.match(r"\\|[A-Za-z]:[/\\]", path):  # Windows; "\\host\share" names a host
+        path = path.replace("\\", "/")
+    path = quote(posixpath.normpath(path), safe="/:")
+    if path.startswith("//"):
+        return f"file:{path}"
+    return f"file://{path}" if path.startswith("/") else f"file:///{path}"
 
 
 def content_uri(channel: str, *parts: str) -> str:

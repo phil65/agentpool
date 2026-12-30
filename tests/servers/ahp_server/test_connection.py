@@ -16,6 +16,7 @@ from agentpool_server.ahp_server.wire import (
     file_path,
     negotiate,
     normalize_uri,
+    tool_file_uri,
 )
 from tests.servers.ahp_server.conftest import ROOT
 
@@ -57,6 +58,23 @@ def test_uris_as_vs_code_writes_them() -> None:
 def test_only_files_of_this_machine_are_paths(uri: str) -> None:
     with pytest.raises(InvalidParamsError):
         file_path(uri)
+
+
+@pytest.mark.parametrize(
+    ("path", "directory", "uri"),
+    [
+        ("/work/a b.py", "/", "file:///work/a%20b.py"),
+        ("src/a.py", "/work", "file:///work/src/a.py"),
+        ("./a.py", "/work", "file:///work/a.py"),
+        ("C:\\work\\a.py", "/", "file:///C:/work/a.py"),
+        ("C:/work/a.py", "/", "file:///C:/work/a.py"),
+        ("src\\a.py", "C:\\work", "file:///C:/work/src/a.py"),
+        ("\\\\host\\share\\a.py", "/", "file://host/share/a.py"),
+        ("/work/a\\b.py", "/", "file:///work/a%5Cb.py"),
+    ],
+)
+def test_paths_of_tools_on_any_system(path: str, directory: str, uri: str) -> None:
+    assert tool_file_uri(path, directory) == uri
 
 
 async def test_versions_without_overlap_end_the_connection(served: Served) -> None:

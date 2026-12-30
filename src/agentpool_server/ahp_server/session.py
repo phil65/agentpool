@@ -650,7 +650,9 @@ class AHPSession:
         active = self.chat.active_turn
         if active is None or active.id != turn_id or self._closed:  # Stopped meanwhile
             return
-        converter = self._converter = TurnConverter(turn_id, self._emit, self.host.contents)
+        converter = self._converter = TurnConverter(
+            turn_id, self._emit, self.host.contents, directory=self.directory
+        )
         try:
             self._show_outcome(converter, await self._run_agent(converter, turn_id, message))
         except asyncio.CancelledError:
