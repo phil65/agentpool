@@ -14,6 +14,7 @@ from pydantic_ai.models.decision import (
     NoulAnswer,
     ScoreAnswer,
 )
+from pydantic_ai.providers.openrouter import OpenRouterProvider
 from pydantic_ai.usage import RequestUsage
 import pytest
 
@@ -53,8 +54,6 @@ def openrouter(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[httpx2.Req
         def handle(request: httpx2.Request) -> httpx2.Response:
             seen.append(request)
             return respond(request)
-
-        from pydantic_ai.providers.openrouter import OpenRouterProvider
 
         client = httpx2.AsyncClient(transport=httpx2.MockTransport(handle))
         provider = OpenRouterProvider(api_key="sk-test", http_client=client)
@@ -97,7 +96,8 @@ async def test_openrouter_models(openrouter: Any) -> None:
     def respond(request: httpx2.Request) -> httpx2.Response:
         if "output_modalities" in request.url.params:
             return httpx2.Response(200, json={"data": [both]})
-        extract = {"id": "scaledown/extract", "endpoints": [values]}
+        odd = {"prompt": None, "completion": "inf"}
+        extract = {"id": "scaledown/extract", "endpoints": [values], "pricing": odd}
         return httpx2.Response(200, json={"data": [both, extract]})
 
     openrouter(respond)
@@ -108,6 +108,7 @@ async def test_openrouter_models(openrouter: Any) -> None:
         ("scaledown/extract", ["values"]),
     ]
     assert models[0]["pricing"] == {"prompt": 0.5}
+    assert "pricing" not in models[1]
 
 
 class FakeDecisionModel(DecisionModel[Any]):
@@ -115,9 +116,14 @@ class FakeDecisionModel(DecisionModel[Any]):
 
     asked: DecisionRequest | None = None
 
+    def __init__(self, name: str = "fake-1", *, provider: Any = None) -> None:
+        super().__init__()
+        self._name = name
+        self._provider = provider
+
     @property
     def model_name(self) -> str:
-        return "fake-1"
+        return self._name
 
     @property
     def system(self) -> str:
@@ -132,7 +138,7 @@ class FakeDecisionModel(DecisionModel[Any]):
         score = ScoreAnswer(score=1.5, confidence=0.5, probabilities={1: 0.5, 2: 0.5})
         answers = {"sure": NoulAnswer(noul=0.7), "level": score}
         usage = RequestUsage(input_tokens=5)
-        return DecisionResponse(answers=answers, model_name="fake-1", usage=usage)
+        return DecisionResponse(answers=answers, model_name=self._name, usage=usage)
 
 
 async def test_other_backends_answer_judgments(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -164,14 +170,43 @@ async def test_other_backends_answer_judgments(monkeypatch: pytest.MonkeyPatch) 
         await decider.models()
 
 
-async def test_a_clients_model_name_imports_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("agentpool.llm.infer_model", lambda _: FakeDecisionModel())
-    decider = decisions.create_decider("import:my.module:Model")
-    questions = {"q": {"type": "noul"}}
-    for name in ("antigravity:x", "a,import:antigravity"):
+async def test_another_model_has_the_servers_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider = OpenRouterProvider(api_key="sk-test")
+    monkeypatch.setattr("agentpool.llm.infer_model", lambda _: FakeDecisionModel(provider=provider))
+    made: list[Any] = []
+    init = FakeDecisionModel.__init__
+
+    def record(self: Any, name: str = "fake-1", *, provider: Any = None) -> None:
+        made.append((name, provider))
+        init(self, name, provider=provider)
+
+    decider = decisions.create_decider("fake:fake-1")
+    monkeypatch.setattr(FakeDecisionModel, "__init__", record)
+    questions = {"sure": {"type": "noul"}, "level": {"type": "score", "criteria": ["a", "b"]}}
+    result = await decider.create({"model": "@cf/acme/clef-2.1", "questions": questions})
+    assert result["model"] == "@cf/acme/clef-2.1"
+    assert made == [("@cf/acme/clef-2.1", provider)]
+    # Names that a web page could reach other things with: Python imports, other URLs
+    for name in ("a,import:os", "../../workers", "a/../b", "a//b", "a?b", "a#b", "a%2e", "a\nb"):
         with pytest.raises(RequestError) as info:
             await decider.create({"model": name, "questions": questions})
         assert info.value.code == -32602
+    assert len(made) == 1
+
+
+@pytest.mark.parametrize("name", ["openrouter-decisions:", "liquid"])
+def test_a_model_has_to_be_named(name: str) -> None:
+    with pytest.raises(ValueError, match="names no model"):
+        decisions.create_decider(name)
+
+
+async def test_a_response_that_is_no_json(openrouter: Any) -> None:
+    headers = {"content-type": "application/json"}
+    openrouter(lambda _: httpx2.Response(200, content=b"", headers=headers))
+    decider = decisions.create_decider("openrouter-decisions:liquid/d1.2")
+    with pytest.raises(RequestError) as info:
+        await decider.create({"state": "x", "questions": QUESTIONS})
+    assert info.value.code == -32603
 
 
 def test_only_decision_models(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -282,7 +282,7 @@ def acp_command(  # noqa: PLR0915
             detached_request_timeout=detached_request_timeout,
             decision_model=decision_model,
         )
-    except (UserError, ImportError) as e:  # The decision model lacks its API key or package
+    except (UserError, ImportError, ValueError) as e:  # E.g. no key for the decision model
         raise t.BadParameter(str(e)) from e
 
     # Inject MCP servers from --mcp-config if provided

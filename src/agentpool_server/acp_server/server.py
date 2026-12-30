@@ -6,6 +6,7 @@ through ``aclientp``'s agent-side v1 adapter).
 """
 
 import asyncio
+from contextlib import nullcontext
 from typing import TYPE_CHECKING, Any, Self
 import weakref
 
@@ -192,12 +193,13 @@ class ACPServer(BaseServer):
         debug_file = self.debug_file if self.debug_messages else None
         self.log.info("ACP server started")
         try:
-            await serve(
-                transport=self.transport,
-                v2_agent=create_acp_agent,
-                shutdown_event=self._shutdown_event,
-                debug_file=debug_file,
-            )
+            async with self.decider or nullcontext():
+                await serve(
+                    transport=self.transport,
+                    v2_agent=create_acp_agent,
+                    shutdown_event=self._shutdown_event,
+                    debug_file=debug_file,
+                )
         except asyncio.CancelledError:
             self.log.info("ACP server shutdown requested")
             raise

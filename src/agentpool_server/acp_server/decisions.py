@@ -19,14 +19,15 @@ acp-web's ``client.decide()`` is the other side; its README describes the extens
 """
 
 from dataclasses import asdict
-from typing import TYPE_CHECKING, Annotated, Any
+import math
+import re
+from typing import TYPE_CHECKING, Annotated, Any, Self
 
 from aclientp.exceptions import RequestError
 from pydantic import Field, TypeAdapter, ValidationError
 
 
 if TYPE_CHECKING:
-    from pydantic_ai.models import Model
     from pydantic_ai.models.decision import DecisionModel
 
 
@@ -36,6 +37,7 @@ MODELS = "_io.github.phil65/decisions/models"
 
 _JUDGMENTS_ENDPOINT = "/api/v1/decisions"
 _VALUES_ENDPOINT = "/api/alpha/extractions"
+_NAME_PART = re.compile(r"[A-Za-z0-9@~._:-]+")
 _JUDGMENTS = ["noul", "predicate", "choice", "score"]
 """What pydantic-ai can ask (``predicate`` is another name of ``noul``)."""
 
@@ -45,19 +47,28 @@ def create_decider(model: str) -> Decider:
 
     Raises:
         ValueError: It is no decision model
+        ImportError: Its package is missing
         UserError: It has no API key
     """
     prefix, _, name = model.partition(":")
-    if prefix == "openrouter-decisions" and name:
+    if not name:
+        raise ValueError(f"{model!r} names no model (provider:model)")
+    if prefix == "openrouter-decisions":
         return OpenRouterDecider(name)
     return ModelDecider(model)
 
 
 class Decider:
-    """Answers the requests of the extension."""
+    """Answers the requests of the extension; as a context manager it closes its connections."""
 
     capability: dict[str, Any] = {}  # noqa: RUF012
     """What ``initialize`` tells about it."""
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        pass
 
     async def create(self, params: Any) -> dict[str, Any]:
         """Answer the questions of a ``decisions/create`` request.
@@ -91,12 +102,20 @@ class OpenRouterDecider(Decider):
         from agentpool.llm.inference import openrouter_provider
 
         self._model = model
-        self._client = openrouter_provider().client
+        self._provider = openrouter_provider()
+
+    async def __aenter__(self) -> Self:
+        await self._provider.__aenter__()
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self._provider.__aexit__(None, None, None)
 
     async def _ask(self, method: str, path: str, **options: Any) -> dict[str, Any]:
-        from openai import APIConnectionError, APIStatusError
+        from openai import APIError, APIStatusError
 
-        send = self._client.post if method == "POST" else self._client.get
+        client = self._provider.client
+        send = client.post if method == "POST" else client.get
         try:
             result = await send(path, cast_to=object, **options)
         except APIStatusError as exc:
@@ -109,7 +128,7 @@ class OpenRouterDecider(Decider):
             message = body.get("message") or exc.message
             text = f"Decisions API error ({exc.status_code}): {message}"
             raise RequestError(-32000 - exc.status_code, text, data) from exc
-        except APIConnectionError as exc:
+        except (APIError, ValueError) as exc:  # No connection, or no JSON
             raise RequestError.internal_error({"details": f"Decisions API: {exc}"}) from exc
         if not isinstance(result, dict):
             raise RequestError.internal_error({"details": "Decisions API: unexpected response"})
@@ -128,9 +147,21 @@ class OpenRouterDecider(Decider):
         found: dict[str, dict[str, Any]] = {}
         for query in ({"output_modalities": "decisions"}, {"endpoints": _VALUES_ENDPOINT}):
             result = await self._ask("GET", "/models", options={"params": query})
-            for entry in result.get("data") or []:
+            entries = result.get("data")
+            for entry in entries if isinstance(entries, list) else []:
+                if not isinstance(entry, dict) or "id" not in entry:
+                    continue
                 found.setdefault(entry["id"], _model_info(entry))
         return {"models": list(found.values())}
+
+
+def _price(value: Any) -> float | None:
+    """A price of OpenRouter's list, which has -1 for "it depends"."""
+    try:
+        price = float(value)
+    except TypeError, ValueError:
+        return None
+    return price if price >= 0 and math.isfinite(price) else None
 
 
 def _model_info(entry: dict[str, Any]) -> dict[str, Any]:
@@ -138,7 +169,7 @@ def _model_info(entry: dict[str, Any]) -> dict[str, Any]:
     endpoints = entry.get("endpoints") or []
     architecture = entry.get("architecture") or {}
     pricing = entry.get("pricing") or {}
-    prices = {k: float(pricing[k]) for k in ("prompt", "completion") if k in pricing}
+    prices = {k: _price(pricing.get(k)) for k in ("prompt", "completion")}
     info = {
         "id": entry["id"],
         "name": entry.get("name"),
@@ -146,7 +177,7 @@ def _model_info(entry: dict[str, Any]) -> dict[str, Any]:
         "contextLength": entry.get("context_length"),
         "inputModalities": architecture.get("input_modalities"),
         "outputModalities": architecture.get("output_modalities"),
-        "pricing": {k: v for k, v in prices.items() if v >= 0} or None,
+        "pricing": {k: v for k, v in prices.items() if v is not None} or None,
         "endpoints": endpoints,
         "answers": [
             *(["judgments"] if _JUDGMENTS_ENDPOINT in endpoints else []),
@@ -160,28 +191,39 @@ class ModelDecider(Decider):
     """Any other backend that pydantic-ai has: TypeSafe, OpenAI, Google, Cloudflare, a local one."""
 
     def __init__(self, model: str) -> None:
-        from agentpool.llm import infer_model
-
-        self._prefix = model.partition(":")[0]
-        self._model = self._checked(infer_model(model))
-
-    @staticmethod
-    def _checked(model: Model[Any]) -> DecisionModel[Any]:
         from pydantic_ai.models.decision import DecisionModel
 
-        if not isinstance(model, DecisionModel):
-            raise ValueError(f"{model.model_name!r} is not a decision model")  # noqa: TRY004
-        return model
+        from agentpool.llm import infer_model
 
-    def _named(self, name: str) -> DecisionModel[Any]:
-        """Another model of the same provider.
+        inferred = infer_model(model)
+        if not isinstance(inferred, DecisionModel):
+            raise ValueError(f"{model!r} is not a decision model")  # noqa: TRY004
+        self._model: DecisionModel[Any] = inferred
 
-        The name is the client's, so not with agentpool's ``infer_model``: that one also
-        imports Python objects (``import:``), and takes several names.
+    async def __aenter__(self) -> Self:
+        await self._model.__aenter__()
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self._model.__aexit__(None, None, None)
+
+    def _named(self, name: str | None) -> DecisionModel[Any]:
+        """The model of a request: the server's, or another one of its provider.
+
+        The name is the client's, which can be any web page: it can end up in a URL
+        (Cloudflare), and must not be looked up with ``infer_model``, which also imports
+        Python objects. The provider is the server's: a new one would have its own HTTP client.
         """
-        from pydantic_ai.models import infer_model
-
-        return self._checked(infer_model(f"{self._prefix}:{name}"))
+        if not name or name == self._model.model_name:
+            return self._model
+        parts = name.split("/")
+        if not all(_NAME_PART.fullmatch(part) and part.strip(".") for part in parts):
+            raise RequestError.invalid_params({"details": "`model` is no name of a model"})
+        if (provider := self._model.provider) is None:
+            raise RequestError.invalid_params({"details": "There is no other model"})
+        create: Any = type(self._model)
+        model: DecisionModel[Any] = create(name, provider=provider)
+        return model
 
     async def create(self, params: Any) -> dict[str, Any]:
         from pydantic_ai.exceptions import AgentRunError, ModelHTTPError, UserError
@@ -204,8 +246,7 @@ class ModelDecider(Decider):
             data = {"details": str(exc), "accepted_question_types": _JUDGMENTS}
             raise RequestError.invalid_params(data) from exc
         try:
-            name = body.get("model")
-            model = self._named(name) if name else self._model
+            model = self._named(body.get("model"))
             request = DecisionRequest(state=body.get("state", ""), questions=parsed)
             response = await model.decide(request, {})
         except (UserError, ValueError) as exc:
