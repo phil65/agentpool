@@ -44,6 +44,7 @@ async def vfs_list(  # noqa: D417
         one_level = not recursive and pattern == "**/*"
         glob_pattern = f"{base}*" if one_level else f"{base}{pattern}"
         glob_result = await fs._glob(glob_pattern, maxdepth=max_depth, detail=True)
+        assert isinstance(glob_result, dict)  # with detail=True
         items = list(glob_result.values())
 
         # Filter results

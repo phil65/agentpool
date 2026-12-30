@@ -168,6 +168,8 @@ class ServedRunInputProvider(InputProvider):
     async def _ask(self, params: types.ElicitRequestParams) -> types.ElicitResult:
         run = self._run
         if run.deferred:
+            if not _can_answer(run.context, params):  # As if the user declined
+                return types.ElicitResult(action="decline")
             question = _Question(params, asyncio.get_running_loop().create_future())
             await run.questions.put(question)
             return await question.answer
@@ -241,6 +243,22 @@ class ServedRunInputProvider(InputProvider):
             case _:
                 msg = f"The user did not provide {output_type.__name__}"
                 raise ValueError(msg)
+
+
+def _can_answer(context: Context, params: types.ElicitRequestParams) -> bool:
+    """Whether the client declared that it can answer such a question.
+
+    A question it didn't declare support for must not be sent (SEP-2322): fastmcp would fail
+    the whole call, with the run left waiting. A background task has no client to look at.
+    """
+    if context.is_background_task or context.request_context is None:
+        return True
+    declared = context.session.client_capabilities
+    if declared is None or (elicitation := declared.elicitation) is None:
+        return False
+    if isinstance(params, types.ElicitRequestURLParams):
+        return elicitation.url is not None
+    return elicitation.form is not None or elicitation.url is None  # Empty means forms
 
 
 def _deferred(context: Context) -> bool:
